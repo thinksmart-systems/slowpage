@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use rusqlite::Connection;
 
+use crate::calibre_write::{BookDraft, LibraryWriter, WriteError};
 use crate::fixture;
 use crate::{
     dropped_open, file_uri_path, open, Availability, Catalog, Home, Import, ImportStep, Notice,
@@ -1015,4 +1016,238 @@ fn store_variant_has_no_path_field() {
         let _ = Availability::Store;
     }
     assert_store();
+}
+
+fn temp_calibre_library() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "spike-calibre-write-{}-{}",
+        std::process::id(),
+        unique_tag()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+fn uuid_is_lower_hyphenated(value: &str) -> bool {
+    value.len() == 36
+        && value.as_bytes().iter().filter(|&&b| b == b'-').count() == 4
+        && value.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+}
+
+#[test]
+fn calibre_writer_create_add_and_read_round_trip() {
+    let root = temp_calibre_library();
+    let writer = LibraryWriter::create(&root).unwrap();
+    let version: i32 = writer
+        .connection()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 28);
+
+    let draft = BookDraft {
+        title: "三体".into(),
+        authors: vec!["刘慈欣".into()],
+    };
+    let mut writer = writer;
+    let stored = writer.add(&draft).unwrap();
+    assert_eq!(stored.title, "三体");
+    assert_eq!(stored.title_sort, "三体");
+    assert_eq!(stored.author_sort, "刘慈欣");
+    assert_eq!(stored.authors, vec!["刘慈欣".to_string()]);
+    assert!(uuid_is_lower_hyphenated(&stored.uuid));
+    // pinyin 0.11 first plain readings for these glyphs.
+    assert_eq!(stored.relative_path, "Liu Ci Xin/San Ti (1)");
+    assert!(
+        !stored.relative_path.chars().any(|ch| ch > '\u{007f}'),
+        "relative path must be ASCII"
+    );
+    let book_dir = root.join("Liu Ci Xin").join("San Ti (1)");
+    let stem = "San Ti - Liu Ci Xin";
+    assert!(book_dir.join(format!("{stem}.epub")).is_file());
+    let opf = fs::read_to_string(book_dir.join("metadata.opf")).unwrap();
+    assert!(opf.contains("三体"));
+    assert!(opf.contains("刘慈欣"));
+
+    let insert_trg: String = writer
+        .connection()
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'books_insert_trg'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(insert_trg.contains("title_sort"));
+    assert!(insert_trg.contains("uuid4"));
+    let update_trg: String = writer
+        .connection()
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE name = 'books_update_trg'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(update_trg.contains("title_sort"));
+
+    let db_path = root.join("metadata.db");
+    let bare = Connection::open(&db_path).unwrap();
+    let err = bare
+        .execute("UPDATE books SET title = 'Changed' WHERE id = 1", [])
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("title_sort"), "{err}");
+
+    let author_name: String = writer
+        .connection()
+        .query_row(
+            "SELECT name FROM authors WHERE name = '刘慈欣'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(author_name, "刘慈欣");
+
+    writer
+        .edit(
+            stored.id,
+            &BookDraft {
+                title: "朝花夕拾".into(),
+                authors: vec!["刘慈欣".into()],
+            },
+        )
+        .unwrap();
+    assert!(!book_dir.exists());
+    let moved = root.join("Liu Ci Xin").join("Chao Hua Xi Shi (1)");
+    assert!(moved.is_dir());
+    let opf = fs::read_to_string(moved.join("metadata.opf")).unwrap();
+    assert!(opf.contains("朝花夕拾"));
+    assert!(opf.contains("刘慈欣"));
+    let dirty: i64 = writer
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM metadata_dirtied WHERE book = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(dirty, 1);
+    let count: i64 = writer
+        .connection()
+        .query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+
+    writer
+        .edit(
+            1,
+            &BookDraft {
+                title: "朝花夕拾".into(),
+                authors: vec!["鲁迅".into()],
+            },
+        )
+        .unwrap();
+    assert!(!moved.exists());
+    let lu_xun = root.join("Lu Xun").join("Chao Hua Xi Shi (1)");
+    assert!(lu_xun.is_dir());
+    let opf = fs::read_to_string(lu_xun.join("metadata.opf")).unwrap();
+    assert!(opf.contains("鲁迅"));
+    assert!(opf.contains("朝花夕拾"));
+    let books_count: i64 = writer
+        .connection()
+        .query_row("SELECT COUNT(*) FROM books", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(books_count, 1);
+    let dirty_count: i64 = writer
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM metadata_dirtied WHERE book = 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(dirty_count, 1);
+
+    let support = temp_support();
+    let first = open(scope_dir(root.clone(), support.clone()));
+    let second = open(scope_dir(root.clone(), temp_support()));
+    assert_eq!(first.books().len(), 1);
+    assert_eq!(second.books().len(), 1);
+    assert_eq!(first.books()[0].title(), "朝花夕拾");
+    assert_eq!(first.books()[0].author(), Some("鲁迅"));
+    assert_eq!(second.books()[0].title(), "朝花夕拾");
+    assert_eq!(second.books()[0].author(), Some("鲁迅"));
+
+    // Write identity is the Calibre book id; admit replaces a source rather than merging titles.
+    let apple_dir = temp_fixture();
+    let shelf = open(scope_dir(apple_dir, support.clone())).admit(SourceName::Calibre, first);
+    let calibre_rows: Vec<_> = shelf
+        .books()
+        .iter()
+        .filter(|book| book.title() == "朝花夕拾")
+        .collect();
+    assert_eq!(calibre_rows.len(), 1);
+
+    writer
+        .add(&BookDraft {
+            title: "Another Title".into(),
+            authors: vec!["Sample Author".into()],
+        })
+        .unwrap();
+    let two = open(scope_dir(root.clone(), temp_support()));
+    assert_eq!(two.books().len(), 2);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn calibre_writer_title_sort_articles_and_pele_ascii() {
+    let root = temp_calibre_library();
+    let mut writer = LibraryWriter::create(&root).unwrap();
+    let rings = writer
+        .add(&BookDraft {
+            title: "The Lord of the Rings".into(),
+            authors: vec!["J. R. R. Tolkien".into()],
+        })
+        .unwrap();
+    let sort: String = writer
+        .connection()
+        .query_row(
+            "SELECT sort FROM books WHERE id = ?1",
+            rusqlite::params![rings.id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(sort, "Lord of the Rings, The");
+
+    let pele = writer
+        .add(&BookDraft {
+            title: "Pelé".into(),
+            authors: vec!["Author".into()],
+        })
+        .unwrap();
+    assert!(pele.relative_path.contains("Pele"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn calibre_writer_version_and_create_guards() {
+    let root = temp_calibre_library();
+    let db = root.join("metadata.db");
+    fs::create_dir_all(&root).unwrap();
+    let conn = Connection::open(&db).unwrap();
+    conn.execute_batch("PRAGMA user_version = 1;").unwrap();
+    drop(conn);
+    let before = fs::metadata(&db).unwrap().len();
+    assert!(matches!(
+        LibraryWriter::open(&root),
+        Err(WriteError::WrongVersion)
+    ));
+    assert_eq!(fs::metadata(&db).unwrap().len(), before);
+
+    let _ = fs::remove_dir_all(&root);
+    LibraryWriter::create(&root).unwrap();
+    assert!(matches!(
+        LibraryWriter::create(&root),
+        Err(WriteError::AlreadyExists)
+    ));
+    let _ = fs::remove_dir_all(&root);
 }

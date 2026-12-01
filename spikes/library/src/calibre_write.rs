@@ -1,0 +1,555 @@
+//! Writes a Calibre metadata.db at user_version 28 for tests and Slowpage import.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use pinyin::ToPinyin;
+use rusqlite::{params, Connection};
+use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::UnicodeNormalization;
+
+const SCHEMA: &str = r"
+CREATE TABLE books (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT 'Unknown',
+  sort TEXT,
+  author_sort TEXT,
+  series_index REAL NOT NULL DEFAULT 1.0,
+  path TEXT NOT NULL DEFAULT '',
+  uuid TEXT,
+  has_cover INTEGER NOT NULL DEFAULT 0,
+  isbn TEXT,
+  timestamp TEXT,
+  pubdate TEXT,
+  last_modified TEXT
+);
+CREATE TABLE authors (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  sort TEXT
+);
+CREATE TABLE books_authors_link (
+  id INTEGER PRIMARY KEY,
+  book INTEGER NOT NULL,
+  author INTEGER NOT NULL
+);
+CREATE TABLE data (
+  id INTEGER PRIMARY KEY,
+  book INTEGER NOT NULL,
+  format TEXT NOT NULL,
+  uncompressed_size INTEGER NOT NULL DEFAULT 0,
+  name TEXT NOT NULL
+);
+CREATE TABLE metadata_dirtied (
+  book INTEGER PRIMARY KEY
+);
+CREATE TRIGGER books_insert_trg
+AFTER INSERT ON books
+FOR EACH ROW
+WHEN NEW.sort IS NULL OR NEW.sort = '' OR NEW.uuid IS NULL OR NEW.uuid = ''
+BEGIN
+  UPDATE books
+     SET sort = CASE
+                  WHEN NEW.sort IS NULL OR NEW.sort = '' THEN title_sort(NEW.title)
+                  ELSE NEW.sort
+                END,
+         uuid = CASE
+                  WHEN NEW.uuid IS NULL OR NEW.uuid = '' THEN uuid4()
+                  ELSE NEW.uuid
+                END
+   WHERE id = NEW.id;
+END;
+CREATE TRIGGER books_update_trg
+AFTER UPDATE OF title ON books
+FOR EACH ROW
+WHEN OLD.title <> NEW.title
+BEGIN
+  UPDATE books SET sort = title_sort(NEW.title) WHERE id = NEW.id;
+  INSERT OR IGNORE INTO metadata_dirtied (book) VALUES (NEW.id);
+END;
+PRAGMA user_version = 28;
+";
+
+const PLACEHOLDER_EPUB: &[u8] = b"PK\x03\x04fixture";
+
+#[derive(Debug)]
+#[allow(dead_code)]
+pub(crate) enum WriteError {
+    AlreadyExists,
+    WrongVersion,
+    MissingBook(i64),
+    DestinationExists,
+    Io(std::io::Error),
+    Sql(rusqlite::Error),
+}
+
+impl From<std::io::Error> for WriteError {
+    fn from(value: std::io::Error) -> Self {
+        Self::Io(value)
+    }
+}
+
+impl From<rusqlite::Error> for WriteError {
+    fn from(value: rusqlite::Error) -> Self {
+        Self::Sql(value)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BookDraft {
+    pub title: String,
+    pub authors: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct StoredBook {
+    pub id: i64,
+    pub title: String,
+    pub title_sort: String,
+    pub authors: Vec<String>,
+    pub author_sort: String,
+    pub uuid: String,
+    pub relative_path: String,
+}
+
+pub(crate) struct LibraryWriter {
+    root: PathBuf,
+    conn: Connection,
+}
+
+impl LibraryWriter {
+    pub fn create(root: &Path) -> Result<Self, WriteError> {
+        fs::create_dir_all(root)?;
+        let db_path = root.join("metadata.db");
+        if db_path.exists() {
+            return Err(WriteError::AlreadyExists);
+        }
+        let conn = Connection::open(&db_path)?;
+        register_sql_functions(&conn)?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            conn,
+        })
+    }
+
+    pub fn open(root: &Path) -> Result<Self, WriteError> {
+        let db_path = root.join("metadata.db");
+        if !db_path.is_file() {
+            return Err(WriteError::WrongVersion);
+        }
+        let conn = Connection::open(&db_path)?;
+        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        if version != 28 {
+            return Err(WriteError::WrongVersion);
+        }
+        register_sql_functions(&conn)?;
+        Ok(Self {
+            root: root.to_path_buf(),
+            conn,
+        })
+    }
+
+    pub fn add(&mut self, draft: &BookDraft) -> Result<StoredBook, WriteError> {
+        let first = first_author_name(&draft.authors);
+        let author_sort = author_sort_name(&first);
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "INSERT INTO books (title) VALUES (?1)",
+            params![draft.title],
+        )?;
+        let id = tx.last_insert_rowid();
+        let relative_path = book_relative_path(&first, &draft.title, id);
+        tx.execute(
+            "UPDATE books SET path = ?1, author_sort = ?2 WHERE id = ?3",
+            params![relative_path, author_sort, id],
+        )?;
+        let author_ids = insert_authors(&tx, &draft.authors)?;
+        for author_id in author_ids {
+            tx.execute(
+                "INSERT INTO books_authors_link (book, author) VALUES (?1, ?2)",
+                params![id, author_id],
+            )?;
+        }
+        let stem = format_stem(&draft.title, &first);
+        tx.execute(
+            "INSERT INTO data (book, format, name, uncompressed_size) VALUES (?1, 'EPUB', ?2, ?3)",
+            params![id, stem, PLACEHOLDER_EPUB.len() as i64],
+        )?;
+        tx.commit()?;
+
+        let book_dir = self.root.join(path_buf_from_db(&relative_path));
+        fs::create_dir_all(&book_dir)?;
+        fs::write(book_dir.join(format!("{stem}.epub")), PLACEHOLDER_EPUB)?;
+        let stored = self.load_stored(id)?;
+        write_metadata_opf(&book_dir, &stored)?;
+        Ok(stored)
+    }
+
+    pub fn edit(&mut self, id: i64, draft: &BookDraft) -> Result<StoredBook, WriteError> {
+        let existing = match self.load_stored(id) {
+            Ok(book) => book,
+            Err(_) => return Err(WriteError::MissingBook(id)),
+        };
+        let first = first_author_name(&draft.authors);
+        let author_sort = author_sort_name(&first);
+        let new_path = book_relative_path(&first, &draft.title, id);
+        let new_stem = format_stem(&draft.title, &first);
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE books SET title = ?1, author_sort = ?2 WHERE id = ?3",
+            params![draft.title, author_sort, id],
+        )?;
+        tx.execute(
+            "DELETE FROM books_authors_link WHERE book = ?1",
+            params![id],
+        )?;
+        let author_ids = insert_authors(&tx, &draft.authors)?;
+        for author_id in author_ids {
+            tx.execute(
+                "INSERT INTO books_authors_link (book, author) VALUES (?1, ?2)",
+                params![id, author_id],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO metadata_dirtied (book) VALUES (?1)",
+            params![id],
+        )?;
+        let old_stem: String = tx.query_row(
+            "SELECT name FROM data WHERE book = ?1",
+            params![id],
+            |row| row.get(0),
+        )?;
+        tx.execute(
+            "UPDATE data SET name = ?1 WHERE book = ?2",
+            params![new_stem, id],
+        )?;
+        tx.execute(
+            "UPDATE books SET path = ?1 WHERE id = ?2",
+            params![new_path, id],
+        )?;
+        tx.commit()?;
+
+        if new_path != existing.relative_path {
+            let old_dir = self.root.join(path_buf_from_db(&existing.relative_path));
+            let new_dir = self.root.join(path_buf_from_db(&new_path));
+            if new_dir.exists() {
+                return Err(WriteError::DestinationExists);
+            }
+            if old_dir.is_dir() {
+                if let Some(parent) = new_dir.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::rename(&old_dir, &new_dir)?;
+            } else {
+                fs::create_dir_all(&new_dir)?;
+            }
+        }
+
+        let book_dir = self.root.join(path_buf_from_db(&new_path));
+        if new_stem != old_stem {
+            let old_file = book_dir.join(format!("{old_stem}.epub"));
+            let new_file = book_dir.join(format!("{new_stem}.epub"));
+            if old_file.is_file() {
+                fs::rename(&old_file, &new_file)?;
+            } else {
+                fs::write(&new_file, PLACEHOLDER_EPUB)?;
+            }
+        } else if !book_dir.join(format!("{new_stem}.epub")).is_file() {
+            fs::write(book_dir.join(format!("{new_stem}.epub")), PLACEHOLDER_EPUB)?;
+        }
+
+        let stored = self.load_stored(id)?;
+        write_metadata_opf(&book_dir, &stored)?;
+        Ok(stored)
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    fn load_stored(&self, id: i64) -> Result<StoredBook, WriteError> {
+        let (title, title_sort, author_sort, relative_path, uuid): (
+            String,
+            String,
+            String,
+            String,
+            String,
+        ) = self.conn.query_row(
+            "SELECT title, sort, author_sort, path, uuid FROM books WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    row.get(3)?,
+                    row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+                ))
+            },
+        )?;
+        let mut stmt = self.conn.prepare(
+            "SELECT authors.name FROM authors
+             INNER JOIN books_authors_link ON books_authors_link.author = authors.id
+             WHERE books_authors_link.book = ?1
+             ORDER BY books_authors_link.id",
+        )?;
+        let authors = stmt
+            .query_map(params![id], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        Ok(StoredBook {
+            id,
+            title,
+            title_sort,
+            authors,
+            author_sort,
+            uuid,
+            relative_path,
+        })
+    }
+}
+
+fn insert_authors(conn: &Connection, authors: &[String]) -> Result<Vec<i64>, WriteError> {
+    if authors.is_empty() {
+        let sort = author_sort_name("Unknown");
+        conn.execute(
+            "INSERT INTO authors (name, sort) VALUES ('Unknown', ?1)",
+            params![sort],
+        )?;
+        return Ok(vec![conn.last_insert_rowid()]);
+    }
+    let mut ids = Vec::with_capacity(authors.len());
+    for name in authors {
+        let sort = author_sort_name(name);
+        conn.execute(
+            "INSERT INTO authors (name, sort) VALUES (?1, ?2)",
+            params![name, sort],
+        )?;
+        ids.push(conn.last_insert_rowid());
+    }
+    Ok(ids)
+}
+
+fn register_sql_functions(conn: &Connection) -> Result<(), WriteError> {
+    conn.create_scalar_function(
+        "title_sort",
+        1,
+        rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            let title: String = ctx.get(0)?;
+            Ok(title_sort_impl(&title))
+        },
+    )?;
+    conn.create_scalar_function(
+        "uuid4",
+        0,
+        rusqlite::functions::FunctionFlags::empty(),
+        |_| Ok(uuid::Uuid::new_v4().hyphenated().to_string()),
+    )?;
+    Ok(())
+}
+
+pub(crate) fn title_sort_impl(title: &str) -> String {
+    let trimmed = title.trim();
+    let mut parts = trimmed.splitn(2, ' ');
+    let first = match parts.next() {
+        Some(value) => value,
+        None => return trimmed.to_string(),
+    };
+    let rest = match parts.next() {
+        Some(value) => value.trim(),
+        None => return trimmed.to_string(),
+    };
+    if rest.is_empty() {
+        return trimmed.to_string();
+    }
+    if first.eq_ignore_ascii_case("the")
+        || first.eq_ignore_ascii_case("a")
+        || first.eq_ignore_ascii_case("an")
+    {
+        format!("{rest}, {first}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub(crate) fn author_sort_name(name: &str) -> String {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return "Unknown".to_string();
+    }
+    if let Some(pos) = trimmed.rfind(' ') {
+        let (left, right) = trimmed.split_at(pos);
+        let left = left.trim();
+        let right = right.trim();
+        if !left.is_empty() && !right.is_empty() {
+            return format!("{right}, {left}");
+        }
+    }
+    trimmed.to_string()
+}
+
+pub(crate) fn ascii_library_name(input: &str) -> String {
+    let mut raw = String::new();
+    for ch in input.chars() {
+        if let Some(py) = ch.to_pinyin() {
+            let plain = py.plain();
+            let mut chars = plain.chars();
+            if let Some(first) = chars.next() {
+                let mut syllable = first.to_uppercase().collect::<String>();
+                syllable.extend(chars);
+                raw.push_str(&syllable);
+                raw.push(' ');
+            }
+        } else {
+            for nfkd in ch.nfkd() {
+                if !is_combining_mark(nfkd) {
+                    raw.push(nfkd);
+                }
+            }
+        }
+    }
+    finish_ascii_name(&raw)
+}
+
+fn finish_ascii_name(raw: &str) -> String {
+    let collapsed = collapse_whitespace(raw);
+    let trimmed = trim_dots_spaces(&collapsed);
+    let mut out = String::with_capacity(trimmed.len());
+    for ch in trimmed.chars() {
+        if ch.is_ascii_control()
+            || matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        {
+            out.push('_');
+        } else {
+            out.push(ch);
+        }
+    }
+    let truncated: String = out.chars().take(40).collect();
+    let trimmed = trim_dots_spaces(&truncated);
+    if trimmed.is_empty() {
+        "Unknown".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn collapse_whitespace(input: &str) -> String {
+    let mut out = String::new();
+    let mut pending_space = false;
+    for ch in input.chars() {
+        if ch.is_whitespace() {
+            pending_space = true;
+        } else {
+            if pending_space && !out.is_empty() {
+                out.push(' ');
+            }
+            pending_space = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn trim_dots_spaces(input: &str) -> String {
+    input
+        .trim_matches(|ch: char| ch.is_whitespace() || ch == '.')
+        .to_string()
+}
+
+fn first_author_name(authors: &[String]) -> String {
+    authors
+        .first()
+        .filter(|name| !name.trim().is_empty())
+        .cloned()
+        .unwrap_or_else(|| "Unknown".to_string())
+}
+
+fn book_relative_path(first_author: &str, title: &str, id: i64) -> String {
+    format!(
+        "{}/{} ({id})",
+        ascii_library_name(first_author),
+        ascii_library_name(title),
+    )
+}
+
+fn format_stem(title: &str, first_author: &str) -> String {
+    format!(
+        "{} - {}",
+        ascii_library_name(title),
+        ascii_library_name(first_author),
+    )
+}
+
+fn path_buf_from_db(path: &str) -> PathBuf {
+    PathBuf::from(path.replace('/', std::path::MAIN_SEPARATOR_STR))
+}
+
+fn xml_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn write_metadata_opf(dir: &Path, book: &StoredBook) -> Result<(), WriteError> {
+    let mut creators = String::new();
+    for author in &book.authors {
+        let author_sort = author_sort_name(author);
+        creators.push_str(&format!(
+            "    <dc:creator opf:file-as=\"{}\" opf:role=\"aut\">{}</dc:creator>\n",
+            xml_escape(&author_sort),
+            xml_escape(author),
+        ));
+    }
+    if book.authors.is_empty() {
+        creators.push_str(
+            "    <dc:creator opf:file-as=\"Unknown\" opf:role=\"aut\">Unknown</dc:creator>\n",
+        );
+    }
+    let body = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<package version="2.0" xmlns="http://www.idpf.org/2007/opf" unique-identifier="uuid_id">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
+    <dc:identifier opf:scheme="calibre" id="calibre_id">{id}</dc:identifier>
+    <dc:identifier opf:scheme="uuid" id="uuid_id">{uuid}</dc:identifier>
+    <dc:title>{title}</dc:title>
+{creators}    <meta name="calibre:title_sort" content="{title_sort}"/>
+  </metadata>
+</package>
+"#,
+        id = book.id,
+        uuid = xml_escape(&book.uuid),
+        title = xml_escape(&book.title),
+        title_sort = xml_escape(&book.title_sort),
+    );
+    let dest = dir.join("metadata.opf");
+    let tmp = dir.join("metadata.opf.part");
+    fs::write(&tmp, body)?;
+    fs::rename(&tmp, &dest)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn title_sort_moves_english_articles() {
+        assert_eq!(
+            title_sort_impl("The Lord of the Rings"),
+            "Lord of the Rings, The"
+        );
+        assert_eq!(title_sort_impl("An Example"), "Example, An");
+        assert_eq!(title_sort_impl("A Day"), "Day, A");
+        assert_eq!(title_sort_impl("三体"), "三体");
+    }
+}

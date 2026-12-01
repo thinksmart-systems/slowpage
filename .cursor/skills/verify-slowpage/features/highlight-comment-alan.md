@@ -8,7 +8,7 @@ A highlight can carry Morris's note. `@alan` in that note embeds alan in-process
 - `comment-ui` is pending. A stored note can draw in the margin. Creating, editing, and replying from the window are not in this slice.
 - `alan-spawn` is pending. The spike does not embed `alan`. The milestone waits on `docs/roadmap.md`.
 - `superreader-json` is pending. The `superreader` command is not in this repo.
-- `annotations-sqlite` is pending. `annotations.sqlite` can store a note and a reply. The window cannot create either, and nothing syncs them.
+- `annotations-sqlite` is pending. A fitted PDF drag can insert one highlight row for that book and page, with the passage, empty body, and pdfium quads. The window still has no control that writes a comment onto that row, and nothing syncs it.
 
 ## How to get to it (user POV)
 
@@ -31,6 +31,6 @@ Preconditions:
 
 ## Gotchas
 
-- A yellow highlight is not a comment thread. Do not pass `comment-note` from `pdf-highlight-ink`.
+- A yellow highlight is not a comment thread. Do not pass `comment-note` or `comment-ui` from `pdf-highlight-ink` or from a stored PDF highlight.
 - The anchor types in `spikes/report` are the value a later thread would store. Their presence in Rust is not the comment UI.
 - alan's Seatbelt sandbox is irrelevant until the command exists. Do not fake a JSON reply.

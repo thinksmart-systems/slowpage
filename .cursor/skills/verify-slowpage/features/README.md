@@ -41,7 +41,7 @@ Each feature file starts with an H1 and one paragraph. It then uses these four H
 
 ## Features
 
-- [Open a PDF](open-a-pdf.md) covers the paper title, the `N/M` footer, the highlight on the ink, and the library and ask paths that are still pending.
+- [Open a PDF](open-a-pdf.md) covers the paper title, the `N/M` footer, the spike highlight on the ink, and the library and ask paths that are still pending. A fitted-page drag is not the `SPIKE_DRAG` row and does not pass ask.
 - [Read an EPUB](read-an-epub.md) covers the chapter footer, one page turn, and the highlight on the opening sentence.
 - [Highlight, comment, and alan](highlight-comment-alan.md) covers the comment, `@alan`, and the `superreader` command. Those checks are pending.
 - [Reading bars](reading-bars.md) covers the single page, the absent night mode and theme switch, the zoom re-render, and the two raster floors.

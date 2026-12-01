@@ -922,6 +922,26 @@ impl Notes {
         )
     }
 
+    fn existing_span(&self, passage: &Passage) -> Result<Option<i64>, String> {
+        match self.conn.query_row(
+            "SELECT id FROM notes
+             WHERE book = ?1 AND page = ?2 AND spine = ?3 AND start_at = ?4 AND end_at = ?5
+             ORDER BY id LIMIT 1",
+            params![
+                passage.book,
+                passage.page,
+                passage.spine,
+                passage.start,
+                passage.end
+            ],
+            |row| row.get(0),
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(err) => Err(err.to_string()),
+        }
+    }
+
     pub fn list(&self, book: &str, page: u32, spine: &str) -> Result<Vec<StoredNote>, String> {
         self.collect(
             "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right
@@ -1199,6 +1219,27 @@ pub fn submit_note(
         },
         Err(notice) => Submit::Failed { notice },
     }
+}
+
+/// Store one highlight for this span. A second save of the same span returns the first id.
+/// The body stays empty. A typed note is a separate row.
+pub fn save_highlight(path: &Path, passage: &Passage) -> Result<i64, String> {
+    let notes = Notes::open(path)?;
+    if let Some(id) = notes.existing_span(passage)? {
+        return Ok(id);
+    }
+    notes.insert(&NewNote {
+        book: passage.book.clone(),
+        page: passage.page,
+        spine: passage.spine.clone(),
+        start: passage.start,
+        end: passage.end,
+        passage: passage.text.clone(),
+        body: String::new(),
+        author: LOCAL_AUTHOR.into(),
+        quads: passage.quads.clone(),
+        text_right: passage.text_right,
+    })
 }
 
 pub fn on_return(

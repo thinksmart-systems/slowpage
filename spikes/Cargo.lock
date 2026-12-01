@@ -3615,6 +3615,7 @@ dependencies = [
  "hayro",
  "pdfium-render",
  "png",
+ "spike-library",
  "spike-report",
 ]
 

@@ -17,7 +17,8 @@ use nsh_platform_macos::{ComponentContext, Components, NativeComponent};
 use objc2_core_graphics::CGContext;
 use serde_json::{json, Value};
 use spike_pdf::{
-    paint_find, paint_highlight, select_points, Document, FindMark, PageRead, PageText, Rgba,
+    paint_find, paint_highlight, select_fitted, select_points, Document, FindMark, PageRead,
+    PageText, Rgba,
 };
 use spike_report::{Anchor, PdfEngine, PixelScale};
 
@@ -324,6 +325,7 @@ define_class!(
             {
                 let mut state = self.ivars().state.borrow_mut();
                 state.drag_gen = state.book_gen;
+                state.drag_marked = false;
                 state.drag = Some((point, point));
             }
         }
@@ -331,8 +333,16 @@ define_class!(
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
             let point = point_in(self, event);
+            let bounds: NSRect = unsafe { msg_send![self, bounds] };
             if let Some((start, _)) = self.ivars().state.borrow().drag {
-                self.ivars().state.borrow_mut().drag = Some((start, point));
+                let mut state = self.ivars().state.borrow_mut();
+                state.drag = Some((start, point));
+                if state.fits_card()
+                    && state.mode == Mode::Pdfium
+                    && crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1)
+                {
+                    state.select_fitted(start, point, bounds.size.width, bounds.size.height);
+                }
             }
             unsafe { msg_send![self, setNeedsDisplay: true] }
         }
@@ -350,7 +360,18 @@ define_class!(
                     unsafe { msg_send![self, setNeedsDisplay: true] }
                     return;
                 }
-                let click = !crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1);
+                let drag = crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1);
+                if drag && state.fits_card() && state.mode == Mode::Pdfium {
+                    let fresh =
+                        state.select_fitted(start, point, bounds.size.width, bounds.size.height);
+                    if fresh || state.drag_marked {
+                        state.persist_pdf_highlight();
+                    }
+                    drop(state);
+                    unsafe { msg_send![self, setNeedsDisplay: true] }
+                    return;
+                }
+                let click = !drag;
                 let turns = crate::ease::pointer_turns(crate::ease::current());
                 let on_page = click
                     && turns
@@ -476,6 +497,7 @@ struct State {
     offset: f64,
     pinch: f64,
     drag: Option<((f64, f64), (f64, f64))>,
+    drag_marked: bool,
     pdf: Option<PdfView>,
     book_kind: &'static str,
     book_path: String,
@@ -543,6 +565,9 @@ struct State {
     find_current: Option<(u32, u32, u32)>,
     excerpt_key: String,
     excerpt_text: String,
+    pdf_marks: HashMap<u32, Vec<spike_report::Quad>>,
+    pdf_marks_book: String,
+    pdf_marks_gen: u64,
 }
 
 #[derive(Clone)]
@@ -556,6 +581,7 @@ struct FindPaint {
 struct PageDecoration {
     anchor_page: Option<u32>,
     notes: Vec<spike_report::Quad>,
+    stored: Vec<(u32, Vec<spike_report::Quad>)>,
     paint: Vec<FindPaint>,
     current: Option<(u32, u32, u32)>,
     scale: PixelScale,
@@ -1709,6 +1735,11 @@ impl State {
         PageDecoration {
             anchor_page: self.anchor_page,
             notes,
+            stored: self
+                .pdf_marks
+                .iter()
+                .map(|(page, quads)| (*page, quads.clone()))
+                .collect(),
             paint: self.find_paint.clone(),
             current: self.find_current,
             scale: self.scale,
@@ -2159,6 +2190,7 @@ impl State {
     }
 
     fn paint_pdf_page(&mut self, ctx: &CGContext, index: usize, x: f64, y: f64, dw: f64, dh: f64) {
+        self.ensure_pdf_marks(index);
         let key = (index, scale_key(self.scale));
         let decoration = self.page_decoration();
         let Some(pdf) = self.pdf.as_mut() else {
@@ -4462,6 +4494,148 @@ impl State {
         crate::visit::PageEdge::None
     }
 
+    fn select_fitted(
+        &mut self,
+        start: (f64, f64),
+        end: (f64, f64),
+        stage_w: f64,
+        stage_h: f64,
+    ) -> bool {
+        let Some(from) = self.page_under(start.0, start.1, stage_w, stage_h) else {
+            return false;
+        };
+        let Some(to) = self.page_under(end.0, end.1, stage_w, stage_h) else {
+            return false;
+        };
+        if from.index != to.index {
+            return false;
+        }
+        let index = from.index;
+        let anchor = {
+            let Some(pdf) = self.pdf.as_mut() else {
+                return false;
+            };
+            let text = pdf.text.entry(index).or_insert_with(|| pdf.doc.text(index));
+            let Some(mut anchor) = select_fitted(
+                text, start, end, from.x, from.y, from.w, from.h, from.pw, from.ph,
+            ) else {
+                return false;
+            };
+            if let Anchor::Pdf { page, .. } = &mut anchor {
+                *page = index as u32;
+            }
+            anchor
+        };
+        self.store_pdf_anchor(anchor);
+        self.publish();
+        let kept = self.note.is_some();
+        if kept {
+            self.drag_marked = true;
+        }
+        kept
+    }
+
+    fn persist_pdf_highlight(&mut self) {
+        let Some(passage) = self.published_passage().cloned() else {
+            return;
+        };
+        let path = crate::settings::support_dir().join("annotations.sqlite");
+        if spike_library::margin::save_highlight(&path, &passage).is_err() {
+            return;
+        }
+        self.pdf_marks.remove(&passage.page.saturating_sub(1));
+        self.publish();
+    }
+
+    fn ensure_pdf_marks(&mut self, index: usize) {
+        if self.pdf_marks_book != self.book_path || self.pdf_marks_gen != self.book_gen {
+            self.pdf_marks.clear();
+            self.pdf_marks_book = self.book_path.clone();
+            self.pdf_marks_gen = self.book_gen;
+        }
+        if self.pdf_marks.contains_key(&(index as u32)) {
+            return;
+        }
+        let page = crate::visit::margin_page_number(index);
+        let notes = if self.book_path.is_empty() || page == 0 {
+            Vec::new()
+        } else {
+            let Ok(notes) = crate::form::load_margin(&self.book_path, page, "") else {
+                return;
+            };
+            notes
+        };
+        let quads = notes
+            .into_iter()
+            .flat_map(|note| note.quads)
+            .filter(|quad| quad.w > 0.0 && quad.h > 0.0)
+            .map(|quad| spike_report::Quad {
+                x: quad.x as f32,
+                y: quad.y as f32,
+                w: quad.w as f32,
+                h: quad.h as f32,
+            })
+            .collect();
+        self.pdf_marks.insert(index as u32, quads);
+    }
+
+    fn page_under(&self, x: f64, y: f64, stage_w: f64, stage_h: f64) -> Option<FittedLinkPage> {
+        if !self.fits_card() || self.mode != Mode::Pdfium {
+            return None;
+        }
+        let shown = self.presented_at(stage_w, stage_h);
+        let frame = crate::form::ReadingFrame {
+            card: shown.page,
+            margin: shown.margin,
+            covers: shown.covers,
+        };
+        let margin = frame.margin.map(|rect| (rect.x, rect.y, rect.w, rect.h));
+        if crate::visit::margin_owns_point(x, y, frame.covers, margin) {
+            return None;
+        }
+        self.painted_pdf_slots(stage_w, stage_h)
+            .into_iter()
+            .rev()
+            .find(|slot| {
+                spike_pdf::fitted_glyph_point(
+                    x, y, slot.x, slot.y, slot.w, slot.h, slot.pw, slot.ph,
+                )
+                .is_some()
+            })
+    }
+
+    fn painted_pdf_slots(&self, stage_w: f64, stage_h: f64) -> Vec<FittedLinkPage> {
+        let Some(pdf) = self.pdf.as_ref() else {
+            return Vec::new();
+        };
+        if pdf.sizes.is_empty() {
+            return Vec::new();
+        }
+        let shown = self.presented_at(stage_w, stage_h);
+        let index = self.current_page().min(pdf.sizes.len() - 1);
+        let (from, incoming, shift) = self.pdf_shift(index);
+        let page = shown.page;
+        let key_forward = self
+            .pdf_motion
+            .as_ref()
+            .map(|motion| motion.slide.forward)
+            .unwrap_or(true);
+        let forward = crate::visit::neighbor_on_the_right(shift, key_forward);
+        let mut painted = Vec::new();
+        if let Some(slot) = fitted_link_page(pdf, from, page, 0.0, shift) {
+            painted.push(slot);
+        }
+        if let Some(next) = incoming {
+            let step = fitted_link_page(pdf, from, page, 0.0, 0.0)
+                .map(|slot| if forward { slot.w } else { -slot.w })
+                .unwrap_or(0.0);
+            if let Some(slot) = fitted_link_page(pdf, next, page, step, shift) {
+                painted.push(slot);
+            }
+        }
+        painted
+    }
+
     fn pdf_link_target(
         &self,
         x: f64,
@@ -4486,28 +4660,7 @@ impl State {
         if crate::visit::margin_owns_point(x, y, frame.covers, margin) {
             return None;
         }
-        let index = self.current_page().min(pdf.sizes.len() - 1);
-        let (from, incoming, shift) = self.pdf_shift(index);
-        let page = shown.page;
-        let key_forward = self
-            .pdf_motion
-            .as_ref()
-            .map(|motion| motion.slide.forward)
-            .unwrap_or(true);
-        let forward = crate::visit::neighbor_on_the_right(shift, key_forward);
-        let mut painted = Vec::new();
-        if let Some(slot) = fitted_link_page(pdf, from, page, 0.0, shift) {
-            painted.push(slot);
-        }
-        if let Some(next) = incoming {
-            let step = fitted_link_page(pdf, from, page, 0.0, 0.0)
-                .map(|slot| if forward { slot.w } else { -slot.w })
-                .unwrap_or(0.0);
-            if let Some(slot) = fitted_link_page(pdf, next, page, step, shift) {
-                painted.push(slot);
-            }
-        }
-        for slot in painted.into_iter().rev() {
+        for slot in self.painted_pdf_slots(stage_w, stage_h).into_iter().rev() {
             let links = pdf.doc.page_links(slot.index);
             if let Some(hit) = crate::visit::hit_fitted_page(
                 x,
@@ -4528,6 +4681,7 @@ impl State {
     }
 }
 
+#[derive(Clone, Copy)]
 struct FittedLinkPage {
     index: usize,
     x: f64,
@@ -4633,6 +4787,7 @@ impl Stage {
             offset: 0.0,
             pinch: 0.0,
             drag: None,
+            drag_marked: false,
             pdf: None,
             book_kind: "pride",
             book_path: String::new(),
@@ -4698,6 +4853,9 @@ impl Stage {
             find_current: None,
             excerpt_key: String::new(),
             excerpt_text: String::new(),
+            pdf_marks: HashMap::new(),
+            pdf_marks_book: String::new(),
+            pdf_marks_gen: 0,
         }));
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {
             state: state.clone(),
@@ -4932,11 +5090,18 @@ fn fill_round(
 }
 
 fn decorate_page(shown: &mut Rgba, index: usize, decoration: &PageDecoration) {
-    let notes = if decoration.anchor_page == Some(index as u32) {
+    let mut notes = if decoration.anchor_page == Some(index as u32) {
         decoration.notes.clone()
     } else {
         Vec::new()
     };
+    if let Some((_, stored)) = decoration
+        .stored
+        .iter()
+        .find(|(page, _)| *page == index as u32)
+    {
+        notes.extend(stored.iter().copied());
+    }
     let marks = decoration
         .paint
         .iter()

@@ -2422,11 +2422,11 @@ fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> 
         .left(px(crate::tokens::SIDE_PAD_X))
         .bottom(px(crate::tokens::SIDE_PAD_BOTTOM + crate::tokens::ROW_H))
         .w(px(188.0))
-        .rounded(px(12.0));
+        .rounded(px(12.0))
+        .test_id("slowpage.anchor.menu");
     list = match crate::material::face(crate::material::Slot::Menu) {
         crate::material::Face::Solid => list.bg(rgb(0x00FF_FFFF).to_hsla()),
-        crate::material::Face::Glass => list.glass_effect(crate::material::glass()),
-        crate::material::Face::Vibrancy(backdrop) => list.macos_backdrop(Some(backdrop)),
+        crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
     };
     list = list.shadow_lg().p(px(6.0)).flex().flex_col();
     for (label, peer) in choices {
@@ -2948,10 +2948,10 @@ pub fn reading_margin(
             .w(px(rect.w as f32))
             .h(px(rect.h as f32));
         field = if frame.covers {
+            let field = field.test_id("slowpage.anchor.drawer");
             match crate::material::face(crate::material::Slot::Drawer) {
                 crate::material::Face::Solid => field.bg(rgb(FIELD_HEX).to_hsla()),
-                crate::material::Face::Glass => field.glass_effect(crate::material::glass()),
-                crate::material::Face::Vibrancy(backdrop) => field.macos_backdrop(Some(backdrop)),
+                crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => field,
             }
         } else {
             field.bg(rgb(FIELD_HEX).to_hsla())
@@ -4255,12 +4255,13 @@ fn immersive_button(form: Signal<Form>, seat: Rect, plate: bool, stage: ElementR
         .items_center()
         .justify_center()
         .accessible(true)
-        .label("Immersive Reading");
+        .label("Immersive Reading")
+        .test_id("slowpage.anchor.immersive");
     button = match crate::material::face(crate::material::Slot::ImmersiveButton) {
         crate::material::Face::Solid if plate => button.bg(wash(crate::tokens::ROW_ON_ALPHA)),
-        crate::material::Face::Solid => button,
-        crate::material::Face::Glass => button.glass_effect(crate::material::glass()),
-        crate::material::Face::Vibrancy(backdrop) => button.macos_backdrop(Some(backdrop)),
+        crate::material::Face::Solid
+        | crate::material::Face::Glass
+        | crate::material::Face::Vibrancy(_) => button,
     };
     button = button.on_press(move || {
         apply_immersive(&form, true, false, &stage);
@@ -4290,6 +4291,7 @@ fn margin_toggle(
         .justify_center()
         .accessible(true)
         .label("批注")
+        .test_id("slowpage.anchor.margin")
         .on_press(move || {
             let (next, released) = press_margin_toggle(form.get(), &note.get());
             if released != note.get() {
@@ -4300,11 +4302,6 @@ fn margin_toggle(
             publish_margin(shown);
             stage.command("margin", serde_json::json!(shown));
         });
-    button = match crate::material::face(crate::material::Slot::MarginToggle) {
-        crate::material::Face::Solid => button,
-        crate::material::Face::Glass => button.glass_effect(crate::material::glass()),
-        crate::material::Face::Vibrancy(backdrop) => button.macos_backdrop(Some(backdrop)),
-    };
     if let Some(path) = crate::icons::glyph_ink("sidebar-right", "6E6E73") {
         button = button.child(image(path).size(px(crate::tokens::PANEL_ICON)));
     }

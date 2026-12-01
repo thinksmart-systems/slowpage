@@ -1,9 +1,10 @@
 //! One face owns each window material.
 //!
-//! The base is an `NSVisualEffectView` behind the content view. Page-overlay
-//! plates go through NSH, so the glass stays above the page. The AppKit HUD
-//! plates sit under their controls, inside one `NSGlassEffectContainerView`
-//! on macOS 26.
+//! The base is an `NSVisualEffectView` behind the content view. Each HUD
+//! plate is an AppKit view under its control. On macOS 26 that plate is an
+//! `NSGlassEffectView` inside its own `NSGlassEffectContainerView`. On older
+//! systems it is an `NSVisualEffectView`. The controls do not share a parent,
+//! so the plates do not share one container.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -296,18 +297,24 @@ fn sync_plate(
     let Some(content) = window.contentView() else {
         return;
     };
+    // The plate sits in the anchor's parent, directly under that control.
+    // A full-window container cannot sit between the page and every control,
+    // because those controls do not share a parent. Each plate therefore has
+    // its own container.
+    let owned_parent = anchor.and_then(|anchor| unsafe { anchor.superview() });
+    let parent = owned_parent.as_deref().unwrap_or(&content);
     match face(slot) {
         Face::Solid => dismiss(&content, plate_id),
         Face::Glass if hidden => dismiss(&content, plate_id),
         Face::Glass => {
             if let Some(existing) = find_child(&content, plate_id) {
                 if class_name(&existing) == "NSGlassEffectView" {
-                    place_glass(&existing, frame, anchor, &content, alpha);
+                    place_glass(&existing, frame, anchor, parent, alpha);
                     return;
                 }
             }
             dismiss(&content, plate_id);
-            install_glass(window, &content, plate_id, frame, anchor, alpha);
+            install_glass(window, parent, plate_id, frame, anchor, alpha);
         }
         Face::Vibrancy(_) if hidden => dismiss(&content, plate_id),
         Face::Vibrancy(backdrop) => {
@@ -316,7 +323,7 @@ fn sync_plate(
                     existing.setFrame(frame);
                     existing.setHidden(false);
                     set_alpha(&existing, alpha);
-                    content.addSubview_positioned_relativeTo(
+                    parent.addSubview_positioned_relativeTo(
                         &existing,
                         NSWindowOrderingMode::Below,
                         anchor,
@@ -325,7 +332,7 @@ fn sync_plate(
                 }
             }
             dismiss(&content, plate_id);
-            install_vibrancy(window, &content, plate_id, frame, anchor, backdrop, alpha);
+            install_vibrancy(window, parent, plate_id, frame, anchor, backdrop, alpha);
         }
     }
 }
@@ -522,6 +529,12 @@ fn same_id(view: &NSView, id: &str) -> bool {
         .map(NSString::to_string)
         .as_deref()
         == Some(id)
+        || ax_identifier(view).as_deref() == Some(id)
+}
+
+fn ax_identifier(view: &NSView) -> Option<String> {
+    let ident: Option<Retained<NSString>> = unsafe { msg_send![view, accessibilityIdentifier] };
+    ident.map(|value| value.to_string())
 }
 
 fn class_name(view: &NSView) -> String {
@@ -589,65 +602,133 @@ pub fn prove_material_host() {
     assert!((base.frame().size.height - bounds.size.height).abs() < 0.5);
     assert!(!base.isHidden());
 
-    let plate_frame = NSRect::new(NSPoint::new(40.0, 40.0), NSSize::new(188.0, 108.0));
-    sync_plate(
+    let contents_frame = {
+        let (x, y, w, h) = crate::chrome::contents_button_frame(10.0, 20.0, 14.0, 14.0, 18.0);
+        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+    };
+    let contents = NSView::initWithFrame(NSView::alloc(mtm), contents_frame);
+    contents.setIdentifier(Some(&NSString::from_str("books.contents")));
+    content.addSubview(&contents);
+    sync_anchor_plate(
         &window,
-        "slowpage.plate.menu",
-        plate_frame,
-        Slot::Menu,
-        false,
-        None,
+        "books.contents",
+        "slowpage.plate.contents",
+        Slot::Contents,
     );
-    let plate = find_child(&content, "slowpage.plate.menu").expect("menu plate");
-    if glass_runtime() {
-        assert_eq!(class_name(&plate), "NSGlassEffectView");
-        assert!(
-            ancestor_is(
-                &plate,
-                "slowpage.plate.menu.container",
-                "NSGlassEffectContainerView"
-            ),
-            "glass plate is outside NSGlassEffectContainerView"
-        );
-        let style: NSGlassEffectViewStyle = unsafe { msg_send![&*plate, style] };
-        assert_eq!(style, NSGlassEffectViewStyle::Regular);
-    } else {
-        assert_eq!(class_name(&plate), "NSVisualEffectView");
-        let plate_blend: NSVisualEffectBlendingMode = unsafe { msg_send![&*plate, blendingMode] };
-        let plate_state: NSVisualEffectState = unsafe { msg_send![&*plate, state] };
-        let plate_material: NSVisualEffectMaterial = unsafe { msg_send![&*plate, material] };
-        assert_eq!(plate_blend, NSVisualEffectBlendingMode::WithinWindow);
-        assert_eq!(plate_state, NSVisualEffectState::FollowsWindowActiveState);
-        assert_eq!(plate_material, NSVisualEffectMaterial::Menu);
+    let plates = [
+        (
+            "slowpage.plate.menu",
+            Slot::Menu,
+            NSRect::new(NSPoint::new(40.0, 40.0), NSSize::new(188.0, 108.0)),
+            NSVisualEffectMaterial::Menu,
+        ),
+        (
+            "slowpage.plate.drawer",
+            Slot::Drawer,
+            NSRect::new(NSPoint::new(560.0, 0.0), NSSize::new(240.0, 600.0)),
+            NSVisualEffectMaterial::HUDWindow,
+        ),
+        (
+            "slowpage.plate.immersive",
+            Slot::ImmersiveButton,
+            NSRect::new(NSPoint::new(720.0, 16.0), NSSize::new(28.0, 28.0)),
+            NSVisualEffectMaterial::Popover,
+        ),
+        (
+            "slowpage.plate.margin",
+            Slot::MarginToggle,
+            NSRect::new(NSPoint::new(756.0, 16.0), NSSize::new(28.0, 28.0)),
+            NSVisualEffectMaterial::Popover,
+        ),
+    ];
+    for (id, slot, frame, _) in &plates {
+        sync_plate(&window, id, *frame, *slot, false, 1.0, None);
     }
     sync_window(&window);
     let back = content.subviews().iter().next().expect("back view");
     assert!(same_id(&back, BASE_ID), "base is not the back-most view");
+    expect_plate(
+        &content,
+        "slowpage.plate.contents",
+        contents_frame,
+        NSVisualEffectMaterial::Popover,
+    );
+    for (id, _, frame, material) in &plates {
+        expect_plate(&content, id, *frame, *material);
+    }
 
     force_reduce_motion(Some(true));
     sync_window(&window);
     let base = find_child(&content, BASE_ID).expect("base stays installed");
     assert!(!base.isHidden(), "reduce motion does not hide the field");
+    expect_plate(
+        &content,
+        "slowpage.plate.contents",
+        contents_frame,
+        NSVisualEffectMaterial::Popover,
+    );
 
     force_reduce_transparency(Some(true));
     sync_window(&window);
     let base = find_child(&content, BASE_ID).expect("base");
     assert!(base.isHidden(), "reduce transparency hides the field");
-    sync_plate(
+    sync_anchor_plate(
         &window,
-        "slowpage.plate.menu",
-        plate_frame,
-        Slot::Menu,
-        false,
-        None,
+        "books.contents",
+        "slowpage.plate.contents",
+        Slot::Contents,
     );
     assert!(
-        find_child(&content, "slowpage.plate.menu").is_none(),
-        "reduce transparency removes the plate"
+        find_child(&content, "slowpage.plate.contents").is_none(),
+        "reduce transparency removes the contents plate"
     );
+    for (id, slot, frame, _) in &plates {
+        sync_plate(&window, id, *frame, *slot, false, 1.0, None);
+        assert!(
+            find_child(&content, id).is_none(),
+            "reduce transparency removes {id}"
+        );
+    }
 
     force_reduce_motion(None);
     force_reduce_transparency(None);
+}
+
+fn expect_plate(content: &NSView, id: &str, frame: NSRect, material: NSVisualEffectMaterial) {
+    let plate = find_child(content, id).unwrap_or_else(|| panic!("missing {id}"));
+    let placed = enclosing_container(&plate).as_deref().unwrap_or(&plate);
+    assert!(
+        (placed.frame().origin.x - frame.origin.x).abs() < 0.5
+            && (placed.frame().origin.y - frame.origin.y).abs() < 0.5
+            && (placed.frame().size.width - frame.size.width).abs() < 0.5
+            && (placed.frame().size.height - frame.size.height).abs() < 0.5,
+        "{id} frame moved"
+    );
+    if glass_runtime() {
+        assert_eq!(class_name(&plate), "NSGlassEffectView", "{id}");
+        assert!(
+            ancestor_is(&plate, &container_id(id), "NSGlassEffectContainerView"),
+            "{id} is outside NSGlassEffectContainerView"
+        );
+        let style: NSGlassEffectViewStyle = unsafe { msg_send![&*plate, style] };
+        assert_eq!(style, NSGlassEffectViewStyle::Regular, "{id}");
+    } else {
+        assert_eq!(class_name(&plate), "NSVisualEffectView", "{id}");
+        let blending: NSVisualEffectBlendingMode = unsafe { msg_send![&*plate, blendingMode] };
+        let state: NSVisualEffectState = unsafe { msg_send![&*plate, state] };
+        let got: NSVisualEffectMaterial = unsafe { msg_send![&*plate, material] };
+        assert_eq!(blending, NSVisualEffectBlendingMode::WithinWindow, "{id}");
+        assert_eq!(state, NSVisualEffectState::FollowsWindowActiveState, "{id}");
+        assert_eq!(got, material, "{id}");
+        assert_eq!(appearance_name(&plate), AQUA, "{id}");
+    }
+}
+
+fn appearance_name(view: &NSView) -> String {
+    let appearance: Option<Retained<NSAppearance>> = unsafe { msg_send![view, appearance] };
+    let appearance = appearance.expect("appearance");
+    let name: Retained<NSString> = unsafe { msg_send![&*appearance, name] };
+    name.to_string()
 }
 
 fn ancestor_is(view: &NSView, id: &str, class: &str) -> bool {
@@ -694,6 +775,7 @@ mod tests {
 
     #[test]
     fn glass_is_only_on_macos_26_and_otherwise_a_visual_effect() {
+        assert_eq!(glass(), GlassEffect::Regular);
         for slot in [
             Slot::Contents,
             Slot::Title,
@@ -758,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn the_material_change_keeps_the_measured_layout() {
+    fn the_card_inset_is_six_on_every_side_and_immersive_is_flush() {
         assert!((crate::tokens::INSET - 6.0).abs() < 0.5);
         assert!((crate::tokens::SIDEBAR_W - 220.0).abs() < 0.5);
         assert!((crate::tokens::CARD_RADIUS - 12.0).abs() < 0.5);

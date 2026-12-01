@@ -489,6 +489,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
             }
         }
         rt.full.set(true);
+        sync_hud_plates(window);
         write_json(window, rt, true);
         return;
     }
@@ -599,7 +600,35 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
     if let Some(measured) = measure_traffic_bar(window) {
         *rt.traffic.borrow_mut() = Some(measured);
     }
+    sync_hud_plates(window);
     write_json(window, rt, false);
+}
+
+fn sync_hud_plates(window: &NSWindow) {
+    for (anchor, plate, slot) in [
+        (
+            "slowpage.anchor.menu",
+            "slowpage.plate.menu",
+            crate::material::Slot::Menu,
+        ),
+        (
+            "slowpage.anchor.drawer",
+            "slowpage.plate.drawer",
+            crate::material::Slot::Drawer,
+        ),
+        (
+            "slowpage.anchor.immersive",
+            "slowpage.plate.immersive",
+            crate::material::Slot::ImmersiveButton,
+        ),
+        (
+            "slowpage.anchor.margin",
+            "slowpage.plate.margin",
+            crate::material::Slot::MarginToggle,
+        ),
+    ] {
+        crate::material::sync_anchor_plate(window, anchor, plate, slot);
+    }
 }
 
 pub fn paint_paper_layer(view: &AnyObject) {

@@ -582,21 +582,21 @@ struct Plate {
     material: NSVisualEffectMaterial,
 }
 
-fn window_mask(fullscreen: bool) -> NSWindowStyleMask {
-    let mask = NSWindowStyleMask::Titled
+fn window_mask(_fullscreen: bool) -> NSWindowStyleMask {
+    // `NSWindowStyleMask::FullScreen` raises an NSException on the runner.
+    // The fullscreen case is the screen frame plus hidden lights. It does
+    // not call `toggleFullScreen`.
+    NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable
-        | NSWindowStyleMask::FullSizeContentView;
-    if fullscreen {
-        mask | NSWindowStyleMask::FullScreen
-    } else {
-        mask
-    }
+        | NSWindowStyleMask::FullSizeContentView
 }
 
 fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> NSRect {
+    eprintln!("material host: style fullscreen={fullscreen}");
     window.setStyleMask(window_mask(fullscreen));
+    eprintln!("material host: styled");
     let frame = if fullscreen {
         let mtm = MainThreadMarker::from(window);
         let screen = window
@@ -608,6 +608,7 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
         NSRect::new(window.frame().origin, NSSize::new(width, height))
     };
     window.setFrame_display_animate(frame, true, false);
+    eprintln!("material host: framed");
     window.makeKeyAndOrderFront(None);
     let content = window.contentView().expect("content");
     // `chrome::fit_full_content` does this when the content view kept the

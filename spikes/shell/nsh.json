@@ -6,6 +6,9 @@
   "rust": ".",
   "root": "SpikeApp",
   "appearance": "light",
+  "application": {
+    "quitMode": "lastWindowClosed"
+  },
   "icon": "../../assets/icon/Slowpage.png",
   "fileTypes": [
     {

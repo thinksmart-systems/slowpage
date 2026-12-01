@@ -10,6 +10,12 @@ fn root() -> Root {
     if nsh_core::file_type::declares_file_types(&info) {
         root = root.url_schemes(["file"]);
     }
+    // The generated runner reads this object. This main does not, so apply it here.
+    if let Some(application) = info.get("application") {
+        let options = nsh_core::desktop::ApplicationOptions::from_json(application)
+            .expect("nsh.json application");
+        root = root.application(options);
+    }
     root
 }
 

@@ -263,7 +263,7 @@ fn chapter_document(xhtml: &str) -> String {
 
 fn find_element(handle: &Handle, name: &str) -> Option<Handle> {
     if let NodeData::Element { name: tag, .. } = &handle.data {
-        if tag.local.as_ref() == name {
+        if &*tag.local == name {
             return Some(handle.clone());
         }
     }
@@ -278,7 +278,7 @@ fn find_element(handle: &Handle, name: &str) -> Option<Handle> {
 fn walk_body(handle: &Handle, footer: bool, out: &mut String) {
     match &handle.data {
         NodeData::Element { name, attrs, .. } => {
-            if name.local.as_ref() == "template" {
+            if &*name.local == "template" {
                 return;
             }
             let footer = footer || element_has_id(attrs, "spike-footer");
@@ -302,7 +302,7 @@ fn element_has_id(attrs: &RefCell<Vec<html5ever::Attribute>>, id: &str) -> bool 
     attrs
         .borrow()
         .iter()
-        .any(|attr| attr.name.local.as_ref() == "id" && attr.value.as_ref() == id)
+        .any(|attr| &*attr.name.local == "id" && attr.value.as_ref() == id)
 }
 
 /// The page script inserts U+2060 only when an em dash is not the first

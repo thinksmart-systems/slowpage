@@ -2016,6 +2016,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "markup5ever_rcdom"
+version = "0.40.1+unofficial"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "64206f12eb431c03d9b6f293846f8b0517578905b6c0cac266aa52f09c11ad7c"
+dependencies = [
+ "html5ever 0.40.1",
+ "markup5ever 0.40.0",
+ "tendril 0.5.1",
+ "xml5ever 0.40.0",
+]
+
+[[package]]
 name = "maybe-owned"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2133,7 +2145,7 @@ dependencies = [
  "imara-diff",
  "log",
  "markdown",
- "markup5ever_rcdom",
+ "markup5ever_rcdom 0.3.0",
  "nsh-core",
  "regex",
  "ropey",
@@ -2647,9 +2659,9 @@ dependencies = [
 
 [[package]]
 name = "pdfium-render"
-version = "0.9.5"
+version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "296b1146652b486ea6eea0d316e85ab6837ff69e8d2b1568e6fa7bc38bd4c00e"
+checksum = "ea2a078e29ca04924cfd9f5c718b9175d6dbe54ef0959322ae2055dcdb83f5cf"
 dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
@@ -3512,8 +3524,8 @@ dependencies = [
  "blitz-html",
  "blitz-paint",
  "blitz-traits",
- "html5ever 0.27.0",
- "markup5ever_rcdom",
+ "html5ever 0.40.1",
+ "markup5ever_rcdom 0.40.1+unofficial",
  "peniko",
  "rbook",
  "spike-bold-word-starts",

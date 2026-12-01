@@ -605,26 +605,24 @@ impl State {
         let fill = crate::material::stage_fill_now();
         let ns: &NSView = unsafe { &*std::ptr::from_ref(view).cast::<NSView>() };
         crate::material::note_layer(ns, matches!(fill, crate::material::Fill::Clear));
-        unsafe {
-            match fill {
-                crate::material::Fill::Clear => {
-                    CGContext::clear_rect(Some(&ctx), bounds);
-                }
-                crate::material::Fill::Paper => {
-                    let (red, green, blue) = crate::reading::paper_rgb();
-                    CGContext::set_rgb_fill_color(Some(&ctx), red, green, blue, 1.0);
-                    CGContext::fill_rect(Some(&ctx), bounds);
-                }
-                crate::material::Fill::Field => {
-                    CGContext::set_rgb_fill_color(
-                        Some(&ctx),
-                        235.0 / 255.0,
-                        235.0 / 255.0,
-                        238.0 / 255.0,
-                        1.0,
-                    );
-                    CGContext::fill_rect(Some(&ctx), bounds);
-                }
+        match fill {
+            crate::material::Fill::Clear => {
+                CGContext::clear_rect(Some(&ctx), bounds);
+            }
+            crate::material::Fill::Paper => {
+                let (red, green, blue) = crate::reading::paper_rgb();
+                CGContext::set_rgb_fill_color(Some(&ctx), red, green, blue, 1.0);
+                CGContext::fill_rect(Some(&ctx), bounds);
+            }
+            crate::material::Fill::Field => {
+                CGContext::set_rgb_fill_color(
+                    Some(&ctx),
+                    235.0 / 255.0,
+                    235.0 / 255.0,
+                    238.0 / 255.0,
+                    1.0,
+                );
+                CGContext::fill_rect(Some(&ctx), bounds);
             }
         }
     }

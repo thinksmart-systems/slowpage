@@ -13,7 +13,7 @@ use nsh_core::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{msg_send, MainThreadMarker};
+use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSApplication, NSBackingStoreType,
     NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle,
@@ -118,12 +118,14 @@ pub(crate) fn glass_runtime() -> bool {
 }
 
 fn vibrancy(material: MacOsBackdropMaterial, blending: MacOsBackdropBlending) -> MacOsBackdrop {
-    MacOsBackdrop {
-        material,
-        blending,
-        state: MacOsBackdropState::FollowsWindowActiveState,
-        ..MacOsBackdrop::default()
-    }
+    // `MacOsBackdrop` is non-exhaustive. Fields are public, so set them on
+    // the default. The default state is `Active`, and the approved base
+    // follows the window.
+    let mut backdrop = MacOsBackdrop::default();
+    backdrop.material = material;
+    backdrop.blending = blending;
+    backdrop.state = MacOsBackdropState::FollowsWindowActiveState;
+    backdrop
 }
 
 pub(crate) fn base_face(shell: bool, immersive_landed: bool, reduce_transparency: bool) -> Face {
@@ -262,15 +264,24 @@ pub(crate) fn sync_anchor_plate(window: &NSWindow, anchor_id: &str, plate_id: &s
         dismiss(&content, plate_id);
         return;
     };
-    let hidden = anchor.isHidden() || alpha_of(&anchor) < 0.02;
+    let alpha = alpha_of(&anchor);
+    let hidden = anchor.isHidden() || alpha < 0.02;
     sync_plate(
         window,
         plate_id,
         anchor.frame(),
         slot,
         hidden,
+        alpha,
         Some(&anchor),
     );
+}
+
+pub(crate) fn dismiss_plate(window: &NSWindow, plate_id: &str) {
+    let Some(content) = window.contentView() else {
+        return;
+    };
+    dismiss(&content, plate_id);
 }
 
 fn sync_plate(
@@ -279,6 +290,7 @@ fn sync_plate(
     frame: NSRect,
     slot: Slot,
     hidden: bool,
+    alpha: f64,
     anchor: Option<&NSView>,
 ) {
     let Some(content) = window.contentView() else {
@@ -290,12 +302,12 @@ fn sync_plate(
         Face::Glass => {
             if let Some(existing) = find_child(&content, plate_id) {
                 if class_name(&existing) == "NSGlassEffectView" {
-                    place_glass(&existing, frame, anchor, &content);
+                    place_glass(&existing, frame, anchor, &content, alpha);
                     return;
                 }
             }
             dismiss(&content, plate_id);
-            install_glass(window, &content, plate_id, frame, anchor);
+            install_glass(window, &content, plate_id, frame, anchor, alpha);
         }
         Face::Vibrancy(_) if hidden => dismiss(&content, plate_id),
         Face::Vibrancy(backdrop) => {
@@ -303,6 +315,7 @@ fn sync_plate(
                 if class_name(&existing) == "NSVisualEffectView" {
                     existing.setFrame(frame);
                     existing.setHidden(false);
+                    set_alpha(&existing, alpha);
                     content.addSubview_positioned_relativeTo(
                         &existing,
                         NSWindowOrderingMode::Below,
@@ -312,7 +325,7 @@ fn sync_plate(
                 }
             }
             dismiss(&content, plate_id);
-            install_vibrancy(window, &content, plate_id, frame, anchor, backdrop);
+            install_vibrancy(window, &content, plate_id, frame, anchor, backdrop, alpha);
         }
     }
 }
@@ -342,6 +355,7 @@ fn install_vibrancy(
     frame: NSRect,
     anchor: Option<&NSView>,
     backdrop: MacOsBackdrop,
+    alpha: f64,
 ) {
     let mtm = MainThreadMarker::from(&*window);
     let effect = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame);
@@ -349,6 +363,7 @@ fn install_vibrancy(
     effect.setIdentifier(Some(&NSString::from_str(plate_id)));
     let view = effect.into_super();
     pin_aqua(&view);
+    set_alpha(&view, alpha);
     content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, anchor);
 }
 
@@ -358,6 +373,7 @@ fn install_glass(
     plate_id: &str,
     frame: NSRect,
     anchor: Option<&NSView>,
+    alpha: f64,
 ) {
     if !glass_runtime() {
         return;
@@ -379,16 +395,26 @@ fn install_glass(
     container.setContentView(Some(&glass_view));
     let container_view = container.into_super();
     pin_aqua(&container_view);
+    set_alpha(&container_view, alpha);
     content.addSubview_positioned_relativeTo(&container_view, NSWindowOrderingMode::Below, anchor);
 }
 
-fn place_glass(glass: &NSView, frame: NSRect, anchor: Option<&NSView>, content: &NSView) {
+fn place_glass(
+    glass: &NSView,
+    frame: NSRect,
+    anchor: Option<&NSView>,
+    content: &NSView,
+    alpha: f64,
+) {
     glass.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
     glass.setHidden(false);
     if let Some(container) = enclosing_container(glass) {
         container.setFrame(frame);
         container.setHidden(false);
+        set_alpha(&container, alpha);
         content.addSubview_positioned_relativeTo(&container, NSWindowOrderingMode::Below, anchor);
+    } else {
+        set_alpha(glass, alpha);
     }
 }
 
@@ -504,6 +530,12 @@ fn class_name(view: &NSView) -> String {
 
 fn alpha_of(view: &NSView) -> f64 {
     unsafe { msg_send![view, alphaValue] }
+}
+
+fn set_alpha(view: &NSView, alpha: f64) {
+    unsafe {
+        let _: () = msg_send![view, setAlphaValue: alpha];
+    }
 }
 
 pub(crate) fn note_layer(view: &NSView, clear: bool) {
@@ -738,6 +770,10 @@ mod tests {
         let card = crate::form::reading_frame(1440.0, 900.0, 0.0, 0.0, false);
         assert!((card.card.x - 6.0).abs() < 0.5);
         assert!((card.card.y - 6.0).abs() < 0.5);
+        assert!((card.card.w - (1440.0 - 12.0)).abs() < 0.5);
+        assert!((card.card.h - (900.0 - 12.0)).abs() < 0.5);
+        assert!((crate::form::card_radius(false) - 12.0).abs() < 0.5);
+        assert!(crate::form::card_radius(true).abs() < 0.5);
         let (x, y, _, _) = crate::chrome::contents_button_frame(10.0, 20.0, 14.0, 14.0, 18.0);
         assert!((x - 50.0).abs() < 0.5);
         assert!((y - 18.0).abs() < 0.5);

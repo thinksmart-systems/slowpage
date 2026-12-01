@@ -467,6 +467,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
             rt.lights.set(alpha);
             remember_shared(rt, alpha);
             clear_shell_chrome(window);
+            crate::material::dismiss_plate(window, "slowpage.plate.title");
             place_contents_button(window, rt, alpha);
         } else {
             let shown = hover_target(window);
@@ -474,8 +475,11 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
                 place_fullscreen_lights(window, if shown > 0.5 { 1.0 } else { 0.0 });
                 rt.lights.set(shown);
                 clear_shell_chrome(window);
+                crate::material::dismiss_plate(window, "slowpage.plate.title");
                 if rt.reading.get() {
                     place_contents_button(window, rt, if shown > 0.5 { 1.0 } else { 0.0 });
+                } else {
+                    retire_contents_plate(window, rt);
                 }
             } else {
                 paint_lights(window, 1.0);
@@ -567,10 +571,11 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
     paint_lights(window, next);
     if shell_on() {
         clear_shell_chrome(window);
+        crate::material::dismiss_plate(window, "slowpage.plate.title");
         if rt.reading.get() {
             place_contents_button(window, rt, next);
-        } else if let Some(button) = rt.contents_button.borrow().clone() {
-            button.setHidden(true);
+        } else {
+            retire_contents_plate(window, rt);
         }
     } else {
         place_contents(window, rt, next);
@@ -1563,6 +1568,18 @@ pub(crate) fn contents_button_frame(
     (x, y, icon, icon)
 }
 
+fn retire_contents_plate(window: &NSWindow, rt: &Runtime) {
+    if let Some(button) = rt.contents_button.borrow().clone() {
+        button.setHidden(true);
+    }
+    crate::material::sync_anchor_plate(
+        window,
+        CONTENTS_ID,
+        "slowpage.plate.contents",
+        crate::material::Slot::Contents,
+    );
+}
+
 fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
     let Some(content) = window.contentView() else {
         return;
@@ -1782,9 +1799,7 @@ pub const TOOLBAR_ORDER: [&str; 5] = [
 
 fn place_contents(window: &NSWindow, rt: &Runtime, alpha: f64) {
     if std::env::var("SPIKE_ICON").ok().as_deref() == Some("0") {
-        if let Some(button) = rt.contents_button.borrow().clone() {
-            button.setHidden(true);
-        }
+        retire_contents_plate(window, rt);
         if let Some(toolbar) = window.toolbar() {
             clear_contents(&toolbar);
         }

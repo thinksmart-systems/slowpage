@@ -834,6 +834,7 @@ fn put_anchor(content: &NSView, id: &str, frame: NSRect) {
 }
 
 fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
+    eprintln!("material host: case fullscreen={fullscreen} {width}x{height}");
     let bounds = size_window(window, fullscreen, width, height);
     let forbidden = if fullscreen {
         hide_lights(window);
@@ -929,12 +930,14 @@ fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
 /// The process entry is the main thread. A libtest worker is not.
 pub fn prove_material_host() {
     let mtm = MainThreadMarker::new().expect("material host runs on the main thread");
+    let _app = NSApplication::sharedApplication(mtm);
     // AppKit clamped the 1440×900 window to the runner display. The measured
-    // content was 1440×674. The census raises a mode at least 1440×1080 so
-    // this window can exist.
+    // content was 1440×674. The census raises a mode at least 1440×1080.
+    // The app is up first. A mode change before NSApplication aborted.
     std::env::set_var("SPIKE_DISPLAY", "1");
     crate::chrome::raise_census_display();
-    let _app = NSApplication::sharedApplication(mtm);
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    eprintln!("material host: display raised");
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(mtm),
@@ -944,6 +947,7 @@ pub fn prove_material_host() {
             false,
         )
     };
+    eprintln!("material host: window");
     force_reduce_motion(Some(false));
     force_reduce_transparency(Some(false));
     // The shell flag is what `base_shows` reads. The host has no stage, so

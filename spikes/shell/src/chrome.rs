@@ -1609,11 +1609,35 @@ fn retire_contents_plate(window: &NSWindow, rt: &Runtime) {
     );
 }
 
+/// The contents control in the content view. This is the frame
+/// `place_contents_button` installs. It is the zoom button plus 26 points.
+pub(crate) fn contents_control_frame(window: &NSWindow, icon: f64) -> Option<NSRect> {
+    let content = window.contentView()?;
+    let zoom = window.standardWindowButton(NSWindowButton::ZoomButton)?;
+    let zoom_frame = button_window_frame(&zoom);
+    let (x, y, width, height) = contents_button_frame(
+        zoom_frame.origin.x,
+        zoom_frame.origin.y,
+        zoom_frame.size.width,
+        zoom_frame.size.height,
+        icon,
+    );
+    let host = content_window_frame(&content);
+    let local_x = x - host.origin.x;
+    let local_bottom = y - host.origin.y;
+    let local_y = if content.isFlipped() {
+        content.bounds().size.height - local_bottom - height
+    } else {
+        local_bottom
+    };
+    Some(NSRect::new(
+        NSPoint::new(local_x, local_y),
+        NSSize::new(width, height),
+    ))
+}
+
 fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
     let Some(content) = window.contentView() else {
-        return;
-    };
-    let Some(zoom) = window.standardWindowButton(NSWindowButton::ZoomButton) else {
         return;
     };
     let Some(image) = icons::contents_image() else {
@@ -1638,28 +1662,11 @@ fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
         created
     };
     button.setImage(Some(&image));
-    let zoom_frame = button_window_frame(&zoom);
-    let (x, y, width, height) = contents_button_frame(
-        zoom_frame.origin.x,
-        zoom_frame.origin.y,
-        zoom_frame.size.width,
-        zoom_frame.size.height,
-        image.size().width.max(18.0),
-    );
-    let host = content_window_frame(&content);
-    let local_x = x - host.origin.x;
-    let local_bottom = y - host.origin.y;
-    let flipped: bool = unsafe { msg_send![&*content, isFlipped] };
-    let local_y = if flipped {
-        content.bounds().size.height - local_bottom - height
-    } else {
-        local_bottom
+    let Some(frame) = contents_control_frame(window, image.size().width.max(18.0)) else {
+        return;
     };
     let _ = mtm;
-    button.setFrame(NSRect::new(
-        NSPoint::new(local_x, local_y),
-        NSSize::new(width, height),
-    ));
+    button.setFrame(frame);
     button.setAlphaValue(alpha);
     button.setHidden(alpha < 0.02);
     button.setEnabled(alpha >= 0.9);

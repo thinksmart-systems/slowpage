@@ -382,6 +382,19 @@ pub fn button_seat(width: f64, top: f64) -> Rect {
     }
 }
 
+/// The panel toggle. Its right inset is `CHAT_PAD_X`. It does not use the
+/// traffic-light bar, so a hidden fullscreen title bar does not move it.
+pub fn margin_toggle_seat(width: f64, top: f64) -> Rect {
+    let size = f64::from(TOGGLE_SIZE);
+    let right = f64::from(CHAT_PAD_X);
+    Rect {
+        x: width - right - size,
+        y: top + f64::from(TOGGLE_TOP),
+        w: size,
+        h: size,
+    }
+}
+
 /// A shown reading sidebar insets the page card. Once immersive reading has
 /// landed, the card is the window, so the inset is gone. A moving leg uses the
 /// inset it started with and the inset it is going to, so clearing the live

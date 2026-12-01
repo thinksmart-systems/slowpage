@@ -2411,17 +2411,41 @@ fn sidebar_pane(
     column.into_element()
 }
 
+/// The source menu in top-left layout space, except `bottom`, which is the
+/// distance from the bottom of the content view. Three 32-point rows and
+/// 6 points of padding on each end.
+pub(crate) struct SourceMenuBox {
+    pub x: f64,
+    pub bottom: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+pub(crate) fn source_menu_box() -> SourceMenuBox {
+    let pad = 6.0;
+    let row_h = 32.0;
+    let rows = 3.0;
+    SourceMenuBox {
+        x: f64::from(crate::tokens::SIDE_PAD_X),
+        bottom: f64::from(crate::tokens::SIDE_PAD_BOTTOM) + f64::from(crate::tokens::ROW_H),
+        w: 188.0,
+        h: pad * 2.0 + row_h * rows,
+    }
+}
+
 fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> AnyElement {
     let choices = [
         ("Apple Books", Peer::AppleBooks),
         ("calibre", Peer::Calibre),
         ("添加文件夹", Peer::AddFolder),
     ];
+    let menu_box = source_menu_box();
     let mut list = view()
         .absolute()
-        .left(px(crate::tokens::SIDE_PAD_X))
-        .bottom(px(crate::tokens::SIDE_PAD_BOTTOM + crate::tokens::ROW_H))
-        .w(px(188.0))
+        .left(px(menu_box.x as f32))
+        .bottom(px(menu_box.bottom as f32))
+        .w(px(menu_box.w as f32))
+        .h(px(menu_box.h as f32))
         .rounded(px(12.0))
         .test_id("slowpage.anchor.menu");
     list = match crate::material::face(crate::material::Slot::Menu) {
@@ -3046,6 +3070,7 @@ pub fn reading_margin(
         root = root.child(margin_toggle(
             form.clone(),
             row,
+            size.width,
             stage.clone(),
             note.clone(),
         ));
@@ -4275,16 +4300,17 @@ fn immersive_button(form: Signal<Form>, seat: Rect, plate: bool, stage: ElementR
 fn margin_toggle(
     form: Signal<Form>,
     chrome: crate::tokens::ChromeIn,
+    width: f64,
     stage: ElementRef,
     note: Signal<spike_library::margin::MarginInk>,
 ) -> AnyElement {
-    let top = chrome.top.max(0.0) + crate::tokens::TOGGLE_TOP;
+    let seat = crate::ease::margin_toggle_seat(width, chrome.top.max(0.0));
     let mut button = view()
         .absolute()
-        .right(px(crate::tokens::CHAT_PAD_X))
-        .top(px(top))
-        .w(px(crate::tokens::TOGGLE_SIZE))
-        .h(px(crate::tokens::TOGGLE_SIZE))
+        .left(px(seat.x as f32))
+        .top(px(seat.y as f32))
+        .w(px(seat.w as f32))
+        .h(px(seat.h as f32))
         .rounded(px(crate::tokens::TOGGLE_RADIUS))
         .flex()
         .items_center()

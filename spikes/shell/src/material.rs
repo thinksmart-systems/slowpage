@@ -17,10 +17,10 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSApplication, NSBackingStoreType,
-    NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle,
+    NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle, NSScreen,
     NSUserInterfaceItemIdentification, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowOrderingMode, NSWindowStyleMask,
-    NSWorkspace,
+    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowOrderingMode,
+    NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -564,26 +564,262 @@ pub(crate) fn note_layer(view: &NSView, clear: bool) {
     }
 }
 
-/// Builds a window on this thread and checks the installed materials.
-/// The process entry is the main thread. A libtest worker is not.
-pub fn prove_material_host() {
-    let mtm = MainThreadMarker::new().expect("material host runs on the main thread");
-    let _app = NSApplication::sharedApplication(mtm);
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0)),
-            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable,
-            NSBackingStoreType::Buffered,
-            false,
-        )
+struct Plate {
+    anchor: &'static str,
+    plate: &'static str,
+    slot: Slot,
+    frame: NSRect,
+    material: NSVisualEffectMaterial,
+}
+
+fn window_mask(fullscreen: bool) -> NSWindowStyleMask {
+    let mask = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable
+        | NSWindowStyleMask::FullSizeContentView;
+    if fullscreen {
+        mask | NSWindowStyleMask::FullScreen
+    } else {
+        mask
+    }
+}
+
+fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> NSRect {
+    window.setStyleMask(window_mask(fullscreen));
+    let frame = if fullscreen {
+        let mtm = MainThreadMarker::from(window);
+        let screen = window
+            .screen()
+            .or_else(|| NSScreen::mainScreen(mtm))
+            .expect("screen");
+        screen.frame()
+    } else {
+        NSRect::new(window.frame().origin, NSSize::new(width, height))
     };
-    force_reduce_motion(Some(false));
-    force_reduce_transparency(Some(false));
-    // The shell flag is what `base_shows` reads. The host has no stage, so
-    // pin the same bit the running app sets when the shell is up.
-    crate::chrome::engage_shell();
-    sync_window(&window);
+    window.setFrame_display_animate(frame, true, false);
+    window.makeKeyAndOrderFront(None);
+    let content = window.contentView().expect("content");
+    // `chrome::fit_full_content` does this when the content view kept the
+    // previous frame. Full-size content is the window frame.
+    let window_size = window.frame().size;
+    if (content.frame().size.width - window_size.width).abs() > 0.5
+        || (content.frame().size.height - window_size.height).abs() > 0.5
+    {
+        content.setFrame(NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(window_size.width, window_size.height),
+        ));
+    }
+    let bounds = content.bounds();
+    let want_w = if fullscreen { frame.size.width } else { width };
+    let want_h = if fullscreen {
+        frame.size.height
+    } else {
+        height
+    };
+    assert!(
+        (bounds.size.width - want_w).abs() < 0.5 && (bounds.size.height - want_h).abs() < 0.5,
+        "content is {want_w}x{want_h}, got {}x{}",
+        bounds.size.width,
+        bounds.size.height
+    );
+    bounds
+}
+
+fn hide_lights(window: &NSWindow) {
+    for kind in [
+        NSWindowButton::CloseButton,
+        NSWindowButton::MiniaturizeButton,
+        NSWindowButton::ZoomButton,
+    ] {
+        let Some(button) = window.standardWindowButton(kind) else {
+            continue;
+        };
+        button.setHidden(true);
+        unsafe {
+            let _: () = msg_send![&*button, setAlphaValue: 0.0_f64];
+        }
+    }
+}
+
+fn top_left_frame(content: &NSView, rect: crate::form::Rect) -> NSRect {
+    let height = content.bounds().size.height;
+    let y = if content.isFlipped() {
+        rect.y
+    } else {
+        height - rect.y - rect.h
+    };
+    NSRect::new(NSPoint::new(rect.x, y), NSSize::new(rect.w, rect.h))
+}
+
+fn bottom_frame(content: &NSView, x: f64, bottom: f64, w: f64, h: f64) -> NSRect {
+    let height = content.bounds().size.height;
+    let y = if content.isFlipped() {
+        height - bottom - h
+    } else {
+        bottom
+    };
+    NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
+}
+
+fn near_rect(got: crate::form::Rect, x: f64, y: f64, w: f64, h: f64, label: &str) {
+    assert!(
+        (got.x - x).abs() < 0.5
+            && (got.y - y).abs() < 0.5
+            && (got.w - w).abs() < 0.5
+            && (got.h - h).abs() < 0.5,
+        "{label}"
+    );
+}
+
+fn same_frame(got: NSRect, want: NSRect) -> bool {
+    (got.origin.x - want.origin.x).abs() < 0.5
+        && (got.origin.y - want.origin.y).abs() < 0.5
+        && (got.size.width - want.size.width).abs() < 0.5
+        && (got.size.height - want.size.height).abs() < 0.5
+}
+
+fn assert_inside(frame: NSRect, bounds: NSRect, label: &str) {
+    let right = frame.origin.x + frame.size.width;
+    let top = frame.origin.y + frame.size.height;
+    assert!(
+        frame.origin.x >= -0.5
+            && frame.origin.y >= -0.5
+            && right <= bounds.size.width + 0.5
+            && top <= bounds.size.height + 0.5,
+        "{label} clips"
+    );
+}
+
+/// Plates the chrome layout installs at this content size.
+/// Fullscreen hides the traffic lights, so the contents control is not placed
+/// from the zoom button.
+fn layout_plates(window: &NSWindow, lights_hidden: bool) -> Vec<Plate> {
+    let content = window.contentView().expect("content");
+    let bounds = content.bounds();
+    let width = bounds.size.width;
+    let height = bounds.size.height;
+    let mut plates = Vec::new();
+    if !lights_hidden {
+        let frame = crate::chrome::contents_control_frame(window, 18.0).expect("zoom button");
+        plates.push(Plate {
+            anchor: "books.contents",
+            plate: "slowpage.plate.contents",
+            slot: Slot::Contents,
+            frame,
+            material: NSVisualEffectMaterial::Popover,
+        });
+    }
+    let menu = crate::form::source_menu_box();
+    assert!((menu.w - 188.0).abs() < 0.5 && (menu.h - 108.0).abs() < 0.5);
+    plates.push(Plate {
+        anchor: "slowpage.anchor.menu",
+        plate: "slowpage.plate.menu",
+        slot: Slot::Menu,
+        frame: bottom_frame(&content, menu.x, menu.bottom, menu.w, menu.h),
+        material: NSVisualEffectMaterial::Menu,
+    });
+    let immersive = crate::ease::button_seat(width, 0.0);
+    let size = f64::from(crate::tokens::TOGGLE_SIZE);
+    let right = f64::from(crate::tokens::CHAT_PAD_X);
+    near_rect(
+        immersive,
+        width - right - size - crate::tokens::INSET - size,
+        f64::from(crate::tokens::TOGGLE_TOP),
+        size,
+        size,
+        "immersive seat",
+    );
+    plates.push(Plate {
+        anchor: "slowpage.anchor.immersive",
+        plate: "slowpage.plate.immersive",
+        slot: Slot::ImmersiveButton,
+        frame: top_left_frame(&content, immersive),
+        material: NSVisualEffectMaterial::Popover,
+    });
+    let margin = crate::ease::margin_toggle_seat(width, 0.0);
+    near_rect(
+        margin,
+        width - right - size,
+        f64::from(crate::tokens::TOGGLE_TOP),
+        size,
+        size,
+        "margin seat",
+    );
+    plates.push(Plate {
+        anchor: "slowpage.anchor.margin",
+        plate: "slowpage.plate.margin",
+        slot: Slot::MarginToggle,
+        frame: top_left_frame(&content, margin),
+        material: NSVisualEffectMaterial::Popover,
+    });
+    let reading = crate::form::reading_frame(width, height, 0.0, 0.0, true);
+    let covers = width + 0.5 < crate::tokens::MIN_WINDOW_W + crate::form::MARGIN_W;
+    assert_eq!(reading.covers, covers, "covering drawer");
+    if let Some(rect) = reading.margin {
+        near_rect(
+            rect,
+            (width - crate::form::MARGIN_W).max(0.0),
+            0.0,
+            crate::form::MARGIN_W.min(width.max(0.0)),
+            height.max(1.0),
+            "margin rect",
+        );
+        if reading.covers {
+            plates.push(Plate {
+                anchor: "slowpage.anchor.drawer",
+                plate: "slowpage.plate.drawer",
+                slot: Slot::Drawer,
+                frame: top_left_frame(&content, rect),
+                material: NSVisualEffectMaterial::HUDWindow,
+            });
+        }
+    }
+    let card = crate::form::reading_frame(width, height, 0.0, 0.0, false).card;
+    near_rect(card, 6.0, 6.0, width - 12.0, height - 12.0, "card inset");
+    let immersive_card = crate::form::immersive_frame(width, height).card;
+    near_rect(immersive_card, 0.0, 0.0, width, height, "immersive card");
+    assert_inside(top_left_frame(&content, card), bounds, "card");
+    assert_inside(
+        top_left_frame(&content, immersive_card),
+        bounds,
+        "immersive card",
+    );
+    plates
+}
+
+fn drop_anchor(content: &NSView, id: &str) {
+    if let Some(view) = find_child(content, id) {
+        view.removeFromSuperview();
+    }
+}
+
+fn put_anchor(content: &NSView, id: &str, frame: NSRect) {
+    let mtm = MainThreadMarker::from(content);
+    if let Some(existing) = find_child(content, id) {
+        existing.setFrame(frame);
+        existing.setHidden(false);
+        set_alpha(&existing, 1.0);
+        return;
+    }
+    let view = NSView::initWithFrame(NSView::alloc(mtm), frame);
+    view.setIdentifier(Some(&NSString::from_str(id)));
+    content.addSubview(&view);
+}
+
+fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
+    let bounds = size_window(window, fullscreen, width, height);
+    let forbidden = if fullscreen {
+        hide_lights(window);
+        Some(
+            crate::chrome::contents_control_frame(window, 18.0)
+                .expect("hidden lights still have a zoom button"),
+        )
+    } else {
+        None
+    };
+    sync_window(window);
     let content = window.contentView().expect("content");
     let base = find_child(&content, BASE_ID).expect("base view");
     assert_eq!(class_name(&base), "NSVisualEffectView");
@@ -593,70 +829,103 @@ pub fn prove_material_host() {
     assert_eq!(blending, NSVisualEffectBlendingMode::BehindWindow);
     assert_eq!(state, NSVisualEffectState::FollowsWindowActiveState);
     assert_eq!(material, NSVisualEffectMaterial::UnderWindowBackground);
-    let appearance: Option<Retained<NSAppearance>> = unsafe { msg_send![&*base, appearance] };
-    let appearance = appearance.expect("appearance");
-    let name: Retained<NSString> = unsafe { msg_send![&*appearance, name] };
-    assert_eq!(name.to_string(), AQUA);
-    let bounds = content.bounds();
-    assert!((base.frame().size.width - bounds.size.width).abs() < 0.5);
-    assert!((base.frame().size.height - bounds.size.height).abs() < 0.5);
+    assert_eq!(appearance_name(&base), AQUA);
+    assert!(same_frame(base.frame(), bounds), "base frame");
     assert!(!base.isHidden());
+    assert_inside(base.frame(), bounds, "base");
 
-    let contents_frame = {
-        let (x, y, w, h) = crate::chrome::contents_button_frame(10.0, 20.0, 14.0, 14.0, 18.0);
-        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-    };
-    let contents = NSView::initWithFrame(NSView::alloc(mtm), contents_frame);
-    contents.setIdentifier(Some(&NSString::from_str("books.contents")));
-    content.addSubview(&contents);
-    sync_anchor_plate(
-        &window,
+    for id in [
         "books.contents",
-        "slowpage.plate.contents",
-        Slot::Contents,
-    );
-    let plates = [
-        (
-            "slowpage.plate.menu",
-            Slot::Menu,
-            NSRect::new(NSPoint::new(40.0, 40.0), NSSize::new(188.0, 108.0)),
-            NSVisualEffectMaterial::Menu,
-        ),
-        (
-            "slowpage.plate.drawer",
-            Slot::Drawer,
-            NSRect::new(NSPoint::new(560.0, 0.0), NSSize::new(240.0, 600.0)),
-            NSVisualEffectMaterial::HUDWindow,
-        ),
-        (
-            "slowpage.plate.immersive",
-            Slot::ImmersiveButton,
-            NSRect::new(NSPoint::new(720.0, 16.0), NSSize::new(28.0, 28.0)),
-            NSVisualEffectMaterial::Popover,
-        ),
-        (
-            "slowpage.plate.margin",
-            Slot::MarginToggle,
-            NSRect::new(NSPoint::new(756.0, 16.0), NSSize::new(28.0, 28.0)),
-            NSVisualEffectMaterial::Popover,
-        ),
-    ];
-    for (id, slot, frame, _) in &plates {
-        sync_plate(&window, id, *frame, *slot, false, 1.0, None);
+        "slowpage.anchor.menu",
+        "slowpage.anchor.drawer",
+        "slowpage.anchor.immersive",
+        "slowpage.anchor.margin",
+    ] {
+        drop_anchor(&content, id);
     }
-    sync_window(&window);
+    for plate in [
+        "slowpage.plate.contents",
+        "slowpage.plate.menu",
+        "slowpage.plate.drawer",
+        "slowpage.plate.immersive",
+        "slowpage.plate.margin",
+    ] {
+        dismiss(&content, plate);
+    }
+
+    let plates = layout_plates(window, fullscreen);
+    if fullscreen {
+        assert!(
+            plates.iter().all(|plate| plate.slot != Slot::Contents),
+            "fullscreen contents plate uses the traffic-light offset"
+        );
+    } else {
+        assert!(plates.iter().any(|plate| plate.slot == Slot::Contents));
+    }
+    let covering = plates.iter().any(|plate| plate.slot == Slot::Drawer);
+    assert_eq!(
+        covering,
+        bounds.size.width + 0.5 < crate::tokens::MIN_WINDOW_W + crate::form::MARGIN_W
+    );
+    for plate in &plates {
+        put_anchor(&content, plate.anchor, plate.frame);
+        sync_anchor_plate(window, plate.anchor, plate.plate, plate.slot);
+    }
+    if !covering {
+        assert!(find_child(&content, "slowpage.plate.drawer").is_none());
+    }
+    sync_window(window);
+    let content = window.contentView().expect("content");
     let back = content.subviews().iter().next().expect("back view");
     assert!(same_id(&back, BASE_ID), "base is not the back-most view");
-    expect_plate(
-        &content,
-        "slowpage.plate.contents",
-        contents_frame,
-        NSVisualEffectMaterial::Popover,
+    let base = find_child(&content, BASE_ID).expect("base");
+    assert!(
+        same_frame(base.frame(), content.bounds()),
+        "base follows the resize"
     );
-    for (id, _, frame, material) in &plates {
-        expect_plate(&content, id, *frame, *material);
+    for plate in &plates {
+        expect_plate(&content, plate.plate, plate.frame, plate.material);
+        assert_inside(plate.frame, content.bounds(), plate.plate);
+        if let Some(forbidden) = forbidden {
+            assert!(
+                !same_frame(plate.frame, forbidden),
+                "{} sits on the hidden traffic-light offset",
+                plate.plate
+            );
+        }
     }
+}
 
+/// Builds a window on this thread and checks the installed materials.
+/// The process entry is the main thread. A libtest worker is not.
+pub fn prove_material_host() {
+    let mtm = MainThreadMarker::new().expect("material host runs on the main thread");
+    let _app = NSApplication::sharedApplication(mtm);
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0)),
+            window_mask(false),
+            NSBackingStoreType::Buffered,
+            false,
+        )
+    };
+    force_reduce_motion(Some(false));
+    force_reduce_transparency(Some(false));
+    // The shell flag is what `base_shows` reads. The host has no stage, so
+    // pin the same bit the running app sets when the shell is up.
+    crate::chrome::engage_shell();
+    prove_case(
+        &window,
+        false,
+        crate::tokens::MIN_WINDOW_W,
+        crate::tokens::library_min_height(),
+    );
+    prove_case(&window, false, 1440.0, 900.0);
+    prove_case(&window, true, 0.0, 0.0);
+    prove_case(&window, false, 1440.0, 900.0);
+
+    let content = window.contentView().expect("content");
     force_reduce_motion(Some(true));
     sync_window(&window);
     let base = find_child(&content, BASE_ID).expect("base stays installed");
@@ -664,7 +933,7 @@ pub fn prove_material_host() {
     expect_plate(
         &content,
         "slowpage.plate.contents",
-        contents_frame,
+        crate::chrome::contents_control_frame(&window, 18.0).expect("zoom button"),
         NSVisualEffectMaterial::Popover,
     );
 
@@ -672,21 +941,13 @@ pub fn prove_material_host() {
     sync_window(&window);
     let base = find_child(&content, BASE_ID).expect("base");
     assert!(base.isHidden(), "reduce transparency hides the field");
-    sync_anchor_plate(
-        &window,
-        "books.contents",
-        "slowpage.plate.contents",
-        Slot::Contents,
-    );
-    assert!(
-        find_child(&content, "slowpage.plate.contents").is_none(),
-        "reduce transparency removes the contents plate"
-    );
-    for (id, slot, frame, _) in &plates {
-        sync_plate(&window, id, *frame, *slot, false, 1.0, None);
+    let plates = layout_plates(&window, false);
+    for plate in &plates {
+        sync_anchor_plate(&window, plate.anchor, plate.plate, plate.slot);
         assert!(
-            find_child(&content, id).is_none(),
-            "reduce transparency removes {id}"
+            find_child(&content, plate.plate).is_none(),
+            "reduce transparency removes {}",
+            plate.plate
         );
     }
 
@@ -845,15 +1106,26 @@ mod tests {
         assert!((crate::tokens::SIDEBAR_W - 220.0).abs() < 0.5);
         assert!((crate::tokens::CARD_RADIUS - 12.0).abs() < 0.5);
         assert!((crate::tokens::MIN_WINDOW_W + crate::form::MARGIN_W - 818.0).abs() < 0.5);
-        let immersive = crate::form::immersive_frame(1440.0, 900.0);
-        assert!(immersive.card.x.abs() < 0.5 && immersive.card.y.abs() < 0.5);
-        assert!((immersive.card.w - 1440.0).abs() < 0.5);
-        assert!((immersive.card.h - 900.0).abs() < 0.5);
-        let card = crate::form::reading_frame(1440.0, 900.0, 0.0, 0.0, false);
-        assert!((card.card.x - 6.0).abs() < 0.5);
-        assert!((card.card.y - 6.0).abs() < 0.5);
-        assert!((card.card.w - (1440.0 - 12.0)).abs() < 0.5);
-        assert!((card.card.h - (900.0 - 12.0)).abs() < 0.5);
+        for (width, height) in [
+            (
+                crate::tokens::MIN_WINDOW_W,
+                crate::tokens::library_min_height(),
+            ),
+            (1440.0, 900.0),
+        ] {
+            let immersive = crate::form::immersive_frame(width, height);
+            assert!(immersive.card.x.abs() < 0.5 && immersive.card.y.abs() < 0.5);
+            assert!((immersive.card.w - width).abs() < 0.5);
+            assert!((immersive.card.h - height).abs() < 0.5);
+            let card = crate::form::reading_frame(width, height, 0.0, 0.0, false);
+            assert!((card.card.x - 6.0).abs() < 0.5);
+            assert!((card.card.y - 6.0).abs() < 0.5);
+            assert!((card.card.w - (width - 12.0)).abs() < 0.5);
+            assert!((card.card.h - (height - 12.0)).abs() < 0.5);
+            let shown = crate::form::reading_frame(width, height, 0.0, 0.0, true);
+            let covers = width + 0.5 < crate::tokens::MIN_WINDOW_W + crate::form::MARGIN_W;
+            assert_eq!(shown.covers, covers);
+        }
         assert!((crate::form::card_radius(false) - 12.0).abs() < 0.5);
         assert!(crate::form::card_radius(true).abs() < 0.5);
         let (x, y, _, _) = crate::chrome::contents_button_frame(10.0, 20.0, 14.0, 14.0, 18.0);

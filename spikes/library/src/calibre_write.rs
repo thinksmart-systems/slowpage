@@ -73,7 +73,6 @@ PRAGMA user_version = 28;
 const PLACEHOLDER_EPUB: &[u8] = b"PK\x03\x04fixture";
 
 #[derive(Debug)]
-#[allow(dead_code)]
 pub(crate) enum WriteError {
     AlreadyExists,
     WrongVersion,
@@ -92,6 +91,32 @@ impl From<std::io::Error> for WriteError {
 impl From<rusqlite::Error> for WriteError {
     fn from(value: rusqlite::Error) -> Self {
         Self::Sql(value)
+    }
+}
+
+impl std::fmt::Display for WriteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::AlreadyExists => write!(f, "metadata.db already exists"),
+            Self::WrongVersion => write!(f, "metadata.db is not user_version 28"),
+            Self::MissingBook(id) => write!(f, "book {id} is not in the library"),
+            Self::DestinationExists => write!(f, "the book folder already exists"),
+            Self::Io(err) => write!(f, "{err}"),
+            Self::Sql(err) => write!(f, "{err}"),
+        }
+    }
+}
+
+impl std::error::Error for WriteError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(err) => Some(err),
+            Self::Sql(err) => Some(err),
+            Self::AlreadyExists
+            | Self::WrongVersion
+            | Self::MissingBook(_)
+            | Self::DestinationExists => None,
+        }
     }
 }
 
@@ -160,6 +185,10 @@ impl LibraryWriter {
         )?;
         let id = tx.last_insert_rowid();
         let relative_path = book_relative_path(&first, &draft.title, id);
+        let book_dir = self.root.join(path_buf_from_db(&relative_path));
+        if book_dir.exists() {
+            return Err(WriteError::DestinationExists);
+        }
         tx.execute(
             "UPDATE books SET path = ?1, author_sort = ?2 WHERE id = ?3",
             params![relative_path, author_sort, id],
@@ -176,18 +205,17 @@ impl LibraryWriter {
             "INSERT INTO data (book, format, name, uncompressed_size) VALUES (?1, 'EPUB', ?2, ?3)",
             params![id, stem, PLACEHOLDER_EPUB.len() as i64],
         )?;
+        let stored = load_stored(&tx, id)?;
+        if let Err(err) = write_book_files(&book_dir, &stem, &stored) {
+            let _ = fs::remove_dir_all(&book_dir);
+            return Err(err);
+        }
         tx.commit()?;
-
-        let book_dir = self.root.join(path_buf_from_db(&relative_path));
-        fs::create_dir_all(&book_dir)?;
-        fs::write(book_dir.join(format!("{stem}.epub")), PLACEHOLDER_EPUB)?;
-        let stored = self.load_stored(id)?;
-        write_metadata_opf(&book_dir, &stored)?;
         Ok(stored)
     }
 
     pub fn edit(&mut self, id: i64, draft: &BookDraft) -> Result<StoredBook, WriteError> {
-        let existing = match self.load_stored(id) {
+        let existing = match load_stored(&self.conn, id) {
             Ok(book) => book,
             Err(_) => return Err(WriteError::MissingBook(id)),
         };
@@ -195,6 +223,11 @@ impl LibraryWriter {
         let author_sort = author_sort_name(&first);
         let new_path = book_relative_path(&first, &draft.title, id);
         let new_stem = format_stem(&draft.title, &first);
+        let old_dir = self.root.join(path_buf_from_db(&existing.relative_path));
+        let new_dir = self.root.join(path_buf_from_db(&new_path));
+        if new_path != existing.relative_path && new_dir.exists() {
+            return Err(WriteError::DestinationExists);
+        }
 
         let tx = self.conn.transaction()?;
         tx.execute(
@@ -229,85 +262,69 @@ impl LibraryWriter {
             "UPDATE books SET path = ?1 WHERE id = ?2",
             params![new_path, id],
         )?;
-        tx.commit()?;
-
-        if new_path != existing.relative_path {
-            let old_dir = self.root.join(path_buf_from_db(&existing.relative_path));
-            let new_dir = self.root.join(path_buf_from_db(&new_path));
-            if new_dir.exists() {
-                return Err(WriteError::DestinationExists);
-            }
-            if old_dir.is_dir() {
-                if let Some(parent) = new_dir.parent() {
-                    fs::create_dir_all(parent)?;
-                }
-                fs::rename(&old_dir, &new_dir)?;
-            } else {
-                fs::create_dir_all(&new_dir)?;
-            }
+        let stored = load_stored(&tx, id)?;
+        let old_opf = fs::read(old_dir.join("metadata.opf")).ok();
+        if let Err(err) = place_edited_files(
+            &old_dir,
+            &new_dir,
+            new_path != existing.relative_path,
+            &old_stem,
+            &new_stem,
+            &stored,
+        ) {
+            restore_edit(&old_dir, &new_dir, &old_stem, &new_stem, old_opf.as_deref());
+            return Err(err);
         }
-
-        let book_dir = self.root.join(path_buf_from_db(&new_path));
-        if new_stem != old_stem {
-            let old_file = book_dir.join(format!("{old_stem}.epub"));
-            let new_file = book_dir.join(format!("{new_stem}.epub"));
-            if old_file.is_file() {
-                fs::rename(&old_file, &new_file)?;
-            } else {
-                fs::write(&new_file, PLACEHOLDER_EPUB)?;
-            }
-        } else if !book_dir.join(format!("{new_stem}.epub")).is_file() {
-            fs::write(book_dir.join(format!("{new_stem}.epub")), PLACEHOLDER_EPUB)?;
+        if let Err(err) = tx.commit() {
+            restore_edit(&old_dir, &new_dir, &old_stem, &new_stem, old_opf.as_deref());
+            return Err(err.into());
         }
-
-        let stored = self.load_stored(id)?;
-        write_metadata_opf(&book_dir, &stored)?;
         Ok(stored)
     }
 
     pub fn connection(&self) -> &Connection {
         &self.conn
     }
+}
 
-    fn load_stored(&self, id: i64) -> Result<StoredBook, WriteError> {
-        let (title, title_sort, author_sort, relative_path, uuid): (
-            String,
-            String,
-            String,
-            String,
-            String,
-        ) = self.conn.query_row(
-            "SELECT title, sort, author_sort, path, uuid FROM books WHERE id = ?1",
-            params![id],
-            |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                    row.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                    row.get(3)?,
-                    row.get::<_, Option<String>>(4)?.unwrap_or_default(),
-                ))
-            },
-        )?;
-        let mut stmt = self.conn.prepare(
-            "SELECT authors.name FROM authors
-             INNER JOIN books_authors_link ON books_authors_link.author = authors.id
-             WHERE books_authors_link.book = ?1
-             ORDER BY books_authors_link.id",
-        )?;
-        let authors = stmt
-            .query_map(params![id], |row| row.get(0))?
-            .collect::<Result<Vec<String>, _>>()?;
-        Ok(StoredBook {
-            id,
-            title,
-            title_sort,
-            authors,
-            author_sort,
-            uuid,
-            relative_path,
-        })
-    }
+fn load_stored(conn: &Connection, id: i64) -> Result<StoredBook, WriteError> {
+    let (title, title_sort, author_sort, relative_path, uuid): (
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = conn.query_row(
+        "SELECT title, sort, author_sort, path, uuid FROM books WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                row.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                row.get(3)?,
+                row.get::<_, Option<String>>(4)?.unwrap_or_default(),
+            ))
+        },
+    )?;
+    let mut stmt = conn.prepare(
+        "SELECT authors.name FROM authors
+         INNER JOIN books_authors_link ON books_authors_link.author = authors.id
+         WHERE books_authors_link.book = ?1
+         ORDER BY books_authors_link.id",
+    )?;
+    let authors = stmt
+        .query_map(params![id], |row| row.get(0))?
+        .collect::<Result<Vec<String>, _>>()?;
+    Ok(StoredBook {
+        id,
+        title,
+        title_sort,
+        authors,
+        author_sort,
+        uuid,
+        relative_path,
+    })
 }
 
 fn insert_authors(conn: &Connection, authors: &[String]) -> Result<Vec<i64>, WriteError> {
@@ -418,6 +435,9 @@ fn finish_ascii_name(raw: &str) -> String {
     let trimmed = trim_dots_spaces(&collapsed);
     let mut out = String::with_capacity(trimmed.len());
     for ch in trimmed.chars() {
+        if !ch.is_ascii() {
+            continue;
+        }
         if ch.is_ascii_control()
             || matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
         {
@@ -533,9 +553,83 @@ fn write_metadata_opf(dir: &Path, book: &StoredBook) -> Result<(), WriteError> {
     );
     let dest = dir.join("metadata.opf");
     let tmp = dir.join("metadata.opf.part");
-    fs::write(&tmp, body)?;
-    fs::rename(&tmp, &dest)?;
+    if let Err(err) = fs::write(&tmp, body) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
+    if let Err(err) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err.into());
+    }
     Ok(())
+}
+
+fn write_book_files(dir: &Path, stem: &str, book: &StoredBook) -> Result<(), WriteError> {
+    fs::create_dir_all(dir)?;
+    fs::write(dir.join(format!("{stem}.epub")), PLACEHOLDER_EPUB)?;
+    write_metadata_opf(dir, book)
+}
+
+fn place_edited_files(
+    old_dir: &Path,
+    new_dir: &Path,
+    path_changed: bool,
+    old_stem: &str,
+    new_stem: &str,
+    book: &StoredBook,
+) -> Result<(), WriteError> {
+    if path_changed {
+        if let Some(parent) = new_dir.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        if old_dir.is_dir() {
+            fs::rename(old_dir, new_dir)?;
+        } else {
+            fs::create_dir_all(new_dir)?;
+        }
+    }
+    let book_dir = if path_changed { new_dir } else { old_dir };
+    if new_stem != old_stem {
+        let old_file = book_dir.join(format!("{old_stem}.epub"));
+        let new_file = book_dir.join(format!("{new_stem}.epub"));
+        if old_file.is_file() {
+            fs::rename(&old_file, &new_file)?;
+        } else {
+            fs::write(&new_file, PLACEHOLDER_EPUB)?;
+        }
+    } else if !book_dir.join(format!("{new_stem}.epub")).is_file() {
+        fs::write(book_dir.join(format!("{new_stem}.epub")), PLACEHOLDER_EPUB)?;
+    }
+    write_metadata_opf(book_dir, book)
+}
+
+fn restore_edit(
+    old_dir: &Path,
+    new_dir: &Path,
+    old_stem: &str,
+    new_stem: &str,
+    old_opf: Option<&[u8]>,
+) {
+    let book_dir = if new_dir.is_dir() && new_dir != old_dir {
+        new_dir
+    } else {
+        old_dir
+    };
+    if new_stem != old_stem {
+        let renamed = book_dir.join(format!("{new_stem}.epub"));
+        let original = book_dir.join(format!("{old_stem}.epub"));
+        if renamed.is_file() && !original.is_file() {
+            let _ = fs::rename(&renamed, &original);
+        }
+    }
+    if new_dir.is_dir() && new_dir != old_dir && !old_dir.exists() {
+        let _ = fs::rename(new_dir, old_dir);
+    }
+    if let Some(bytes) = old_opf {
+        if old_dir.is_dir() {
+            let _ = fs::write(old_dir.join("metadata.opf"), bytes);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -551,5 +645,12 @@ mod unit_tests {
         assert_eq!(title_sort_impl("An Example"), "Example, An");
         assert_eq!(title_sort_impl("A Day"), "Day, A");
         assert_eq!(title_sort_impl("三体"), "三体");
+    }
+
+    #[test]
+    fn ascii_library_names_stay_ascii() {
+        assert_eq!(ascii_library_name("Pelé"), "Pele");
+        assert_eq!(ascii_library_name("三体"), "San Ti");
+        assert_eq!(ascii_library_name("Москва"), "Unknown");
     }
 }

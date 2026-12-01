@@ -1199,6 +1199,44 @@ fn calibre_writer_create_add_and_read_round_trip() {
 }
 
 #[test]
+fn calibre_writer_keeps_the_old_folder_when_the_new_one_exists() {
+    let root = temp_calibre_library();
+    let mut writer = LibraryWriter::create(&root).unwrap();
+    let stored = writer
+        .add(&BookDraft {
+            title: "三体".into(),
+            authors: vec!["刘慈欣".into()],
+        })
+        .unwrap();
+    let blocker = root.join("Liu Ci Xin").join("Chao Hua Xi Shi (1)");
+    fs::create_dir_all(&blocker).unwrap();
+    let err = writer.edit(
+        stored.id,
+        &BookDraft {
+            title: "朝花夕拾".into(),
+            authors: vec!["刘慈欣".into()],
+        },
+    );
+    assert!(matches!(err, Err(WriteError::DestinationExists)));
+    let (title, path): (String, String) = writer
+        .connection()
+        .query_row(
+            "SELECT title, path FROM books WHERE id = ?1",
+            rusqlite::params![stored.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(title, "三体");
+    assert_eq!(path, "Liu Ci Xin/San Ti (1)");
+    let kept = root.join("Liu Ci Xin").join("San Ti (1)");
+    assert!(kept.join("San Ti - Liu Ci Xin.epub").is_file());
+    let opf = fs::read_to_string(kept.join("metadata.opf")).unwrap();
+    assert!(opf.contains("三体"));
+    assert!(!opf.contains("朝花夕拾"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn calibre_writer_title_sort_articles_and_pele_ascii() {
     let root = temp_calibre_library();
     let mut writer = LibraryWriter::create(&root).unwrap();

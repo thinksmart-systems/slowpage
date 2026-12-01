@@ -308,7 +308,7 @@ fn sync_plate(
         Face::Glass if hidden => dismiss(&content, plate_id),
         Face::Glass => {
             if let Some(existing) = find_child(&content, plate_id) {
-                if class_name(&existing) == "NSGlassEffectView" {
+                if is_kind(&existing, c"NSGlassEffectView") {
                     place_glass(&existing, frame, anchor, parent, alpha);
                     return;
                 }
@@ -319,7 +319,7 @@ fn sync_plate(
         Face::Vibrancy(_) if hidden => dismiss(&content, plate_id),
         Face::Vibrancy(backdrop) => {
             if let Some(existing) = find_child(&content, plate_id) {
-                if class_name(&existing) == "NSVisualEffectView" {
+                if is_kind(&existing, c"NSVisualEffectView") {
                     existing.setFrame(frame);
                     existing.setHidden(false);
                     set_alpha(&existing, alpha);
@@ -509,7 +509,7 @@ fn find_child(view: &NSView, id: &str) -> Option<Retained<NSView>> {
             return Some(found);
         }
     }
-    if class_name(view) == "NSGlassEffectContainerView" {
+    if is_kind(view, c"NSGlassEffectContainerView") {
         let inner: Option<Retained<NSView>> = unsafe { msg_send![view, contentView] };
         if let Some(inner) = inner {
             if same_id(&inner, id) {
@@ -539,6 +539,16 @@ fn ax_identifier(view: &NSView) -> Option<String> {
 
 fn class_name(view: &NSView) -> String {
     view.class().name().to_string_lossy().into_owned()
+}
+
+/// AppKit isa-swizzles an observed effect view to `NSKVONotifying_*`.
+/// `isKindOfClass:` still names that view. A different class fails.
+fn is_kind(view: &NSView, name: &std::ffi::CStr) -> bool {
+    let Some(class) = AnyClass::get(name) else {
+        return false;
+    };
+    let kind: bool = unsafe { msg_send![view, isKindOfClass: class] };
+    kind
 }
 
 fn alpha_of(view: &NSView) -> f64 {
@@ -822,7 +832,11 @@ fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
     sync_window(window);
     let content = window.contentView().expect("content");
     let base = find_child(&content, BASE_ID).expect("base view");
-    assert_eq!(class_name(&base), "NSVisualEffectView");
+    assert!(
+        is_kind(&base, c"NSVisualEffectView"),
+        "base is {}",
+        class_name(&base)
+    );
     let blending: NSVisualEffectBlendingMode = unsafe { msg_send![&*base, blendingMode] };
     let state: NSVisualEffectState = unsafe { msg_send![&*base, state] };
     let material: NSVisualEffectMaterial = unsafe { msg_send![&*base, material] };
@@ -967,15 +981,23 @@ fn expect_plate(content: &NSView, id: &str, frame: NSRect, material: NSVisualEff
         "{id} frame moved"
     );
     if glass_runtime() {
-        assert_eq!(class_name(&plate), "NSGlassEffectView", "{id}");
         assert!(
-            ancestor_is(&plate, &container_id(id), "NSGlassEffectContainerView"),
+            is_kind(&plate, c"NSGlassEffectView"),
+            "{id} is {}, not an NSGlassEffectView",
+            class_name(&plate)
+        );
+        assert!(
+            ancestor_is(&plate, &container_id(id), c"NSGlassEffectContainerView"),
             "{id} is outside NSGlassEffectContainerView"
         );
         let style: NSGlassEffectViewStyle = unsafe { msg_send![&*plate, style] };
         assert_eq!(style, NSGlassEffectViewStyle::Regular, "{id}");
     } else {
-        assert_eq!(class_name(&plate), "NSVisualEffectView", "{id}");
+        assert!(
+            is_kind(&plate, c"NSVisualEffectView"),
+            "{id} is {}, not an NSVisualEffectView",
+            class_name(&plate)
+        );
         let blending: NSVisualEffectBlendingMode = unsafe { msg_send![&*plate, blendingMode] };
         let state: NSVisualEffectState = unsafe { msg_send![&*plate, state] };
         let got: NSVisualEffectMaterial = unsafe { msg_send![&*plate, material] };
@@ -993,14 +1015,14 @@ fn appearance_name(view: &NSView) -> String {
     name.to_string()
 }
 
-fn ancestor_is(view: &NSView, id: &str, class: &str) -> bool {
+fn ancestor_is(view: &NSView, id: &str, class: &std::ffi::CStr) -> bool {
     let mut cursor = unsafe { view.superview() };
     for _ in 0..8 {
         let Some(parent) = cursor else {
             return false;
         };
         if same_id(&parent, id) {
-            return class_name(&parent) == class;
+            return is_kind(&parent, class);
         }
         cursor = unsafe { parent.superview() };
     }

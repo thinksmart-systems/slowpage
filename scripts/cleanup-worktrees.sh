@@ -1,5 +1,4 @@
 #!/bin/sh
-# Remove stale Slowpage worktrees whose PR is merged or closed.
 # Dry-run unless --apply. Idempotent. Never uses --force.
 set -eu
 

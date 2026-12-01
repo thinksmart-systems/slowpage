@@ -13,8 +13,8 @@ use nsh_core::{
     GlassEffect, MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState,
 };
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject};
-use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
+use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol};
+use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSApplication, NSBackingStoreType,
     NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle, NSScreen,
@@ -582,6 +582,25 @@ struct Plate {
     material: NSVisualEffectMaterial,
 }
 
+define_class!(
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    struct HostWindow;
+
+    unsafe impl NSObjectProtocol for HostWindow {}
+
+    impl HostWindow {
+        /// The runner display is shorter than 900pt. A normal window is
+        /// clamped to that display, so the 1440×900 case never exists.
+        /// The host keeps the frame it was given.
+        #[unsafe(method(constrainFrameRect:toScreen:))]
+        fn constrain_frame_rect(&self, frame: NSRect, _screen: Option<&NSScreen>) -> NSRect {
+            frame
+        }
+    }
+);
+
 fn window_mask(fullscreen: bool) -> NSWindowStyleMask {
     let mask = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
@@ -628,11 +647,26 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
     } else {
         height
     };
+    let mtm = MainThreadMarker::from(window);
+    let screen = window
+        .screen()
+        .or_else(|| NSScreen::mainScreen(mtm))
+        .map(|screen| {
+            let frame = screen.frame();
+            let visible = screen.visibleFrame();
+            format!(
+                "screen {}x{} visible {}x{}",
+                frame.size.width, frame.size.height, visible.size.width, visible.size.height
+            )
+        })
+        .unwrap_or_else(|| "no screen".to_string());
     assert!(
         (bounds.size.width - want_w).abs() < 0.5 && (bounds.size.height - want_h).abs() < 0.5,
-        "content is {want_w}x{want_h}, got {}x{}",
+        "content is {want_w}x{want_h}, got {}x{}, window {}x{}, {screen}",
         bounds.size.width,
-        bounds.size.height
+        bounds.size.height,
+        window.frame().size.width,
+        window.frame().size.height
     );
     bounds
 }
@@ -915,14 +949,21 @@ fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
 pub fn prove_material_host() {
     let mtm = MainThreadMarker::new().expect("material host runs on the main thread");
     let _app = NSApplication::sharedApplication(mtm);
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0)),
-            window_mask(false),
-            NSBackingStoreType::Buffered,
-            false,
-        )
+    let window = {
+        let host = mtm.alloc::<HostWindow>().set_ivars(());
+        let host: Retained<HostWindow> = unsafe {
+            msg_send![
+                super(host),
+                initWithContentRect: NSRect::new(
+                    NSPoint::new(0.0, 0.0),
+                    NSSize::new(800.0, 600.0),
+                ),
+                styleMask: window_mask(false),
+                backing: NSBackingStoreType::Buffered,
+                defer: false,
+            ]
+        };
+        host.into_super()
     };
     force_reduce_motion(Some(false));
     force_reduce_transparency(Some(false));

@@ -2,6 +2,10 @@
 
 mod apple;
 mod calibre;
+#[cfg_attr(not(test), expect(dead_code))]
+mod calibre_schema;
+#[cfg_attr(not(test), expect(dead_code))]
+mod calibre_write;
 pub mod column;
 mod cover;
 mod disk;

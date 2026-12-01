@@ -1,10 +1,20 @@
-# NSH 0.6.1
+# NSH 0.7.2
 
-The shell pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` at exactly 0.6.1. Tag `v0.6.1` is commit `2f51d8611677c8a6bbad937b39756e8d0cc45350`, published 2026-11-20. It is a patch on the 0.6.0 line. 0.6.0 is tag `v0.6.0`, commit `554163758e30d2f62f814096a6327937dcb4fe49`, published 2026-11-18. The workspace `rust-version` is 1.97. This repo's toolchain is 1.98.1. The license is Apache-2.0. A nightly after `v0.6.1` is not the pin.
+The shell pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` at exactly 0.7.2. Tag `v0.7.2` is commit `0c29b5e3351128f489fe53bfb167160801707191`, published 2026-11-27. 0.7.1 is tag `v0.7.1`, published 2026-11-25. 0.7.0 is tag `v0.7.0`, published 2026-11-25. The nightly after `v0.7.2` is not the pin. The workspace `rust-version` is 1.97. This repo's toolchain is 1.98.1. NSH 0.7.2's `rust-version` is 1.97. The license is Apache-2.0.
 
-`nsh-platform-macos` is built with `default-features = false`. That leaves `updater`, `svg`, and `websocket` off. `nsh.json` does not set `updater` and this repo does not write `latest.json`. `nsh-engine` 0.6.1 still depends on the `nsh-updater` crate for non-wasm targets. The shell does not call it. An update check is not part of this app.
+`nsh-platform-macos` is built with `default-features = false`. That leaves `updater` off, and also `js`, `shader`, `editor`, `emoji-picker`, `highlight`, `math`, `plot`, `rich-editor`, `term`, `zlib`, `crypto`, `svg`, and `websocket`. `nsh.json` does not set `updater` and this repo does not write `latest.json`. `nsh-engine` 0.7.2 still depends on the `nsh-updater` crate for non-wasm targets. The shell does not call it. An update check is not part of this app.
 
 `nsh.json` does not declare `capabilities`, so the 0.6.0 rule that a declared list must include `application` and `homeDir` does not apply. The shell does not use `clip_chars`, NSH web-view downloads, `ContextMenu`, `Transition`, `ModalConfig`, or `RichEditor`. File open is still `Root::url_schemes(["file"])` and `next_open_files`, which returns `Answer<Vec<PathBuf>>`. A press still goes to one node. `pick_press` gives a tap to the innermost enabled view that listens for a tap. `Press::target` sends `Press` to that node.
+
+## What 0.7.0 changed for this shell
+
+0.7.0 is the window-model break. The `run_app` host window stays hidden. A Rust root shows its UI by returning `nsh_core::element::desktop::window()`. `SpikeApp` declares one window, id `main`, at the opening size. Its attributes are the hidden title bar at `chrome::TOP`, `transparent: Some(true)`, and the launch minimum size. `AppOptions.transparent` and `AppOptions.size` still describe the hidden host. The shell does not set NSH `backdrop` and does not set `glass_effect`. The base, HUD, menu, and drawer stay the objc materials in `material.rs`.
+
+`QuitMode::Platform` leaves a Mac running after the last window closes, and the AppKit last-window delegate returns false. `nsh.json` sets `application.quitMode` to `lastWindowClosed`. `main` applies that object with `Root::application`, because this `main` does not go through the generated runner.
+
+`next_open_files` is still `nsh_core::element::next_open_files` and still returns `Answer<Vec<PathBuf>>`. `Root::url_schemes(["file"])` stays when `fileTypes` is present. The shell does not install its own `NshAppDelegate`.
+
+`KeyOptions` gained `over_focused`. The shell fills it from `Default`. Bindings inside the window content stay window-scoped.
 
 ## What 0.6.0 changed for this shell
 
@@ -48,7 +58,7 @@ A hidden title bar with that height no longer installs an empty toolbar. NSH cen
 
 ## What moved onto NSH
 
-The main window's hidden title bar is `current_window().set` with `TitleBarStyle::Hidden` and height `chrome::TOP` (48 points).
+The main window's hidden title bar is `window().attributes` with `TitleBarStyle::Hidden` and height `chrome::TOP` (48 points). `current_window()` outside that window is the hidden host, so the shell does not call `set` there.
 
 0.4 installed an empty unified toolbar when the height was above 44 points, so the traffic lights sat in that row. 0.5 does not install that toolbar. It centers the traffic lights in the height. A height of `None` still installs no toolbar.
 

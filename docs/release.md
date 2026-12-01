@@ -6,7 +6,7 @@ The workflow is `.github/workflows/release.yml`. It runs on a `v*` tag and on `w
 
 The Release asset is `Slowpage-<version>.dmg`. `<version>` is the semver in `spikes/shell/nsh.json`. `scripts/app-version.sh` reads it. `CFBundleShortVersionString` and the disk image use that string. `CFBundleVersion` is the `build` integer in the same file. The current candidate is `0.1.0-alpha.2`, build `1`. It does not write `latest.json` and does not set `updater`.
 
-NSH 0.5.0 ships `nsh-updater` in the stable crate, tag `v0.5.0`. NSH 0.6.1 makes `updater` a feature of `nsh-platform-macos`. This shell leaves that feature off (`default-features = false`). `nsh-engine` still depends on the `nsh-updater` crate. The app does not call it. A GitHub source is `updater.github` set to `owner/repo`. The manifest is the `latest.json` asset of the latest GitHub Release. Drafts and prereleases are skipped. The URL is `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`. `updater.publicKey` is the text of an `nsh keygen` `.pub` file. That key is Ed25519. Officially it is optional for `github`. Once it is set, `latest.json.sig` must verify, and an unsigned manifest is refused. Without it, a GitHub source accepts an unsigned manifest. A custom `updater.url` requires `publicKey`. `nsh update-manifest` writes `latest.json` and the signature. `scripts/updater-gate.sh` exits 0 when `updater` is absent and exits 1 when `updater` has no 32-byte `publicKey`. A gate result of `keyed` means the object has a key and one source. It is not a signature and not a running update. Production updates are not supported.
+NSH 0.5.0 ships `nsh-updater` in the stable crate, tag `v0.5.0`. NSH 0.6.1 makes `updater` a feature of `nsh-platform-macos`. NSH 0.7.2 keeps that feature. This shell leaves it off (`default-features = false`). `nsh-engine` still depends on the `nsh-updater` crate. The app does not call it. A GitHub source is `updater.github` set to `owner/repo`. The manifest is the `latest.json` asset of the latest GitHub Release. Drafts and prereleases are skipped. The URL is `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`. `updater.publicKey` is the text of an `nsh keygen` `.pub` file. That key is Ed25519. Officially it is optional for `github`. Once it is set, `latest.json.sig` must verify, and an unsigned manifest is refused. Without it, a GitHub source accepts an unsigned manifest. A custom `updater.url` requires `publicKey`. `nsh update-manifest` writes `latest.json` and the signature. `scripts/updater-gate.sh` exits 0 when `updater` is absent and exits 1 when `updater` has no 32-byte `publicKey`. A gate result of `keyed` means the object has a key and one source. It is not a signature and not a running update. Production updates are not supported.
 
 ## Secrets
 
@@ -27,18 +27,18 @@ The job creates a temporary keychain with a random password, imports the certifi
 
 This is the plan for a production update key. It is not approved. This repository has not generated that key, and no workflow reads an update secret. `nsh.json` stays without `updater`. The `updater` feature stays off.
 
-Checked against NSH tag `v0.6.1`, commit `2f51d8611677c8a6bbad937b39756e8d0cc45350`. The machine that wrote this note has no `nsh` binary. GitHub's latest NSH release is `v0.7.0`, and crates.io's newest stable `nsh-cli` is `0.7.0`. Both are the wrong CLI for this repo. Do not run `nsh keygen` here, and do not install "latest".
+Checked against NSH tag `v0.7.2`, commit `0c29b5e3351128f489fe53bfb167160801707191`. The machine that wrote this note has no `nsh` binary. A nightly after that tag is not the pin. Do not run `nsh keygen` here, and do not install "latest".
 
 ### Generate
 
 On Morris's Mac, install the pinned CLI, then check the version before generating anything:
 
 ```sh
-curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.6.1 sh
+curl -fsSL https://nsh.dev/install.sh | NSH_VERSION=v0.7.2 sh
 nsh --version
 ```
 
-Stop if that is not 0.6.1. The `v0.6.1` release asset for that Mac is `nsh-macos-arm64.tar.gz`. `--nightly` and `--source` build `main`, not this pin. `brew install longbridge/tap/nsh` was not checked for version. `cargo install nsh-cli` without `--version 0.6.1` installs 0.7.0.
+Stop if that is not 0.7.2. The `v0.7.2` release asset for that Mac is `nsh-macos-arm64.tar.gz`. `--nightly` and `--source` build `main`, not this pin. `brew install longbridge/tap/nsh` was not checked for version. `cargo install nsh-cli` without `--version 0.7.2` can install a later release.
 
 Official command, from `crates/nsh-cli/src/sign.rs` at that tag:
 
@@ -64,7 +64,7 @@ This note does not assume a drive or a vault already exists. Choose one of these
 - An encrypted removable volume that is not the generation Mac's disk. In Disk Utility, that is an APFS (Encrypted) volume with a password. The password is not stored only in that Mac's keychain. The drive is kept somewhere that is not the Mac.
 - A secrets vault Morris already operates, if he has one. This note does not name a product and does not treat a missing vault as present.
 
-Keep either copy out of the repo, out of a directory that syncs into a clone, and out of mail. NSH 0.6.1 has `keygen`, `certify`, `publish`, `verify`, `revoke`, and `update-manifest`. It has no recover command, no rotate command, and no command that prints the public half of a `.secret` file. `revoke` is for package certificates. It does not replace `updater.publicKey`. `SecretKey::to_base64` is standard base64 of the 32-byte seed. `writeln!` adds a newline, so the file is 45 bytes. `from_base64` trims whitespace.
+Keep either copy out of the repo, out of a directory that syncs into a clone, and out of mail. NSH 0.7.2 has `keygen`, `certify`, `publish`, `verify`, `revoke`, and `update-manifest`. It has no recover command, no rotate command, and no command that prints the public half of a `.secret` file. `revoke` is for package certificates. It does not replace `updater.publicKey`. `SecretKey::to_base64` is standard base64 of the 32-byte seed. `writeln!` adds a newline, so the file is 45 bytes. `from_base64` trims whitespace.
 
 The recovery drill uses the copy after it has left the Mac. Do not `cat` the file, do not run `nsh keygen`, and do not call `gh secret set`.
 

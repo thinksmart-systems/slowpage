@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use nsh_base::text_view::text_view;
 use nsh_core::desktop::{MenuRole, TitleBarOptions, TitleBarStyle, WindowAttributes};
-use nsh_core::element::desktop::{current_window, set_application_menu, MenuItem};
+use nsh_core::element::desktop::{set_application_menu, MenuItem};
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
@@ -353,16 +353,36 @@ fn install(registry: &mut Registry) {
 
 #[component]
 pub fn SpikeApp() -> impl IntoElement {
-    let app_owner = Owner::current();
+    // The run_app host never shows. This window is the one on screen.
+    let (width, height) = if launches_full() {
+        shell_opening_size()
+    } else {
+        opening_size()
+    };
+    nsh_core::element::desktop::window()
+        .id("main")
+        .title("Slowpage")
+        .default_size(size(px(width as f32), px(height as f32)))
+        .attributes(main_window_attributes())
+        .content(shell_root)
+}
+
+fn main_window_attributes() -> WindowAttributes {
     let mut title_bar = TitleBarOptions::default();
     title_bar.style = TitleBarStyle::Hidden;
     title_bar.height = Some(px(chrome::TOP as f32));
     let mut attributes = WindowAttributes::default();
     attributes.title_bar = Some(title_bar);
+    attributes.transparent = Some(true);
     if launches_full() {
         attributes.min_size = Some(Some(crate::tokens::window_min()));
     }
-    current_window().set(attributes);
+    attributes
+}
+
+#[component]
+fn ShellRoot() -> impl IntoElement {
+    let app_owner = Owner::current();
     let stage = element_ref();
     let title = signal(String::new());
     let trim_id = signal(settings::load(&settings::path()));

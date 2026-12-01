@@ -376,6 +376,63 @@ pub fn select_fitted(
     Some(anchor)
 }
 
+pub fn fitted_drag_current(drag_gen: u64, book_gen: u64) -> bool {
+    drag_gen == book_gen
+}
+
+pub fn select_fitted_drag(
+    text: &PageText,
+    start: (f64, f64),
+    end: (f64, f64),
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    page_w: f32,
+    page_h: f32,
+    page: u32,
+    drag_gen: u64,
+    book_gen: u64,
+) -> Option<spike_report::Anchor> {
+    if !fitted_drag_current(drag_gen, book_gen) {
+        return None;
+    }
+    select_fitted(
+        text, start, end, left, top, width, height, page_w, page_h, page,
+    )
+}
+
+pub fn highlight_quads(live: &[Quad], stored: &[Quad]) -> Vec<Quad> {
+    let mut notes = live.to_vec();
+    notes.extend(
+        stored
+            .iter()
+            .copied()
+            .filter(|quad| !live.iter().any(|have| same_band(have, quad))),
+    );
+    notes
+}
+
+pub fn quad_from_stored(x: f64, y: f64, w: f64, h: f64) -> Option<Quad> {
+    if w > 0.0 && h > 0.0 {
+        Some(Quad {
+            x: x as f32,
+            y: y as f32,
+            w: w as f32,
+            h: h as f32,
+        })
+    } else {
+        None
+    }
+}
+
+fn same_band(a: &Quad, b: &Quad) -> bool {
+    (a.x - b.x).abs() < 0.05
+        && (a.y - b.y).abs() < 0.05
+        && (a.w - b.w).abs() < 0.05
+        && (a.h - b.h).abs() < 0.05
+}
+
 /// Map a view click through the painted page and test that page's links.
 pub fn hit_fitted_page(
     x: f64,
@@ -1342,8 +1399,8 @@ mod tests {
         }
         let outside = (fit_a.0 - 8.0, fit_a.1 + 4.0);
         let inside = view_point(tight.2, tight.3, fit_a, page_w, page_h);
-        assert!(select_fitted(
-            &text, outside, inside, fit_a.0, fit_a.1, fit_a.2, fit_a.3, page_w, page_h, 0,
+        assert!(select_fitted_drag(
+            &text, outside, inside, fit_a.0, fit_a.1, fit_a.2, fit_a.3, page_w, page_h, 0, 4, 4,
         )
         .is_none());
 
@@ -1419,15 +1476,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("annotations.sqlite");
-        let id = spike_library::margin::save_highlight(&path, &passage).unwrap();
-        let again = spike_library::margin::save_highlight(&path, &passage).unwrap();
-        assert_eq!(id, again);
+        let visible = spike_library::margin::Visible {
+            book: spike_library::margin::LiveBook {
+                book: passage.book.clone(),
+                gen: passage.gen,
+            },
+            page: passage.page,
+            spine: passage.spine.clone(),
+            moving: false,
+        };
+        let blank = spike_library::margin::on_return(
+            spike_library::margin::ReturnKind::Key,
+            &spike_library::margin::NoteField {
+                passage: Some(passage.clone()),
+                ..Default::default()
+            },
+            "",
+            &visible,
+            &path,
+        );
+        assert!(!blank.notice.is_empty());
+        assert!(!path.exists());
+        let saved = spike_library::margin::on_return(
+            spike_library::margin::ReturnKind::Key,
+            &spike_library::margin::NoteField {
+                passage: Some(passage.clone()),
+                ..Default::default()
+            },
+            "kept",
+            &visible,
+            &path,
+        );
+        assert!(saved.body.is_empty());
         let notes = spike_library::margin::Notes::open(&path).unwrap();
         let page = notes.list("/books/hello.pdf", 1, "").unwrap();
         assert_eq!(page.len(), 1);
-        assert_eq!(page[0].id, id);
         assert_eq!(page[0].passage, "Hello");
-        assert!(page[0].body.is_empty());
+        assert_eq!(page[0].body, "kept");
         assert_eq!(page[0].quads.len(), 5);
         for (stored, quad) in page[0].quads.iter().zip(anchor_a.quads.iter()) {
             assert!((stored.x - f64::from(quad.x)).abs() < 0.01);
@@ -1450,7 +1535,58 @@ mod tests {
         let cards = spike_library::margin::cards_from(&kept, fit);
         assert_eq!(cards.len(), 1);
         assert!(cards[0].line.highlight_right > fit.origin_x);
+        let stored: Vec<Quad> = kept[0]
+            .quads
+            .iter()
+            .filter_map(|quad| quad_from_stored(quad.x, quad.y, quad.w, quad.h))
+            .collect();
+        assert_eq!(stored.len(), 5);
+        let merged = highlight_quads(&anchor_a.quads, &stored);
+        assert_eq!(merged.len(), anchor_a.quads.len());
+        let mut once = paper(page_w, page_h, scale);
+        paint_highlight(&mut once, &merged, scale);
+        let mut only = paper(page_w, page_h, scale);
+        paint_highlight(&mut only, &anchor_a.quads, scale);
+        assert_eq!(once.bytes, only.bytes);
+        let mut doubled = anchor_a.quads.clone();
+        doubled.extend(stored.iter().copied());
+        let mut twice = paper(page_w, page_h, scale);
+        paint_highlight(&mut twice, &doubled, scale);
+        assert_ne!(once.bytes, twice.bytes);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_changed_book_does_not_take_the_fitted_drag() {
+        let (doc, _, _) =
+            Document::open(PdfEngine::Pdfium, hello_pdf(), &spike_report::pdfium_lib())
+                .expect("pdfium hello");
+        let text = doc.text(0);
+        let (page_w, page_h) = doc.page_size_pt(0);
+        let fit = spike_report::fitted_pdf_page(
+            80.0,
+            50.0,
+            400.0,
+            600.0,
+            f64::from(page_w),
+            f64::from(page_h),
+        );
+        let tight = hello_centers(&text);
+        let start = view_point(tight.0, tight.1, fit, page_w, page_h);
+        let end = view_point(tight.2, tight.3, fit, page_w, page_h);
+        assert!(!fitted_drag_current(1, 2));
+        assert!(select_fitted_drag(
+            &text, start, end, fit.0, fit.1, fit.2, fit.3, page_w, page_h, 0, 1, 2,
+        )
+        .is_none());
+        let kept = select_fitted_drag(
+            &text, start, end, fit.0, fit.1, fit.2, fit.3, page_w, page_h, 0, 2, 2,
+        )
+        .expect("same book");
+        let spike_report::Anchor::Pdf { text: word, .. } = kept else {
+            panic!("pdf anchor");
+        };
+        assert_eq!(word, "Hello");
     }
 
     struct HelloAnchor {
@@ -1475,7 +1611,9 @@ mod tests {
             end,
             text,
             quads,
-        }) = select_fitted(text, start, end, fit.0, fit.1, fit.2, fit.3, page_w, page_h, 0)
+        }) = select_fitted_drag(
+            text, start, end, fit.0, fit.1, fit.2, fit.3, page_w, page_h, 0, 4, 4,
+        )
         else {
             panic!("fitted selection");
         };
@@ -1485,6 +1623,34 @@ mod tests {
             start,
             end,
             quads,
+        }
+    }
+
+    fn hello_centers(text: &PageText) -> (f32, f32, f32, f32) {
+        let at = text.plain.find("Hello").expect("Hello");
+        let start = text.plain[..at].chars().count() as u32;
+        let end = start + "Hello".chars().count() as u32;
+        let mut letters = text
+            .glyphs
+            .iter()
+            .filter(|glyph| glyph.index >= start && glyph.index < end);
+        let first = letters.next().expect("H").quad;
+        let last = letters.last().expect("o").quad;
+        (
+            first.x + first.w * 0.5,
+            first.y + first.h * 0.5,
+            last.x + last.w * 0.5,
+            last.y + last.h * 0.5,
+        )
+    }
+
+    fn paper(page_w: f32, page_h: f32, scale: PixelScale) -> Rgba {
+        let width = (page_w * scale.px_per_pt()).round() as u32;
+        let height = (page_h * scale.px_per_pt()).round() as u32;
+        Rgba {
+            width,
+            height,
+            bytes: vec![255; width as usize * height as usize * 4],
         }
     }
 

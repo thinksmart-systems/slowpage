@@ -16,7 +16,7 @@ Opening a PDF shows one page of the paper, the book title in the toolbar, and `N
 - Launch the spike. It opens the GPT-3 PDF with pdfium.
 - Press `1` for pdfium, or `2` for hayro.
 - Press `mod+plus` for zoom 2x, or `mod+minus` for retina 1x.
-- Drag across a line of type on the fitted page. That drag reads pdfium character quads, paints the existing yellow under the ink, and stores the span in `annotations.sqlite` for that book and page. The spike's `SPIKE_DRAG=1` launch is a separate two-line mark from `Recent`. It is not this drag.
+- Drag across a line of type on the fitted page. That drag reads pdfium character quads and paints the existing yellow under the ink. It does not write `annotations.sqlite`. Return saves the note. The spike's `SPIKE_DRAG=1` launch is a separate two-line mark from `Recent`. It is not this drag.
 
 ## Driving it with scripts/verify
 

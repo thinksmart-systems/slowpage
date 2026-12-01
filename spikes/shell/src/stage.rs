@@ -17,7 +17,7 @@ use nsh_platform_macos::{ComponentContext, Components, NativeComponent};
 use objc2_core_graphics::CGContext;
 use serde_json::{json, Value};
 use spike_pdf::{
-    paint_find, paint_highlight, select_fitted, select_points, Document, FindMark, PageRead,
+    paint_find, paint_highlight, select_fitted_drag, select_points, Document, FindMark, PageRead,
     PageText, Rgba,
 };
 use spike_report::{Anchor, PdfEngine, PixelScale};
@@ -325,7 +325,6 @@ define_class!(
             {
                 let mut state = self.ivars().state.borrow_mut();
                 state.drag_gen = state.book_gen;
-                state.drag_marked = false;
                 state.drag = Some((point, point));
             }
         }
@@ -340,6 +339,7 @@ define_class!(
                 if state.fits_card()
                     && state.mode == Mode::Pdfium
                     && crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1)
+                    && spike_pdf::fitted_drag_current(state.drag_gen, state.book_gen)
                 {
                     state.select_fitted(start, point, bounds.size.width, bounds.size.height);
                 }
@@ -362,10 +362,8 @@ define_class!(
                 }
                 let drag = crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1);
                 if drag && state.fits_card() && state.mode == Mode::Pdfium {
-                    let fresh =
+                    if spike_pdf::fitted_drag_current(state.drag_gen, state.book_gen) {
                         state.select_fitted(start, point, bounds.size.width, bounds.size.height);
-                    if fresh || state.drag_marked {
-                        state.persist_pdf_highlight();
                     }
                     drop(state);
                     unsafe { msg_send![self, setNeedsDisplay: true] }
@@ -497,7 +495,6 @@ struct State {
     offset: f64,
     pinch: f64,
     drag: Option<((f64, f64), (f64, f64))>,
-    drag_marked: bool,
     pdf: Option<PdfView>,
     book_kind: &'static str,
     book_path: String,
@@ -2428,6 +2425,7 @@ impl State {
         let plan = spike_library::OpenSurfaces::closed().open(kind, page);
         self.dismiss_web();
         self.pdf = None;
+        self.drag = None;
         self.clear_selection();
         self.anchor_payload.clear();
         self.book_path = book.path.clone();
@@ -4511,12 +4509,14 @@ impl State {
             return false;
         }
         let index = from.index;
+        let drag_gen = self.drag_gen;
+        let book_gen = self.book_gen;
         let anchor = {
             let Some(pdf) = self.pdf.as_mut() else {
                 return false;
             };
             let text = pdf.text.entry(index).or_insert_with(|| pdf.doc.text(index));
-            let Some(anchor) = select_fitted(
+            let Some(anchor) = select_fitted_drag(
                 text,
                 start,
                 end,
@@ -4527,6 +4527,8 @@ impl State {
                 from.pw,
                 from.ph,
                 index as u32,
+                drag_gen,
+                book_gen,
             ) else {
                 return false;
             };
@@ -4534,23 +4536,7 @@ impl State {
         };
         self.store_pdf_anchor(anchor);
         self.publish();
-        let kept = self.note.is_some();
-        if kept {
-            self.drag_marked = true;
-        }
-        kept
-    }
-
-    fn persist_pdf_highlight(&mut self) {
-        let Some(passage) = self.published_passage().cloned() else {
-            return;
-        };
-        let path = crate::settings::support_dir().join("annotations.sqlite");
-        if spike_library::margin::save_highlight(&path, &passage).is_err() {
-            return;
-        }
-        self.pdf_marks.remove(&passage.page.saturating_sub(1));
-        self.publish();
+        self.note.is_some()
     }
 
     fn ensure_pdf_marks(&mut self, index: usize) {
@@ -4574,13 +4560,7 @@ impl State {
         let quads = notes
             .into_iter()
             .flat_map(|note| note.quads)
-            .filter(|quad| quad.w > 0.0 && quad.h > 0.0)
-            .map(|quad| spike_report::Quad {
-                x: quad.x as f32,
-                y: quad.y as f32,
-                w: quad.w as f32,
-                h: quad.h as f32,
-            })
+            .filter_map(|quad| spike_pdf::quad_from_stored(quad.x, quad.y, quad.w, quad.h))
             .collect();
         self.pdf_marks.insert(index as u32, quads);
     }
@@ -4793,7 +4773,6 @@ impl Stage {
             offset: 0.0,
             pinch: 0.0,
             drag: None,
-            drag_marked: false,
             pdf: None,
             book_kind: "pride",
             book_path: String::new(),
@@ -5096,18 +5075,18 @@ fn fill_round(
 }
 
 fn decorate_page(shown: &mut Rgba, index: usize, decoration: &PageDecoration) {
-    let mut notes = if decoration.anchor_page == Some(index as u32) {
+    let live = if decoration.anchor_page == Some(index as u32) {
         decoration.notes.clone()
     } else {
         Vec::new()
     };
-    if let Some((_, stored)) = decoration
+    let stored = decoration
         .stored
         .iter()
         .find(|(page, _)| *page == index as u32)
-    {
-        notes.extend(stored.iter().copied());
-    }
+        .map(|(_, quads)| quads.as_slice())
+        .unwrap_or(&[]);
+    let notes = spike_pdf::highlight_quads(&live, stored);
     let marks = decoration
         .paint
         .iter()

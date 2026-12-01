@@ -1,3 +1,4 @@
+pub mod agent_bridge;
 mod bitmap;
 mod bold_word;
 mod books;
@@ -125,7 +126,7 @@ fn calibre_scope() -> Option<Scope> {
     }
 }
 
-fn next_opened_at(path: &Path) -> i64 {
+pub(crate) fn next_opened_at(path: &Path) -> i64 {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|stamp| stamp.as_millis() as i64)
@@ -489,6 +490,8 @@ fn ShellRoot() -> impl IntoElement {
     let margin_measures = signal(Vec::<spike_library::margin::FreshMeasure>::new());
     let shell_chrome = signal(form::chrome_off());
     let bars_row = signal(shell_on);
+    let search_query = signal(String::new());
+    let zoom_scale = signal("retina-1x".to_string());
     let dropped = stage.clone();
     on_key("1", {
         let stage = stage.clone();
@@ -520,11 +523,19 @@ fn ShellRoot() -> impl IntoElement {
     });
     on_key("mod+minus", {
         let stage = stage.clone();
-        move |_| stage.command("zoom", json!("retina-1x"))
+        let zoom_scale = zoom_scale.clone();
+        move |_| {
+            zoom_scale.set("retina-1x".to_string());
+            stage.command("zoom", json!("retina-1x"));
+        }
     });
     on_key("mod+plus", {
         let stage = stage.clone();
-        move |_| stage.command("zoom", json!("zoom-2x"))
+        let zoom_scale = zoom_scale.clone();
+        move |_| {
+            zoom_scale.set("zoom-2x".to_string());
+            stage.command("zoom", json!("zoom-2x"));
+        }
     });
     let page_keys = KeyOptions {
         when: nsh_core::keymap::When::NotEditing,
@@ -806,6 +817,30 @@ fn ShellRoot() -> impl IntoElement {
                 SourceName::Folder("~/Books".into()),
             );
         }
+    }
+    let agent_registry = agent_bridge::mount(agent_bridge::BridgeHandles {
+        shell_on,
+        stage: std::sync::Arc::new(stage.clone()),
+        visit: visit.clone(),
+        shell_form: shell_form.clone(),
+        shell_selected: shell_selected.clone(),
+        shell_library: shell_library.clone(),
+        search_query: search_query.clone(),
+        title: title.clone(),
+        variant: variant.clone(),
+        left: left.clone(),
+        right: right.clone(),
+        notice: notice.clone(),
+        trim_id: trim_id.clone(),
+        bold_on: bold_on.clone(),
+        zoom_scale: zoom_scale.clone(),
+        history: history.clone(),
+        margin_live: margin_live.clone(),
+        margin_note: margin_note.clone(),
+        margin_fault: margin_fault.clone(),
+    });
+    if let Some(socket_path) = agent_bridge::configured_socket_path() {
+        let _ = agent_bridge::start_agent_ipc(socket_path, agent_registry);
     }
     let drop_visit = visit.clone();
     let drop_notice = notice.clone();
@@ -1159,6 +1194,7 @@ fn ShellRoot() -> impl IntoElement {
                         let stage = stage.clone();
                         let history = history.clone();
                         let source_menu = source_menu.clone();
+                        let search_query = search_query.clone();
                         let visit = visit.clone();
                         let form_open = shell_form.clone();
                         let title = title.clone();
@@ -1190,6 +1226,7 @@ fn ShellRoot() -> impl IntoElement {
                                 shell_library,
                                 source_menu,
                                 ease_open,
+                                search_query,
                                 move |peer| match peer {
                                     form::Peer::AppleBooks => import_apple(),
                                     form::Peer::Calibre => import_calibre(),
@@ -1392,7 +1429,7 @@ fn listen_for_opens(arrival: Signal<(u64, String)>) {
     });
 }
 
-fn ready_book(path: &str) -> bool {
+pub(crate) fn ready_book(path: &str) -> bool {
     let Some(book) = books::parse_book(path) else {
         return false;
     };
@@ -1486,7 +1523,7 @@ fn turn_page(
     }
 }
 
-fn commit_visit(slot: &Signal<visit::Visit>, next: visit::Visit) {
+pub(crate) fn commit_visit(slot: &Signal<visit::Visit>, next: visit::Visit) {
     visit::publish_surface(next.surface);
     slot.set(next);
 }
@@ -1525,7 +1562,7 @@ fn apply_leave(
     }
 }
 
-fn cover_title(library: &form::LibraryIn, path: &str) -> Option<String> {
+pub(crate) fn cover_title(library: &form::LibraryIn, path: &str) -> Option<String> {
     library
         .continue_reading
         .iter()

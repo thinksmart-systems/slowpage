@@ -542,6 +542,17 @@ pub fn store_bold(path: &Path, on: bool) -> Result<(), String> {
     write_value(path, &value)
 }
 
+/// Removes stored reading history and the last-opened place while keeping
+/// reader preferences (`trim`, `boldWordStarts`, `libraryFolder`, etc.) intact.
+pub fn clear_history(path: &Path) -> Result<(), String> {
+    let mut value = read_value(path);
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("history");
+        obj.remove("place");
+    }
+    write_value(path, &value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

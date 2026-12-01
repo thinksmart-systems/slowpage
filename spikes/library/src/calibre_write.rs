@@ -1,10 +1,10 @@
-//! Writes a Calibre metadata.db at user_version 28 for tests and Slowpage import.
+//! Writes a Slowpage fixture library. It is not a Calibre user_version 28 database.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use pinyin::ToPinyin;
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use unicode_normalization::char::is_combining_mark;
 use unicode_normalization::UnicodeNormalization;
 
@@ -25,7 +25,7 @@ CREATE TABLE books (
 );
 CREATE TABLE authors (
   id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL,
+  name TEXT NOT NULL UNIQUE,
   sort TEXT
 );
 CREATE TABLE books_authors_link (
@@ -67,7 +67,6 @@ BEGIN
   UPDATE books SET sort = title_sort(NEW.title) WHERE id = NEW.id;
   INSERT OR IGNORE INTO metadata_dirtied (book) VALUES (NEW.id);
 END;
-PRAGMA user_version = 28;
 ";
 
 const PLACEHOLDER_EPUB: &[u8] = b"PK\x03\x04fixture";
@@ -78,6 +77,7 @@ pub(crate) enum WriteError {
     WrongVersion,
     MissingBook(i64),
     DestinationExists,
+    BadFormat,
     Io(std::io::Error),
     Sql(rusqlite::Error),
 }
@@ -98,9 +98,15 @@ impl std::fmt::Display for WriteError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::AlreadyExists => write!(f, "metadata.db already exists"),
-            Self::WrongVersion => write!(f, "metadata.db is not user_version 28"),
+            Self::WrongVersion => {
+                write!(
+                    f,
+                    "metadata.db is not a fixture library this writer can open"
+                )
+            }
             Self::MissingBook(id) => write!(f, "book {id} is not in the library"),
             Self::DestinationExists => write!(f, "the book folder already exists"),
+            Self::BadFormat => write!(f, "format must be ASCII letters and digits"),
             Self::Io(err) => write!(f, "{err}"),
             Self::Sql(err) => write!(f, "{err}"),
         }
@@ -115,15 +121,24 @@ impl std::error::Error for WriteError {
             Self::AlreadyExists
             | Self::WrongVersion
             | Self::MissingBook(_)
-            | Self::DestinationExists => None,
+            | Self::DestinationExists
+            | Self::BadFormat => None,
         }
     }
 }
 
 #[derive(Debug)]
+pub(crate) struct BookFile {
+    pub format: String,
+    pub bytes: Vec<u8>,
+}
+
 pub(crate) struct BookDraft {
     pub title: String,
     pub authors: Vec<String>,
+    /// Copied into the book folder when set. When unset, a placeholder EPUB is
+    /// written only for a library this process just created.
+    pub file: Option<BookFile>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -140,6 +155,7 @@ pub(crate) struct StoredBook {
 pub(crate) struct LibraryWriter {
     root: PathBuf,
     conn: Connection,
+    created_here: bool,
 }
 
 impl LibraryWriter {
@@ -155,6 +171,7 @@ impl LibraryWriter {
         Ok(Self {
             root: root.to_path_buf(),
             conn,
+            created_here: true,
         })
     }
 
@@ -163,15 +180,20 @@ impl LibraryWriter {
         if !db_path.is_file() {
             return Err(WriteError::WrongVersion);
         }
-        let conn = Connection::open(&db_path)?;
-        let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-        if version != 28 {
-            return Err(WriteError::WrongVersion);
+        {
+            let conn =
+                Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+            if version == 28 || !fixture_catalog(&conn)? {
+                return Err(WriteError::WrongVersion);
+            }
         }
+        let conn = Connection::open(&db_path)?;
         register_sql_functions(&conn)?;
         Ok(Self {
             root: root.to_path_buf(),
             conn,
+            created_here: false,
         })
     }
 
@@ -193,7 +215,7 @@ impl LibraryWriter {
             "UPDATE books SET path = ?1, author_sort = ?2 WHERE id = ?3",
             params![relative_path, author_sort, id],
         )?;
-        let author_ids = insert_authors(&tx, &draft.authors)?;
+        let author_ids = link_authors(&tx, &draft.authors)?;
         for author_id in author_ids {
             tx.execute(
                 "INSERT INTO books_authors_link (book, author) VALUES (?1, ?2)",
@@ -201,16 +223,22 @@ impl LibraryWriter {
             )?;
         }
         let stem = format_stem(&draft.title, &first);
-        tx.execute(
-            "INSERT INTO data (book, format, name, uncompressed_size) VALUES (?1, 'EPUB', ?2, ?3)",
-            params![id, stem, PLACEHOLDER_EPUB.len() as i64],
-        )?;
+        let format_file = format_to_write(draft, self.created_here)?;
+        if let Some((label, _ext, bytes)) = &format_file {
+            tx.execute(
+                "INSERT INTO data (book, format, name, uncompressed_size) VALUES (?1, ?2, ?3, ?4)",
+                params![id, label, stem, bytes.len() as i64],
+            )?;
+        }
         let stored = load_stored(&tx, id)?;
-        if let Err(err) = write_book_files(&book_dir, &stem, &stored) {
+        if let Err(err) = write_book_files(&book_dir, &stem, format_file.as_ref(), &stored) {
             let _ = fs::remove_dir_all(&book_dir);
             return Err(err);
         }
-        tx.commit()?;
+        if let Err(err) = tx.commit() {
+            let _ = fs::remove_dir_all(&book_dir);
+            return Err(err.into());
+        }
         Ok(stored)
     }
 
@@ -238,7 +266,7 @@ impl LibraryWriter {
             "DELETE FROM books_authors_link WHERE book = ?1",
             params![id],
         )?;
-        let author_ids = insert_authors(&tx, &draft.authors)?;
+        let author_ids = link_authors(&tx, &draft.authors)?;
         for author_id in author_ids {
             tx.execute(
                 "INSERT INTO books_authors_link (book, author) VALUES (?1, ?2)",
@@ -249,15 +277,17 @@ impl LibraryWriter {
             "INSERT OR IGNORE INTO metadata_dirtied (book) VALUES (?1)",
             params![id],
         )?;
-        let old_stem: String = tx.query_row(
-            "SELECT name FROM data WHERE book = ?1",
-            params![id],
-            |row| row.get(0),
-        )?;
-        tx.execute(
-            "UPDATE data SET name = ?1 WHERE book = ?2",
-            params![new_stem, id],
-        )?;
+        let mut format_stmt = tx.prepare("SELECT format, name FROM data WHERE book = ?1")?;
+        let formats: Vec<(String, String)> = format_stmt
+            .query_map(params![id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(format_stmt);
+        if !formats.is_empty() {
+            tx.execute(
+                "UPDATE data SET name = ?1 WHERE book = ?2",
+                params![new_stem, id],
+            )?;
+        }
         tx.execute(
             "UPDATE books SET path = ?1 WHERE id = ?2",
             params![new_path, id],
@@ -268,15 +298,15 @@ impl LibraryWriter {
             &old_dir,
             &new_dir,
             new_path != existing.relative_path,
-            &old_stem,
+            &formats,
             &new_stem,
             &stored,
         ) {
-            restore_edit(&old_dir, &new_dir, &old_stem, &new_stem, old_opf.as_deref());
+            restore_edit(&old_dir, &new_dir, &formats, &new_stem, old_opf.as_deref());
             return Err(err);
         }
         if let Err(err) = tx.commit() {
-            restore_edit(&old_dir, &new_dir, &old_stem, &new_stem, old_opf.as_deref());
+            restore_edit(&old_dir, &new_dir, &formats, &new_stem, old_opf.as_deref());
             return Err(err.into());
         }
         Ok(stored)
@@ -327,25 +357,89 @@ fn load_stored(conn: &Connection, id: i64) -> Result<StoredBook, WriteError> {
     })
 }
 
-fn insert_authors(conn: &Connection, authors: &[String]) -> Result<Vec<i64>, WriteError> {
+const FIXTURE_OBJECTS: &[&str] = &[
+    "authors",
+    "books",
+    "books_authors_link",
+    "books_insert_trg",
+    "books_update_trg",
+    "data",
+    "metadata_dirtied",
+];
+
+fn fixture_catalog(conn: &Connection) -> Result<bool, WriteError> {
+    let mut stmt = conn.prepare("SELECT name FROM sqlite_master")?;
+    let names: Vec<String> = stmt
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(FIXTURE_OBJECTS
+        .iter()
+        .all(|required| names.iter().any(|name| name == required)))
+}
+
+fn link_authors(conn: &Connection, authors: &[String]) -> Result<Vec<i64>, WriteError> {
     if authors.is_empty() {
-        let sort = author_sort_name("Unknown");
-        conn.execute(
-            "INSERT INTO authors (name, sort) VALUES ('Unknown', ?1)",
-            params![sort],
-        )?;
-        return Ok(vec![conn.last_insert_rowid()]);
+        return Ok(vec![author_id(conn, "Unknown")?]);
     }
-    let mut ids = Vec::with_capacity(authors.len());
+    let mut ids = Vec::new();
     for name in authors {
-        let sort = author_sort_name(name);
-        conn.execute(
-            "INSERT INTO authors (name, sort) VALUES (?1, ?2)",
-            params![name, sort],
-        )?;
-        ids.push(conn.last_insert_rowid());
+        let id = author_id(conn, name)?;
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
     }
     Ok(ids)
+}
+
+fn author_id(conn: &Connection, name: &str) -> Result<i64, WriteError> {
+    let trimmed = name.trim();
+    let name = if trimmed.is_empty() {
+        "Unknown"
+    } else {
+        trimmed
+    };
+    let existing: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM authors WHERE name = ?1",
+            params![name],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(id) = existing {
+        return Ok(id);
+    }
+    let sort = author_sort_name(name);
+    conn.execute(
+        "INSERT INTO authors (name, sort) VALUES (?1, ?2)",
+        params![name, sort],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn format_to_write(
+    draft: &BookDraft,
+    created_here: bool,
+) -> Result<Option<(String, String, Vec<u8>)>, WriteError> {
+    if let Some(file) = &draft.file {
+        let (label, ext) = format_label(&file.format)?;
+        return Ok(Some((label, ext, file.bytes.clone())));
+    }
+    if created_here {
+        return Ok(Some((
+            "EPUB".to_string(),
+            "epub".to_string(),
+            PLACEHOLDER_EPUB.to_vec(),
+        )));
+    }
+    Ok(None)
+}
+
+fn format_label(format: &str) -> Result<(String, String), WriteError> {
+    let label = format.trim().to_ascii_uppercase();
+    if label.is_empty() || !label.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+        return Err(WriteError::BadFormat);
+    }
+    Ok((label.clone(), label.to_ascii_lowercase()))
 }
 
 fn register_sql_functions(conn: &Connection) -> Result<(), WriteError> {
@@ -407,6 +501,8 @@ pub(crate) fn author_sort_name(name: &str) -> String {
     trimmed.to_string()
 }
 
+/// ASCII for this writer's folders and files. pinyin 0.11's first reading, then NFKD.
+/// Not Calibre's filename spelling.
 pub(crate) fn ascii_library_name(input: &str) -> String {
     let mut raw = String::new();
     for ch in input.chars() {
@@ -564,9 +660,16 @@ fn write_metadata_opf(dir: &Path, book: &StoredBook) -> Result<(), WriteError> {
     Ok(())
 }
 
-fn write_book_files(dir: &Path, stem: &str, book: &StoredBook) -> Result<(), WriteError> {
+fn write_book_files(
+    dir: &Path,
+    stem: &str,
+    format_file: Option<&(String, String, Vec<u8>)>,
+    book: &StoredBook,
+) -> Result<(), WriteError> {
     fs::create_dir_all(dir)?;
-    fs::write(dir.join(format!("{stem}.epub")), PLACEHOLDER_EPUB)?;
+    if let Some((_, ext, bytes)) = format_file {
+        fs::write(dir.join(format!("{stem}.{ext}")), bytes)?;
+    }
     write_metadata_opf(dir, book)
 }
 
@@ -574,7 +677,7 @@ fn place_edited_files(
     old_dir: &Path,
     new_dir: &Path,
     path_changed: bool,
-    old_stem: &str,
+    formats: &[(String, String)],
     new_stem: &str,
     book: &StoredBook,
 ) -> Result<(), WriteError> {
@@ -589,16 +692,16 @@ fn place_edited_files(
         }
     }
     let book_dir = if path_changed { new_dir } else { old_dir };
-    if new_stem != old_stem {
-        let old_file = book_dir.join(format!("{old_stem}.epub"));
-        let new_file = book_dir.join(format!("{new_stem}.epub"));
+    for (format, old_name) in formats {
+        if old_name == new_stem {
+            continue;
+        }
+        let ext = format.to_ascii_lowercase();
+        let old_file = book_dir.join(format!("{old_name}.{ext}"));
+        let new_file = book_dir.join(format!("{new_stem}.{ext}"));
         if old_file.is_file() {
             fs::rename(&old_file, &new_file)?;
-        } else {
-            fs::write(&new_file, PLACEHOLDER_EPUB)?;
         }
-    } else if !book_dir.join(format!("{new_stem}.epub")).is_file() {
-        fs::write(book_dir.join(format!("{new_stem}.epub")), PLACEHOLDER_EPUB)?;
     }
     write_metadata_opf(book_dir, book)
 }
@@ -606,7 +709,7 @@ fn place_edited_files(
 fn restore_edit(
     old_dir: &Path,
     new_dir: &Path,
-    old_stem: &str,
+    formats: &[(String, String)],
     new_stem: &str,
     old_opf: Option<&[u8]>,
 ) {
@@ -615,9 +718,13 @@ fn restore_edit(
     } else {
         old_dir
     };
-    if new_stem != old_stem {
-        let renamed = book_dir.join(format!("{new_stem}.epub"));
-        let original = book_dir.join(format!("{old_stem}.epub"));
+    for (format, old_name) in formats {
+        if old_name == new_stem {
+            continue;
+        }
+        let ext = format.to_ascii_lowercase();
+        let renamed = book_dir.join(format!("{new_stem}.{ext}"));
+        let original = book_dir.join(format!("{old_name}.{ext}"));
         if renamed.is_file() && !original.is_file() {
             let _ = fs::rename(&renamed, &original);
         }
@@ -649,6 +756,7 @@ mod unit_tests {
 
     #[test]
     fn ascii_library_names_stay_ascii() {
+        // pinyin 0.11's first reading plus NFKD. Not Calibre's filename spelling.
         assert_eq!(ascii_library_name("Pelé"), "Pele");
         assert_eq!(ascii_library_name("三体"), "San Ti");
         assert_eq!(ascii_library_name("Москва"), "Unknown");

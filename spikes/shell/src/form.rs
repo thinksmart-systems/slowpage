@@ -955,6 +955,7 @@ pub fn mount(
     library: Signal<LibraryIn>,
     menu: Signal<bool>,
     ease: Signal<u64>,
+    query: Signal<String>,
     on_peer: impl Fn(Peer) + Clone + 'static,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> impl IntoElement {
@@ -967,7 +968,6 @@ pub fn mount(
     let ease_b = ease;
     let on_peer_b = on_peer;
     let on_open_b = on_open;
-    let query = signal(String::new());
     dynamic(move || {
         let _tick = ease_b.get();
         let current = form_b.get();

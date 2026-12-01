@@ -2292,6 +2292,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "nsh-ui-agent"
+version = "0.2.0"
+source = "git+https://github.com/realmorrisliu/nsh-ui-sdk.git?tag=v0.2.0#0806c5290f021ff43dc28c4e91d22329e7e75e4d"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "nsh-ui-behaviors"
+version = "0.2.0"
+source = "git+https://github.com/realmorrisliu/nsh-ui-sdk.git?tag=v0.2.0#0806c5290f021ff43dc28c4e91d22329e7e75e4d"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "nsh-ui-nsh"
+version = "0.2.0"
+source = "git+https://github.com/realmorrisliu/nsh-ui-sdk.git?tag=v0.2.0#0806c5290f021ff43dc28c4e91d22329e7e75e4d"
+dependencies = [
+ "nsh-core",
+ "nsh-ui-agent",
+ "nsh-ui-behaviors",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nsh-updater"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3605,6 +3634,8 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "nsh-platform-macos",
+ "nsh-ui-agent",
+ "nsh-ui-nsh",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

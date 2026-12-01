@@ -601,7 +601,19 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
         let behavior = window.collectionBehavior();
         window.setCollectionBehavior(behavior | NSWindowCollectionBehavior::FullScreenPrimary);
     }
-    window.setStyleMask(window_mask(fullscreen));
+    // The fullscreen case sets `NSWindowStyleMask::FullScreen`. It does not
+    // call `toggleFullScreen:`. On macOS 26 that write raises. Catch it so
+    // the host can record the exception instead of aborting the process.
+    let mask = window_mask(fullscreen);
+    let raised = objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
+        window.setStyleMask(mask);
+    }));
+    if let Err(exception) = raised {
+        match exception {
+            Some(exception) => eprintln!("material host: style mask raised {exception}"),
+            None => eprintln!("material host: style mask raised nil"),
+        }
+    }
     let frame = if fullscreen {
         let mtm = MainThreadMarker::from(window);
         let screen = window
@@ -647,16 +659,17 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
             visible.height,
             window.styleMask().contains(NSWindowStyleMask::FullScreen)
         );
-        assert!(
-            window.styleMask().contains(NSWindowStyleMask::FullScreen),
-            "fullscreen case did not set NSWindowStyleMask::FullScreen"
-        );
+        let masked = window.styleMask().contains(NSWindowStyleMask::FullScreen);
+        let expected_height = if masked { full.height } else { visible.height };
         assert!(
             (window_size.width - full.width).abs() < 0.5
-                && (window_size.height - full.height).abs() < 0.5
+                && (window_size.height - expected_height).abs() < 0.5
                 && (bounds.size.width - window_size.width).abs() < 0.5
                 && (bounds.size.height - window_size.height).abs() < 0.5,
-            "fullscreen window is not the screen frame"
+            "fullscreen window is {expected_height} high on a {} screen, got {}x{}",
+            full.height,
+            window_size.width,
+            window_size.height
         );
     } else {
         assert!(

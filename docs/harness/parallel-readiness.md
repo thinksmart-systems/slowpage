@@ -28,7 +28,7 @@ It is done when `home_layout_opens_a_second_root_file_and_a_file_url` passes on 
 
 This branch owns `spikes/library/src/apple.rs`, `spikes/library/src/tests.rs`, and `docs/harness/parallel-readiness.md`.
 
-The reading line owns `spikes/shell/**`, `docs/roadmap.md`, `.cursor/skills/verify-superreader/features/**`, `.github/workflows/**`, `Cargo.lock`, and the root `Cargo.toml`.
+The reading line owns `spikes/shell/**`, `docs/roadmap.md`, `.cursor/skills/verify-slowpage/features/**`, `.github/workflows/**`, `Cargo.lock`, and the root `Cargo.toml`.
 
 ## Integration order
 

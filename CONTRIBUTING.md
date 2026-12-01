@@ -30,7 +30,7 @@ NSH is pinned at **0.5.0** for the desktop shell and `nsh test`. See [docs/nsh.m
 
 ## Verification
 
-Behavior changes should be justified with **`scripts/verify`**, which drives the real app (window chrome, reading layout, PDF/EPUB walks). At minimum, run the subset that covers your change, for example `scripts/verify --subset cache` for line-break cache work. Full runs belong in calm load conditions; see the verify skill under `.cursor/skills/verify-superreader/`.
+Behavior changes should be justified with **`scripts/verify`**, which drives the real app (window chrome, reading layout, PDF/EPUB walks). At minimum, run the subset that covers your change, for example `scripts/verify --subset cache` for line-break cache work. Full runs belong in calm load conditions; see the verify skill under `.cursor/skills/verify-slowpage/`.
 
 Record substantive full-run results in `docs/verify/summary.json` when appropriate. Per-run details stay under `docs/verify/runs/` (gitignored except summaries you intentionally commit).
 

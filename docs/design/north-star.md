@@ -125,7 +125,7 @@ Morris confirmed the reading-form interaction rule on 2026-11-17. S3, S4, and ev
 
 ## Left bar measurement (2026-11-10)
 
-Until S1, the spike sizes the whole left bar from the traffic lights. `.cursor/skills/verify-superreader/features/sidebar.md` scores that bar. The measured width is the zoom button's right edge plus the close button's left edge, after those frames are converted to window coordinates. The left gap is the close button's left edge. The right gap is that width minus the zoom button's right edge. The two gaps differ by at most 0.5 points. The width is read from AppKit after layout. It is not a hardcoded estimate. A resize does not change it. Read the buttons again when the window is created, when the toolbar style changes, when immersive reading starts or ends, and when the window enters or leaves full screen.
+Until S1, the spike sizes the whole left bar from the traffic lights. `.cursor/skills/verify-slowpage/features/sidebar.md` scores that bar. The measured width is the zoom button's right edge plus the close button's left edge, after those frames are converted to window coordinates. The left gap is the close button's left edge. The right gap is that width minus the zoom button's right edge. The two gaps differ by at most 0.5 points. The width is read from AppKit after layout. It is not a hardcoded estimate. A resize does not change it. Read the buttons again when the window is created, when the toolbar style changes, when immersive reading starts or ends, and when the window enters or leaves full screen.
 
 The shell sidebar is 220 points wide. The same measurement sizes only the top row's left inset, and those two inset gaps differ by at most 0.5 points.
 

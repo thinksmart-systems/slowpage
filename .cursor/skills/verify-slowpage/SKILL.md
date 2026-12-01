@@ -1,9 +1,9 @@
 ---
-name: verify-superreader
-description: Drive the SuperReader spike on macOS and score the walkthroughs plus the bars in docs/design/north-star.md. Use when a reader change needs a pass or fail, when the user says verify-superreader, or before calling a SuperReader PR done.
+name: verify-slowpage
+description: Drive the spike shell on macOS and score the walkthroughs plus the bars in docs/design/north-star.md. Use when a reader change needs a pass or fail, when the user says verify-slowpage, or before calling a Slowpage PR done.
 ---
 
-# Verify SuperReader
+# Verify Slowpage
 
 The product Morris reads is still the spike shell. `scripts/verify` is the pass or fail. A check that the spike does not implement is `pending`. Pending does not pass, and it does not fail the exit code. A failing check exits nonzero.
 

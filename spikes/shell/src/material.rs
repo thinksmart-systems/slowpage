@@ -5,6 +5,7 @@
 //! plates sit under their controls, inside one `NSGlassEffectContainerView`
 //! on macOS 26.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use nsh_core::{
@@ -61,6 +62,18 @@ static ACCESS: Mutex<Access> = Mutex::new(Access {
     motion: None,
     transparency: None,
 });
+
+/// True only after the base effect view is in the window and showing.
+/// A clear root before that paints the desktop through the transparent window.
+static FIELD_READY: AtomicBool = AtomicBool::new(false);
+
+fn field_ready() -> bool {
+    FIELD_READY.load(Ordering::Relaxed)
+}
+
+fn note_field_ready(ready: bool) {
+    FIELD_READY.store(ready, Ordering::Relaxed);
+}
 
 fn access() -> std::sync::MutexGuard<'static, Access> {
     ACCESS.lock().unwrap_or_else(|poison| poison.into_inner())
@@ -162,12 +175,22 @@ pub(crate) fn root_fill(
 }
 
 pub(crate) fn root_fill_now(shell: bool, surface_paper: bool) -> Fill {
-    root_fill(
+    let fill = root_fill(
         shell,
         surface_paper,
         crate::ease::immersive_landed(),
         reduce_transparency(),
-    )
+    );
+    // The decision is clear, but the effect view is not in the window yet.
+    if fill == Fill::Clear && !field_ready() {
+        if surface_paper {
+            Fill::Paper
+        } else {
+            Fill::Field
+        }
+    } else {
+        fill
+    }
 }
 
 pub(crate) fn stage_fill(shell: bool, immersive_landed: bool, reduce_transparency: bool) -> Fill {
@@ -181,11 +204,16 @@ pub(crate) fn stage_fill(shell: bool, immersive_landed: bool, reduce_transparenc
 }
 
 pub(crate) fn stage_fill_now() -> Fill {
-    stage_fill(
+    let fill = stage_fill(
         crate::chrome::shell_on(),
         crate::ease::immersive_landed(),
         reduce_transparency(),
-    )
+    );
+    if fill == Fill::Clear && !field_ready() {
+        Fill::Field
+    } else {
+        fill
+    }
 }
 
 pub(crate) fn base_shows() -> bool {
@@ -208,6 +236,7 @@ pub(crate) fn sync_window(window: &NSWindow) {
         return;
     };
     if !base_shows() {
+        note_field_ready(false);
         if let Some(base) = find_child(&content, BASE_ID) {
             base.setHidden(true);
         }
@@ -220,6 +249,7 @@ pub(crate) fn sync_window(window: &NSWindow) {
     };
     base.setFrame(bounds);
     base.setHidden(false);
+    note_field_ready(true);
     // Behind the NSH root, so the field samples the desktop through the gaps.
     content.addSubview_positioned_relativeTo(&base, NSWindowOrderingMode::Below, None);
 }
@@ -340,7 +370,7 @@ fn install_glass(
         NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
     );
     glass.setStyle(NSGlassEffectViewStyle::Regular);
-    glass.setCornerRadius(frame.size.width.min(frame.size.height) / 2.0);
+    glass.setCornerRadius(f64::from(crate::tokens::TOGGLE_RADIUS));
     glass.setIdentifier(Some(&NSString::from_str(plate_id)));
     let glass_view = glass.into_super();
     pin_aqua(&glass_view);

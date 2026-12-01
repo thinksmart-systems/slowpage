@@ -19,8 +19,8 @@ use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSApplication, NSBackingStoreType,
     NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle, NSScreen,
     NSUserInterfaceItemIdentification, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowOrderingMode,
-    NSWindowStyleMask, NSWorkspace,
+    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowButton, NSWindowCollectionBehavior,
+    NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -582,18 +582,25 @@ struct Plate {
     material: NSVisualEffectMaterial,
 }
 
-fn window_mask(_fullscreen: bool) -> NSWindowStyleMask {
-    // `NSWindowStyleMask::FullScreen` raises an NSException on the runner.
-    // The fullscreen case asks for `screen.frame()` and hides the lights.
-    // AppKit keeps the visible frame. It does not call `toggleFullScreen`.
-    NSWindowStyleMask::Titled
+fn window_mask(fullscreen: bool) -> NSWindowStyleMask {
+    // Style-mask stand-in. This does not call `toggleFullScreen:`.
+    let mask = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable
-        | NSWindowStyleMask::FullSizeContentView
+        | NSWindowStyleMask::FullSizeContentView;
+    if fullscreen {
+        mask | NSWindowStyleMask::FullScreen
+    } else {
+        mask
+    }
 }
 
 fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> NSRect {
+    if fullscreen {
+        let behavior = window.collectionBehavior();
+        window.setCollectionBehavior(behavior | NSWindowCollectionBehavior::FullScreenPrimary);
+    }
     window.setStyleMask(window_mask(fullscreen));
     let frame = if fullscreen {
         let mtm = MainThreadMarker::from(window);
@@ -629,7 +636,7 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
         let full = screen.frame().size;
         let visible = screen.visibleFrame().size;
         eprintln!(
-            "material host: fullscreen window {}x{} content {}x{} screen {}x{} visible {}x{}",
+            "material host: fullscreen window {}x{} content {}x{} screen {}x{} visible {}x{} mask {}",
             window_size.width,
             window_size.height,
             bounds.size.width,
@@ -637,14 +644,19 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
             full.width,
             full.height,
             visible.width,
-            visible.height
+            visible.height,
+            window.styleMask().contains(NSWindowStyleMask::FullScreen)
+        );
+        assert!(
+            window.styleMask().contains(NSWindowStyleMask::FullScreen),
+            "fullscreen case did not set NSWindowStyleMask::FullScreen"
         );
         assert!(
             (window_size.width - full.width).abs() < 0.5
-                && (window_size.height - visible.height).abs() < 0.5
+                && (window_size.height - full.height).abs() < 0.5
                 && (bounds.size.width - window_size.width).abs() < 0.5
                 && (bounds.size.height - window_size.height).abs() < 0.5,
-            "fullscreen window does not fill the visible frame"
+            "fullscreen window is not the screen frame"
         );
     } else {
         assert!(

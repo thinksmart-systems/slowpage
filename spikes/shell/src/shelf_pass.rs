@@ -350,7 +350,7 @@ fn progress_of(pass: &Pass) -> f64 {
 }
 
 fn aim(pass: &mut Pass, from: f64, to: f64) {
-    if (from - to).abs() < 1e-4 {
+    if (from - to).abs() < 1e-4 || crate::material::reduce_motion() {
         pass.from = to;
         pass.to = to;
         pass.span_ms = 0;
@@ -486,6 +486,33 @@ mod tests {
             page_h: 600.0,
             moving: false,
         }
+    }
+
+    #[test]
+    fn reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::material::force_reduce_motion(None);
+                reset();
+            }
+        }
+        let _reset = Reset;
+        reset();
+        crate::material::force_reduce_motion(Some(false));
+        intend_reading("a.pdf", Some(crate::form::CoverFrom::Shelf));
+        assert!(moving());
+        advance(160);
+        assert!(!moving());
+        assert!((progress() - 1.0).abs() < 0.001);
+        let seated = accepts_margin("a.pdf");
+        reset();
+        crate::material::force_reduce_motion(Some(true));
+        intend_reading("a.pdf", Some(crate::form::CoverFrom::Shelf));
+        assert!(!moving());
+        assert!((progress() - 1.0).abs() < 0.001);
+        assert_eq!(accepts_margin("a.pdf"), seated);
+        assert!(accepts_margin("a.pdf"));
     }
 
     #[test]

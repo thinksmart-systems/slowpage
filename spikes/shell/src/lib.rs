@@ -7,6 +7,7 @@ mod ease;
 mod form;
 mod icons;
 mod launch;
+mod material;
 mod onboarding;
 mod reading;
 mod settings;
@@ -38,6 +39,10 @@ use serde_json::json;
 use spike_library::{Catalog, Home, Scope, SourceName};
 
 pub use books::in_app_bundle;
+
+pub fn prove_material_host() {
+    material::prove_material_host();
+}
 pub use chrome::opening_size;
 pub use chrome::raise_census_display;
 pub use chrome::shell_opening_size;
@@ -795,10 +800,11 @@ pub fn SpikeApp() -> impl IntoElement {
     view()
         .flex_1()
         .bg(move || {
-            if visit::paper_background(shell_on, root_visit.get().surface) {
-                rgb(reading::paper_u32()).to_hsla()
-            } else {
-                rgb(form::FIELD_HEX).to_hsla()
+            let paper = visit::paper_background(shell_on, root_visit.get().surface);
+            match material::root_fill_now(shell_on, paper) {
+                material::Fill::Clear => hsla(0.0, 0.0, 1.0, 0.0),
+                material::Fill::Paper => rgb(reading::paper_u32()).to_hsla(),
+                material::Fill::Field => rgb(form::FIELD_HEX).to_hsla(),
             }
         })
         .on_file_drop(move |event: &FileDropEvent| {

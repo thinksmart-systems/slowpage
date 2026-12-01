@@ -34,6 +34,9 @@ fn main() {
     } else {
         spike_shell::opening_size()
     };
+    // BehindWindow vibrancy samples the desktop. Opaque cards, paper, and the
+    // reduce-transparency field still cover the window.
+    options.transparent = true;
     spike_shell::register(&options.components);
     run_app(AppSource::Rust(root()), options);
 }

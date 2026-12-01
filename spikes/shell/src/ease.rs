@@ -169,6 +169,14 @@ impl Trip {
         self.goal = desired;
         self.side_from = painted;
         self.side_to = goal_side;
+        if crate::material::reduce_motion() {
+            self.origin = self.goal;
+            self.span_ms = 0;
+            self.elapsed_ms = 0;
+            self.fit = fit_of(self.goal);
+            self.page_hold = None;
+            return self;
+        }
         self.span_ms = ((distance * f64::from(EASE_MS)).round() as u32).max(1);
         self.elapsed_ms = 0;
         self
@@ -217,6 +225,10 @@ fn lock() -> std::sync::MutexGuard<'static, Trip> {
 
 pub fn current() -> Trip {
     *lock()
+}
+
+pub(crate) fn immersive_landed() -> bool {
+    current().pose().immersive >= LANDED
 }
 
 pub fn settle(immersive: bool, margin: bool) {
@@ -418,6 +430,45 @@ mod tests {
         assert!((rect.y - y).abs() < 0.05, "{rect:?}");
         assert!((rect.w - w).abs() < 0.05, "{rect:?}");
         assert!((rect.h - h).abs() < 0.05, "{rect:?}");
+    }
+
+    #[test]
+    fn reduce_motion_skips_the_ease_and_lands_on_the_same_frame() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::material::force_reduce_motion(None);
+                settle(false, true);
+            }
+        }
+        let _reset = Reset;
+        crate::material::force_reduce_motion(Some(false));
+        settle(false, true);
+        let moving = retarget(true, true);
+        assert_eq!(moving.span_ms, EASE_MS);
+        let landed = present(1440.0, 900.0, 0.0, advance(EASE_MS));
+        crate::material::force_reduce_motion(Some(true));
+        settle(false, true);
+        let jumped = retarget(true, true);
+        assert_eq!(jumped.span_ms, 0);
+        assert!(!jumped.moving());
+        let now = present(1440.0, 900.0, 0.0, jumped);
+        near(
+            now.card,
+            landed.card.x,
+            landed.card.y,
+            landed.card.w,
+            landed.card.h,
+        );
+        near(
+            now.page,
+            landed.page.x,
+            landed.page.y,
+            landed.page.w,
+            landed.page.h,
+        );
+        assert!((now.radius - landed.radius).abs() < 0.01);
+        assert!((now.shadow - landed.shadow).abs() < 0.01);
     }
 
     #[test]

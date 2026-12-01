@@ -400,6 +400,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
         return;
     }
     let _release = Release(&rt.entering);
+    crate::material::sync_window(window);
     rt.page.set(page);
     // `set_level` replaces the collection behavior with `MoveToActiveSpace`.
     // The green button and `toggleFullScreen:` both no-op without
@@ -1461,7 +1462,11 @@ fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
         dt_ms: dt,
         cut: rt.chrome_cut.replace(false),
     };
-    let clock = crate::reading::step_chrome(rt.chrome_fade.get(), sample);
+    let clock = if crate::material::reduce_motion() {
+        crate::reading::snap_chrome(rt.chrome_fade.get(), sample)
+    } else {
+        crate::reading::step_chrome(rt.chrome_fade.get(), sample)
+    };
     rt.chrome_fade.set(clock);
     f64::from(clock.alpha)
 }
@@ -1613,6 +1618,12 @@ fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
     button.setHidden(alpha < 0.02);
     button.setEnabled(alpha >= 0.9);
     content.addSubview(&button);
+    crate::material::sync_anchor_plate(
+        window,
+        CONTENTS_ID,
+        "slowpage.plate.contents",
+        crate::material::Slot::Contents,
+    );
 }
 
 pub fn bind_contents(rt: &Runtime, target: &AnyObject) {
@@ -1685,7 +1696,15 @@ fn place_hover_title(window: &NSWindow, rt: &Runtime, shown: &str, alpha: f64) {
             &*field,
             setFrame: NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
         ];
+        let ident = NSString::from_str(TITLE_ID);
+        let _: () = msg_send![&*field, setIdentifier: &*ident];
     }
+    crate::material::sync_anchor_plate(
+        window,
+        TITLE_ID,
+        "slowpage.plate.title",
+        crate::material::Slot::Title,
+    );
 }
 
 fn apply_appearance(window: &NSWindow) {

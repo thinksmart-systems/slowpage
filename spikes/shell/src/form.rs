@@ -2231,7 +2231,7 @@ fn paint(
     if veil < 0.999 {
         root = root.opacity(veil).pointer_events(PointerEvents::BoxNone);
     }
-    if placed.gray {
+    if placed.gray && !crate::material::base_shows() {
         root = root
             .bg_linear_to_b()
             .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
@@ -2422,12 +2422,13 @@ fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> 
         .left(px(crate::tokens::SIDE_PAD_X))
         .bottom(px(crate::tokens::SIDE_PAD_BOTTOM + crate::tokens::ROW_H))
         .w(px(188.0))
-        .rounded(px(12.0))
-        .bg(rgb(0x00FF_FFFF).to_hsla())
-        .shadow_lg()
-        .p(px(6.0))
-        .flex()
-        .flex_col();
+        .rounded(px(12.0));
+    list = match crate::material::face(crate::material::Slot::Menu) {
+        crate::material::Face::Solid => list.bg(rgb(0x00FF_FFFF).to_hsla()),
+        crate::material::Face::Glass => list.glass_effect(crate::material::glass()),
+        crate::material::Face::Vibrancy(backdrop) => list.macos_backdrop(Some(backdrop)),
+    };
+    list = list.shadow_lg().p(px(6.0)).flex().flex_col();
     for (label, peer) in choices {
         let menu = menu.clone();
         let on_peer = on_peer.clone();
@@ -2791,18 +2792,20 @@ pub fn reading_chrome(
                 w: SIDEBAR_W,
                 h: size.height,
             };
-            root = root.child(
-                view()
-                    .absolute()
-                    .left(px(0.0))
-                    .top(px(0.0))
-                    .w(px(SIDEBAR_W as f32))
-                    .h(px(size.height as f32))
-                    .pointer_events(PointerEvents::Auto)
-                    .bg_linear_to_b()
-                    .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
-                    .gradient_to(rgb(crate::tokens::FIELD_BOTTOM).to_hsla()),
-            );
+            if !crate::material::base_shows() {
+                root = root.child(
+                    view()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .w(px(SIDEBAR_W as f32))
+                        .h(px(size.height as f32))
+                        .pointer_events(PointerEvents::Auto)
+                        .bg_linear_to_b()
+                        .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
+                        .gradient_to(rgb(crate::tokens::FIELD_BOTTOM).to_hsla()),
+                );
+            }
             root = root.child(sidebar_pane(
                 Some(rect),
                 &placed,
@@ -2938,15 +2941,22 @@ pub fn reading_margin(
         root = root.opacity(fade);
     }
     if let Some(rect) = column_rect {
-        root = root.child(
-            view()
-                .absolute()
-                .left(px(rect.x as f32))
-                .top(px(rect.y as f32))
-                .w(px(rect.w as f32))
-                .h(px(rect.h as f32))
-                .bg(rgb(FIELD_HEX).to_hsla()),
-        );
+        let mut field = view()
+            .absolute()
+            .left(px(rect.x as f32))
+            .top(px(rect.y as f32))
+            .w(px(rect.w as f32))
+            .h(px(rect.h as f32));
+        field = if frame.covers {
+            match crate::material::face(crate::material::Slot::Drawer) {
+                crate::material::Face::Solid => field.bg(rgb(FIELD_HEX).to_hsla()),
+                crate::material::Face::Glass => field.glass_effect(crate::material::glass()),
+                crate::material::Face::Vibrancy(backdrop) => field.macos_backdrop(Some(backdrop)),
+            }
+        } else {
+            field.bg(rgb(FIELD_HEX).to_hsla())
+        };
+        root = root.child(field);
         root = root.child(column_tabs(
             rect,
             column.clone(),
@@ -4246,9 +4256,12 @@ fn immersive_button(form: Signal<Form>, seat: Rect, plate: bool, stage: ElementR
         .justify_center()
         .accessible(true)
         .label("Immersive Reading");
-    if plate {
-        button = button.bg(wash(crate::tokens::ROW_ON_ALPHA));
-    }
+    button = match crate::material::face(crate::material::Slot::ImmersiveButton) {
+        crate::material::Face::Solid if plate => button.bg(wash(crate::tokens::ROW_ON_ALPHA)),
+        crate::material::Face::Solid => button,
+        crate::material::Face::Glass => button.glass_effect(crate::material::glass()),
+        crate::material::Face::Vibrancy(backdrop) => button.macos_backdrop(Some(backdrop)),
+    };
     button = button.on_press(move || {
         apply_immersive(&form, true, false, &stage);
     });
@@ -4287,6 +4300,11 @@ fn margin_toggle(
             publish_margin(shown);
             stage.command("margin", serde_json::json!(shown));
         });
+    button = match crate::material::face(crate::material::Slot::MarginToggle) {
+        crate::material::Face::Solid => button,
+        crate::material::Face::Glass => button.glass_effect(crate::material::glass()),
+        crate::material::Face::Vibrancy(backdrop) => button.macos_backdrop(Some(backdrop)),
+    };
     if let Some(path) = crate::icons::glyph_ink("sidebar-right", "6E6E73") {
         button = button.child(image(path).size(px(crate::tokens::PANEL_ICON)));
     }

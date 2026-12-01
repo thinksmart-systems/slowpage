@@ -9,6 +9,10 @@ publish.workspace = true
 name = "spike-shell"
 path = "src/main.rs"
 
+[[test]]
+name = "material_host"
+harness = false
+
 [dependencies]
 spike-report = { path = "../report" }
 spike-pdf = { path = "../pdf" }

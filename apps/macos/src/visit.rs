@@ -3774,6 +3774,10 @@ mod tests {
 
     fn fixture(name: &str) -> Vec<u8> {
         for path in [
+            format!(
+                "{}/../../spikes/library/fixtures/apple/{name}",
+                env!("CARGO_MANIFEST_DIR")
+            ),
             format!("spikes/library/fixtures/apple/{name}"),
             format!("library/fixtures/apple/{name}"),
             format!("../library/fixtures/apple/{name}"),

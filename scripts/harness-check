@@ -104,7 +104,13 @@ fi
 python3 - << 'PY'
 import pathlib, sys
 workflow = pathlib.Path(".github/workflows/ci.yml").read_text()
-rust = "\n".join(path.read_text(errors="replace") for path in pathlib.Path("spikes").rglob("*.rs"))
+roots = (pathlib.Path("spikes"), pathlib.Path("apps"))
+rust = "\n".join(
+    path.read_text(errors="replace")
+    for root in roots
+    if root.is_dir()
+    for path in root.rglob("*.rs")
+)
 if "cargo test -p spike-shell" in workflow and "fn a_stored_page_does_not_open_the_shelf_launch" not in rust:
     print("CI runs spike-shell tests that are not in this tree", file=sys.stderr)
     sys.exit(1)

@@ -7196,13 +7196,13 @@ def top_cpu(limit=8):
 
 
 def reap_our_shells():
-    roots = (str(ROOT / "target"), str(ROOT / "spikes" / "target"))
+    root = str(cargo_target_dir())
     proc = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
     for line in proc.stdout.splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) != 2 or "spike-shell" not in parts[1]:
             continue
-        if not any(root in parts[1] for root in roots):
+        if root not in parts[1]:
             continue
         try:
             os.kill(int(parts[0]), 15)

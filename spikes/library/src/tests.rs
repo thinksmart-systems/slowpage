@@ -1275,6 +1275,26 @@ fn calibre_writer_requires_the_version_28_catalog() {
     ));
     assert_eq!(fs::metadata(&db).unwrap().len(), before);
 
+    let partial = temp_calibre_library();
+    fs::create_dir_all(&partial).unwrap();
+    let partial_db = partial.join("metadata.db");
+    let partial_conn = Connection::open(&partial_db).unwrap();
+    partial_conn
+        .execute_batch(
+            "CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT NOT NULL);
+             CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+             PRAGMA user_version = 28;",
+        )
+        .unwrap();
+    drop(partial_conn);
+    let partial_len = fs::metadata(&partial_db).unwrap().len();
+    assert!(matches!(
+        LibraryWriter::open(&partial),
+        Err(WriteError::WrongVersion)
+    ));
+    assert_eq!(fs::metadata(&partial_db).unwrap().len(), partial_len);
+    let _ = fs::remove_dir_all(&partial);
+
     let _ = fs::remove_dir_all(&root);
     let writer = LibraryWriter::create(&root).unwrap();
     let version: i32 = writer
@@ -1373,6 +1393,38 @@ fn calibre_writer_reuses_one_author_row() {
         )
         .unwrap();
     assert_eq!(herbert, 1);
+    writer
+        .add(&BookDraft {
+            title: "Emma".into(),
+            authors: vec!["austen, jane".into()],
+            file: None,
+        })
+        .unwrap();
+    writer
+        .add(&BookDraft {
+            title: "Pride and Prejudice".into(),
+            authors: vec!["Austen, Jane".into()],
+            file: None,
+        })
+        .unwrap();
+    let austen: i64 = writer
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM authors WHERE name = 'Austen| Jane'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(austen, 1);
+    let stored_case: String = writer
+        .connection()
+        .query_row(
+            "SELECT name FROM authors WHERE name = 'Austen| Jane'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored_case, "austen| jane");
     let _ = fs::remove_dir_all(&root);
 }
 

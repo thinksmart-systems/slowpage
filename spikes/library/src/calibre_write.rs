@@ -636,57 +636,28 @@ const AUTHOR_COPYWORDS: &[&str] = &[
     "studios",
 ];
 
-/// ASCII folder and file component. Unidecode, then the filename character
-/// rules: `朝花夕拾` is `Zhao Hua Xi Shi`.
+/// ASCII folder or file component from the `unidecode` crate.
+/// `朝花夕拾` becomes `Zhao Hua Xi Shi` because that is what this function returns.
 pub(crate) fn ascii_library_name(input: &str) -> String {
-    sanitize_file_name(&unidecode::unidecode(input).replace('?', "_"))
-}
-
-fn sanitize_file_name(name: &str) -> String {
-    let mut one = String::new();
-    for ch in name.chars() {
+    let decoded = unidecode::unidecode(input.trim()).replace(['/', '\\'], " ");
+    let mut name = String::new();
+    let mut pending_space = false;
+    for ch in decoded.chars() {
         if ch.is_whitespace() {
-            one.push(' ');
-        } else if (ch as u32) < 32
-            || matches!(
-                ch,
-                '\\' | '|' | '?' | '*' | '<' | '"' | ':' | '>' | '+' | '/'
-            )
-        {
-            one.push('_');
-        } else {
-            one.push(ch);
+            pending_space = !name.is_empty();
+            continue;
         }
+        if pending_space {
+            name.push(' ');
+            pending_space = false;
+        }
+        name.push(if ch == '?' { '_' } else { ch });
     }
-    let one = one.trim().to_string();
-    let (base, ext) = split_filename_ext(&one);
-    let mut base = if base.chars().all(|ch| ch == '.') && !base.is_empty() {
-        "_".to_string()
-    } else {
-        base.replace("..", "_")
-    };
-    if base.is_empty() && !ext.is_empty() {
-        base = "_".to_string();
-    }
-    let mut one = base + &ext;
-    if one.ends_with(['.', ' ']) {
-        one.pop();
-        one.push('_');
-    }
-    if one.starts_with('.') {
-        one.replace_range(..1, "_");
-    }
-    if one.is_empty() {
+    let name = name.trim().trim_matches('.').to_string();
+    if name.is_empty() {
         "Unknown".to_string()
     } else {
-        one
-    }
-}
-
-fn split_filename_ext(name: &str) -> (String, String) {
-    match name.rfind('.') {
-        Some(pos) if pos > 0 => (name[..pos].to_string(), name[pos..].to_string()),
-        _ => (name.to_string(), String::new()),
+        name
     }
 }
 
@@ -699,100 +670,18 @@ fn first_author_name(authors: &[String]) -> String {
 }
 
 fn book_relative_path(first_author: &str, title: &str, id: i64) -> String {
-    let id_part = format!(" ({id})");
-    let room = path_limit() - id_part.len() / 2 - 2;
-    let mut author = truncate_component(&ascii_library_name(first_author), room, 255);
-    author = author.trim_end_matches([' ', '.']).to_string();
-    if author.is_empty() {
-        author = "Unknown".to_string();
-    }
-    if windows_reserved(&author) {
-        author.push('w');
-    }
-    let mut title = truncate_component(
-        &ascii_library_name(title.trim_start()),
-        room,
-        255usize.saturating_sub(id_part.len()),
-    );
-    title = title.trim_end().to_string();
-    if title.is_empty() {
-        title = "Unknown".to_string();
-    }
-    format!("{author}/{title}{id_part}")
+    format!(
+        "{}/{} ({id})",
+        ascii_library_name(first_author),
+        ascii_library_name(title)
+    )
 }
 
 fn format_stem(title: &str, first_author: &str) -> String {
-    let ext_room = 14;
-    let room = if cfg!(windows) {
-        path_limit() - ext_room / 2 - 2
-    } else {
-        (path_limit() - ext_room - 2) / 2
-    };
-    let byte_room = (255usize.saturating_sub(ext_room + 3)) / 2;
-    let mut title = truncate_component(&ascii_library_name(title.trim_start()), room, byte_room);
-    title = title.trim_end().to_string();
-    if title.is_empty() {
-        title = "Unknown".to_string();
-    }
-    let author = truncate_component(&ascii_library_name(first_author), room, byte_room);
-    let mut name = format!("{title} - {author}");
-    while name.ends_with('.') {
-        name.pop();
-    }
-    if name.is_empty() {
-        "Unknown".to_string()
-    } else {
-        name
-    }
-}
-
-fn path_limit() -> usize {
-    if cfg!(windows) {
-        40
-    } else {
-        100
-    }
-}
-
-fn truncate_component(value: &str, chars: usize, bytes: usize) -> String {
-    let mut count = chars;
-    for (index, ch) in value.char_indices() {
-        if count == 0 {
-            return value[..index].to_string();
-        }
-        count -= 1;
-        if index + ch.len_utf8() > bytes {
-            return value[..index].to_string();
-        }
-    }
-    value.to_string()
-}
-
-fn windows_reserved(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        "con"
-            | "prn"
-            | "aux"
-            | "nul"
-            | "com1"
-            | "com2"
-            | "com3"
-            | "com4"
-            | "com5"
-            | "com6"
-            | "com7"
-            | "com8"
-            | "com9"
-            | "lpt1"
-            | "lpt2"
-            | "lpt3"
-            | "lpt4"
-            | "lpt5"
-            | "lpt6"
-            | "lpt7"
-            | "lpt8"
-            | "lpt9"
+    format!(
+        "{} - {}",
+        ascii_library_name(title),
+        ascii_library_name(first_author)
     )
 }
 
@@ -968,7 +857,7 @@ mod unit_tests {
     }
 
     #[test]
-    fn ascii_library_names_match_the_unihan_readings() {
+    fn ascii_library_names_for_the_fixture_titles() {
         assert_eq!(ascii_library_name("朝花夕拾"), "Zhao Hua Xi Shi");
         assert_eq!(ascii_library_name("三体"), "San Ti");
         assert_eq!(ascii_library_name("刘慈欣"), "Liu Ci Xin");

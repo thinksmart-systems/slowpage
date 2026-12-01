@@ -1,10 +1,10 @@
 # Tooling
 
-SuperReader is moving toward **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks. The Cargo workspace stays under **`spikes/`** in Phase 1 so open shell/verify PRs do not conflict.
+SuperReader is moving toward **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks. The Cargo workspace root is the repo `Cargo.toml`. The NSH macOS app is `apps/macos`. The other libraries stay under `spikes/`. `crates/superreader-typeset` is excluded and stays on its own graph.
 
 ## `just` recipes
 
-All `cargo` recipes use `--manifest-path spikes/Cargo.toml`. Build artifacts live under **`spikes/target/`**.
+All `cargo` recipes use `--manifest-path Cargo.toml`. Build artifacts live under the workspace **`target/`** at the repo root. This does not set `CARGO_TARGET_DIR`.
 
 | Recipe | Action |
 |--------|--------|
@@ -14,7 +14,7 @@ All `cargo` recipes use `--manifest-path spikes/Cargo.toml`. Build artifacts liv
 | `just lint` | Fast-model scan (`scripts/lint-no-fast-models.sh`), then `clippy -D warnings` on `spike-report` and `spike-bold-word-starts` |
 | `just doc` | `cargo doc` with `RUSTDOCFLAGS=-D warnings` |
 | `just bold-word-starts-ip` | Prefix-length tests plus the name and input scan |
-| `just deny` | `cargo deny check` on `spikes/Cargo.lock` |
+| `just deny` | `cargo deny check` on the repo `Cargo.lock` |
 | `just verify` | Serialized `scripts/verify` (see below; macOS UI harness) |
 | `just fixtures-fonts` | Checksummed OFL test fonts into `/tmp/superreader-fixtures` (not committed) |
 | `just clean-worktrees` | `scripts/cleanup-worktrees.sh` |
@@ -40,20 +40,20 @@ Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask
 
 ## Phase 2 layout and migration (after open PRs merge)
 
-Planned once branches that touch `spikes/shell` and `scripts/verify` have landed (PRs #8, #10, #13, #14, #15, panel shell, Books-white, and related):
+Planned once branches that touch the app and `scripts/verify` have landed (PRs #8, #10, #13, #14, #15, panel shell, Books-white, and related):
 
-1. **Workspace root** — Optional hoist to repo-root `Cargo.toml` / `Cargo.lock`, `cargo fmt --all`, and any `scripts/verify` path updates, each with a verify run on morris-mac.
-2. **Directory layout** — Move libraries to `crates/<name>`; move the NSH macOS app to `apps/macos`; keep `spikes/` only for time-boxed experiments worth retaining.
-3. **Documentation per crate** — `README.md` in each crate directory plus a `//!` crate doc on the library root.
-4. **CI expansion** — Every workspace crate in `fmt`, `clippy -D warnings`, `test`, and `doc` after clippy is fixed on `spike-shell`, `spike-pdf`, and `spike-epub`.
-5. **`scripts/verify` migration** — One verifiable slice per PR: doctor and subprocess spawn in shell; parsing of `webkit.json` / summaries in Rust.
-6. **Fixture build** — Optional: fold `build_books.py` into xtask.
+1. **Workspace root** — The repo-root `Cargo.toml` / `Cargo.lock` is in place because the app left `spikes/`. `cargo fmt --all` and a verify run on morris-mac are still open.
+2. **Directory layout** — The NSH macOS app is `apps/macos`. Moving the remaining libraries to `crates/<name>` is still open. `spikes/` still holds those libraries and the time-boxed experiments.
+3. **Documentation per crate** — `README.md` in each crate directory plus a `//!` crate doc on the library root. Still open.
+4. **CI expansion** — Every workspace crate in `fmt`, `clippy -D warnings`, `test`, and `doc` after clippy is fixed on `spike-shell`, `spike-pdf`, and `spike-epub`. Still open.
+5. **`scripts/verify` migration** — One verifiable slice per PR: doctor and subprocess spawn in shell; parsing of `webkit.json` / summaries in Rust. Still open. This slice only retargeted paths that pointed at `spikes/shell`.
+6. **Fixture build** — Optional: fold `build_books.py` into xtask. Still open.
 
 Phase 1 touches **no** files under `spikes/` or `scripts/verify`.
 
 ## CI scope (Phase 1)
 
-GitHub Actions uses **`working-directory: spikes`** (deny runs from repo root with `--manifest-path spikes/Cargo.toml`):
+GitHub Actions uses **`working-directory: spikes`**. Cargo walks up to the repo workspace. `cargo deny` does not walk up, so deny checks the repo workspace from the repo root with `--config deny.toml`, then checks `crates/superreader-typeset` on its own graph:
 
 | Job | Crates / scope |
 |-----|----------------|
@@ -61,7 +61,7 @@ GitHub Actions uses **`working-directory: spikes`** (deny runs from repo root wi
 | `clippy` | **`spike-report`** (`--lib`), **`spike-bold-word-starts`** (`--all-targets`, `-D warnings`) |
 | `test` | **`spike-report`**, **`spike-epub`** (`--lib`), **`spike-bold-word-starts`** (lib and integration tests) |
 | `doc` | **`spike-report`**, **`spike-epub`**, **`spike-bold-word-starts`** (`RUSTDOCFLAGS=-D warnings`) |
-| `deny` | Full `spikes/Cargo.lock` (licenses, advisories, bans, sources) |
+| `deny` | Repo `Cargo.lock` and the typeset graph (licenses, advisories, bans, sources) |
 | `no-fast-models` | `scripts/lint-no-fast-models.sh` on tracked `.cursor/`, `AGENTS.md`, and `docs/agents` |
 | `bold-word-starts-ip` | `scripts/lint-bold-word-starts.sh` |
 | `macos` | Phase 1 typography census: release `spike-shell` WKWebView reader and `typeset-gate` on the same GitHub-hosted macOS runner, Iowan Old Style and Songti SC. `scripts/typeset-census.sh`. A failed gate is recorded and does not by itself fail the job. A missing report does. |

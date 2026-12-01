@@ -34,4 +34,4 @@ grep -q '7..=512' "$ip"
 grep -q 'uniform_one_then_two_table' "$ip"
 grep -q 'public_fns_are_the_word_and_the_count' "$ip"
 
-cargo test --manifest-path spikes/Cargo.toml -p spike-bold-word-starts
+cargo test --manifest-path Cargo.toml -p spike-bold-word-starts

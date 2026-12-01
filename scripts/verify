@@ -29,7 +29,7 @@ NSH_VERSION = "0.7.2"
 
 ROOT = Path(__file__).resolve().parents[1]
 SPIKES = ROOT / "spikes"
-SHELL = SPIKES / "shell"
+SHELL = ROOT / "apps" / "macos"
 CARGO = Path.home() / ".local" / "bin" / "cargo"
 _TARGET_DIR: Path | None = None
 FIXTURES = Path(os.environ.get("SPIKE_FIXTURES", "/tmp/superreader-fixtures"))
@@ -4719,12 +4719,14 @@ def spike_pids():
 
 def forbidden_crates():
     hits = []
-    lock = SPIKES / "Cargo.lock"
+    lock = ROOT / "Cargo.lock"
     names = re.findall(r'^name = "([^"]+)"', lock.read_text(), re.M)
     for name in names:
         if name in ("epub", "mupdf"):
             hits.append(f"Cargo.lock package {name}")
-    for path in SPIKES.rglob("Cargo.toml"):
+    manifests = list(SPIKES.rglob("Cargo.toml"))
+    manifests.append(SHELL / "Cargo.toml")
+    for path in manifests:
         if "target" in path.parts:
             continue
         text = path.read_text()
@@ -5119,7 +5121,7 @@ def cargo_target_dir() -> Path:
 
 
 # Rust sources and package manifests. A fixture script is not a new shell.
-PRODUCT_RUST_TREES = ("rust-toolchain.toml", "spikes", "crates")
+PRODUCT_RUST_TREES = ("rust-toolchain.toml", "Cargo.toml", "Cargo.lock", "apps", "spikes", "crates")
 SHELL_ENV = ("SR_VERIFY_SHELL", "SR_VERIFY_SHELL_SHA", "SR_VERIFY_SHELL_SOURCE")
 MEASURE_ENV = ("SR_VERIFY_MEASURE", "SR_VERIFY_MEASURE_SHA", "SR_VERIFY_MEASURE_SOURCE")
 _PROVIDED: dict[str, dict | None] = {}
@@ -7194,13 +7196,13 @@ def top_cpu(limit=8):
 
 
 def reap_our_shells():
-    root = str(ROOT / "spikes" / "target")
+    roots = (str(ROOT / "target"), str(ROOT / "spikes" / "target"))
     proc = subprocess.run(["ps", "-axo", "pid=,command="], capture_output=True, text=True)
     for line in proc.stdout.splitlines():
         parts = line.strip().split(None, 1)
         if len(parts) != 2 or "spike-shell" not in parts[1]:
             continue
-        if root not in parts[1]:
+        if not any(root in parts[1] for root in roots):
             continue
         try:
             os.kill(int(parts[0]), 15)

@@ -24,7 +24,7 @@ on:
       - "scripts/check-reader-bundle.sh"
       - "scripts/packaged-open.sh"
       - "scripts/entitlements.plist"
-      - "spikes/shell/**"
+      - "apps/macos/**"
       - "spikes/pdf/**"
       - "spikes/report/**"
       - "assets/icon/**"
@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           scripts/updater-gate.sh
-          name="$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' spikes/shell/nsh.json | head -n 1)"
+          name="$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' apps/macos/nsh.json | head -n 1)"
           version="$(scripts/app-version.sh version)"
           if [ -z "$name" ]; then
             echo "nsh.json needs name" >&2
@@ -98,7 +98,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
-            spikes
+            .
             crates/superreader-typeset
 
       - name: Import the Developer ID and notarize

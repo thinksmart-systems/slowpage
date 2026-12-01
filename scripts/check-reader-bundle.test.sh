@@ -150,7 +150,7 @@ if [ -e "$root/assets/app-icon/AppIcon-1024.png" ]; then
   echo "D3 icon is still in the tree" >&2
   exit 1
 fi
-if ! grep -F -q 'assets/icon/Slowpage.png' "$root/spikes/shell/nsh.json"; then
+if ! grep -F -q 'assets/icon/Slowpage.png' "$root/apps/macos/nsh.json"; then
   echo "nsh.json does not point at Slowpage.png" >&2
   exit 1
 fi

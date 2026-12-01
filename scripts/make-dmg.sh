@@ -5,7 +5,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-manifest="$root/spikes/shell/nsh.json"
+manifest="$root/apps/macos/nsh.json"
 name="$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest" | head -n 1)"
 if [ -z "$name" ]; then
   echo "nsh.json needs name" >&2

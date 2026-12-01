@@ -6148,7 +6148,7 @@ mod tests {
     fn a_pdf_goto_click_lands_on_the_page_and_keeps_one_return() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../pdf/fixtures/goto-links.pdf"
+            "/../../spikes/pdf/fixtures/goto-links.pdf"
         );
         let bytes = std::fs::read(path).unwrap();
         let (doc, _, _) = spike_pdf::Document::open(

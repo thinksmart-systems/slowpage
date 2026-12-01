@@ -30,7 +30,7 @@ Preconditions:
 - `scripts/verify --doctor` passes.
 - The machine can run five release rasters of the 75-page GPT-3 PDF.
 
-- **Chrome.** `nsh test spikes/shell/shell.test.tsx` opens `SpikeApp` headless. The four `nsh-*` rows follow the JUnit file.
+- **Chrome.** `nsh test apps/macos/shell.test.tsx` opens `SpikeApp` headless. The four `nsh-*` rows follow the JUnit file.
 - **One page.** The PDF and EPUB launches each expose one `N/M` string. Two numbers fail `single-page`.
 - **Zoom.** The zoom 2x launch uses `SPIKE_DRAG=1` and `SPIKE_SCALE=zoom-2x`. The band is taller than the retina band, and the ink is still inside it.
 - **Floors.** `spike-measure pdf pdfium retina-1x` runs five times. `pdf-open-to-first` fails when the median is 100 ms or more. `pdf-later-page` fails when the median is over 16.7 ms. Errors, a short bitmap, or fewer than two phrase hits fail both rows.

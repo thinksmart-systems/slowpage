@@ -6,7 +6,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-file="${1:-$root/spikes/shell/nsh.json}"
+file="${1:-$root/apps/macos/nsh.json}"
 
 if [ ! -f "$file" ]; then
   echo "missing $file" >&2

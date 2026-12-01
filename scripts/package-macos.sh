@@ -6,7 +6,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-manifest="$root/spikes/shell/nsh.json"
+manifest="$root/apps/macos/nsh.json"
 version="$("$root/scripts/app-version.sh" version "$manifest")"
 build_number="$("$root/scripts/app-version.sh" build "$manifest")"
 
@@ -34,7 +34,7 @@ fi
 if [ "${icon_rel#/}" != "$icon_rel" ]; then
   icon="$icon_rel"
 else
-  icon="$root/spikes/shell/$icon_rel"
+  icon="$root/apps/macos/$icon_rel"
 fi
 if [ ! -f "$icon" ]; then
   echo "missing app icon at $icon" >&2
@@ -60,7 +60,7 @@ if [ ! -f "$pdfium_lib" ]; then
   license_root="/tmp/pdfium"
 fi
 
-cargo build --manifest-path "$root/spikes/Cargo.toml" -p spike-shell -p spike-icon --release
+cargo build --manifest-path "$root/Cargo.toml" -p spike-shell -p spike-icon --release
 target_dir="$("$root/scripts/cargo-target-dir.sh")"
 reader="$target_dir/release/spike-shell"
 if [ ! -x "$reader" ]; then

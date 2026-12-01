@@ -3605,19 +3605,33 @@ fn margin_fit(page: &Rect, page_w: f64, page_h: f64) -> spike_library::margin::F
     }
 }
 
+fn saved_note(
+    before: &spike_library::margin::NoteField,
+    after: &spike_library::margin::NoteField,
+) -> bool {
+    after.notice.is_empty()
+        && after.body.is_empty()
+        && after.fingerprint.is_some()
+        && after.fingerprint != before.fingerprint
+}
+
 pub(crate) fn commit_margin(
     field: &spike_library::margin::NoteField,
     submitted: &str,
     visible: &spike_library::margin::Visible,
 ) -> spike_library::margin::NoteField {
     let path = crate::settings::support_dir().join("annotations.sqlite");
-    spike_library::margin::on_return(
+    let next = spike_library::margin::on_return(
         spike_library::margin::ReturnKind::Key,
         field,
         submitted,
         visible,
         &path,
-    )
+    );
+    if saved_note(field, &next) {
+        spike_pdf::invalidate_saved_marks();
+    }
+    next
 }
 
 /// The annotation column is on screen, so its inputs are in the tree.
@@ -3652,7 +3666,11 @@ pub(crate) fn commit_ink(
     visible: &spike_library::margin::Visible,
 ) -> spike_library::margin::MarginInk {
     let path = crate::settings::support_dir().join("annotations.sqlite");
-    spike_library::margin::submit_new(ink, submitted, visible, &path)
+    let next = spike_library::margin::submit_new(ink, submitted, visible, &path);
+    if saved_note(&ink.new_note, &next.new_note) {
+        spike_pdf::invalidate_saved_marks();
+    }
+    next
 }
 
 pub(crate) fn commit_card(
@@ -3661,7 +3679,11 @@ pub(crate) fn commit_card(
     submitted: &str,
 ) -> spike_library::margin::MarginInk {
     let path = crate::settings::support_dir().join("annotations.sqlite");
-    spike_library::margin::submit_card(ink, key, submitted, &path).0
+    let (next, wrote) = spike_library::margin::submit_card(ink, key, submitted, &path);
+    if wrote == spike_library::margin::CardWrite::Saved {
+        spike_pdf::invalidate_saved_marks();
+    }
+    next
 }
 
 pub(crate) fn absorb_margin(

@@ -4,16 +4,16 @@ A highlight can carry Morris's note. `@alan` in that note embeds alan in-process
 
 ## Sub-features
 
-- `comment-note` is pending. The window has no control that writes a note onto a highlight.
+- `comment-note` is pending. Return saves a non-empty note through `on_return`. The verify row stays pending until a window proof.
 - `comment-ui` is pending. A stored note can draw in the margin. Creating, editing, and replying from the window are not in this slice.
 - `alan-spawn` is pending. The spike does not embed `alan`. The milestone waits on `docs/roadmap.md`.
 - `superreader-json` is pending. The `superreader` command is not in this repo.
-- `annotations-sqlite` is pending. `annotations.sqlite` can store a note and a reply. The window cannot create either, and nothing syncs them.
+- `annotations-sqlite` is pending. A fitted drag selects and does not insert. Return with a non-empty body inserts that book and page, including the pdfium quads. An empty body is rejected. Nothing syncs the file.
 
 ## How to get to it (user POV)
 
-- Drag a passage and highlight it. That part is the PDF and EPUB highlight checks.
-- Write a note on the highlight. There is no control for this.
+- Drag a passage. That selects it. The PDF and EPUB highlight checks score the yellow band.
+- Write a note and press Return. `on_return` saves a non-empty body. An empty body stays unsaved.
 - Type `@alan` and a question. There is no comment field.
 - Read the library back with `superreader` JSON. There is no command.
 
@@ -31,6 +31,6 @@ Preconditions:
 
 ## Gotchas
 
-- A yellow highlight is not a comment thread. Do not pass `comment-note` from `pdf-highlight-ink`.
+- A yellow highlight is not a comment thread. Do not pass `comment-note` or `comment-ui` from `pdf-highlight-ink` or from a stored PDF highlight.
 - The anchor types in `spikes/report` are the value a later thread would store. Their presence in Rust is not the comment UI.
 - alan's Seatbelt sandbox is irrelevant until the command exists. Do not fake a JSON reply.

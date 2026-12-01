@@ -1,4 +1,4 @@
-# SuperReader verification map
+# Slowpage verification map
 
 This directory is the maintained source for the checks `scripts/verify` runs. Read it before driving the spike by hand, then use the matching feature file.
 

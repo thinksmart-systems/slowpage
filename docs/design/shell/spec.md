@@ -207,7 +207,7 @@ S1 removes three temporary paths. It does not repair them.
 - The `open -a` and Finder Open With checks. S1 does not make those checks pass.
 - The bare shelf screen in `spikes/shell/src/onboarding.rs`. That screen is a white window with **Drop a book to open it**, **Import from Apple Books**, **calibre library**, and **Folder** centered in it.
 
-`spikes/library` stays. `Catalog` is the store S2 draws. The checks in `.cursor/skills/verify-superreader/features/library-shelf.md` describe the bare shelf. S1 deletes those checks with the screen. It does not retarget them at the new card.
+`spikes/library` stays. `Catalog` is the store S2 draws. The checks in `.cursor/skills/verify-slowpage/features/library-shelf.md` describe the bare shelf. S1 deletes those checks with the screen. It does not retarget them at the new card.
 
 ## Slices
 

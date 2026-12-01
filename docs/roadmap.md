@@ -6,7 +6,7 @@ Done on 2026-11-03. PDF is pdfium. EPUB is the system WKWebView. UNDER RE-EVALUA
 
 ## 2. Verification skill
 
-Add the verify-superreader skill with `/create-verification-skill`, so later changes are checked against the goals and the walkthroughs.
+Add the verify-slowpage skill with `/create-verification-skill`, so later changes are checked against the goals and the walkthroughs.
 
 ## Next tracer bullets
 
@@ -59,6 +59,9 @@ The reader-first section names the next work. This list waits. The items below w
 - [Pull request 45](https://github.com/thinksmart-systems/slowpage/pull/45), PDF pages in the EPUB view. One PDF page fit inside the white card, with arrow keys turning pages. Still missing after that: animation, trackpad, edge click, and the footer page number.
 - [Pull request 47](https://github.com/thinksmart-systems/slowpage/pull/47), per-PR verify selection and a single `spike-shell` session.
 - Repo cleanup, including worktree cleanup in `scripts/cleanup-worktrees.sh`.
+
+This slice renamed the verify skill to `.cursor/skills/verify-slowpage`. No `superreader-core` crate is in the tree, so this slice does not add `slowpage-core`. The shell stays at `spikes/shell`. `crates/superreader-typeset` and the `SUPERREADER_*` environment variables and `/tmp/superreader-*` paths keep those names. The Phase 2 layout in `docs/tooling.md` remains open.
+
 - Calibre compatibility beyond the catalog `spikes/library` already reads. Writes, schema user_version 28, search, and the rest of the Library checklist below.
 - [Pull request 14](https://github.com/thinksmart-systems/slowpage/pull/14). The shell spec replaces its split into A1, A2, A3, B1, and B2. The margin mockup replaces B1 and B2 as the annotation next step, and that mockup is an approval, not a code start.
 - Reading chrome leftovers from [pull request 8](https://github.com/thinksmart-systems/slowpage/pull/8). The shell reading window now shares one fade for the traffic lights and the book title, for an EPUB and for a PDF. The dev spike path is unchanged. Checklist item 8's behavior is that clock. A Mac window was not run. That is not a pass. Do not put the AppKit toolbar back. The 朝花夕拾 narrow-window two-column bug and the page scrubber stay here too.

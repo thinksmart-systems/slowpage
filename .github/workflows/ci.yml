@@ -194,6 +194,14 @@ jobs:
             an_outline_choice_lands_on_that_page_and_returns \
             the_reading_window_offers_a_back_control_and_all_books \
             a_sidebar_reverse_keeps_the_departing_card \
+            the_base_is_behind_window_vibrancy_unless_immersive_or_solid \
+            glass_is_only_on_macos_26_and_otherwise_a_visual_effect \
+            reduce_transparency_makes_the_plates_opaque \
+            cards_paper_and_margin_cards_stay_opaque_white \
+            the_card_inset_is_six_on_every_side_and_immersive_is_flush \
+            reduce_motion_skips_the_ease_and_lands_on_the_same_frame \
+            reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
+            reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha \
             | tee "$log"
           for name in \
             a_stored_page_does_not_open_the_shelf_launch \
@@ -293,10 +301,20 @@ jobs:
             a_pdf_goto_click_lands_on_the_page_and_keeps_one_return \
             an_outline_choice_lands_on_that_page_and_returns \
             the_reading_window_offers_a_back_control_and_all_books \
-            a_sidebar_reverse_keeps_the_departing_card
+            a_sidebar_reverse_keeps_the_departing_card \
+            the_base_is_behind_window_vibrancy_unless_immersive_or_solid \
+            glass_is_only_on_macos_26_and_otherwise_a_visual_effect \
+            reduce_transparency_makes_the_plates_opaque \
+            cards_paper_and_margin_cards_stay_opaque_white \
+            the_card_inset_is_six_on_every_side_and_immersive_is_flush \
+            reduce_motion_skips_the_ease_and_lands_on_the_same_frame \
+            reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
+            reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha
           do
             grep -E "test .*(::)?${name} \\.\\.\\. ok$" "$log"
           done
+      - name: Shell material host
+        run: cargo test -p spike-shell --test material_host
       - name: Cache typesetter fixture fonts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

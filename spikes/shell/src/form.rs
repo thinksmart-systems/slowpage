@@ -2231,7 +2231,7 @@ fn paint(
     if veil < 0.999 {
         root = root.opacity(veil).pointer_events(PointerEvents::BoxNone);
     }
-    if placed.gray {
+    if placed.gray && !crate::material::base_shows() {
         root = root
             .bg_linear_to_b()
             .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
@@ -2411,23 +2411,48 @@ fn sidebar_pane(
     column.into_element()
 }
 
+/// The source menu in top-left layout space, except `bottom`, which is the
+/// distance from the bottom of the content view. Three 32-point rows and
+/// 6 points of padding on each end.
+pub(crate) struct SourceMenuBox {
+    pub x: f64,
+    pub bottom: f64,
+    pub w: f64,
+    pub h: f64,
+}
+
+pub(crate) fn source_menu_box() -> SourceMenuBox {
+    let pad = 6.0;
+    let row_h = 32.0;
+    let rows = 3.0;
+    SourceMenuBox {
+        x: f64::from(crate::tokens::SIDE_PAD_X),
+        bottom: f64::from(crate::tokens::SIDE_PAD_BOTTOM) + f64::from(crate::tokens::ROW_H),
+        w: 188.0,
+        h: pad * 2.0 + row_h * rows,
+    }
+}
+
 fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> AnyElement {
     let choices = [
         ("Apple Books", Peer::AppleBooks),
         ("calibre", Peer::Calibre),
         ("添加文件夹", Peer::AddFolder),
     ];
+    let menu_box = source_menu_box();
     let mut list = view()
         .absolute()
-        .left(px(crate::tokens::SIDE_PAD_X))
-        .bottom(px(crate::tokens::SIDE_PAD_BOTTOM + crate::tokens::ROW_H))
-        .w(px(188.0))
+        .left(px(menu_box.x as f32))
+        .bottom(px(menu_box.bottom as f32))
+        .w(px(menu_box.w as f32))
+        .h(px(menu_box.h as f32))
         .rounded(px(12.0))
-        .bg(rgb(0x00FF_FFFF).to_hsla())
-        .shadow_lg()
-        .p(px(6.0))
-        .flex()
-        .flex_col();
+        .test_id("slowpage.anchor.menu");
+    list = match crate::material::face(crate::material::Slot::Menu) {
+        crate::material::Face::Solid => list.bg(rgb(0x00FF_FFFF).to_hsla()),
+        crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
+    };
+    list = list.shadow_lg().p(px(6.0)).flex().flex_col();
     for (label, peer) in choices {
         let menu = menu.clone();
         let on_peer = on_peer.clone();
@@ -2791,18 +2816,20 @@ pub fn reading_chrome(
                 w: SIDEBAR_W,
                 h: size.height,
             };
-            root = root.child(
-                view()
-                    .absolute()
-                    .left(px(0.0))
-                    .top(px(0.0))
-                    .w(px(SIDEBAR_W as f32))
-                    .h(px(size.height as f32))
-                    .pointer_events(PointerEvents::Auto)
-                    .bg_linear_to_b()
-                    .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
-                    .gradient_to(rgb(crate::tokens::FIELD_BOTTOM).to_hsla()),
-            );
+            if !crate::material::base_shows() {
+                root = root.child(
+                    view()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .w(px(SIDEBAR_W as f32))
+                        .h(px(size.height as f32))
+                        .pointer_events(PointerEvents::Auto)
+                        .bg_linear_to_b()
+                        .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
+                        .gradient_to(rgb(crate::tokens::FIELD_BOTTOM).to_hsla()),
+                );
+            }
             root = root.child(sidebar_pane(
                 Some(rect),
                 &placed,
@@ -2938,15 +2965,22 @@ pub fn reading_margin(
         root = root.opacity(fade);
     }
     if let Some(rect) = column_rect {
-        root = root.child(
-            view()
-                .absolute()
-                .left(px(rect.x as f32))
-                .top(px(rect.y as f32))
-                .w(px(rect.w as f32))
-                .h(px(rect.h as f32))
-                .bg(rgb(FIELD_HEX).to_hsla()),
-        );
+        let mut field = view()
+            .absolute()
+            .left(px(rect.x as f32))
+            .top(px(rect.y as f32))
+            .w(px(rect.w as f32))
+            .h(px(rect.h as f32));
+        field = if frame.covers {
+            let field = field.test_id("slowpage.anchor.drawer");
+            match crate::material::face(crate::material::Slot::Drawer) {
+                crate::material::Face::Solid => field.bg(rgb(FIELD_HEX).to_hsla()),
+                crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => field,
+            }
+        } else {
+            field.bg(rgb(FIELD_HEX).to_hsla())
+        };
+        root = root.child(field);
         root = root.child(column_tabs(
             rect,
             column.clone(),
@@ -3036,6 +3070,7 @@ pub fn reading_margin(
         root = root.child(margin_toggle(
             form.clone(),
             row,
+            size.width,
             stage.clone(),
             note.clone(),
         ));
@@ -4245,10 +4280,14 @@ fn immersive_button(form: Signal<Form>, seat: Rect, plate: bool, stage: ElementR
         .items_center()
         .justify_center()
         .accessible(true)
-        .label("Immersive Reading");
-    if plate {
-        button = button.bg(wash(crate::tokens::ROW_ON_ALPHA));
-    }
+        .label("Immersive Reading")
+        .test_id("slowpage.anchor.immersive");
+    button = match crate::material::face(crate::material::Slot::ImmersiveButton) {
+        crate::material::Face::Solid if plate => button.bg(wash(crate::tokens::ROW_ON_ALPHA)),
+        crate::material::Face::Solid
+        | crate::material::Face::Glass
+        | crate::material::Face::Vibrancy(_) => button,
+    };
     button = button.on_press(move || {
         apply_immersive(&form, true, false, &stage);
     });
@@ -4261,22 +4300,24 @@ fn immersive_button(form: Signal<Form>, seat: Rect, plate: bool, stage: ElementR
 fn margin_toggle(
     form: Signal<Form>,
     chrome: crate::tokens::ChromeIn,
+    width: f64,
     stage: ElementRef,
     note: Signal<spike_library::margin::MarginInk>,
 ) -> AnyElement {
-    let top = chrome.top.max(0.0) + crate::tokens::TOGGLE_TOP;
+    let seat = crate::ease::margin_toggle_seat(width, f64::from(chrome.top.max(0.0)));
     let mut button = view()
         .absolute()
-        .right(px(crate::tokens::CHAT_PAD_X))
-        .top(px(top))
-        .w(px(crate::tokens::TOGGLE_SIZE))
-        .h(px(crate::tokens::TOGGLE_SIZE))
+        .left(px(seat.x as f32))
+        .top(px(seat.y as f32))
+        .w(px(seat.w as f32))
+        .h(px(seat.h as f32))
         .rounded(px(crate::tokens::TOGGLE_RADIUS))
         .flex()
         .items_center()
         .justify_center()
         .accessible(true)
         .label("批注")
+        .test_id("slowpage.anchor.margin")
         .on_press(move || {
             let (next, released) = press_margin_toggle(form.get(), &note.get());
             if released != note.get() {

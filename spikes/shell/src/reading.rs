@@ -426,6 +426,19 @@ pub fn step_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
     clock
 }
 
+/// The alpha `step_chrome` reaches once the delay and the steps are over.
+/// Reduce Motion uses this so the fade does not travel.
+pub fn snap_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
+    clock.generation = sample.generation;
+    clock.away_ms = None;
+    if sample.cut || !sample.focused || !sample.pointer_at_top {
+        clock.alpha = 0.0;
+    } else {
+        clock.alpha = 1.0;
+    }
+    clock
+}
+
 fn approach_chrome(current: f32, target: f32) -> f32 {
     let delta = target - current;
     if delta.abs() <= CHROME_STEP {
@@ -2522,6 +2535,46 @@ mod tests {
             dt_ms,
             cut,
         }
+    }
+
+    #[test]
+    fn reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha() {
+        let shown = chrome_sample(1, true, true, 16, false);
+        let mut clock = ChromeFade {
+            alpha: 0.0,
+            generation: 1,
+            away_ms: None,
+        };
+        let snap = snap_chrome(clock, shown);
+        for _ in 0..8 {
+            clock = step_chrome(clock, shown);
+        }
+        assert!((snap.alpha - clock.alpha).abs() < 0.001);
+        assert!((snap.alpha - 1.0).abs() < 0.001);
+
+        let hiding = chrome_sample(1, false, true, 50, false);
+        let mut clock = ChromeFade {
+            alpha: 1.0,
+            generation: 1,
+            away_ms: None,
+        };
+        let snap = snap_chrome(clock, hiding);
+        for _ in 0..40 {
+            clock = step_chrome(clock, hiding);
+        }
+        assert!((snap.alpha - clock.alpha).abs() < 0.001);
+        assert!(snap.alpha.abs() < 0.001);
+        assert!(snap.away_ms.is_none());
+
+        let blurred = snap_chrome(
+            ChromeFade {
+                alpha: 1.0,
+                generation: 1,
+                away_ms: Some(10),
+            },
+            chrome_sample(1, true, false, 16, false),
+        );
+        assert_eq!(blurred.alpha, 0.0);
     }
 
     #[test]

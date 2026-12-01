@@ -598,18 +598,32 @@ enum Mode {
 }
 
 impl State {
-    fn paint_shell(&self, bounds: NSRect) {
+    fn paint_shell(&self, view: &StageView, bounds: NSRect) {
         let Some(ctx) = current_context() else {
             return;
         };
-        unsafe {
-            let (red, green, blue) = if crate::chrome::shell_on() {
-                (235.0 / 255.0, 235.0 / 255.0, 238.0 / 255.0)
-            } else {
-                crate::reading::paper_rgb()
-            };
-            CGContext::set_rgb_fill_color(Some(&ctx), red, green, blue, 1.0);
-            CGContext::fill_rect(Some(&ctx), bounds);
+        let fill = crate::material::stage_fill_now();
+        let ns: &NSView = unsafe { &*std::ptr::from_ref(view).cast::<NSView>() };
+        crate::material::note_layer(ns, matches!(fill, crate::material::Fill::Clear));
+        match fill {
+            crate::material::Fill::Clear => {
+                CGContext::clear_rect(Some(&ctx), bounds);
+            }
+            crate::material::Fill::Paper => {
+                let (red, green, blue) = crate::reading::paper_rgb();
+                CGContext::set_rgb_fill_color(Some(&ctx), red, green, blue, 1.0);
+                CGContext::fill_rect(Some(&ctx), bounds);
+            }
+            crate::material::Fill::Field => {
+                CGContext::set_rgb_fill_color(
+                    Some(&ctx),
+                    235.0 / 255.0,
+                    235.0 / 255.0,
+                    238.0 / 255.0,
+                    1.0,
+                );
+                CGContext::fill_rect(Some(&ctx), bounds);
+            }
         }
     }
 
@@ -674,7 +688,7 @@ impl State {
             self.stage_w = bounds.size.width;
             self.stage_h = bounds.size.height;
         }
-        self.paint_shell(bounds);
+        self.paint_shell(view, bounds);
         if self.mode == Mode::Empty {
             return;
         }

@@ -400,6 +400,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
         return;
     }
     let _release = Release(&rt.entering);
+    crate::material::sync_window(window);
     rt.page.set(page);
     // `set_level` replaces the collection behavior with `MoveToActiveSpace`.
     // The green button and `toggleFullScreen:` both no-op without
@@ -466,6 +467,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
             rt.lights.set(alpha);
             remember_shared(rt, alpha);
             clear_shell_chrome(window);
+            crate::material::dismiss_plate(window, "slowpage.plate.title");
             place_contents_button(window, rt, alpha);
         } else {
             let shown = hover_target(window);
@@ -473,8 +475,11 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
                 place_fullscreen_lights(window, if shown > 0.5 { 1.0 } else { 0.0 });
                 rt.lights.set(shown);
                 clear_shell_chrome(window);
+                crate::material::dismiss_plate(window, "slowpage.plate.title");
                 if rt.reading.get() {
                     place_contents_button(window, rt, if shown > 0.5 { 1.0 } else { 0.0 });
+                } else {
+                    retire_contents_plate(window, rt);
                 }
             } else {
                 paint_lights(window, 1.0);
@@ -484,6 +489,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
             }
         }
         rt.full.set(true);
+        sync_hud_plates(window);
         write_json(window, rt, true);
         return;
     }
@@ -566,10 +572,11 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
     paint_lights(window, next);
     if shell_on() {
         clear_shell_chrome(window);
+        crate::material::dismiss_plate(window, "slowpage.plate.title");
         if rt.reading.get() {
             place_contents_button(window, rt, next);
-        } else if let Some(button) = rt.contents_button.borrow().clone() {
-            button.setHidden(true);
+        } else {
+            retire_contents_plate(window, rt);
         }
     } else {
         place_contents(window, rt, next);
@@ -593,7 +600,35 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
     if let Some(measured) = measure_traffic_bar(window) {
         *rt.traffic.borrow_mut() = Some(measured);
     }
+    sync_hud_plates(window);
     write_json(window, rt, false);
+}
+
+fn sync_hud_plates(window: &NSWindow) {
+    for (anchor, plate, slot) in [
+        (
+            "slowpage.anchor.menu",
+            "slowpage.plate.menu",
+            crate::material::Slot::Menu,
+        ),
+        (
+            "slowpage.anchor.drawer",
+            "slowpage.plate.drawer",
+            crate::material::Slot::Drawer,
+        ),
+        (
+            "slowpage.anchor.immersive",
+            "slowpage.plate.immersive",
+            crate::material::Slot::ImmersiveButton,
+        ),
+        (
+            "slowpage.anchor.margin",
+            "slowpage.plate.margin",
+            crate::material::Slot::MarginToggle,
+        ),
+    ] {
+        crate::material::sync_anchor_plate(window, anchor, plate, slot);
+    }
 }
 
 pub fn paint_paper_layer(view: &AnyObject) {
@@ -1461,7 +1496,11 @@ fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
         dt_ms: dt,
         cut: rt.chrome_cut.replace(false),
     };
-    let clock = crate::reading::step_chrome(rt.chrome_fade.get(), sample);
+    let clock = if crate::material::reduce_motion() {
+        crate::reading::snap_chrome(rt.chrome_fade.get(), sample)
+    } else {
+        crate::reading::step_chrome(rt.chrome_fade.get(), sample)
+    };
     rt.chrome_fade.set(clock);
     f64::from(clock.alpha)
 }
@@ -1558,11 +1597,47 @@ pub(crate) fn contents_button_frame(
     (x, y, icon, icon)
 }
 
+fn retire_contents_plate(window: &NSWindow, rt: &Runtime) {
+    if let Some(button) = rt.contents_button.borrow().clone() {
+        button.setHidden(true);
+    }
+    crate::material::sync_anchor_plate(
+        window,
+        CONTENTS_ID,
+        "slowpage.plate.contents",
+        crate::material::Slot::Contents,
+    );
+}
+
+/// The contents control in the content view. This is the frame
+/// `place_contents_button` installs. It is the zoom button plus 26 points.
+pub(crate) fn contents_control_frame(window: &NSWindow, icon: f64) -> Option<NSRect> {
+    let content = window.contentView()?;
+    let zoom = window.standardWindowButton(NSWindowButton::ZoomButton)?;
+    let zoom_frame = button_window_frame(&zoom);
+    let (x, y, width, height) = contents_button_frame(
+        zoom_frame.origin.x,
+        zoom_frame.origin.y,
+        zoom_frame.size.width,
+        zoom_frame.size.height,
+        icon,
+    );
+    let host = content_window_frame(&content);
+    let local_x = x - host.origin.x;
+    let local_bottom = y - host.origin.y;
+    let local_y = if content.isFlipped() {
+        content.bounds().size.height - local_bottom - height
+    } else {
+        local_bottom
+    };
+    Some(NSRect::new(
+        NSPoint::new(local_x, local_y),
+        NSSize::new(width, height),
+    ))
+}
+
 fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
     let Some(content) = window.contentView() else {
-        return;
-    };
-    let Some(zoom) = window.standardWindowButton(NSWindowButton::ZoomButton) else {
         return;
     };
     let Some(image) = icons::contents_image() else {
@@ -1587,32 +1662,21 @@ fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
         created
     };
     button.setImage(Some(&image));
-    let zoom_frame = button_window_frame(&zoom);
-    let (x, y, width, height) = contents_button_frame(
-        zoom_frame.origin.x,
-        zoom_frame.origin.y,
-        zoom_frame.size.width,
-        zoom_frame.size.height,
-        image.size().width.max(18.0),
-    );
-    let host = content_window_frame(&content);
-    let local_x = x - host.origin.x;
-    let local_bottom = y - host.origin.y;
-    let flipped: bool = unsafe { msg_send![&*content, isFlipped] };
-    let local_y = if flipped {
-        content.bounds().size.height - local_bottom - height
-    } else {
-        local_bottom
+    let Some(frame) = contents_control_frame(window, image.size().width.max(18.0)) else {
+        return;
     };
     let _ = mtm;
-    button.setFrame(NSRect::new(
-        NSPoint::new(local_x, local_y),
-        NSSize::new(width, height),
-    ));
+    button.setFrame(frame);
     button.setAlphaValue(alpha);
     button.setHidden(alpha < 0.02);
     button.setEnabled(alpha >= 0.9);
     content.addSubview(&button);
+    crate::material::sync_anchor_plate(
+        window,
+        CONTENTS_ID,
+        "slowpage.plate.contents",
+        crate::material::Slot::Contents,
+    );
 }
 
 pub fn bind_contents(rt: &Runtime, target: &AnyObject) {
@@ -1685,7 +1749,15 @@ fn place_hover_title(window: &NSWindow, rt: &Runtime, shown: &str, alpha: f64) {
             &*field,
             setFrame: NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
         ];
+        let ident = NSString::from_str(TITLE_ID);
+        let _: () = msg_send![&*field, setIdentifier: &*ident];
     }
+    crate::material::sync_anchor_plate(
+        window,
+        TITLE_ID,
+        "slowpage.plate.title",
+        crate::material::Slot::Title,
+    );
 }
 
 fn apply_appearance(window: &NSWindow) {
@@ -1763,9 +1835,7 @@ pub const TOOLBAR_ORDER: [&str; 5] = [
 
 fn place_contents(window: &NSWindow, rt: &Runtime, alpha: f64) {
     if std::env::var("SPIKE_ICON").ok().as_deref() == Some("0") {
-        if let Some(button) = rt.contents_button.borrow().clone() {
-            button.setHidden(true);
-        }
+        retire_contents_plate(window, rt);
         if let Some(toolbar) = window.toolbar() {
             clear_contents(&toolbar);
         }

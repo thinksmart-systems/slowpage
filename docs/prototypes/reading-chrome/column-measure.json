@@ -1,0 +1,11 @@
+{
+  "engine": "glyph-run compose_box",
+  "cjk_face": "/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf",
+  "note": "Droid Sans Fallback stands in for Songti SC. The column count is the glyph x clusters, not the face.",
+  "cases": [
+    {"name": "narrow-fitted-578", "page_w": 336, "page_h": 516, "pages": 4, "content_left": 36.96, "content_right": 299.04, "glyph_min_x": 36.96, "glyph_max_x": 309.04, "worst_interior_gap_px": 16.25, "worst_gap_page": 0, "lines_with_gap_over_40px": 0, "two_columns": false},
+    {"name": "card-578", "page_w": 566, "page_h": 516, "pages": 3, "content_left": 62.26, "content_right": 503.74, "glyph_min_x": 62.26, "glyph_max_x": 513.74, "worst_interior_gap_px": 11.88, "worst_gap_page": 0, "lines_with_gap_over_40px": 0, "two_columns": false},
+    {"name": "paperback", "page_w": 534, "page_h": 819, "pages": 2, "content_left": 58.74, "content_right": 475.26, "glyph_min_x": 58.74, "glyph_max_x": 485.26, "worst_interior_gap_px": 11.94, "worst_gap_page": 0, "lines_with_gap_over_40px": 0, "two_columns": false},
+    {"name": "wide-card", "page_w": 900, "page_h": 700, "pages": 1, "content_left": 99.00, "content_right": 801.00, "glyph_min_x": 99.00, "glyph_max_x": 801.00, "worst_interior_gap_px": 10.86, "worst_gap_page": 0, "lines_with_gap_over_40px": 0, "two_columns": false}
+  ]
+}

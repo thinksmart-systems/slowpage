@@ -1,0 +1,307 @@
+/* Throwaway reading-chrome comparison. Not the product. */
+
+:root {
+  --field-top: #eeeef0;
+  --field-bottom: #e9e9ec;
+  --card: #ffffff;
+  --ink: #1d1d1f;
+  --page-ink: #1c1915;
+  --title: #5c544a;
+  --quiet: rgba(60, 60, 67, 0.72);
+  --icon: #1d1d1f;
+  --track: rgba(60, 60, 67, 0.28);
+  --pill: #c7c7cc;
+  --thumb: #6e6e73;
+  --wash: rgba(0, 0, 0, 0.05);
+  --ring: rgba(0, 0, 0, 0.07);
+  --chrome: 48px;
+  --center: 24px;
+  --hit: 28px;
+  --inset: 6px;
+  --radius: 12px;
+  --footer: 64px;
+  --margin: 240px;
+  --note: 208px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "WenQuanYi Micro Hei", sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  background: #f2f2f4;
+  color: var(--ink);
+}
+
+body.shot {
+  background: var(--field-top);
+  overflow: hidden;
+}
+
+.switcher {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 24px 8px;
+}
+
+.switcher h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.lede, .trade {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.row-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+button.pick, button.key {
+  font: inherit;
+  font-size: 13px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.05);
+  color: var(--ink);
+}
+
+button.pick.on, button.key.on {
+  background: rgba(0, 0, 0, 0.07);
+  font-weight: 600;
+}
+
+.stage {
+  display: flex;
+  justify-content: center;
+  padding: 12px 24px 36px;
+}
+
+body.shot .switcher { display: none; }
+body.shot .stage { padding: 0; }
+
+.win {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: linear-gradient(var(--field-top), var(--field-bottom));
+  user-select: none;
+}
+
+.card {
+  position: absolute;
+  background: var(--card);
+  border-radius: var(--radius);
+  box-shadow:
+    0 0 0 0.5px var(--ring),
+    0 1px 2px rgba(0, 0, 0, 0.04),
+    0 6px 20px rgba(0, 0, 0, 0.045);
+}
+
+.page {
+  position: absolute;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.prose {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: var(--footer);
+  padding-top: 72px;
+  color: var(--page-ink);
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "Droid Sans Fallback", "WenQuanYi Micro Hei", serif;
+  font-size: 20px;
+  line-height: 1.7;
+  text-align: justify;
+}
+
+.prose h2, .prose p {
+  margin: 0;
+  padding-left: max(11%, calc((100% - 64ch) / 2));
+  padding-right: max(11%, calc((100% - 64ch) / 2));
+}
+
+.prose h2 {
+  font-size: 20px;
+  font-weight: 600;
+  text-align: center;
+  text-indent: 0;
+  line-height: 1.7;
+}
+
+.prose p { text-indent: 2em; }
+
+.footer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--footer);
+  pointer-events: none;
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  color: var(--quiet);
+}
+
+.footer .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: calc(100% - 8px);
+  margin-left: max(11%, calc((100% - 64ch) / 2));
+  margin-right: max(11%, calc((100% - 64ch) / 2));
+}
+
+.margin {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--margin);
+  background: linear-gradient(var(--field-top), var(--field-bottom));
+}
+
+.note {
+  position: absolute;
+  left: 16px;
+  width: var(--note);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 0 0 0.5px var(--ring);
+  color: var(--ink);
+}
+
+.note b {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.note span {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+
+.lights {
+  position: absolute;
+  left: 12px;
+  top: 12px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.light {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+
+.light.close { background: #ff5f57; }
+.light.min { background: #febc2e; }
+.light.zoom { background: #28c840; }
+
+.hit {
+  position: absolute;
+  width: var(--hit);
+  height: var(--hit);
+  top: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--icon);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hit svg { display: block; }
+.hit.book svg { width: 18px; height: 18px; }
+.hit.small svg { width: 16px; height: 16px; }
+
+.hit:hover { background: var(--wash); }
+
+.title {
+  position: absolute;
+  top: 18px;
+  height: 18px;
+  left: 0;
+  text-align: center;
+  font-family: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", "Droid Sans Fallback", "WenQuanYi Micro Hei", serif;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--title);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fade { opacity: 1; }
+.win.rest .fade { opacity: 0; }
+
+.scrubber { position: absolute; pointer-events: auto; }
+.scrubber.pill {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--pill);
+}
+.scrubber.track, .scrubber.measure {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--track);
+}
+.scrubber .thumb {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--thumb);
+}
+.scrubber.measure .thumb {
+  width: 12px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 2px;
+}
+
+.win.rest .scrubber.with-chrome { opacity: 0; pointer-events: none; }
+
+table.tokens {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  margin: 8px 0 28px;
+}
+
+table.tokens th, table.tokens td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  vertical-align: top;
+}
+
+table.tokens th { font-weight: 600; }

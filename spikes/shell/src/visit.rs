@@ -97,6 +97,18 @@ pub fn show_library(shell: bool, surface: Surface) -> bool {
     shell && surface == Surface::Library
 }
 
+/// The reading window's back control and sidebar. The library form is
+/// unmounted while a book is open, and the shelf layer owns the window
+/// during the flight. Immersive reading has no sidebar toggle.
+pub fn show_reading_chrome(
+    shell: bool,
+    surface: Surface,
+    shelf_layer: bool,
+    immersive: bool,
+) -> bool {
+    shell && surface == Surface::Reading && !shelf_layer && !immersive
+}
+
 pub fn show_reader_chrome(shell: bool, bars: bool, surface: Surface) -> bool {
     surface == Surface::Reading || (!shell && !bars)
 }
@@ -506,6 +518,28 @@ pub fn contents_marks(title: &str, spine: &[String]) -> Vec<ChapterMark> {
             href: href.clone(),
             offset: 0,
             page: 0,
+        })
+        .collect()
+}
+
+/// The PDF outline as contents rows. An empty title is not a row. A row
+/// with no page in this file keeps `page` 0, and choosing it stays.
+pub fn outline_marks(rows: &[spike_pdf::OutlineMark]) -> Vec<ChapterMark> {
+    rows.iter()
+        .filter_map(|row| {
+            let title = row.title.trim();
+            if title.is_empty() {
+                return None;
+            }
+            let depth = row.depth.min(8) as usize;
+            let mut labeled = "  ".repeat(depth);
+            labeled.push_str(title);
+            Some(ChapterMark {
+                title: labeled,
+                href: String::new(),
+                offset: 0,
+                page: row.page,
+            })
         })
         .collect()
 }
@@ -1272,6 +1306,10 @@ pub struct Reader {
     /// The loaded chapter document. A restore or a drop from an older document
     /// does not run. A user key does not carry this.
     pub restore_load: u64,
+    /// The document `claim_document` last counted for the chapter on screen.
+    /// Zero is a reader that has not loaded one, so a message with no document
+    /// still applies. A loaded chapter rejects every other document.
+    pub doc: u64,
     /// The fragment a cross-chapter link still has to measure in the target
     /// document. It is not a place and it is not written.
     pub fragment: Option<String>,
@@ -1303,6 +1341,7 @@ impl Default for Reader {
             hold_layout: false,
             restore_ack: false,
             restore_load: 0,
+            doc: 0,
             fragment: None,
         }
     }
@@ -1573,6 +1612,116 @@ fn clear_resume(reader: &mut Reader) {
     reader.fragment = None;
 }
 
+/// A place message belongs to the chapter now loaded.
+/// A reader that has not loaded a document still accepts one, which is how
+/// the existing tests post a page. A loaded document accepts only its own count.
+pub fn message_is_this_document(live: u64, posted: u64) -> bool {
+    live == 0 || posted == live
+}
+
+/// A place report names the restore epoch it was posted under.
+/// A message with no `load` is accepted. `restore_load` 0 accepts any `load`.
+/// The page script always sends `load`, and opening a book claims a document
+/// before that page posts, so a loaded reader is not 0. A loaded reader
+/// rejects an older epoch. The epoch just given to the page still applies.
+pub fn report_is_this_epoch(live: u64, value: &serde_json::Value) -> bool {
+    let Some(posted) = value.get("load").and_then(|load| load.as_u64()) else {
+        return true;
+    };
+    live == 0 || posted == live
+}
+
+/// A choice that stays on the open document. Reports already posted keep the
+/// epoch they were issued under. The host tells the page this epoch next.
+pub fn advance_open_document(reader: &mut Reader) -> u64 {
+    reset_restore_epoch(reader);
+    reader.restore_load
+}
+
+/// Why a sentence on the open document is being shown.
+/// Contents, a link, a bookmark, and a find hit are one choice.
+/// A resize or a restore keeps the epoch, so that reflow does not cancel the place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SentenceCause {
+    Chosen,
+    Held,
+}
+
+/// The sentence to show, and the epoch a choice retired the previous reports under.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenSentence {
+    pub offset: u32,
+    pub load: Option<u64>,
+}
+
+/// The one decision for a sentence inside the document already open.
+/// A choice advances the restore epoch. A held reveal does not.
+pub fn sentence_in_open_document(
+    reader: &mut Reader,
+    offset: u32,
+    cause: SentenceCause,
+) -> OpenSentence {
+    let load = match cause {
+        SentenceCause::Chosen => Some(advance_open_document(reader)),
+        SentenceCause::Held => None,
+    };
+    OpenSentence { offset, load }
+}
+
+/// A contents or place choice on a PDF. The glide and the key slide are
+/// dropped, and a page choice is written through the same place file as a turn.
+pub fn apply_contents_choice<G, M>(
+    glide: &mut Option<G>,
+    motion: &mut Option<M>,
+    drag: &mut f64,
+    saved_page: &mut u32,
+    saved_offset: &mut u32,
+    go: &ChapterMove,
+    store: &mut dyn PlaceFile,
+) -> bool {
+    if !contents_choice_retires_pdf_motion(go) {
+        return false;
+    }
+    *glide = None;
+    *motion = None;
+    *drag = 0.0;
+    let ChapterMove::Page { page } = *go else {
+        return false;
+    };
+    let Some((page, offset)) = landed_progress(*saved_page, *saved_offset, page) else {
+        return false;
+    };
+    let wrote = store.write_place(&ReadingPlace {
+        href: String::new(),
+        page,
+        offset,
+    });
+    if wrote {
+        *saved_page = page;
+        *saved_offset = offset;
+    }
+    wrote
+}
+
+/// The handler reports only while its view is the one on screen.
+/// Dismissing it is what stops the previous book. Both books count documents
+/// from zero, so the document number alone is not a book.
+pub fn accept_place_message(reports: bool, live_doc: u64, posted_doc: u64) -> bool {
+    reports && message_is_this_document(live_doc, posted_doc)
+}
+
+/// An accepted contents choice is the place. The unfinished PDF slide does not
+/// land after it and write a page the choice already replaced.
+pub fn contents_choice_retires_pdf_motion(go: &ChapterMove) -> bool {
+    matches!(
+        go,
+        ChapterMove::Stay
+            | ChapterMove::Reveal { .. }
+            | ChapterMove::Chapter { .. }
+            | ChapterMove::Page { .. }
+    )
+}
+
 /// Accept a script message. The place changes only after `write_place`
 /// returns true. A refused token, including one past the floor, changes nothing.
 pub fn handle_page(
@@ -1581,6 +1730,13 @@ pub fn handle_page(
     href: &str,
     store: &mut dyn PlaceFile,
 ) -> Apply {
+    let posted_doc = value["doc"].as_u64().unwrap_or(0);
+    if !message_is_this_document(reader.doc, posted_doc) {
+        return apply_idle(false);
+    }
+    if !report_is_this_epoch(reader.restore_load, value) {
+        return apply_idle(false);
+    }
     let report = page_report(value);
     if report.dropped {
         if let Some(token) = report.token {
@@ -2282,6 +2438,12 @@ pub fn offer_while_reading(
     }
 }
 
+/// The chapter load just claimed `doc`. The restore epoch moves with it.
+pub fn claim_loaded_document(reader: &mut Reader, doc: u64) {
+    reset_restore_epoch(reader);
+    reader.doc = doc;
+}
+
 pub fn reset_restore_epoch(reader: &mut Reader) {
     reader.restore_load = reader.restore_load.saturating_add(1);
     reader.restore_ack = false;
@@ -2881,6 +3043,39 @@ pub fn page_edge(x: f64, y: f64, left: f64, top: f64, width: f64, height: f64) -
     }
 }
 
+pub use spike_pdf::{
+    hit_fitted_page, link_back_for_book, margin_owns_point, pdf_link_jump, pdf_user_point,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PdfPress {
+    Follow { page: u32 },
+    Stay,
+    Turn(PageEdge),
+}
+
+/// A link under the click wins over an edge turn. A link that does not
+/// move still keeps the edge from turning. The return place is
+/// `web::record_pdf_goto`, the same slot the contents menu reads.
+pub fn pdf_press(
+    hit: Option<spike_pdf::LinkHit>,
+    here: u32,
+    pages: u32,
+    edge: PageEdge,
+) -> PdfPress {
+    match hit {
+        Some(spike_pdf::LinkHit::Page(dest)) => {
+            if dest >= 1 && pages > 0 && dest <= pages && dest != here {
+                PdfPress::Follow { page: dest }
+            } else {
+                PdfPress::Stay
+            }
+        }
+        Some(spike_pdf::LinkHit::Held) => PdfPress::Stay,
+        None => PdfPress::Turn(edge),
+    }
+}
+
 pub fn step_index(index: usize, count: usize, delta: i64) -> usize {
     if count == 0 || delta == 0 {
         return index.min(count.saturating_sub(1));
@@ -3063,6 +3258,128 @@ pub struct FingerGlide {
     pub write: Option<usize>,
     pub queued: i32,
     pub token: u64,
+}
+
+/// What one wheel effect does to the glyph-run page. Follow does not write.
+/// A commit glide queues one later page. A key slide does not take a finger.
+/// A lift that asks to leave the end, with the page still at rest, is the
+/// blocked ease. PDF does not use this path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TypesetWheel {
+    Pass,
+    Follow {
+        shift: f64,
+    },
+    Begin(FingerGlide),
+    Busy {
+        queued: i32,
+    },
+    Ease {
+        forward: bool,
+    },
+    /// The lift belonged to a key slide. Retire its token. Do not queue.
+    Refuse,
+    Drop,
+}
+
+pub fn typeset_wheel(
+    effect: WheelMove,
+    token: u64,
+    book: u64,
+    page: u32,
+    pages: u32,
+    width: f64,
+    held: f64,
+    gliding: bool,
+    key_slide: bool,
+) -> TypesetWheel {
+    match effect {
+        WheelMove::Pass | WheelMove::Swallow | WheelMove::Hold => TypesetWheel::Pass,
+        WheelMove::Follow(offset) => {
+            if gliding || key_slide {
+                TypesetWheel::Pass
+            } else {
+                TypesetWheel::Follow {
+                    shift: finger_shift(offset, width),
+                }
+            }
+        }
+        WheelMove::Commit(delta) => {
+            let queued = one_page(delta);
+            if gliding {
+                return TypesetWheel::Busy { queued };
+            }
+            if key_slide {
+                return TypesetWheel::Refuse;
+            }
+            let index = page_index(page, pages);
+            let next = step_index(index, pages as usize, i64::from(queued));
+            if queued == 0 || next == index {
+                return TypesetWheel::Drop;
+            }
+            let to = if queued > 0 {
+                width.max(0.0)
+            } else {
+                -width.max(0.0)
+            };
+            TypesetWheel::Begin(FingerGlide {
+                book,
+                page: index,
+                from: held,
+                to,
+                incoming: Some(next),
+                write: Some(next),
+                queued: 0,
+                token,
+            })
+        }
+        WheelMove::Ease(delta) => {
+            if gliding {
+                return TypesetWheel::Busy {
+                    queued: one_page(delta),
+                };
+            }
+            if key_slide {
+                return TypesetWheel::Pass;
+            }
+            if held == 0.0 {
+                if delta == 0 {
+                    TypesetWheel::Drop
+                } else {
+                    TypesetWheel::Ease { forward: delta > 0 }
+                }
+            } else {
+                let index = page_index(page, pages);
+                TypesetWheel::Begin(FingerGlide {
+                    book,
+                    page: index,
+                    from: held,
+                    to: 0.0,
+                    incoming: finger_neighbor(page, pages, held),
+                    write: None,
+                    queued: 0,
+                    token: 0,
+                })
+            }
+        }
+        WheelMove::Cancel => {
+            if gliding || key_slide || held == 0.0 {
+                TypesetWheel::Drop
+            } else {
+                let index = page_index(page, pages);
+                TypesetWheel::Begin(FingerGlide {
+                    book,
+                    page: index,
+                    from: held,
+                    to: 0.0,
+                    incoming: finger_neighbor(page, pages, held),
+                    write: None,
+                    queued: 0,
+                    token: 0,
+                })
+            }
+        }
+    }
 }
 
 /// What one wheel effect does to the PDF picture. Follow does not write.
@@ -3360,6 +3677,88 @@ mod tests {
         assert!(!paper_background(true, Surface::Library));
         assert!(paper_background(true, Surface::Reading));
         assert!(paper_background(false, Surface::Library));
+        assert!(show_reading_chrome(true, Surface::Reading, false, false));
+        assert!(!show_reading_chrome(true, Surface::Library, false, false));
+        assert!(!show_reading_chrome(true, Surface::Reading, true, false));
+        assert!(!show_reading_chrome(true, Surface::Reading, false, true));
+        assert!(!show_reading_chrome(false, Surface::Reading, false, false));
+    }
+
+    #[test]
+    fn an_outline_choice_lands_on_that_page_and_returns() {
+        let rows = [
+            spike_pdf::OutlineMark {
+                title: "One".into(),
+                page: 1,
+                depth: 0,
+            },
+            spike_pdf::OutlineMark {
+                title: "  ".into(),
+                page: 4,
+                depth: 0,
+            },
+            spike_pdf::OutlineMark {
+                title: "Nested".into(),
+                page: 3,
+                depth: 1,
+            },
+            spike_pdf::OutlineMark {
+                title: "Lost".into(),
+                page: 0,
+                depth: 0,
+            },
+        ];
+        let marks = outline_marks(&rows);
+        assert_eq!(marks.len(), 3);
+        assert_eq!(marks[0].title, "One");
+        assert_eq!(marks[0].page, 1);
+        assert!(marks[0].href.is_empty());
+        assert_eq!(marks[1].title, "  Nested");
+        assert_eq!(marks[1].page, 3);
+        assert_eq!(marks[2].title, "Lost");
+        assert_eq!(marks[2].page, 0);
+        let here = ReadingPlace {
+            href: String::new(),
+            page: 1,
+            offset: 0,
+        };
+        let jump = chapter_jump(&here, &marks, 1, &[], None);
+        assert_eq!(jump.go, ChapterMove::Page { page: 3 });
+        assert_eq!(jump.back.as_ref().map(|place| place.page), Some(1));
+        let back = chapter_return(
+            &ReadingPlace {
+                href: String::new(),
+                page: 3,
+                offset: 0,
+            },
+            jump.back.clone(),
+            &[],
+        );
+        assert_eq!(back.go, ChapterMove::Page { page: 1 });
+        assert!(back.back.is_none());
+        let lost = chapter_jump(&here, &marks, 2, &[], jump.back.clone());
+        assert_eq!(lost.go, ChapterMove::Stay);
+        assert_eq!(lost.back.as_ref().map(|place| place.page), Some(1));
+        let same = chapter_jump(&here, &marks, 0, &[], None);
+        assert_eq!(same.go, ChapterMove::Stay);
+        assert!(same.back.is_none());
+        let spine = vec!["/OEBPS/one.xhtml".to_string()];
+        let epub = contents_marks("Plain Essay", &spine);
+        assert_eq!(epub[0].title, "Plain Essay");
+        assert!(!epub[0].href.is_empty());
+        assert_eq!(
+            leave_key(
+                LeaveKey::Back,
+                Focus::Idle,
+                Immersion::Off,
+                Surface::Reading
+            ),
+            KeyEffect::LeaveBook
+        );
+        assert_eq!(
+            leave_key(LeaveKey::Back, Focus::Idle, Immersion::On, Surface::Reading),
+            KeyEffect::None
+        );
     }
 
     #[test]
@@ -4655,6 +5054,121 @@ mod tests {
     }
 
     #[test]
+    fn a_typeset_finger_follows_the_webview_lift() {
+        let width = 400.0;
+        let down = |dx: f64| WheelTick {
+            finger: Finger::Down,
+            momentum: false,
+            dx,
+            dy: 0.0,
+        };
+        let up = WheelTick {
+            finger: Finger::Up,
+            momentum: false,
+            dx: 0.0,
+            dy: 0.0,
+        };
+        let mut swipe = Swipe::default();
+        let follow = swipe.offer(down(30.0), 2, 5);
+        let TypesetWheel::Follow { shift } =
+            typeset_wheel(follow, 0, 1, 2, 5, width, 0.0, false, false)
+        else {
+            panic!("the finger did not move the page");
+        };
+        assert!((shift - 30.0).abs() < 1e-6);
+        let cancel = swipe.offer(up, 2, 5);
+        let TypesetWheel::Begin(glide) =
+            typeset_wheel(cancel, 0, 1, 2, 5, width, shift, false, false)
+        else {
+            panic!("a short lift should glide back, got {cancel:?}");
+        };
+        assert_eq!(glide.write, None);
+        assert_eq!(glide.to, 0.0);
+        assert!((glide.from - 30.0).abs() < 1e-6);
+
+        let mut swipe = Swipe::default();
+        let follow = swipe.offer(down(80.0), 2, 5);
+        let TypesetWheel::Follow { shift } =
+            typeset_wheel(follow, 0, 1, 2, 5, width, 0.0, false, false)
+        else {
+            panic!("follow");
+        };
+        let commit = swipe.offer(up, 2, 5);
+        let token = swipe.commit_token().unwrap();
+        let TypesetWheel::Begin(glide) =
+            typeset_wheel(commit, token, 1, 2, 5, width, shift, false, false)
+        else {
+            panic!("a long lift should commit, got {commit:?}");
+        };
+        assert_eq!(glide.write, Some(2));
+        assert!((glide.to - width).abs() < 1e-6);
+        assert_eq!(glide.token, token);
+
+        let again = swipe.offer(down(80.0), 2, 5);
+        assert!(matches!(
+            typeset_wheel(again, 0, 1, 2, 5, width, 0.0, true, false),
+            TypesetWheel::Pass
+        ));
+        let queued_lift = swipe.offer(up, 2, 5);
+        let queued_token = swipe.commit_token().unwrap();
+        assert!(matches!(
+            typeset_wheel(queued_lift, queued_token, 1, 2, 5, width, 0.0, true, false),
+            TypesetWheel::Busy { queued: 1 }
+        ));
+
+        let mut keyed = Swipe::default();
+        let during = keyed.offer(down(80.0), 2, 5);
+        assert!(matches!(
+            typeset_wheel(during, 0, 1, 2, 5, width, 0.0, false, true),
+            TypesetWheel::Pass
+        ));
+        let lift = keyed.offer(up, 2, 5);
+        let refused = keyed.commit_token().unwrap();
+        assert!(matches!(
+            typeset_wheel(lift, refused, 1, 2, 5, width, 0.0, false, true),
+            TypesetWheel::Refuse
+        ));
+
+        let mut blocked = Swipe::default();
+        let held = blocked.offer(down(-80.0), 1, 5);
+        let TypesetWheel::Follow { shift } =
+            typeset_wheel(held, 0, 1, 1, 5, width, 0.0, false, false)
+        else {
+            panic!("blocked follow");
+        };
+        assert_eq!(shift, 0.0);
+        let ease = blocked.offer(up, 1, 5);
+        assert!(matches!(
+            typeset_wheel(ease, 0, 1, 1, 5, width, 0.0, false, false),
+            TypesetWheel::Ease { forward: false }
+        ));
+
+        let back = typeset_wheel(WheelMove::Ease(1), 0, 1, 5, 5, width, 40.0, false, false);
+        let TypesetWheel::Begin(glide) = back else {
+            panic!("a blocked lift that had already moved glides back, got {back:?}");
+        };
+        assert_eq!(glide.write, None);
+        assert_eq!(glide.from, 40.0);
+        assert_eq!(glide.to, 0.0);
+
+        let mut resting = Swipe::default();
+        let coast = resting.offer(
+            WheelTick {
+                finger: Finger::None,
+                momentum: true,
+                dx: 100.0,
+                dy: 0.0,
+            },
+            2,
+            5,
+        );
+        assert!(matches!(
+            typeset_wheel(coast, 0, 1, 2, 5, width, 0.0, false, false),
+            TypesetWheel::Pass
+        ));
+    }
+
+    #[test]
     fn a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands() {
         let dir =
             std::env::temp_dir().join(format!("superreader-pdf-finger-{}", std::process::id()));
@@ -5203,6 +5717,650 @@ mod tests {
         };
         assert_eq!(again.resume().page, 5);
         assert_eq!(kept.resume().page, 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_last_contents_choice_keeps_its_place_when_the_previous_document_posts() {
+        let dir =
+            std::env::temp_dir().join(format!("superreader-contents-doc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let book = dir.join("book.epub");
+        let book = book.to_str().unwrap();
+        let first = "/OEBPS/one.xhtml";
+        let second = "/OEBPS/two.xhtml";
+        let third = "/OEBPS/three.xhtml";
+        let spine = [first.to_string(), second.to_string(), third.to_string()];
+        let marks = crate::visit::contents_marks("Essay", &spine);
+        crate::settings::record_progress(&file, book, 1, None, 0, first).unwrap();
+        let mut reader = Reader::default();
+        reader.place = ReadingPlace {
+            href: first.to_string(),
+            page: 1,
+            offset: 0,
+        };
+        claim_loaded_document(&mut reader, 1);
+        let mut store = crate::settings::SettingsBook { file: &file, book };
+        let earlier = handle_chapter(&mut reader, 1, &marks, &spine, first, &mut store);
+        assert!(matches!(
+            earlier.go,
+            Some(ChapterMove::Chapter {
+                index: 1,
+                offset: 0
+            })
+        ));
+        claim_loaded_document(&mut reader, 2);
+        let last = handle_chapter(&mut reader, 2, &marks, &spine, second, &mut store);
+        assert!(matches!(
+            last.go,
+            Some(ChapterMove::Chapter {
+                index: 2,
+                offset: 0
+            })
+        ));
+        claim_loaded_document(&mut reader, 3);
+        assert_eq!(reader.place.href, third);
+        assert_eq!(reader.place.page, 1);
+        assert_eq!(store.resume().page, 1);
+        assert_eq!(store.resume().href, third);
+
+        let stale = serde_json::json!({
+            "kind": "turn",
+            "doc": 2,
+            "load": 2,
+            "page": 8,
+            "pages": 12,
+            "sentence": 400,
+            "frames": []
+        });
+        let ignored = handle_page(&mut reader, &stale, third, &mut store);
+        assert!(!ignored.accepted && !ignored.wrote);
+        let same_doc_old_epoch = serde_json::json!({
+            "kind": "turn",
+            "doc": reader.doc,
+            "load": reader.restore_load - 1,
+            "page": 8,
+            "pages": 12,
+            "sentence": 400,
+            "frames": []
+        });
+        let aged = handle_page(&mut reader, &same_doc_old_epoch, third, &mut store);
+        assert!(!aged.accepted && !aged.wrote);
+        assert_eq!(reader.place.href, third);
+        assert_eq!(reader.place.page, 1);
+        assert_eq!(reader.place.offset, 0);
+        assert_eq!(store.resume().href, third);
+        assert_eq!(store.resume().page, 1);
+        assert_eq!(store.resume().offset, 0);
+
+        let current = serde_json::json!({
+            "kind": "turn",
+            "doc": reader.doc,
+            "load": reader.restore_load,
+            "page": 2,
+            "pages": 12,
+            "sentence": 20,
+            "frames": []
+        });
+        let written = handle_page(&mut reader, &current, third, &mut store);
+        assert!(written.accepted && written.wrote);
+        assert_eq!(reader.place.href, third);
+        assert_eq!(reader.doc, 3);
+        assert_eq!(store.resume().href, third);
+        assert_eq!(store.resume().page, 2);
+        assert_eq!(store.resume().offset, 20);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_same_chapter_choice_keeps_its_sentence_when_the_old_turn_arrives() {
+        let dir =
+            std::env::temp_dir().join(format!("superreader-same-chapter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let book = dir.join("book.epub");
+        let book = book.to_str().unwrap();
+        let chapter = "/OEBPS/chapter.xhtml";
+        let spine = [chapter.to_string()];
+        let marks = [
+            ChapterMark {
+                title: "Middle".to_string(),
+                href: chapter.to_string(),
+                offset: 400,
+                page: 0,
+            },
+            ChapterMark {
+                title: "Start".to_string(),
+                href: chapter.to_string(),
+                offset: 0,
+                page: 0,
+            },
+        ];
+        crate::settings::record_progress(&file, book, 4, None, 800, chapter).unwrap();
+        let mut reader = Reader::default();
+        reader.doc = 1;
+        reader.restore_load = 1;
+        reader.place = ReadingPlace {
+            href: chapter.to_string(),
+            page: 4,
+            offset: 800,
+        };
+        let mut store = crate::settings::SettingsBook { file: &file, book };
+        let first = handle_chapter(&mut reader, 0, &marks, &spine, chapter, &mut store);
+        assert_eq!(first.go, Some(ChapterMove::Reveal { offset: 400 }));
+        let chosen = sentence_in_open_document(&mut reader, 400, SentenceCause::Chosen);
+        assert_eq!(chosen.load, Some(2));
+        let laid = sentence_in_open_document(&mut reader, 400, SentenceCause::Held);
+        assert_eq!(laid.load, None);
+        assert_eq!(reader.restore_load, 2);
+        let kept = serde_json::json!({
+            "kind": "turn",
+            "doc": 1,
+            "load": 2,
+            "page": 5,
+            "pages": 12,
+            "sentence": 12,
+            "frames": []
+        });
+        let laid_out = handle_page(&mut reader, &kept, chapter, &mut store);
+        assert!(laid_out.accepted && laid_out.wrote);
+        assert_eq!(store.resume().page, 5);
+        assert_eq!(store.resume().offset, 12);
+
+        let link = serde_json::json!({
+            "kind": "link",
+            "raw": "#note",
+            "load": reader.restore_load,
+            "measured": true,
+            "offset": 80
+        });
+        let linked = handle_link_message(&mut reader, &link, chapter, &spine, &mut store);
+        assert_eq!(linked.go, Some(ChapterMove::Reveal { offset: 80 }));
+        let after_link = sentence_in_open_document(&mut reader, 80, SentenceCause::Chosen);
+        assert_eq!(after_link.load, Some(3));
+        let jumped = place_jump(
+            &reader.place,
+            &ReadingPlace {
+                href: chapter.to_string(),
+                page: reader.place.page,
+                offset: 0,
+            },
+            &spine,
+            None,
+        );
+        assert_eq!(jumped.go, ChapterMove::Reveal { offset: 0 });
+        let after_jump = sentence_in_open_document(&mut reader, 0, SentenceCause::Chosen);
+        assert_eq!(after_jump.load, Some(4));
+        assert_eq!(store.resume().href, chapter);
+        assert_eq!(store.resume().offset, 80);
+
+        let issued = serde_json::json!({
+            "kind": "turn",
+            "doc": 1,
+            "load": 1,
+            "page": 8,
+            "pages": 12,
+            "sentence": 400,
+            "frames": []
+        });
+        let ignored = handle_page(&mut reader, &issued, chapter, &mut store);
+        assert!(!ignored.accepted && !ignored.wrote);
+        let between = serde_json::json!({
+            "kind": "turn",
+            "doc": 1,
+            "load": 3,
+            "page": 6,
+            "pages": 12,
+            "sentence": 10,
+            "frames": []
+        });
+        let aged = handle_page(&mut reader, &between, chapter, &mut store);
+        assert!(!aged.accepted && !aged.wrote);
+        assert_eq!(store.resume().page, 5);
+        assert_eq!(store.resume().offset, 80);
+
+        let fresh = serde_json::json!({
+            "kind": "turn",
+            "doc": 1,
+            "load": reader.restore_load,
+            "page": 2,
+            "pages": 12,
+            "sentence": 20,
+            "frames": []
+        });
+        let written = handle_page(&mut reader, &fresh, chapter, &mut store);
+        assert!(written.accepted && written.wrote);
+        assert_eq!(store.resume().href, chapter);
+        assert_eq!(store.resume().page, 2);
+        assert_eq!(store.resume().offset, 20);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_dismissed_book_does_not_write_the_book_now_open() {
+        let dir =
+            std::env::temp_dir().join(format!("superreader-reopen-doc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let left = "/books/left.epub";
+        let opened = "/books/opened.epub";
+        let same = "/books/left.epub";
+        let left_href = "/OEBPS/left.xhtml";
+        let opened_href = "/OEBPS/opened.xhtml";
+        crate::settings::record_progress(&file, left, 4, None, 80, left_href).unwrap();
+        crate::settings::record_progress(&file, opened, 1, None, 0, opened_href).unwrap();
+        let mut reader = Reader::default();
+        claim_loaded_document(&mut reader, 1);
+        open_place(&mut reader, 4, 80, left_href, true);
+        assert_eq!(reader.restore_load, 1);
+        leave(&mut reader);
+        claim_loaded_document(&mut reader, 1);
+        open_place(&mut reader, 1, 0, opened_href, false);
+        assert_eq!(reader.doc, 1);
+        assert_eq!(reader.restore_load, 2);
+        let mut opened_store = crate::settings::SettingsBook {
+            file: &file,
+            book: opened,
+        };
+        let stale = serde_json::json!({
+            "kind": "turn",
+            "doc": 1,
+            "load": 1,
+            "page": 9,
+            "pages": 12,
+            "sentence": 50,
+            "frames": []
+        });
+        let ignored = handle_page(&mut reader, &stale, opened_href, &mut opened_store);
+        assert!(!ignored.accepted && !ignored.wrote);
+        assert_eq!(opened_store.resume().page, 1);
+        assert_eq!(opened_store.resume().offset, 0);
+        assert_eq!(opened_store.resume().href, opened_href);
+        let left_store = crate::settings::SettingsBook {
+            file: &file,
+            book: left,
+        };
+        assert_eq!(left_store.resume().page, 4);
+        assert_eq!(left_store.resume().offset, 80);
+        assert_eq!(left_store.resume().href, left_href);
+
+        let own = serde_json::json!({
+            "kind": "turn",
+            "doc": reader.doc,
+            "load": reader.restore_load,
+            "page": 2,
+            "pages": 12,
+            "sentence": 15,
+            "frames": []
+        });
+        let written = handle_page(&mut reader, &own, opened_href, &mut opened_store);
+        assert!(written.accepted && written.wrote);
+        assert_eq!(opened_store.resume().href, opened_href);
+        assert_eq!(opened_store.resume().page, 2);
+        assert_eq!(opened_store.resume().offset, 15);
+        assert_eq!(left_store.resume().page, 4);
+        assert_eq!(left_store.resume().offset, 80);
+
+        leave(&mut reader);
+        claim_loaded_document(&mut reader, 1);
+        open_place(&mut reader, 4, 80, left_href, true);
+        let mut same_store = crate::settings::SettingsBook {
+            file: &file,
+            book: same,
+        };
+        let late_same = serde_json::json!({
+            "kind": "turn",
+            "doc": 1,
+            "load": 1,
+            "page": 9,
+            "pages": 12,
+            "sentence": 50,
+            "frames": []
+        });
+        let kept = handle_page(&mut reader, &late_same, left_href, &mut same_store);
+        assert!(!kept.accepted && !kept.wrote);
+        assert_eq!(same_store.resume().href, left_href);
+        assert_eq!(same_store.resume().page, 4);
+        assert_eq!(same_store.resume().offset, 80);
+        let resumed = serde_json::json!({
+            "kind": "turn",
+            "doc": reader.doc,
+            "load": reader.restore_load,
+            "page": 3,
+            "pages": 12,
+            "sentence": 12,
+            "frames": []
+        });
+        let moved = handle_page(&mut reader, &resumed, left_href, &mut same_store);
+        assert!(moved.accepted && moved.wrote);
+        assert_eq!(same_store.resume().href, left_href);
+        assert_eq!(same_store.resume().page, 3);
+        assert_eq!(same_store.resume().offset, 12);
+        assert_eq!(opened_store.resume().page, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_last_pdf_contents_page_retires_the_glide_and_is_the_saved_page() {
+        let stay = ChapterMove::Stay;
+        let page = ChapterMove::Page { page: 9 };
+        let chapter = ChapterMove::Chapter {
+            index: 2,
+            offset: 0,
+        };
+        let reveal = ChapterMove::Reveal { offset: 40 };
+        assert!(contents_choice_retires_pdf_motion(&stay));
+        assert!(contents_choice_retires_pdf_motion(&page));
+        assert!(contents_choice_retires_pdf_motion(&chapter));
+        assert!(contents_choice_retires_pdf_motion(&reveal));
+
+        let flying = FingerGlide {
+            book: 1,
+            page: 4,
+            from: 0.0,
+            to: 400.0,
+            incoming: Some(5),
+            write: Some(4),
+            queued: 0,
+            token: 7,
+        };
+        assert_eq!(
+            glide_at(&flying, 160, 1),
+            GlideAt::Landed {
+                page: 4,
+                write: Some(4),
+                queued: 0,
+                token: 7,
+            }
+        );
+        let dir =
+            std::env::temp_dir().join(format!("superreader-pdf-contents-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let book = "/books/fitted.pdf";
+        crate::settings::record_progress(&file, book, 1, Some(12), 0, "").unwrap();
+        let mut reader = Reader::default();
+        reader.place.page = 1;
+        let marks = [
+            ChapterMark {
+                title: "Three".to_string(),
+                href: String::new(),
+                offset: 0,
+                page: 3,
+            },
+            ChapterMark {
+                title: "Nine".to_string(),
+                href: String::new(),
+                offset: 0,
+                page: 9,
+            },
+        ];
+        let mut store = crate::settings::SettingsBook { file: &file, book };
+        let first = handle_chapter(&mut reader, 0, &marks, &[], "", &mut store);
+        let last = handle_chapter(&mut reader, 1, &marks, &[], "", &mut store);
+        assert_eq!(first.go, Some(ChapterMove::Page { page: 3 }));
+        assert_eq!(last.go, Some(ChapterMove::Page { page: 9 }));
+        let mut glide = Some(flying);
+        let mut motion = Some(7u32);
+        let mut drag = 12.0;
+        let mut saved_page = 1u32;
+        let mut saved_offset = 0u32;
+        assert!(apply_contents_choice(
+            &mut glide,
+            &mut motion,
+            &mut drag,
+            &mut saved_page,
+            &mut saved_offset,
+            &first.go.unwrap(),
+            &mut store,
+        ));
+        assert!(glide.is_none());
+        assert!(motion.is_none());
+        assert_eq!(drag, 0.0);
+        assert_eq!(store.resume().page, 3);
+        assert_eq!((saved_page, saved_offset), (3, 0));
+        glide = Some(flying);
+        motion = Some(7);
+        drag = 4.0;
+        assert!(apply_contents_choice(
+            &mut glide,
+            &mut motion,
+            &mut drag,
+            &mut saved_page,
+            &mut saved_offset,
+            &last.go.unwrap(),
+            &mut store,
+        ));
+        assert!(glide.is_none());
+        assert_eq!(store.resume().page, 9);
+        assert_eq!(store.resume().offset, 0);
+        assert_eq!((saved_page, saved_offset), (9, 0));
+        assert_eq!(flying.write, Some(4));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pdf_goto_click_lands_on_the_page_and_keeps_one_return() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pdf/fixtures/goto-links.pdf"
+        );
+        let bytes = std::fs::read(path).unwrap();
+        let (doc, _, _) = spike_pdf::Document::open(
+            spike_report::PdfEngine::Pdfium,
+            bytes,
+            &spike_report::pdfium_lib(),
+        )
+        .unwrap();
+        let links = doc.page_links(0);
+        let goto = links
+            .iter()
+            .find(|link| link.page == Some(2))
+            .expect("cross-page GoTo");
+        assert!((goto.left - 20.0).abs() < 0.2 && (goto.top - 290.0).abs() < 0.2);
+        let view = |width: f64, height: f64, px: f32, py: f32| {
+            let x = 100.0 + f64::from(px) / 200.0 * width;
+            let y = 40.0 + (300.0 - f64::from(py)) / 300.0 * height;
+            (x, y)
+        };
+        let (x, y) = view(100.0, 150.0, goto.right, goto.top);
+        assert_eq!(
+            hit_fitted_page(x, y, 100.0, 40.0, 100.0, 150.0, 200.0, 300.0, &links, 1),
+            Some((1, spike_pdf::LinkHit::Page(2)))
+        );
+        let (x, y) = view(400.0, 600.0, 55.0, 275.0);
+        assert_eq!(
+            hit_fitted_page(x, y, 100.0, 40.0, 400.0, 600.0, 200.0, 300.0, &links, 1)
+                .map(|(_, hit)| hit),
+            Some(spike_pdf::LinkHit::Page(2))
+        );
+        assert_eq!(
+            pdf_user_point(99.9, 40.0, 100.0, 40.0, 100.0, 150.0, 200.0, 300.0),
+            None
+        );
+        let top = pdf_user_point(200.0, 40.0, 100.0, 40.0, 100.0, 150.0, 200.0, 300.0).unwrap();
+        assert!((top.0 - 200.0).abs() < 0.01 && (top.1 - 300.0).abs() < 0.01);
+        let bottom = pdf_user_point(100.0, 190.0, 100.0, 40.0, 100.0, 150.0, 200.0, 300.0).unwrap();
+        assert!(bottom.0.abs() < 0.01 && bottom.1.abs() < 0.01);
+        assert_eq!(
+            spike_pdf::hit_page_link(&links, goto.right + 0.2, goto.top),
+            None
+        );
+        assert!(margin_owns_point(
+            10.0,
+            10.0,
+            true,
+            Some((0.0, 0.0, 40.0, 40.0))
+        ));
+        assert!(!margin_owns_point(
+            10.0,
+            10.0,
+            false,
+            Some((0.0, 0.0, 40.0, 40.0))
+        ));
+
+        let stage = include_str!("stage.rs");
+        assert!(!stage.contains("pdf_link_back"));
+        let mouse_up = stage
+            .split("fn mouse_up")
+            .nth(1)
+            .and_then(|rest| rest.split("fn opened_at_ms").next())
+            .unwrap_or("");
+        assert!(mouse_up.contains("record_pdf_goto"));
+        assert!(mouse_up.contains("show_pdf_page"));
+        assert!(mouse_up.contains("publish()"));
+        let menu = stage
+            .split("fn show_contents")
+            .nth(1)
+            .and_then(|rest| rest.split("fn pick_chapter").next())
+            .unwrap_or("");
+        assert!(menu.contains("reader_has_back"));
+        let pop = stage
+            .split("fn pop_chapters")
+            .nth(1)
+            .and_then(|rest| rest.split("fn fill_card").next())
+            .unwrap_or("");
+        assert!(pop.contains("\"返回\""));
+        let back_to = stage
+            .split("fn return_saved_place")
+            .nth(1)
+            .and_then(|rest| rest.split("fn select_phrase").next())
+            .unwrap_or("");
+        assert!(back_to.contains("reader_back"));
+        assert!(back_to.contains("show_pdf_page"));
+        assert!(back_to.contains("set_reader_back(None)"));
+        assert!(back_to.contains("publish()"));
+        let opened = stage
+            .split("fn open_at")
+            .nth(1)
+            .and_then(|rest| rest.split("fn open_requested").next())
+            .unwrap_or("");
+        assert!(opened.contains("set_reader_back(None)"));
+
+        crate::web::set_reader_back(None);
+        let first = pdf_press(
+            Some(spike_pdf::LinkHit::Page(2)),
+            1,
+            doc.page_count() as u32,
+            PageEdge::Forward,
+        );
+        assert_eq!(first, PdfPress::Follow { page: 2 });
+        assert_eq!(
+            pdf_press(
+                Some(spike_pdf::LinkHit::Held),
+                1,
+                doc.page_count() as u32,
+                PageEdge::Forward
+            ),
+            PdfPress::Stay
+        );
+        assert_eq!(
+            pdf_press(
+                Some(spike_pdf::LinkHit::Page(1)),
+                1,
+                doc.page_count() as u32,
+                PageEdge::Back
+            ),
+            PdfPress::Stay
+        );
+        assert_eq!(
+            pdf_press(None, 1, doc.page_count() as u32, PageEdge::Forward),
+            PdfPress::Turn(PageEdge::Forward)
+        );
+
+        let dir = std::env::temp_dir().join(format!("superreader-pdf-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        let book = "/books/goto-links.pdf";
+        crate::settings::record_progress(&file, book, 1, None, 0, "").unwrap();
+        let mut store = crate::settings::SettingsBook { file: &file, book };
+        let flying = FingerGlide {
+            book: 1,
+            page: 1,
+            from: 40.0,
+            to: 400.0,
+            incoming: Some(2),
+            write: Some(1),
+            queued: 0,
+            token: 3,
+        };
+        let mut glide = Some(flying);
+        let mut motion = Some(9u32);
+        let mut drag = 18.0;
+        let mut saved_page = 1u32;
+        let mut saved_offset = 4u32;
+        let PdfPress::Follow { page } = first else {
+            panic!("cross-page");
+        };
+        crate::web::record_pdf_goto(1, page);
+        assert!(crate::web::reader_has_back());
+        let origin = crate::web::reader_back().expect("contents return");
+        assert!(origin.href.is_empty());
+        assert_eq!(origin.page, 1);
+        assert!(apply_contents_choice(
+            &mut glide,
+            &mut motion,
+            &mut drag,
+            &mut saved_page,
+            &mut saved_offset,
+            &ChapterMove::Page { page },
+            &mut store,
+        ));
+        assert!(glide.is_none());
+        assert!(motion.is_none());
+        assert_eq!(drag, 0.0);
+        assert_eq!(store.resume().page, 2);
+        assert_eq!((saved_page, saved_offset), (2, 0));
+        let sizes = [doc.page_size_pt(0), doc.page_size_pt(1)];
+        let scale = spike_report::PixelScale::Retina1x;
+        let landed = crate::stage::pdf_index_at(
+            crate::stage::page_offset(&sizes, page, scale),
+            &sizes,
+            f64::from(scale.display()),
+        );
+        let shown =
+            margin_page_number(margin_pdf_index(sizes.len(), landed, landed, false).expect("page"));
+        assert_eq!(shown, 2);
+        assert_eq!(
+            crate::reading::shown_page_footer(false, shown, sizes.len() as u32),
+            ("2/2".to_string(), "0 pages left".to_string())
+        );
+        crate::web::record_pdf_goto(page, 1);
+        assert_eq!(crate::web::reader_back().expect("kept").page, 1);
+        crate::web::set_reader_back(None);
+        let bookmark = ReadingPlace {
+            href: "chapter-1.xhtml".to_string(),
+            page: 4,
+            offset: 12,
+        };
+        let marked = place_jump(
+            &bookmark,
+            &ReadingPlace {
+                href: "chapter-2.xhtml".to_string(),
+                page: 9,
+                offset: 3,
+            },
+            &["chapter-1.xhtml".to_string(), "chapter-2.xhtml".to_string()],
+            None,
+        );
+        assert!(matches!(
+            marked.go,
+            ChapterMove::Chapter {
+                index: 1,
+                offset: 3
+            }
+        ));
+        crate::web::set_reader_back(marked.back.clone());
+        assert_eq!(crate::web::reader_back(), Some(bookmark.clone()));
+        crate::web::record_pdf_goto(1, 2);
+        assert_eq!(crate::web::reader_back(), Some(bookmark));
+        crate::web::set_reader_back(None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

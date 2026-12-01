@@ -17,6 +17,9 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/package-macos.sh"
       - "scripts/make-dmg.sh"
+      - "scripts/app-version.sh"
+      - "scripts/updater-gate.sh"
+      - "scripts/detach-mount.test.sh"
       - "scripts/sign-macos.sh"
       - "scripts/check-reader-bundle.sh"
       - "scripts/packaged-open.sh"
@@ -47,13 +50,16 @@ jobs:
         id: bundle
         run: |
           set -euo pipefail
+          scripts/updater-gate.sh
           name="$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' spikes/shell/nsh.json | head -n 1)"
+          version="$(scripts/app-version.sh version)"
           if [ -z "$name" ]; then
             echo "nsh.json needs name" >&2
             exit 1
           fi
           echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "artifact=${name}-0.1.0-alpha.1" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "artifact=${name}-${version}" >> "$GITHUB_OUTPUT"
 
       - name: Require arm64
         run: |
@@ -186,36 +192,18 @@ jobs:
             echo "codesign app"
             codesign -dv --verbose=4 "dist/${{ steps.bundle.outputs.name }}.app"
             mount="$(mktemp -d)"
-            hdiutil attach "dist/${{ steps.bundle.outputs.name }}-0.1.0-alpha.1.dmg" -mountpoint "$mount" -nobrowse -readonly >/dev/null
+            hdiutil attach "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg" -mountpoint "$mount" -nobrowse -readonly >/dev/null
             echo "codesign verify dmg app"
             codesign --verify --deep --strict --verbose=2 "$mount/${{ steps.bundle.outputs.name }}.app"
             # codesign --deep keeps the volume busy. Same detach as make-dmg.sh.
-            attempt=1
-            detached=0
-            while [ "$attempt" -le 5 ]; do
-              if hdiutil detach "$mount" >/dev/null; then
-                detached=1
-                break
-              fi
-              echo "hdiutil detach busy at ${mount}, retry ${attempt}" >&2
-              sleep "$attempt"
-              attempt=$((attempt + 1))
-            done
-            if [ "$detached" -ne 1 ]; then
-              echo "hdiutil detach still busy at ${mount}; forcing" >&2
-              hdiutil detach -force "$mount" >/dev/null
-            fi
-            if hdiutil info | grep -F "$mount" >/dev/null; then
-              echo "volume still mounted at ${mount}" >&2
-              exit 1
-            fi
+            scripts/make-dmg.sh --detach "$mount"
             rmdir "$mount" || true
             echo "spctl dmg"
-            spctl -a -vv -t install "dist/${{ steps.bundle.outputs.name }}-0.1.0-alpha.1.dmg"
+            spctl -a -vv -t install "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg"
             echo "spctl app"
             spctl -a -vv "dist/${{ steps.bundle.outputs.name }}.app"
             echo "stapler dmg"
-            xcrun stapler validate "dist/${{ steps.bundle.outputs.name }}-0.1.0-alpha.1.dmg"
+            xcrun stapler validate "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg"
             echo "stapler app"
             xcrun stapler validate "dist/${{ steps.bundle.outputs.name }}.app"
           } 2>&1 | tee dist/signing-proof.txt
@@ -227,7 +215,7 @@ jobs:
         with:
           name: ${{ steps.bundle.outputs.artifact }}
           path: |
-            dist/${{ steps.bundle.outputs.name }}-0.1.0-alpha.1.dmg
+            dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg
             dist/signing-proof.txt
             dist/notary.json
             dist/notary.err
@@ -285,6 +273,6 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             tag="${GITHUB_REF_NAME}"
           fi
-          gh release create "$tag" "dist/${{ steps.bundle.outputs.name }}-0.1.0-alpha.1.dmg" \
+          gh release create "$tag" "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg" \
             --title "$tag" \
-            --notes "${{ steps.bundle.outputs.name }} ${tag}. α2 will add latest.json beside this disk image for nsh-updater."
+            --notes "${{ steps.bundle.outputs.name }} ${tag}. Updates stay off. This disk image has no latest.json."

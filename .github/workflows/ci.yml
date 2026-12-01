@@ -57,6 +57,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Detach mount regression
+        run: bash ../scripts/detach-mount.test.sh
+      - name: Candidate version
+        run: bash ../scripts/candidate-version.test.sh
       - name: Install Rust 1.98.1
         run: rustup toolchain install 1.98.1 && rustup default 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -67,6 +71,20 @@ jobs:
       - run: cargo test -p spike-report -p spike-epub --lib -- --skip fixtures_open_on_chapter_text
       - run: cargo test -p spike-bold-word-starts
       - run: cargo test -p spike-library
+      - name: Fetch pdfium
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          case "$arch" in
+            arm64) name=pdfium-mac-arm64.tgz ;;
+            x86_64) name=pdfium-mac-x64.tgz ;;
+            *) echo "no pdfium build for $arch" >&2; exit 1 ;;
+          esac
+          mkdir -p /tmp/pdfium
+          curl -fsSL -L -o "/tmp/pdfium/$name" \
+            "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
+          tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
+          test -f /tmp/pdfium/lib/libpdfium.dylib
       - run: cargo test -p spike-pdf --lib
       # nsh-platform-macos and objc2 need the macOS SDK on this macos-latest
       # runner. One package, not the workspace: spike-measure in the same
@@ -84,6 +102,11 @@ jobs:
             a_later_pass_keeps_the_origin_and_an_unmarked_pass_stays_unreported \
             fullscreen_waits_until_the_window_is_up_and_does_not_toggle_twice \
             epub_open_keeps_the_shelf_scroll_and_returns_the_page \
+            the_default_page_is_the_typesetter_when_it_opens \
+            a_turn_stops_at_the_chapter_ends \
+            a_point_maps_into_the_paperback_page \
+            selection_tints_paper_and_the_caret_is_ink \
+            a_raster_keeps_its_aspect_inside_a_wider_page \
             pdf_open_keeps_the_shelf_scroll_and_returns_the_page \
             leave_keys_skip_editing_and_immersive \
             an_empty_path_and_a_bad_offset_do_not_move_the_shelf \
@@ -100,6 +123,8 @@ jobs:
             a_page_link_click_posts_the_character_offset \
             a_blocked_page_eases_back_to_the_same_column \
             a_blocked_ease_leaves_the_stored_sentence \
+            a_fragment_waits_for_a_rect_then_posts_the_offset \
+            a_reading_window_keeps_the_page_inside_the_card \
             reading_chrome_follows_the_pointer_and_drops_a_stale_hide \
             a_plain_launch_ignores_a_leftover_blur_file_and_writes_no_log \
             a_killed_verify_session_does_not_reach_the_next_plain_launch \
@@ -132,7 +157,12 @@ jobs:
             a_pdf_slide_keeps_the_departing_page_until_it_lands \
             a_pdf_turn_writes_the_landed_page_and_drops_a_changed_book \
             a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands \
+            a_typeset_finger_follows_the_webview_lift \
             a_new_book_drops_the_flying_token_and_saves_its_own_page \
+            the_last_contents_choice_keeps_its_place_when_the_previous_document_posts \
+            a_same_chapter_choice_keeps_its_sentence_when_the_old_turn_arrives \
+            a_dismissed_book_does_not_write_the_book_now_open \
+            the_last_pdf_contents_page_retires_the_glide_and_is_the_saved_page \
             a_covered_page_turns_on_the_visible_edge \
             live_resize_publishes_from_layout_in_common_modes \
             immersive_reading_keeps_the_page_across_escape_resize_and_fullscreen \
@@ -147,6 +177,23 @@ jobs:
             a_closed_drawer_or_the_shelf_ends_composition_and_return_saves \
             a_selection_with_a_page_is_not_a_column_report \
             a_node_selection_posts_scalars_and_a_reflow_remeasures \
+            shelf_enter_and_leave_follow_the_cosine \
+            a_reverse_continues_from_the_current_progress \
+            the_last_book_lands_and_a_missed_book_keeps_its_draft \
+            the_cover_keeps_its_aspect_inside_each_window \
+            a_narrow_window_does_not_squeeze_the_page \
+            an_idle_pass_does_not_change_the_immersive_frame \
+            a_continue_click_uses_that_card_and_a_shelf_click_uses_the_grid \
+            the_immersive_landing_tick_is_emitted_after_the_trip_stops \
+            the_clicked_cover_uses_the_shelf_that_is_showing \
+            the_flight_starts_on_the_painted_cover \
+            a_filtered_click_uses_the_painted_cover \
+            a_file_open_does_not_keep_the_previous_cover \
+            the_shelf_picture_owns_the_flight \
+            a_pdf_goto_click_lands_on_the_page_and_keeps_one_return \
+            an_outline_choice_lands_on_that_page_and_returns \
+            the_reading_window_offers_a_back_control_and_all_books \
+            a_sidebar_reverse_keeps_the_departing_card \
             | tee "$log"
           for name in \
             a_stored_page_does_not_open_the_shelf_launch \
@@ -155,6 +202,11 @@ jobs:
             a_later_pass_keeps_the_origin_and_an_unmarked_pass_stays_unreported \
             fullscreen_waits_until_the_window_is_up_and_does_not_toggle_twice \
             epub_open_keeps_the_shelf_scroll_and_returns_the_page \
+            the_default_page_is_the_typesetter_when_it_opens \
+            a_turn_stops_at_the_chapter_ends \
+            a_point_maps_into_the_paperback_page \
+            selection_tints_paper_and_the_caret_is_ink \
+            a_raster_keeps_its_aspect_inside_a_wider_page \
             pdf_open_keeps_the_shelf_scroll_and_returns_the_page \
             leave_keys_skip_editing_and_immersive \
             an_empty_path_and_a_bad_offset_do_not_move_the_shelf \
@@ -171,6 +223,8 @@ jobs:
             a_page_link_click_posts_the_character_offset \
             a_blocked_page_eases_back_to_the_same_column \
             a_blocked_ease_leaves_the_stored_sentence \
+            a_fragment_waits_for_a_rect_then_posts_the_offset \
+            a_reading_window_keeps_the_page_inside_the_card \
             reading_chrome_follows_the_pointer_and_drops_a_stale_hide \
             a_plain_launch_ignores_a_leftover_blur_file_and_writes_no_log \
             a_killed_verify_session_does_not_reach_the_next_plain_launch \
@@ -203,7 +257,12 @@ jobs:
             a_pdf_slide_keeps_the_departing_page_until_it_lands \
             a_pdf_turn_writes_the_landed_page_and_drops_a_changed_book \
             a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands \
+            a_typeset_finger_follows_the_webview_lift \
             a_new_book_drops_the_flying_token_and_saves_its_own_page \
+            the_last_contents_choice_keeps_its_place_when_the_previous_document_posts \
+            a_same_chapter_choice_keeps_its_sentence_when_the_old_turn_arrives \
+            a_dismissed_book_does_not_write_the_book_now_open \
+            the_last_pdf_contents_page_retires_the_glide_and_is_the_saved_page \
             a_covered_page_turns_on_the_visible_edge \
             live_resize_publishes_from_layout_in_common_modes \
             immersive_reading_keeps_the_page_across_escape_resize_and_fullscreen \
@@ -217,7 +276,24 @@ jobs:
             a_second_draft_stays_visible_and_the_card_still_opens \
             a_closed_drawer_or_the_shelf_ends_composition_and_return_saves \
             a_selection_with_a_page_is_not_a_column_report \
-            a_node_selection_posts_scalars_and_a_reflow_remeasures
+            a_node_selection_posts_scalars_and_a_reflow_remeasures \
+            shelf_enter_and_leave_follow_the_cosine \
+            a_reverse_continues_from_the_current_progress \
+            the_last_book_lands_and_a_missed_book_keeps_its_draft \
+            the_cover_keeps_its_aspect_inside_each_window \
+            a_narrow_window_does_not_squeeze_the_page \
+            an_idle_pass_does_not_change_the_immersive_frame \
+            a_continue_click_uses_that_card_and_a_shelf_click_uses_the_grid \
+            the_immersive_landing_tick_is_emitted_after_the_trip_stops \
+            the_clicked_cover_uses_the_shelf_that_is_showing \
+            the_flight_starts_on_the_painted_cover \
+            a_filtered_click_uses_the_painted_cover \
+            a_file_open_does_not_keep_the_previous_cover \
+            the_shelf_picture_owns_the_flight \
+            a_pdf_goto_click_lands_on_the_page_and_keeps_one_return \
+            an_outline_choice_lands_on_that_page_and_returns \
+            the_reading_window_offers_a_back_control_and_all_books \
+            a_sidebar_reverse_keeps_the_departing_card
           do
             grep -E "test .*(::)?${name} \\.\\.\\. ok$" "$log"
           done
@@ -373,3 +449,26 @@ jobs:
         with:
           workspaces: spikes
       - run: sh ../scripts/lint-bold-word-starts.sh
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.98.1
+        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            spikes
+            crates/superreader-typeset
+      - name: Phase 1 typography census
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/typeset-census.sh
+      - name: Upload the census
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typeset-census
+          path: docs/design/typeset-gate/ci
+          if-no-files-found: warn

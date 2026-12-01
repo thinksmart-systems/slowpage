@@ -1,0 +1,376 @@
+@import 'tailwindcss';
+@import 'solid-liquid-glass/styles.css';
+@source '../../node_modules/solid-liquid-glass/src';
+
+:root {
+  color-scheme: light;
+  --sp-surface-white: #ffffff;
+  --sp-surface-studio: #f5f5f7;
+  --sp-field-top: #eeeef0;
+  --sp-field-bottom: #e9e9ec;
+  --sp-card: #ffffff;
+  --sp-paper: #ffffff;
+  --sp-ink: #1d1d1f;
+  --sp-ink-reading: #1c1915;
+  --sp-chip-ink: #3a3a3f;
+  --sp-cite: #55555b;
+  --sp-icon: #6e6e73;
+  --sp-quiet: #86868b;
+  --sp-faint: #a1a1a6;
+  --sp-accent: #fc7401;
+  --sp-accent-text: #b4531f;
+  --sp-warm-from: #f0b267;
+  --sp-warm-to: #d2693c;
+  --sp-ring: rgba(0, 0, 0, 0.07);
+
+  --sp-card-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.06),
+    0 1px 2px rgba(0, 0, 0, 0.03),
+    0 8px 24px -6px rgba(0, 0, 0, 0.05);
+  --sp-window-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.12),
+    0 12px 32px -8px rgba(0, 0, 0, 0.1),
+    0 36px 80px -16px rgba(0, 0, 0, 0.14);
+  --sp-sheet-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.06),
+    0 2px 6px rgba(0, 0, 0, 0.04),
+    0 20px 50px -16px rgba(0, 0, 0, 0.09);
+  --sp-cover-shadow:
+    0 0 0 0.5px rgba(0, 0, 0, 0.09),
+    0 2px 4px rgba(0, 0, 0, 0.11),
+    0 8px 18px -5px rgba(0, 0, 0, 0.16);
+
+  --sp-font-ui: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
+  --sp-font-serif-en: 'Iowan Old Style', 'EB Garamond', Georgia, serif;
+  --sp-font-serif-zh: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', serif;
+  --sp-ease-apple: cubic-bezier(0.22, 1, 0.36, 1);
+  --sp-cosine: cubic-bezier(0.37, 0, 0.63, 1);
+}
+
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 4rem;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--sp-surface-white);
+  color: var(--sp-ink);
+  font-family: var(--sp-font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(252, 116, 1, 0.16);
+}
+
+@layer components {
+  .sp-card {
+    background: var(--sp-card);
+    box-shadow: var(--sp-card-shadow);
+  }
+
+  .sp-sheet {
+    background: var(--sp-paper);
+    box-shadow: var(--sp-sheet-shadow), inset 10px 0 18px -14px rgba(0, 0, 0, 0.08);
+  }
+
+  .sp-cover {
+    box-shadow: var(--sp-cover-shadow), inset 3px 0 6px rgba(0, 0, 0, 0.12), inset 1px 0 0 rgba(255, 255, 255, 0.22);
+  }
+
+  .sp-reading-en {
+    font-family: var(--sp-font-serif-en);
+    color: var(--sp-ink-reading);
+  }
+
+  .sp-reading-zh {
+    font-family: var(--sp-font-serif-zh);
+    color: var(--sp-ink-reading);
+  }
+}
+
+.sp-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Section eyebrow. #B4531F keeps 5:1 contrast on white and #F5F5F7. */
+.sp-eyebrow {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--sp-accent-text);
+}
+
+/* One section heading and one lead size for every section below the hero. */
+.sp-h2 {
+  font-size: 34px;
+  line-height: 1.1;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  color: var(--sp-ink);
+  text-wrap: balance;
+}
+
+.sp-lead {
+  font-size: 16px;
+  line-height: 1.6;
+  color: #59595e;
+  text-wrap: pretty;
+}
+
+@media (min-width: 640px) {
+  .sp-h2 {
+    font-size: 48px;
+  }
+  .sp-lead {
+    font-size: 18px;
+  }
+}
+
+/* Chinese headings wrap at punctuation (“你的书，/始终在本地。”), never inside a phrase. */
+:lang(zh) .sp-h2 {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* Mode dock under the hero window, reserved while the window chunk loads. */
+.sp-stage-dock-space {
+  height: 110px;
+}
+
+@media (min-width: 640px) {
+  .sp-stage-dock-space {
+    height: 92px;
+  }
+}
+
+:where(a, button, [tabindex]):focus-visible {
+  outline: 2px solid var(--sp-accent-text);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.sp-link {
+  color: var(--sp-accent-text);
+  text-underline-offset: 3px;
+}
+
+.sp-link:hover {
+  text-decoration: underline;
+}
+
+/* Darken unselected GlassTabs labels for >= 7:1 contrast on #F2F2F2 / #E9E9EB. */
+[data-glass-host][role='radiogroup'] > [role='radio'][aria-checked='false'] {
+  color: #4a4a50;
+}
+
+[data-glass-host][role='radiogroup'] > [role='radio'][aria-checked='false']:hover {
+  color: #171717;
+}
+
+/* First mention of @alan: dotted term with an explanation on hover or focus. */
+.sp-alan-term {
+  position: relative;
+  border-bottom: 1px dashed #636366;
+  cursor: help;
+  outline: none;
+  white-space: nowrap;
+}
+
+.sp-alan-tip {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #1d1d1f;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 4px);
+  transition:
+    opacity 160ms var(--sp-ease-apple),
+    transform 160ms var(--sp-ease-apple);
+}
+
+@media (max-width: 767px) {
+  /* Center tooltip relative to the lead paragraph on narrow viewports so it never overflows. */
+  .sp-alan-term {
+    position: static;
+  }
+}
+
+.sp-alan-term:hover .sp-alan-tip,
+.sp-alan-term:focus-visible .sp-alan-tip {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.sp-alan-term:focus-visible {
+  border-bottom-style: solid;
+  border-bottom-color: var(--sp-accent-text);
+}
+
+/* ---------- Typography comparison ---------- */
+.sp-cmp-p {
+  margin: 0 0 0.75em;
+}
+
+.sp-cmp-browser {
+  text-align: justify;
+  text-indent: 1.4em;
+  hyphens: manual;
+}
+
+.sp-cmp-line {
+  display: block;
+  white-space: nowrap;
+}
+
+/* Chinese: the browser's loosest wrapping vs the reader's kinsoku settings. */
+.sp-cmp-zh-naive {
+  text-align: justify;
+  text-indent: 2em;
+  line-break: anywhere;
+  text-spacing-trim: space-all;
+  text-autospace: no-autospace;
+}
+
+.sp-cmp-zh-set {
+  text-align: justify;
+  text-indent: 2em;
+  line-break: strict;
+  text-spacing-trim: normal;
+  text-autospace: normal;
+}
+
+.sp-compare-tag {
+  position: absolute;
+  top: 16px;
+  z-index: 2;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  pointer-events: none;
+}
+
+
+/* Bold Word Starts typography option */
+.sp-bws b {
+  font-weight: 700;
+}
+
+/* Organic line-hugging text highlighter */
+.sp-highlight-amber {
+  padding: 1px 3px;
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background-color 160ms ease;
+}
+
+.sp-highlight-blue {
+  padding: 1px 3px;
+  border-radius: 4px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background-color 160ms ease;
+}
+
+/* Press responsiveness matching Apple HIG & Emil design engineering */
+.sp-pressable {
+  transition: transform 160ms var(--sp-ease-apple);
+}
+
+.sp-pressable:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sp-cover-hover {
+    transition: transform 220ms var(--sp-ease-apple), box-shadow 220ms var(--sp-ease-apple);
+  }
+  .group:hover .sp-cover-hover {
+    transform: translateY(-3px);
+  }
+}
+
+/* One-shot viewport staggered reveal */
+.sp-reveal {
+  opacity: 0;
+  transform: translateY(18px);
+  transition:
+    opacity 540ms var(--sp-ease-apple),
+    transform 540ms var(--sp-ease-apple);
+  transition-delay: var(--sp-delay, 0ms);
+}
+
+.sp-reveal[data-shown='true'] {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Smooth entry for dynamic margin cards */
+.sp-card-enter {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 260ms var(--sp-ease-apple),
+    transform 260ms var(--sp-ease-apple),
+    box-shadow 180ms ease;
+}
+
+@starting-style {
+  .sp-card-enter {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+/* Subtle optical micro-blur pulse when switching typography modes */
+@keyframes sp-optical-settle {
+  0% {
+    opacity: 0.72;
+    filter: blur(1.5px);
+  }
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+
+.sp-optical-pulse {
+  animation: sp-optical-settle 200ms var(--sp-ease-apple);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  .sp-reveal,
+  .sp-reveal[data-shown='true'] {
+    opacity: 1;
+    transform: none;
+    transition: opacity 150ms ease;
+    transition-delay: 0ms;
+  }
+  .sp-card-enter {
+    transition: opacity 140ms ease;
+  }
+  .sp-optical-pulse {
+    animation: none;
+  }
+}

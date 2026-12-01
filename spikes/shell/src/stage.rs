@@ -50,16 +50,34 @@ define_class!(
         fn show_contents(&self, _sender: Option<&AnyObject>) {
             let titles = {
                 let state = self.ivars().state.borrow();
-                let titles = state
-                    .web
-                    .as_ref()
-                    .map(|web| {
-                        crate::visit::contents_marks(&web.book_title, &web.spine())
-                            .into_iter()
-                            .map(|mark| mark.title)
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
+                let titles = if state.mode == Mode::Typeset {
+                    state
+                        .typeset
+                        .as_ref()
+                        .map(|session| {
+                            crate::visit::contents_marks(session.title(), session.spine())
+                                .into_iter()
+                                .map(|mark| mark.title)
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
+                } else if let Some(web) = state.web.as_ref() {
+                    crate::visit::contents_marks(&web.book_title, &web.spine())
+                        .into_iter()
+                        .map(|mark| mark.title)
+                        .collect::<Vec<_>>()
+                } else {
+                    state
+                        .pdf
+                        .as_ref()
+                        .map(|pdf| {
+                            pdf.outline
+                                .iter()
+                                .map(|mark| mark.title.clone())
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
+                };
                 if titles.is_empty() && !crate::web::reader_has_back() {
                     return;
                 }
@@ -100,7 +118,11 @@ define_class!(
                             state.chrome.bar_gen.get(),
                             state.chrome.bar_dirty.get(),
                         ),
-                        state.web.is_some(),
+                        crate::reading::reading_surface_open(
+                            state.web.is_some(),
+                            state.pdf.is_some(),
+                            state.mode == Mode::Typeset,
+                        ),
                     )
                 };
                 chrome.reading.set(crate::reading::reader_shown(
@@ -261,6 +283,13 @@ define_class!(
                     crate::visit::wheel_points(precise, scroll_x, line_x),
                     crate::visit::wheel_points(precise, scroll_y, line_y),
                 );
+            } else if state.mode == Mode::Typeset {
+                state.wheel_typeset(
+                    phase,
+                    momentum,
+                    crate::visit::wheel_points(precise, scroll_x, line_x),
+                    crate::visit::wheel_points(precise, scroll_y, line_y),
+                );
             } else {
                 state.scroll(scroll_y);
             }
@@ -315,24 +344,51 @@ define_class!(
             let state = self.ivars().state.clone();
             let mut state = state.borrow_mut();
             if let Some((start, _)) = state.drag.take() {
-            let click = !crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1);
-            let turns = crate::ease::pointer_turns(crate::ease::current());
-            let edge = if click
-                && turns
-                && !crate::visit::wheel_scrolls_shelf(crate::chrome::shell_on())
-            {
+                if state.mode == Mode::Typeset {
+                    state.typeset_pointer(start, point);
+                    drop(state);
+                    unsafe { msg_send![self, setNeedsDisplay: true] }
+                    return;
+                }
+                let click = !crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1);
+                let turns = crate::ease::pointer_turns(crate::ease::current());
+                let on_page = click
+                    && turns
+                    && !crate::visit::wheel_scrolls_shelf(crate::chrome::shell_on());
+                let edge = if on_page {
                     state.page_edge_at(point.0, point.1, bounds.size.width, bounds.size.height)
                 } else {
                     crate::visit::PageEdge::None
                 };
-                match edge {
-                    crate::visit::PageEdge::Back => {
+                let found = if on_page {
+                    state.pdf_link_target(point.0, point.1, bounds.size.width, bounds.size.height)
+                } else {
+                    None
+                };
+                let here = found.map(|(page, _)| page).unwrap_or(1);
+                let hit = found.map(|(_, hit)| hit);
+                // Open loads at most 80 page sizes. A link may name a later page.
+                let pages = state
+                    .pdf
+                    .as_ref()
+                    .map(|pdf| pdf.doc.page_count() as u32)
+                    .unwrap_or(0);
+                match crate::visit::pdf_press(hit, here, pages, edge) {
+                    crate::visit::PdfPress::Follow { page } => {
+                        crate::web::record_pdf_goto(here, page);
+                        let _ = state.show_pdf_page(page);
+                        state.publish();
+                    }
+                    crate::visit::PdfPress::Stay => {}
+                    crate::visit::PdfPress::Turn(crate::visit::PageEdge::Back) => {
                         state.command("page", &json!({"delta": -1, "intent": "edge"}))
                     }
-                    crate::visit::PageEdge::Forward => {
+                    crate::visit::PdfPress::Turn(crate::visit::PageEdge::Forward) => {
                         state.command("page", &json!({"delta": 1, "intent": "edge"}))
                     }
-                    crate::visit::PageEdge::None => state.finish_drag(start, point),
+                    crate::visit::PdfPress::Turn(crate::visit::PageEdge::None) => {
+                        state.finish_drag(start, point)
+                    }
                 }
             }
             drop(state);
@@ -351,6 +407,32 @@ fn point_in(view: &StageView, event: &NSEvent) -> (f64, f64) {
         msg_send![view, convertPoint: window_point, fromView: std::ptr::null::<NSView>()]
     };
     (point.x, point.y)
+}
+
+struct TypesetMotion {
+    slide: crate::visit::Slide,
+    started: Instant,
+    ease: bool,
+    /// Zero is a key, Space, or an edge. A finger token is taken when the
+    /// slide lands, and a retired token does not write.
+    token: u64,
+}
+
+#[derive(Clone, Copy)]
+struct TypesetGlide {
+    glide: crate::visit::FingerGlide,
+    started: Instant,
+}
+
+enum TypesetPaint {
+    Rest,
+    Ease(f64),
+    Slide {
+        from: usize,
+        to: usize,
+        shift: f64,
+        forward: bool,
+    },
 }
 
 struct PdfMotion {
@@ -372,6 +454,7 @@ struct PdfView {
     text: HashMap<usize, PageText>,
     cache: HashMap<(usize, u8), Rgba>,
     frame_ms: Vec<f64>,
+    outline: Vec<crate::visit::ChapterMark>,
 }
 
 struct EpubSelection {
@@ -417,6 +500,13 @@ struct State {
     selection_gen: u64,
     anchor_payload: String,
     web: Option<crate::web::WebChapter>,
+    typeset: Option<crate::typeset_page::Session>,
+    typeset_motion: Option<TypesetMotion>,
+    typeset_drag: f64,
+    typeset_glide: Option<TypesetGlide>,
+    typeset_swipe: crate::visit::Swipe,
+    typeset_card: (f64, f64),
+    typeset_fragment: String,
     web_pages: usize,
     trim_id: String,
     declared: Option<(f64, f64)>,
@@ -445,6 +535,9 @@ struct State {
     ease_started: Option<Instant>,
     ease_flag: bool,
     ease_sent: bool,
+    shelf_leg: u64,
+    shelf_started: Option<Instant>,
+    shelf_alpha: f64,
     find: Option<FindJob>,
     find_paint: Vec<FindPaint>,
     find_current: Option<(u32, u32, u32)>,
@@ -497,6 +590,9 @@ enum Mode {
     Pdfium,
     Hayro,
     WebKit,
+    /// Glyph runs from `superreader-typeset`. EPUB opens here unless
+    /// `SPIKE_TYPESET=0`, or the chapter cannot open.
+    Typeset,
     Blitz,
     Text,
 }
@@ -525,6 +621,7 @@ impl State {
         let (mode, pages, page) = match self.mode {
             Mode::Empty => ("empty", 0, 0),
             Mode::WebKit => ("epub", self.web_pages, self.epub_page + 1),
+            Mode::Typeset => ("typeset", self.web_pages, self.epub_page + 1),
             Mode::Pdfium | Mode::Hayro => (
                 "pdf",
                 self.pdf.as_ref().map(|pdf| pdf.sizes.len()).unwrap_or(0),
@@ -579,6 +676,12 @@ impl State {
         }
         self.paint_shell(bounds);
         if self.mode == Mode::Empty {
+            return;
+        }
+        if self.mode == Mode::Typeset {
+            self.stage_w = bounds.size.width;
+            self.stage_h = bounds.size.height;
+            self.draw_typeset(view);
             return;
         }
         if self.mode == Mode::WebKit {
@@ -674,7 +777,133 @@ impl State {
         }
     }
 
+    fn wheel_typeset(&mut self, phase: u64, momentum: u64, dx: f64, dy: f64) {
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
+        let pages = session.page_count();
+        if pages == 0 {
+            return;
+        }
+        let page = session.page().saturating_add(1);
+        let width = self
+            .typeset_raster_frame()
+            .map(|frame| frame.w)
+            .unwrap_or(0.0);
+        let effect = crate::visit::offer_while_reading(
+            &mut self.typeset_swipe,
+            crate::visit::WheelTick {
+                finger: crate::visit::finger_bits(phase),
+                momentum: momentum != 0,
+                dx,
+                dy,
+            },
+            page,
+            pages,
+            crate::ease::current(),
+        );
+        let token = self.typeset_swipe.commit_token().unwrap_or(0);
+        let committing = self
+            .typeset_glide
+            .as_ref()
+            .is_some_and(|glide| glide.glide.write.is_some());
+        let key_slide = self
+            .typeset_motion
+            .as_ref()
+            .is_some_and(|motion| !motion.ease);
+        let decision = crate::visit::typeset_wheel(
+            effect,
+            token,
+            self.book_gen,
+            page,
+            pages,
+            width,
+            self.typeset_drag,
+            committing,
+            key_slide,
+        );
+        self.apply_typeset_wheel(decision);
+    }
+
+    fn apply_typeset_wheel(&mut self, decision: crate::visit::TypesetWheel) {
+        if !matches!(
+            decision,
+            crate::visit::TypesetWheel::Pass | crate::visit::TypesetWheel::Refuse
+        ) {
+            spike_library::column::arm_nav(spike_library::column::NavIntent::Trackpad);
+        }
+        match decision {
+            crate::visit::TypesetWheel::Pass => {}
+            crate::visit::TypesetWheel::Follow { shift } => {
+                self.typeset_drag = shift;
+                if self
+                    .typeset_glide
+                    .as_ref()
+                    .is_some_and(|glide| glide.glide.write.is_none())
+                {
+                    self.typeset_glide = None;
+                }
+                if self
+                    .typeset_motion
+                    .as_ref()
+                    .is_some_and(|motion| motion.ease)
+                {
+                    self.typeset_motion = None;
+                }
+            }
+            crate::visit::TypesetWheel::Begin(glide) => {
+                self.typeset_drag = 0.0;
+                self.typeset_motion = None;
+                if glide.token != 0 {
+                    self.typeset_swipe.note_answer(glide.token, "glide");
+                }
+                self.typeset_glide = Some(TypesetGlide {
+                    glide,
+                    started: Instant::now(),
+                });
+            }
+            crate::visit::TypesetWheel::Busy { queued } => {
+                if queued == 0 {
+                    return;
+                }
+                if let Some(glide) = self.typeset_glide.as_mut() {
+                    glide.glide.queued = queued;
+                }
+                if let Some(token) = self.typeset_swipe.commit_token() {
+                    self.typeset_swipe.note_answer(token, "queued");
+                }
+            }
+            crate::visit::TypesetWheel::Ease { forward } => {
+                self.typeset_drag = 0.0;
+                let page = self
+                    .typeset
+                    .as_ref()
+                    .map(|session| session.page())
+                    .unwrap_or(0) as usize;
+                self.typeset_motion = Some(TypesetMotion {
+                    slide: crate::visit::Slide {
+                        book: self.book_gen,
+                        from: page,
+                        to: page,
+                        queued: 0,
+                        forward,
+                    },
+                    started: Instant::now(),
+                    ease: true,
+                    token: 0,
+                });
+            }
+            crate::visit::TypesetWheel::Refuse => {
+                if let Some(token) = self.typeset_swipe.commit_token() {
+                    self.typeset_swipe.note_answer(token, "no");
+                }
+            }
+            crate::visit::TypesetWheel::Drop => self.typeset_drag = 0.0,
+        }
+    }
+
     fn wheel_pdf(&mut self, phase: u64, momentum: u64, dx: f64, dy: f64) {
+        self.ensure_forward_size();
         let pages = self.pdf.as_ref().map(|pdf| pdf.sizes.len()).unwrap_or(0) as u32;
         if pages == 0 {
             return;
@@ -898,6 +1127,12 @@ impl State {
                 if let Some(web) = &self.web {
                     web.word_starts_changed();
                 }
+                if self.mode == Mode::Typeset {
+                    if let Some(session) = self.typeset.as_mut() {
+                        let _ = session.set_bold(on);
+                    }
+                    self.sync_typeset_counts();
+                }
             }
             "epub" => {
                 self.mode = match args.as_str() {
@@ -918,7 +1153,9 @@ impl State {
                     spike_library::column::arm_nav(intent);
                 }
                 let delta = dispatched.delta;
-                if self.mode == Mode::WebKit {
+                if self.mode == Mode::Typeset {
+                    self.typeset_turn(delta as i32);
+                } else if self.mode == Mode::WebKit {
                     if let Some(web) = &self.web {
                         web.turn(delta as i32, crate::visit::TurnSource::User);
                     }
@@ -932,6 +1169,10 @@ impl State {
                 self.publish();
             }
             "immersive" => self.release_for_ease(),
+            "sidebar" => {
+                self.placed = None;
+                self.place_page();
+            }
             "find" => {
                 let book = args.get("book").and_then(|v| v.as_str()).unwrap_or("");
                 let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
@@ -992,6 +1233,9 @@ impl State {
         if let Some(web) = &self.web {
             web.clear_find();
         }
+        if let Some(session) = self.typeset.as_mut() {
+            session.set_find(Vec::new());
+        }
         crate::web::set_find_boot("[]");
     }
 
@@ -1015,7 +1259,9 @@ impl State {
         if done {
             return false;
         }
-        if self.web.is_some() {
+        if self.mode == Mode::Typeset {
+            self.pump_typeset_find()
+        } else if self.web.is_some() {
             self.pump_epub_find()
         } else if self.pdf.is_some() {
             self.pump_pdf_find()
@@ -1227,6 +1473,12 @@ impl State {
 
     fn jump_place(&mut self, href: &str, page: u32, offset: u32, end: u32) {
         self.find_current = Some((page, offset, end));
+        if self.mode == Mode::Typeset {
+            self.typeset_jump(href, offset);
+            self.paint_typeset_hits();
+            self.publish();
+            return;
+        }
         let here = self.visit_place();
         let dest = crate::visit::ReadingPlace {
             href: href.to_string(),
@@ -1239,7 +1491,7 @@ impl State {
         match step.go {
             crate::visit::ChapterMove::Reveal { offset } => {
                 if let Some(web) = &self.web {
-                    web.reveal(offset);
+                    web.choose_sentence(offset);
                 }
             }
             crate::visit::ChapterMove::Chapter { index, offset } => {
@@ -1254,13 +1506,25 @@ impl State {
             crate::visit::ChapterMove::Stay if href.is_empty() => {
                 let _ = self.show_pdf_page(page);
             }
-            crate::visit::ChapterMove::Stay => {}
+            crate::visit::ChapterMove::Stay => {
+                if let Some(web) = &self.web {
+                    web.retire_open_document();
+                }
+            }
         }
         self.paint_epub_hits();
         self.publish();
     }
 
     fn reading_excerpt(&mut self) -> String {
+        if self.mode == Mode::Typeset {
+            let (plain, offset) = self
+                .typeset
+                .as_ref()
+                .map(|session| (session.plain().to_string(), session.held()))
+                .unwrap_or_default();
+            return excerpt_window(&plain, offset);
+        }
         let place = self.visit_place();
         if place.href.is_empty() {
             let index = place.page.saturating_sub(1) as usize;
@@ -1310,6 +1574,16 @@ impl State {
     }
 
     fn visit_place(&self) -> crate::visit::ReadingPlace {
+        if self.mode == Mode::Typeset {
+            if let Some(session) = &self.typeset {
+                let local = session.held();
+                return crate::visit::ReadingPlace {
+                    href: session.href().to_string(),
+                    page: session.page().saturating_add(1),
+                    offset: session.shared_offset(local),
+                };
+            }
+        }
         if let Some(web) = &self.web {
             let place = crate::web::reader_place();
             if !place.href.is_empty() {
@@ -1330,18 +1604,46 @@ impl State {
 
     fn show_pdf_page(&mut self, page: u32) -> bool {
         self.ensure_pdf_sizes(page);
-        let Some(pdf) = self.pdf.as_ref() else {
-            return false;
+        let sizes = {
+            let Some(pdf) = self.pdf.as_ref() else {
+                return false;
+            };
+            if page == 0 || page as usize > pdf.sizes.len() {
+                return false;
+            }
+            pdf.sizes.clone()
         };
-        if page == 0 || page as usize > pdf.sizes.len() {
-            return false;
-        }
-        let sizes = pdf.sizes.clone();
         self.offset = page_offset(&sizes, page, self.scale);
-        self.pdf_motion = None;
-        self.pdf_glide = None;
-        self.pdf_drag = 0.0;
+        let path = crate::settings::path();
+        let mut store = crate::settings::SettingsBook {
+            file: &path,
+            book: &self.book_path,
+        };
+        let _ = crate::visit::apply_contents_choice(
+            &mut self.pdf_glide,
+            &mut self.pdf_motion,
+            &mut self.pdf_drag,
+            &mut self.pdf_saved_page,
+            &mut self.pdf_saved_offset,
+            &crate::visit::ChapterMove::Page { page },
+            &mut store,
+        );
         true
+    }
+
+    /// Open measures at most 80 pages. A link can land past that, and the
+    /// next turn needs the following page's size or it stays put.
+    fn ensure_forward_size(&mut self) {
+        let Some(pdf) = self.pdf.as_ref() else {
+            return;
+        };
+        let count = pdf.doc.page_count();
+        if count == 0 {
+            return;
+        }
+        let index = self.current_page().min(count - 1);
+        let next = (index + 1).min(count - 1);
+        self.ensure_pdf_sizes(next as u32 + 1);
     }
 
     fn ensure_pdf_sizes(&mut self, page: u32) {
@@ -1400,10 +1702,12 @@ impl State {
     }
 
     fn apply_chapter(&mut self, tag: isize) {
+        if self.mode == Mode::Typeset {
+            self.apply_typeset_chapter(tag);
+            return;
+        }
         let Some(web) = self.web.as_ref() else {
-            if tag < 0 {
-                self.return_saved_place();
-            }
+            self.apply_pdf_outline(tag);
             return;
         };
         let spine = web.spine();
@@ -1420,14 +1724,33 @@ impl State {
             .go
             .clone()
             .unwrap_or(crate::visit::ChapterMove::Stay);
+        let path = crate::settings::path();
+        let mut store = crate::settings::SettingsBook {
+            file: &path,
+            book: &self.book_path,
+        };
+        let saved = crate::visit::apply_contents_choice(
+            &mut self.pdf_glide,
+            &mut self.pdf_motion,
+            &mut self.pdf_drag,
+            &mut self.pdf_saved_page,
+            &mut self.pdf_saved_offset,
+            &go,
+            &mut store,
+        );
         let moved = match &go {
-            crate::visit::ChapterMove::Stay => true,
+            crate::visit::ChapterMove::Stay => {
+                if self.mode == Mode::WebKit {
+                    web.retire_open_document();
+                }
+                true
+            }
             crate::visit::ChapterMove::Reveal { offset } => {
                 let mut inbox = web.inbox.borrow_mut();
                 inbox.pinned = None;
                 inbox.pin_missed = false;
                 drop(inbox);
-                web.reveal(*offset);
+                web.choose_sentence(*offset);
                 true
             }
             crate::visit::ChapterMove::Chapter { index, .. } => web.show_chapter(*index).is_some(),
@@ -1436,7 +1759,9 @@ impl State {
                     if let Some(pdf) = self.pdf.as_ref() {
                         let sizes = pdf.sizes.clone();
                         self.offset = page_offset(&sizes, *page, self.scale);
-                        self.note_page();
+                        if !saved {
+                            self.note_page();
+                        }
                         true
                     } else {
                         false
@@ -1451,6 +1776,29 @@ impl State {
             self.clear_selection();
         }
         let _ = (moved, go);
+    }
+
+    fn apply_pdf_outline(&mut self, tag: isize) {
+        if tag < 0 {
+            self.return_saved_place();
+            return;
+        }
+        let marks = self
+            .pdf
+            .as_ref()
+            .map(|pdf| pdf.outline.clone())
+            .unwrap_or_default();
+        let here = self.visit_place();
+        let step =
+            crate::visit::chapter_jump(&here, &marks, tag as usize, &[], crate::web::reader_back());
+        let crate::visit::ChapterMove::Page { page } = step.go else {
+            return;
+        };
+        spike_library::column::arm_nav(spike_library::column::NavIntent::Toc);
+        if self.show_pdf_page(page) {
+            crate::web::set_reader_back(step.back);
+            self.publish();
+        }
     }
 
     fn return_saved_place(&mut self) {
@@ -1578,22 +1926,56 @@ impl State {
             self.ease_leg = trip.leg();
             self.ease_started = Some(Instant::now());
         }
-        let trip = if trip.moving() {
-            let elapsed = self
-                .ease_started
+        let trip_elapsed = if trip.moving() {
+            self.ease_started
                 .map(|started| started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32)
-                .unwrap_or(0);
-            let next = crate::ease::advance(elapsed);
-            self.context
-                .emit("ease", json!({"u": next.u(), "leg": next.leg()}));
-            if next.moving() {
-                schedule_chrome_pump(view, 0.016);
-            }
-            next
+                .unwrap_or(0)
         } else {
-            trip
+            0
         };
-        self.mark_ease(trip.moving());
+        let shelf_leg = crate::shelf_pass::leg();
+        if shelf_leg != self.shelf_leg {
+            self.shelf_leg = shelf_leg;
+            self.shelf_started = Some(Instant::now());
+        }
+        let shelf_elapsed = if crate::shelf_pass::moving() {
+            self.shelf_started
+                .map(|started| started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let pumped = pump_ease(trip_elapsed, shelf_elapsed);
+        if pumped.trip_moving {
+            schedule_chrome_pump(view, 0.016);
+        }
+        if pumped.shelf_moving {
+            schedule_chrome_pump(view, 0.016);
+        }
+        if pumped.emit {
+            self.context.emit(
+                "ease",
+                json!({
+                    "u": pumped.trip.u(),
+                    "leg": pumped.trip.leg(),
+                    "shelf": crate::shelf_pass::progress(),
+                    "shelf_leg": crate::shelf_pass::leg(),
+                }),
+            );
+        }
+        self.sync_web_opacity();
+        self.mark_ease(pumped.trip_moving);
+    }
+
+    fn sync_web_opacity(&mut self) {
+        let alpha = crate::shelf_pass::body_alpha();
+        if (self.shelf_alpha - alpha).abs() < 0.002 {
+            return;
+        }
+        self.shelf_alpha = alpha;
+        if let Some(web) = &self.web {
+            web.set_opacity(alpha);
+        }
     }
 
     fn release_for_ease(&mut self) {
@@ -1601,6 +1983,7 @@ impl State {
         self.pdf_glide = None;
         self.pdf_motion = None;
         let _ = crate::visit::stop_for_ease(&mut self.pdf_swipe);
+        self.drop_typeset_gesture();
         crate::web::cancel_swipe();
         self.mark_ease(crate::ease::current().moving());
     }
@@ -1685,6 +2068,7 @@ impl State {
                     objc2_core_foundation::CGSize::new(card.w, card.h),
                 ),
             );
+            CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
         }
         self.paint_pdf_page(ctx, from, x - shift, y, dw, dh);
         if let Some((next, (nx, ny, ndw, ndh))) = next_page {
@@ -1874,6 +2258,7 @@ impl State {
     }
 
     fn begin_pdf_slide(&mut self, delta: i64, token: u64) -> bool {
+        self.ensure_forward_size();
         let Some(pdf) = self.pdf.as_ref() else {
             return false;
         };
@@ -1918,6 +2303,7 @@ impl State {
             return false;
         };
         self.page_total = Some(doc.page_count() as u32);
+        let outline = crate::visit::outline_marks(&doc.outline());
         let count = doc.page_count().min(80);
         let sizes: Vec<_> = (0..count).map(|i| doc.page_size_pt(i)).collect();
         if sizes.is_empty() || sizes.iter().all(|(w, h)| *w < 1.0 || *h < 1.0) {
@@ -1937,6 +2323,7 @@ impl State {
             text: HashMap::new(),
             cache: HashMap::new(),
             frame_ms: Vec::new(),
+            outline,
         });
         true
     }
@@ -1982,7 +2369,10 @@ impl State {
         };
         let mut page = page.max(1);
         self.book_gen = self.book_gen.wrapping_add(1);
+        crate::web::set_reader_back(None);
         self.pdf_motion = None;
+        self.drop_typeset_gesture();
+        self.typeset_fragment.clear();
         self.pdf_drag = 0.0;
         self.pdf_glide = None;
         self.pdf_card = (0.0, 0.0);
@@ -2006,7 +2396,6 @@ impl State {
             self.mode = Mode::Pdfium;
             self.load_pdf_at(engine, &book.path, plan.page)
         } else if plan.web {
-            self.mode = Mode::WebKit;
             let sentence = crate::settings::resume_offset(&crate::settings::path(), &book.path);
             let mut href = crate::settings::resume_href(&crate::settings::path(), &book.path);
             let mut caret = crate::settings::resume_caret(&crate::settings::path(), &book.path);
@@ -2015,26 +2404,70 @@ impl State {
             self.web_pages = 1;
             self.shown_at = None;
             self.placed = None;
-            self.open_web(view, &href);
-            if let Some(web) = &self.web {
-                let open = crate::visit::opened_place(&web.spine(), &href, page, sentence);
-                if open.page != page || open.offset != sentence {
-                    page = open.page;
-                    offset = open.offset;
-                    if offset == 0 {
-                        caret = false;
+            let debug = crate::typeset_page::wants_typeset(
+                std::env::var(crate::typeset_page::TYPESET_SWITCH)
+                    .ok()
+                    .as_deref(),
+            );
+            let opened_typeset = if debug {
+                match crate::typeset_page::Session::open(&book.path, &href) {
+                    Ok(mut session) => {
+                        if offset > 0 {
+                            let local = session.local_offset(offset);
+                            session.show_sentence(local);
+                        } else if page > 1 {
+                            session.show_page(page.saturating_sub(1));
+                            session.hold(0);
+                        }
+                        let shown = session.page().saturating_add(1);
+                        self.web_pages = session.page_count() as usize;
+                        self.epub_page = session.page() as usize;
+                        self.page_total = Some(session.page_count());
+                        self.pdf_saved_page = shown;
+                        self.pdf_saved_offset = offset;
+                        self.declared = session.declared();
+                        self.shown_at = Some(Instant::now());
+                        crate::web::remember_place(session.href(), shown, offset);
+                        self.typeset = Some(session);
+                        self.typeset_motion = None;
+                        true
                     }
-                    let shown = web.href();
-                    if !shown.is_empty() {
-                        href = shown.clone();
-                        replaced_href = shown;
+                    Err(err) => {
+                        eprintln!("typeset view fell back to WKWebView: {err}");
+                        false
                     }
                 }
+            } else {
+                false
+            };
+            if crate::typeset_page::page_engine(debug, opened_typeset)
+                == crate::typeset_page::PageEngine::Typeset
+            {
+                self.mode = Mode::Typeset;
+                true
+            } else {
+                self.mode = Mode::WebKit;
+                self.open_web(view, &href);
+                if let Some(web) = &self.web {
+                    let open = crate::visit::opened_place(&web.spine(), &href, page, sentence);
+                    if open.page != page || open.offset != sentence {
+                        page = open.page;
+                        offset = open.offset;
+                        if offset == 0 {
+                            caret = false;
+                        }
+                        let shown = web.href();
+                        if !shown.is_empty() {
+                            href = shown.clone();
+                            replaced_href = shown;
+                        }
+                    }
+                }
+                if self.web.is_some() {
+                    crate::web::open_reader(page, offset, &href, caret);
+                }
+                self.web.is_some()
             }
-            if self.web.is_some() {
-                crate::web::open_reader(page, offset, &href, caret);
-            }
-            self.web.is_some()
         } else {
             false
         };
@@ -2087,6 +2520,9 @@ impl State {
         if let Some(web) = self.web.take() {
             web.dismiss();
         }
+        self.typeset = None;
+        self.drop_typeset_gesture();
+        self.typeset_fragment.clear();
     }
 
     fn bind_swipe(&self) {
@@ -2095,6 +2531,323 @@ impl State {
         } else {
             crate::web::show_swipe_target(None);
         }
+    }
+
+    fn draw_typeset(&mut self, view: &StageView) {
+        if self
+            .shown_at
+            .map(|at| at.elapsed().as_millis() < 2200)
+            .unwrap_or(true)
+        {
+            schedule_chrome_pump(view, 0.016);
+        }
+        if let Some(frame) = self.typeset_raster_frame() {
+            self.note_typeset_card(frame.w, frame.h);
+        }
+        self.reflow_typeset();
+        let Some(frame) = self.typeset_raster_frame() else {
+            return;
+        };
+        let fitted = crate::chrome::FittedPage {
+            x: frame.x,
+            y: frame.y,
+            w: frame.w,
+            h: frame.h,
+        };
+        let (kx, ky, kw, kh) = fitted.key();
+        self.placed = Some((kx, ky, kw, kh, self.trim_id.clone()));
+        let paint = self.pump_typeset_motion(frame.w);
+        let Some(ctx) = current_context() else {
+            return;
+        };
+        let ctx = &*ctx;
+        match paint {
+            TypesetPaint::Rest => {
+                let preview = self.typeset_preview(frame);
+                let image = {
+                    let Some(session) = self.typeset.as_mut() else {
+                        return;
+                    };
+                    session.marked(preview)
+                };
+                let Some(image) = image else {
+                    return;
+                };
+                self.blit_typeset(ctx, &image, frame.x, frame.y, frame.w, frame.h, None);
+            }
+            TypesetPaint::Ease(shift) => {
+                let page = self
+                    .typeset
+                    .as_ref()
+                    .map(|session| session.page())
+                    .unwrap_or(0);
+                let image = self
+                    .typeset
+                    .as_mut()
+                    .and_then(|session| session.image(page));
+                if let Some(image) = image {
+                    self.blit_typeset(
+                        ctx,
+                        &image,
+                        frame.x + shift,
+                        frame.y,
+                        frame.w,
+                        frame.h,
+                        Some(frame),
+                    );
+                }
+            }
+            TypesetPaint::Slide {
+                from,
+                to,
+                shift,
+                forward,
+            } => {
+                let (departing, incoming) = {
+                    let Some(session) = self.typeset.as_mut() else {
+                        return;
+                    };
+                    (session.image(from as u32), session.image(to as u32))
+                };
+                let step = if forward { frame.w } else { -frame.w };
+                if let Some(image) = departing {
+                    self.blit_typeset(
+                        ctx,
+                        &image,
+                        frame.x - shift,
+                        frame.y,
+                        frame.w,
+                        frame.h,
+                        Some(frame),
+                    );
+                }
+                if let Some(image) = incoming {
+                    self.blit_typeset(
+                        ctx,
+                        &image,
+                        frame.x - shift + step,
+                        frame.y,
+                        frame.w,
+                        frame.h,
+                        Some(frame),
+                    );
+                }
+            }
+        }
+        if self.typeset_motion.is_some() || self.typeset_glide.is_some() {
+            schedule_chrome_pump(view, 0.016);
+        }
+    }
+
+    fn blit_typeset(
+        &self,
+        ctx: &CGContext,
+        image: &superreader_typeset::PageRaster,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+        clip: Option<crate::typeset_page::PageFrame>,
+    ) {
+        let bytes = bitmap::flip_rows(image.width, &image.rgba);
+        let Some(cg) = bitmap::rgba_image(image.width, image.height, bytes, true) else {
+            return;
+        };
+        let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+        unsafe {
+            CGContext::save_g_state(Some(ctx));
+            if let Some(frame) = clip {
+                CGContext::clip_to_rect(
+                    Some(ctx),
+                    objc2_core_foundation::CGRect::new(
+                        objc2_core_foundation::CGPoint::new(frame.x, frame.y),
+                        objc2_core_foundation::CGSize::new(frame.w, frame.h),
+                    ),
+                );
+            }
+            CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
+            CGContext::draw_image(Some(ctx), rect, Some(&cg));
+            CGContext::restore_g_state(Some(ctx));
+        }
+    }
+
+    fn typeset_frame(&self) -> Option<crate::typeset_page::PageFrame> {
+        if self.stage_w < 1.0 || self.stage_h < 1.0 {
+            return None;
+        }
+        let item = crate::reading::trim(&self.trim_id);
+        let (rw, rh, _) = crate::reading::page_ratio(self.declared, item);
+        let (box_w, box_h, left, top) = self.fit_box();
+        let fitted = crate::chrome::fitted_page(left, top, box_w, box_h, rw, rh);
+        if fitted.w < 1.0 || fitted.h < 1.0 {
+            return None;
+        }
+        Some(crate::typeset_page::PageFrame {
+            x: fitted.x,
+            y: fitted.y,
+            w: fitted.w,
+            h: fitted.h,
+        })
+    }
+
+    /// The painted page, letterboxed in the trim's page slot.
+    fn typeset_raster_frame(&self) -> Option<crate::typeset_page::PageFrame> {
+        let outer = self.typeset_frame()?;
+        let (width, height) = self
+            .typeset
+            .as_ref()
+            .map(|session| session.page_size())
+            .unwrap_or((
+                superreader_typeset::PAPERBACK_WIDTH,
+                superreader_typeset::PAPERBACK_HEIGHT,
+            ));
+        Some(crate::typeset_page::contained_frame(outer, width, height))
+    }
+
+    fn typeset_preview(
+        &self,
+        frame: crate::typeset_page::PageFrame,
+    ) -> Option<(superreader_typeset::Point, superreader_typeset::Point)> {
+        let (start, end) = self.drag?;
+        if !crate::visit::click_is_drag(end.0 - start.0, end.1 - start.1) {
+            return None;
+        }
+        let (page_w, page_h) = self
+            .typeset
+            .as_ref()
+            .map(|session| session.page_size())
+            .unwrap_or((
+                superreader_typeset::PAPERBACK_WIDTH,
+                superreader_typeset::PAPERBACK_HEIGHT,
+            ));
+        let from = crate::typeset_page::layout_point_on(frame, start.0, start.1, page_w, page_h)?;
+        let to = crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h)?;
+        Some((from, to))
+    }
+
+    fn typeset_pointer(&mut self, start: (f64, f64), end: (f64, f64)) {
+        let Some(frame) = self.typeset_raster_frame() else {
+            return;
+        };
+        let click = !crate::visit::click_is_drag(end.0 - start.0, end.1 - start.1);
+        if click {
+            match crate::visit::page_edge(end.0, end.1, frame.x, frame.y, frame.w, frame.h) {
+                crate::visit::PageEdge::Back => {
+                    self.command("page", &json!({"delta": -1, "intent": "edge"}));
+                    return;
+                }
+                crate::visit::PageEdge::Forward => {
+                    self.command("page", &json!({"delta": 1, "intent": "edge"}));
+                    return;
+                }
+                crate::visit::PageEdge::None => {}
+            }
+        }
+        let (page_w, page_h) = self
+            .typeset
+            .as_ref()
+            .map(|session| session.page_size())
+            .unwrap_or((
+                superreader_typeset::PAPERBACK_WIDTH,
+                superreader_typeset::PAPERBACK_HEIGHT,
+            ));
+        let link = if click {
+            self.typeset.as_ref().and_then(|session| {
+                let point =
+                    crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h)?;
+                session.link_at(point)
+            })
+        } else {
+            None
+        };
+        if let Some(raw) = link {
+            self.follow_typeset_link(&raw);
+            return;
+        }
+        let mark = {
+            let Some(session) = self.typeset.as_mut() else {
+                return;
+            };
+            if click {
+                if let Some(point) =
+                    crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h)
+                {
+                    session.place_caret(point);
+                }
+                None
+            } else if let (Some(from), Some(to)) = (
+                crate::typeset_page::layout_point_on(frame, start.0, start.1, page_w, page_h),
+                crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h),
+            ) {
+                session.select_span(from, to);
+                session.selection_mark()
+            } else {
+                None
+            }
+        };
+        if click {
+            self.clear_selection();
+        } else if let Some(mark) = mark {
+            let rects = mark
+                .rects
+                .iter()
+                .map(|rect| spike_library::margin::MeasuredRect {
+                    x: f64::from(rect.x),
+                    y: f64::from(rect.y),
+                    w: f64::from(rect.width),
+                    h: f64::from(rect.height),
+                })
+                .collect::<Vec<_>>();
+            let href = self
+                .typeset
+                .as_ref()
+                .map(|session| session.href().to_string())
+                .unwrap_or_default();
+            let page = self
+                .typeset
+                .as_ref()
+                .map(|session| session.page().saturating_add(1))
+                .unwrap_or(1);
+            let generation = self
+                .typeset
+                .as_ref()
+                .map(|session| session.generation())
+                .unwrap_or(0);
+            let (anchor_start, anchor_end) = self
+                .typeset
+                .as_ref()
+                .map(|session| session.web_span(mark.start, mark.end))
+                .unwrap_or((mark.start, mark.end));
+            let (start, end) = self
+                .typeset
+                .as_ref()
+                .map(|session| session.shared_span(mark.start, mark.end))
+                .unwrap_or((mark.start, mark.end));
+            self.anchor = Some(Anchor::Epub {
+                spine_href: href.clone(),
+                start: anchor_start,
+                end: anchor_end,
+                text: mark.text.clone(),
+            });
+            self.note = spike_library::margin::passage_from(spike_library::margin::Selection {
+                book: self.book_path.clone(),
+                gen: self.book_gen,
+                page,
+                spine: href,
+                start,
+                end,
+                text: mark.text,
+                quads: spike_library::margin::measured_quads(&rects),
+                text_right: f64::from(mark.text_right),
+            });
+            self.selection_gen = generation;
+            self.selection_view = f64::from(page_w);
+            self.selection_view_h = f64::from(page_h);
+        } else {
+            self.clear_selection();
+        }
+        self.sync_typeset_counts();
+        self.publish();
     }
 
     fn note_page(&mut self) {
@@ -2133,7 +2886,7 @@ impl State {
                     Some(shown)
                 }
             }
-            Mode::Empty | Mode::Text | Mode::Blitz => None,
+            Mode::Typeset | Mode::Empty | Mode::Text | Mode::Blitz => None,
         }
     }
 
@@ -2539,7 +3292,6 @@ impl State {
                 let current = self.current_page().saturating_add(1);
                 shown_page = current as u32;
                 shown_pages = pages as u32;
-                let left_pages = pages.saturating_sub(current);
                 let title = if self.book_path.is_empty() || self.book_path.ends_with("gpt3.pdf") {
                     "Language Models are Few-Shot Learners".to_string()
                 } else {
@@ -2566,15 +3318,25 @@ impl State {
                         self.scale.name()
                     )
                 };
-                let (left, right) = if self.product {
-                    crate::reading::product_page_footer(current as u32, pages as u32)
-                } else {
-                    (
-                        format!("{current}/{pages}"),
-                        format!("{left_pages} pages left"),
-                    )
-                };
+                let (left, right) =
+                    crate::reading::shown_page_footer(self.product, current as u32, pages as u32);
                 (title, variant, left, right, false, String::new())
+            }
+            Mode::Typeset => {
+                let pages = self.web_pages.max(1);
+                let page = (self.epub_page % pages) + 1;
+                shown_page = page as u32;
+                shown_pages = pages as u32;
+                let title = self
+                    .typeset
+                    .as_ref()
+                    .map(|session| session.title().to_string())
+                    .unwrap_or_default();
+                title_opacity = crate::reading::title_alpha(elapsed_ms(self.shown_at));
+                footer_opacity = 1.0;
+                bars_row = true;
+                let (left, right) = crate::reading::footer_zh(page as u32, pages as u32);
+                (title, String::new(), left, right, false, String::new())
             }
             Mode::WebKit => {
                 let pages = self.web_pages.max(1);
@@ -2687,6 +3449,9 @@ impl State {
     }
 
     fn margin_measures(&self) -> Value {
+        if self.mode == Mode::Typeset {
+            return self.typeset_measures();
+        }
         let Some(web) = &self.web else {
             return Value::Array(Vec::new());
         };
@@ -2733,8 +3498,8 @@ impl State {
                 )
             })
             .unwrap_or((0.0, 0.0, 0, 0));
-        let reflow = self.mode == Mode::WebKit
-            && spike_library::margin::selection_reflowed(
+        let reflow = match self.mode {
+            Mode::WebKit => spike_library::margin::selection_reflowed(
                 self.selection_view,
                 self.selection_view_h,
                 self.selection_gen,
@@ -2742,7 +3507,12 @@ impl State {
                 view_h,
                 gen,
                 hold,
-            );
+            ),
+            Mode::Typeset => self.typeset.as_ref().is_some_and(|session| {
+                self.selection_gen > 0 && session.generation() != self.selection_gen
+            }),
+            _ => false,
+        };
         let stale = self.note.as_ref().is_some_and(|note| {
             moving
                 || page == 0
@@ -2953,6 +3723,28 @@ impl State {
                     f64::from(ph),
                 )
             }
+            Mode::Typeset => {
+                let session = self.typeset.as_ref();
+                let spine = session
+                    .map(|session| session.href().to_string())
+                    .unwrap_or_default();
+                let page = session
+                    .map(|session| session.page().saturating_add(1))
+                    .unwrap_or(0);
+                let (width, height) = session
+                    .map(|session| session.page_size())
+                    .unwrap_or((0.0, 0.0));
+                (
+                    book,
+                    spine,
+                    page,
+                    self.typeset_motion.is_some()
+                        || self.typeset_drag != 0.0
+                        || self.typeset_glide.is_some(),
+                    f64::from(width),
+                    f64::from(height),
+                )
+            }
             Mode::WebKit => {
                 let spine = self.web.as_ref().map(|web| web.href()).unwrap_or_default();
                 let (moving, page_w, page_h) = self
@@ -2977,21 +3769,625 @@ impl State {
         }
     }
 
+    fn sync_typeset_counts(&mut self) {
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
+        self.epub_page = session.page() as usize;
+        self.web_pages = session.page_count() as usize;
+        self.page_total = Some(session.page_count());
+    }
+
+    fn drop_typeset_gesture(&mut self) {
+        self.typeset_drag = 0.0;
+        self.typeset_glide = None;
+        self.typeset_motion = None;
+        let _ = self.typeset_swipe.cancel_release();
+    }
+
+    fn note_typeset_card(&mut self, width: f64, height: f64) {
+        let (old_w, old_h) = self.typeset_card;
+        let active = self.typeset_drag != 0.0
+            || self.typeset_glide.is_some()
+            || self.typeset_motion.is_some();
+        if old_w > 1.0 && active && !crate::visit::card_keeps_finger(old_w, old_h, width, height) {
+            self.drop_typeset_gesture();
+        }
+        self.typeset_card = (width, height);
+    }
+
+    fn typeset_turn(&mut self, delta: i32) {
+        if let Some(glide) = self.typeset_glide.as_mut() {
+            if glide.glide.write.is_some() && glide.glide.book == self.book_gen {
+                glide.glide.queued = if delta < 0 { -1 } else { 1 };
+                if let Some(token) = self.typeset_swipe.commit_token() {
+                    if token != glide.glide.token {
+                        self.typeset_swipe.retire(token);
+                    }
+                }
+                return;
+            }
+        }
+        let _ = self.typeset_swipe.abandon();
+        self.typeset_drag = 0.0;
+        self.typeset_glide = None;
+        if let Some(motion) = self.typeset_motion.as_mut() {
+            if !motion.ease {
+                crate::visit::queue_slide(&mut motion.slide, delta);
+            }
+            return;
+        }
+        self.begin_typeset_slide(delta, 0);
+    }
+
+    fn begin_typeset_slide(&mut self, delta: i32, token: u64) {
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
+        let page = session.page();
+        let count = session.page_count();
+        self.typeset_drag = 0.0;
+        self.typeset_glide = None;
+        if let Some(slide) =
+            crate::visit::begin_slide(self.book_gen, count as usize, page as usize, delta)
+        {
+            self.typeset_motion = Some(TypesetMotion {
+                slide,
+                started: Instant::now(),
+                ease: false,
+                token,
+            });
+            if token != 0 {
+                self.typeset_swipe.note_answer(token, "glide");
+            }
+        } else if delta != 0 && count > 0 {
+            if token != 0 {
+                self.typeset_swipe.note_answer(token, "no");
+            }
+            self.typeset_motion = Some(TypesetMotion {
+                slide: crate::visit::Slide {
+                    book: self.book_gen,
+                    from: page as usize,
+                    to: page as usize,
+                    queued: 0,
+                    forward: delta > 0,
+                },
+                started: Instant::now(),
+                ease: true,
+                token: 0,
+            });
+        }
+    }
+
+    fn pump_typeset_motion(&mut self, width: f64) -> TypesetPaint {
+        if let Some(glide) = self.typeset_glide.clone() {
+            let elapsed = glide
+                .started
+                .elapsed()
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32;
+            match crate::visit::glide_at(&glide.glide, elapsed, self.book_gen) {
+                crate::visit::GlideAt::Moving {
+                    page,
+                    shift,
+                    incoming,
+                } => {
+                    let to = incoming.unwrap_or(page);
+                    return TypesetPaint::Slide {
+                        from: page,
+                        to,
+                        shift,
+                        forward: shift > 0.0 || (shift == 0.0 && glide.glide.to > 0.0),
+                    };
+                }
+                crate::visit::GlideAt::Landed {
+                    page,
+                    write,
+                    queued,
+                    token,
+                } => {
+                    self.typeset_glide = None;
+                    if write.is_some()
+                        && crate::visit::accept_landed(&mut self.typeset_swipe, token)
+                    {
+                        self.commit_typeset_page(page as u32);
+                    }
+                    if queued != 0 {
+                        let next = self.typeset_swipe.commit_token().unwrap_or(0);
+                        self.begin_typeset_slide(queued, next);
+                    }
+                    return TypesetPaint::Rest;
+                }
+                crate::visit::GlideAt::Dropped => {
+                    self.typeset_glide = None;
+                }
+            }
+        }
+        if self.typeset_drag != 0.0 {
+            let (page, pages) = self
+                .typeset
+                .as_ref()
+                .map(|session| (session.page(), session.page_count()))
+                .unwrap_or((0, 0));
+            if let Some(to) =
+                crate::visit::finger_neighbor(page.saturating_add(1), pages, self.typeset_drag)
+            {
+                return TypesetPaint::Slide {
+                    from: page as usize,
+                    to,
+                    shift: self.typeset_drag,
+                    forward: self.typeset_drag > 0.0,
+                };
+            }
+        }
+        let Some(motion) = &self.typeset_motion else {
+            return TypesetPaint::Rest;
+        };
+        let elapsed = motion
+            .started
+            .elapsed()
+            .as_millis()
+            .min(u128::from(u32::MAX)) as u32;
+        if motion.ease {
+            if elapsed >= superreader_typeset::SLIDE_MS {
+                self.typeset_motion = None;
+                return TypesetPaint::Rest;
+            }
+            let forward = motion.slide.forward;
+            return TypesetPaint::Ease(superreader_typeset::blocked_ease(elapsed, width, forward));
+        }
+        let slide = motion.slide;
+        let token = motion.token;
+        match crate::visit::slide_at(&slide, elapsed, self.book_gen, width) {
+            crate::visit::SlideAt::Moving { page, shift } => TypesetPaint::Slide {
+                from: page,
+                to: slide.to,
+                shift,
+                forward: slide.forward,
+            },
+            crate::visit::SlideAt::Landed { page, queued } => {
+                self.typeset_motion = None;
+                if crate::visit::accept_landed(&mut self.typeset_swipe, token) {
+                    self.commit_typeset_page(page as u32);
+                }
+                if queued != 0 {
+                    let next = self.typeset_swipe.commit_token().unwrap_or(0);
+                    self.begin_typeset_slide(queued, next);
+                }
+                TypesetPaint::Rest
+            }
+            crate::visit::SlideAt::Dropped => {
+                self.typeset_motion = None;
+                TypesetPaint::Rest
+            }
+        }
+    }
+
+    fn commit_typeset_page(&mut self, page: u32) {
+        let (sentence, href, shown) = {
+            let Some(session) = self.typeset.as_mut() else {
+                return;
+            };
+            session.show_page(page);
+            let sentence = superreader_typeset::turn_sentence(false, session.sentence_near());
+            session.hold(sentence);
+            (
+                sentence,
+                session.href().to_string(),
+                session.page().saturating_add(1),
+            )
+        };
+        self.sync_typeset_counts();
+        self.write_typeset_turn(shown, sentence, &href);
+        self.publish();
+    }
+
+    fn reflow_typeset(&mut self) {
+        if self.typeset_motion.is_some() || self.typeset_drag != 0.0 || self.typeset_glide.is_some()
+        {
+            return;
+        }
+        let Some(frame) = self.typeset_frame() else {
+            return;
+        };
+        let before = self
+            .typeset
+            .as_ref()
+            .map(|session| (session.page(), session.held()));
+        let changed = self
+            .typeset
+            .as_mut()
+            .is_some_and(|session| session.reflow(frame.w as f32, frame.h as f32));
+        if !changed {
+            return;
+        }
+        let (page, held, href) = {
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            (session.page(), session.held(), session.href().to_string())
+        };
+        self.sync_typeset_counts();
+        if before.is_some_and(|(old_page, old_held)| old_page != page || old_held != held) {
+            let shared = self.typeset_shared(held);
+            self.write_typeset_place(page.saturating_add(1), shared, &href);
+            self.publish();
+        }
+    }
+
+    fn typeset_shared(&self, sentence: u32) -> u32 {
+        self.typeset
+            .as_ref()
+            .map(|session| session.shared_offset(sentence))
+            .unwrap_or(sentence)
+    }
+
+    fn write_typeset_turn(&mut self, page: u32, sentence: u32, href: &str) {
+        let shared = self.typeset_shared(sentence);
+        let (page, offset) =
+            crate::visit::next_sentence(self.pdf_saved_page, self.pdf_saved_offset, page, shared);
+        self.write_typeset_place(page, offset, href);
+    }
+
+    fn write_typeset_place(&mut self, page: u32, offset: u32, href: &str) {
+        if page == 0 || self.book_path.is_empty() || href.is_empty() {
+            return;
+        }
+        self.pdf_saved_page = page;
+        self.pdf_saved_offset = offset;
+        let book = self.book_path.clone();
+        let total = self.page_total;
+        let _ = crate::settings::record_progress(
+            &crate::settings::path(),
+            &book,
+            page,
+            total,
+            offset,
+            href,
+        );
+        crate::web::remember_place(href, page, offset);
+    }
+
+    fn typeset_reveal(&mut self, offset: u32) {
+        self.drop_typeset_gesture();
+        let (page, held, href) = {
+            let Some(session) = self.typeset.as_mut() else {
+                return;
+            };
+            let local = session.local_offset(offset);
+            session.show_sentence(local);
+            (
+                session.page().saturating_add(1),
+                session.held(),
+                session.href().to_string(),
+            )
+        };
+        self.sync_typeset_counts();
+        let shared = self.typeset_shared(held);
+        self.write_typeset_place(page, shared, &href);
+        self.paint_typeset_hits();
+    }
+
+    fn typeset_chapter(&mut self, index: usize, offset: u32) {
+        self.drop_typeset_gesture();
+        let fragment = std::mem::take(&mut self.typeset_fragment);
+        let href = self
+            .typeset
+            .as_ref()
+            .and_then(|session| session.spine().get(index).cloned());
+        let Some(href) = href else {
+            return;
+        };
+        let opened = self
+            .typeset
+            .as_mut()
+            .and_then(|session| session.open_href(&href, offset).ok());
+        if opened.is_none() {
+            eprintln!("typeset chapter did not open: {href}");
+            let (page, sentence, shown) = {
+                let Some(session) = self.typeset.as_ref() else {
+                    return;
+                };
+                (
+                    session.page().saturating_add(1),
+                    session.held(),
+                    session.href().to_string(),
+                )
+            };
+            let shared = self.typeset_shared(sentence);
+            self.write_typeset_place(page, shared, &shown);
+            return;
+        }
+        if offset == 0 && !fragment.is_empty() {
+            if let Some(session) = self.typeset.as_mut() {
+                if let Some(sentence) = session.anchor_sentence(&fragment) {
+                    session.show_sentence(sentence);
+                }
+            }
+        }
+        let (page, sentence, shown) = {
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            (
+                session.page().saturating_add(1),
+                session.held(),
+                session.href().to_string(),
+            )
+        };
+        self.clear_selection();
+        self.sync_typeset_counts();
+        let shared = self.typeset_shared(sentence);
+        self.write_typeset_place(page, shared, &shown);
+        self.paint_typeset_hits();
+    }
+
+    fn typeset_jump(&mut self, href: &str, offset: u32) {
+        let here = self.visit_place();
+        let dest = crate::visit::ReadingPlace {
+            href: href.to_string(),
+            page: 1,
+            offset,
+        };
+        let spine = self
+            .typeset
+            .as_ref()
+            .map(|session| session.spine().to_vec())
+            .unwrap_or_default();
+        let step = crate::visit::place_jump(&here, &dest, &spine, crate::web::reader_back());
+        crate::web::set_reader_back(step.back);
+        self.drop_typeset_gesture();
+        match step.go {
+            crate::visit::ChapterMove::Reveal { offset } => self.typeset_reveal(offset),
+            crate::visit::ChapterMove::Chapter { index, offset } => {
+                self.typeset_chapter(index, offset)
+            }
+            _ => {}
+        }
+    }
+
+    fn follow_typeset_link(&mut self, raw: &str) {
+        let (shown, spine) = {
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            (session.href().to_string(), session.spine().to_vec())
+        };
+        let Some(dest) = crate::visit::resolve_link(raw, &shown, &spine) else {
+            return;
+        };
+        let sentence = if dest.fragment.is_empty() {
+            0
+        } else {
+            let Some(local) = self
+                .typeset
+                .as_ref()
+                .and_then(|session| session.anchor_offset(&dest.href, &dest.fragment))
+            else {
+                return;
+            };
+            if dest.same {
+                self.typeset
+                    .as_ref()
+                    .map(|session| session.shared_offset(local))
+                    .unwrap_or(local)
+            } else {
+                self.typeset_fragment = dest.fragment.clone();
+                0
+            }
+        };
+        self.drop_typeset_gesture();
+        self.jump_place(&dest.href, 1, sentence, sentence);
+    }
+
+    fn apply_typeset_chapter(&mut self, tag: isize) {
+        let (spine, title, href, page, offset) = {
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            let local = session.held();
+            (
+                session.spine().to_vec(),
+                session.title().to_string(),
+                session.href().to_string(),
+                session.page().saturating_add(1),
+                session.shared_offset(local),
+            )
+        };
+        crate::web::remember_place(&href, page, offset);
+        let marks = crate::visit::contents_marks(&title, &spine);
+        let decided = crate::web::turn_chapter(tag, &marks, &spine, &href);
+        if !decided.accepted {
+            return;
+        }
+        spike_library::column::arm_nav(spike_library::column::NavIntent::Toc);
+        self.drop_typeset_gesture();
+        match decided.go.unwrap_or(crate::visit::ChapterMove::Stay) {
+            crate::visit::ChapterMove::Reveal { offset } => self.typeset_reveal(offset),
+            crate::visit::ChapterMove::Chapter { index, offset } => {
+                self.typeset_chapter(index, offset)
+            }
+            _ => {}
+        }
+        self.publish();
+    }
+
+    fn pump_typeset_find(&mut self) -> bool {
+        let loaded = self
+            .find
+            .as_ref()
+            .is_some_and(|job| job.ready && !job.spine.is_empty());
+        if !loaded {
+            let path = self.book_path.clone();
+            match spike_epub::pack(&path) {
+                Ok(packed) => {
+                    let spine = packed
+                        .spine
+                        .iter()
+                        .filter_map(|href| {
+                            let bytes = packed.files.get(href)?;
+                            let raw = String::from_utf8_lossy(bytes);
+                            Some((href.clone(), raw.into_owned()))
+                        })
+                        .collect::<Vec<_>>();
+                    if let Some(job) = self.find.as_mut() {
+                        job.total = spine.len();
+                        job.ready = true;
+                        job.spine = spine;
+                        if job.total == 0 {
+                            job.empty_units = 1;
+                            job.total = 1;
+                            job.next = 1;
+                        }
+                    }
+                }
+                Err(_) => return self.fail_find(),
+            }
+        }
+        let index = self.find.as_ref().map(|job| job.next).unwrap_or(0);
+        let total = self.find.as_ref().map(|job| job.total).unwrap_or(0);
+        if index >= total {
+            return true;
+        }
+        let unit = self
+            .find
+            .as_ref()
+            .and_then(|job| job.spine.get(index).cloned());
+        let Some((href, text)) = unit else {
+            return true;
+        };
+        let query = self
+            .find
+            .as_ref()
+            .map(|job| job.query.clone())
+            .unwrap_or_default();
+        let chapter = superreader_typeset::chapter_text(&text);
+        let plain = chapter.plain().to_string();
+        let mut hits = if plain.trim().is_empty() {
+            Vec::new()
+        } else {
+            spike_library::column::hits_in(
+                &plain,
+                &query,
+                index as u32 + 1,
+                &href,
+                spike_library::column::IndexKind::Chars,
+            )
+        };
+        for hit in &mut hits {
+            hit.start = chapter.to_web(hit.start);
+            hit.end = chapter.to_web(hit.end);
+            hit.kind = spike_library::column::IndexKind::Utf16;
+        }
+        if let Some(job) = self.find.as_mut() {
+            if plain.trim().is_empty() {
+                job.empty_units = job.empty_units.saturating_add(1);
+            } else {
+                job.text_units = job.text_units.saturating_add(1);
+                job.hits.extend(hits);
+            }
+            job.next += 1;
+        }
+        self.paint_typeset_hits();
+        true
+    }
+
+    fn paint_typeset_hits(&mut self) {
+        let shown = self
+            .typeset
+            .as_ref()
+            .map(|session| spike_epub::normalize_href(session.href()))
+            .unwrap_or_default();
+        let current = self.find_current;
+        let hits = self
+            .find
+            .as_ref()
+            .map(|job| {
+                job.hits
+                    .iter()
+                    .filter(|hit| spike_epub::normalize_href(&hit.href) == shown)
+                    .map(|hit| {
+                        (
+                            hit.start,
+                            hit.end,
+                            current.is_some_and(|(_, start, end)| {
+                                hit.start == start && hit.end == end
+                            }),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if let Some(session) = self.typeset.as_mut() {
+            let spans = hits
+                .into_iter()
+                .map(|(start, end, current)| crate::typeset_page::FindSpan {
+                    start: session.local_offset(start),
+                    end: session.local_offset(end),
+                    current,
+                })
+                .collect();
+            session.set_find(spans);
+        }
+    }
+
+    fn typeset_measures(&self) -> Value {
+        if self.typeset_motion.is_some() || self.typeset_drag != 0.0 || self.typeset_glide.is_some()
+        {
+            return Value::Array(Vec::new());
+        }
+        let Some(session) = self.typeset.as_ref() else {
+            return Value::Array(Vec::new());
+        };
+        let href = session.href().to_string();
+        let page = session.page().saturating_add(1);
+        let notes = crate::form::load_spine(&self.book_path, &href).unwrap_or_default();
+        Value::Array(
+            notes
+                .iter()
+                .filter_map(|note| {
+                    let (start, end) = session.local_span(note.start, note.end);
+                    if start == end {
+                        return None;
+                    }
+                    let (rects, right) = session.note_rects(start, end);
+                    if rects.is_empty() || right <= 0.0 {
+                        return None;
+                    }
+                    Some(json!({
+                        "id": note.id,
+                        "page": page,
+                        "text_right": f64::from(right),
+                        "rects": rects.iter().map(|rect| json!({
+                            "x": f64::from(rect.x),
+                            "y": f64::from(rect.y),
+                            "w": f64::from(rect.width),
+                            "h": f64::from(rect.height),
+                        })).collect::<Vec<_>>(),
+                    }))
+                })
+                .collect(),
+        )
+    }
+
     fn current_page(&self) -> usize {
         let Some(pdf) = self.pdf.as_ref() else {
             return 0;
         };
-        let display = self.scale.display() as f64;
-        let mut y = 0.0;
-        for (index, (_, ph)) in pdf.sizes.iter().enumerate() {
-            let dh = *ph as f64 * display;
-            if self.offset < y + dh {
-                return index;
-            }
-            y += dh + 16.0;
-        }
-        0
+        pdf_index_at(self.offset, &pdf.sizes, self.scale.display() as f64)
     }
+}
+
+pub(crate) fn pdf_index_at(offset: f64, sizes: &[(f32, f32)], display: f64) -> usize {
+    let mut y = 0.0;
+    for (index, (_, ph)) in sizes.iter().enumerate() {
+        let dh = *ph as f64 * display;
+        if offset < y + dh {
+            return index;
+        }
+        y += dh + 16.0;
+    }
+    0
 }
 
 fn pdf_origin_of(product: bool) -> (f64, f64) {
@@ -3051,6 +4447,105 @@ impl State {
         }
         crate::visit::PageEdge::None
     }
+
+    fn pdf_link_target(
+        &self,
+        x: f64,
+        y: f64,
+        stage_w: f64,
+        stage_h: f64,
+    ) -> Option<(u32, spike_pdf::LinkHit)> {
+        if !self.fits_card() || !matches!(self.mode, Mode::Pdfium | Mode::Hayro) {
+            return None;
+        }
+        let pdf = self.pdf.as_ref()?;
+        if pdf.sizes.is_empty() {
+            return None;
+        }
+        let shown = self.presented_at(stage_w, stage_h);
+        let frame = crate::form::ReadingFrame {
+            card: shown.page,
+            margin: shown.margin,
+            covers: shown.covers,
+        };
+        let margin = frame.margin.map(|rect| (rect.x, rect.y, rect.w, rect.h));
+        if crate::visit::margin_owns_point(x, y, frame.covers, margin) {
+            return None;
+        }
+        let index = self.current_page().min(pdf.sizes.len() - 1);
+        let (from, incoming, shift) = self.pdf_shift(index);
+        let page = shown.page;
+        let key_forward = self
+            .pdf_motion
+            .as_ref()
+            .map(|motion| motion.slide.forward)
+            .unwrap_or(true);
+        let forward = crate::visit::neighbor_on_the_right(shift, key_forward);
+        let mut painted = Vec::new();
+        if let Some(slot) = fitted_link_page(pdf, from, page, 0.0, shift) {
+            painted.push(slot);
+        }
+        if let Some(next) = incoming {
+            let step = fitted_link_page(pdf, from, page, 0.0, 0.0)
+                .map(|slot| if forward { slot.w } else { -slot.w })
+                .unwrap_or(0.0);
+            if let Some(slot) = fitted_link_page(pdf, next, page, step, shift) {
+                painted.push(slot);
+            }
+        }
+        for slot in painted.into_iter().rev() {
+            let links = pdf.doc.page_links(slot.index);
+            if let Some(hit) = crate::visit::hit_fitted_page(
+                x,
+                y,
+                slot.x,
+                slot.y,
+                slot.w,
+                slot.h,
+                slot.pw,
+                slot.ph,
+                &links,
+                slot.index as u32 + 1,
+            ) {
+                return Some(hit);
+            }
+        }
+        None
+    }
+}
+
+struct FittedLinkPage {
+    index: usize,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    pw: f32,
+    ph: f32,
+}
+
+fn fitted_link_page(
+    pdf: &PdfView,
+    index: usize,
+    page: crate::form::Rect,
+    step: f64,
+    shift: f64,
+) -> Option<FittedLinkPage> {
+    let (pw, ph) = pdf.sizes.get(index).copied()?;
+    if pw < 1.0 || ph < 1.0 {
+        return None;
+    }
+    let (x, y, w, h) =
+        spike_report::fitted_pdf_page(page.x, page.y, page.w, page.h, f64::from(pw), f64::from(ph));
+    Some(FittedLinkPage {
+        index,
+        x: x - shift + step,
+        y,
+        w,
+        h,
+        pw,
+        ph,
+    })
 }
 
 fn locate(
@@ -3148,6 +4643,13 @@ impl Stage {
             selection_gen: 0,
             anchor_payload: String::new(),
             web: None,
+            typeset: None,
+            typeset_motion: None,
+            typeset_drag: 0.0,
+            typeset_glide: None,
+            typeset_swipe: crate::visit::Swipe::default(),
+            typeset_card: (0.0, 0.0),
+            typeset_fragment: String::new(),
             web_pages: 1,
             trim_id: crate::settings::load(&crate::settings::path()),
             declared: None,
@@ -3174,6 +4676,9 @@ impl Stage {
             ease_started: None,
             ease_flag: false,
             ease_sent: false,
+            shelf_leg: 0,
+            shelf_started: None,
+            shelf_alpha: -1.0,
             find: None,
             find_paint: Vec::new(),
             find_current: None,
@@ -3450,7 +4955,7 @@ fn boxes_overlap(a: &spike_report::Quad, b: &spike_report::Quad) -> bool {
     a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
-fn page_offset(sizes: &[(f32, f32)], page: u32, scale: PixelScale) -> f64 {
+pub(crate) fn page_offset(sizes: &[(f32, f32)], page: u32, scale: PixelScale) -> f64 {
     let display = scale.display() as f64;
     let index = page.saturating_sub(1) as usize;
     let mut y = 0.0;
@@ -3644,9 +5149,78 @@ pub(crate) fn shell_publish_key(
     }
 }
 
+fn ease_tick_due(trip_moving: bool, trip_was: bool, shelf_was: bool) -> bool {
+    trip_moving || trip_was || shelf_was
+}
+
+pub(crate) struct EasePump {
+    pub emit: bool,
+    pub trip_moving: bool,
+    pub shelf_moving: bool,
+    pub trip: crate::ease::Trip,
+}
+
+/// The production clock `sync_ease` runs. `trip_was` is the trip before
+/// `ease::advance`, and the emit flag stays on for the landing call.
+pub(crate) fn pump_ease(trip_elapsed: u32, shelf_elapsed: u32) -> EasePump {
+    let trip = crate::ease::current();
+    let trip_was = trip.moving();
+    let trip = if trip_was {
+        crate::ease::advance(trip_elapsed)
+    } else {
+        trip
+    };
+    let shelf_was = crate::shelf_pass::moving();
+    if shelf_was {
+        crate::shelf_pass::advance(shelf_elapsed);
+    }
+    EasePump {
+        emit: ease_tick_due(trip.moving(), trip_was, shelf_was),
+        trip_moving: trip.moving(),
+        shelf_moving: crate::shelf_pass::moving(),
+        trip,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{layout_target, shell_publish_key};
+    use super::{layout_target, pump_ease, shell_publish_key};
+
+    #[test]
+    fn the_immersive_landing_tick_is_emitted_after_the_trip_stops() {
+        crate::shelf_pass::reset();
+        crate::ease::settle(false, false);
+        crate::ease::retarget(true, true);
+        assert!(crate::ease::current().moving());
+        let early = pump_ease(0, 0);
+        assert!(early.emit);
+        assert!(early.trip_moving);
+        assert!(crate::ease::current().moving());
+        let landed = pump_ease(10_000, 0);
+        assert!(landed.emit);
+        assert!(!landed.trip_moving);
+        assert!(!crate::ease::current().moving());
+        let idle = pump_ease(10_000, 0);
+        assert!(!idle.emit);
+        assert!(!idle.trip_moving);
+
+        crate::shelf_pass::reset();
+        crate::ease::settle(false, false);
+        crate::shelf_pass::intend_reading("a.pdf", None);
+        assert!(crate::shelf_pass::moving());
+        assert!(!crate::ease::current().moving());
+        let shelf_early = pump_ease(0, 0);
+        assert!(shelf_early.emit);
+        assert!(shelf_early.shelf_moving);
+        let shelf_landed = pump_ease(0, 10_000);
+        assert!(shelf_landed.emit);
+        assert!(!shelf_landed.shelf_moving);
+        assert!(!crate::shelf_pass::moving());
+        let shelf_idle = pump_ease(0, 10_000);
+        assert!(!shelf_idle.emit);
+        crate::shelf_pass::reset();
+        crate::ease::settle(false, false);
+    }
 
     #[test]
     fn a_smaller_placement_is_the_layout_target() {
@@ -3704,6 +5278,18 @@ mod tests {
             .unwrap_or("");
         assert!(finish.contains("pdf_turn"));
         assert!(finish.contains("note_page"));
+        let chapter = source
+            .split("fn apply_chapter")
+            .nth(1)
+            .and_then(|rest| rest.split("fn return_saved_place").next())
+            .unwrap_or("");
+        let choice = chapter.find("apply_contents_choice").unwrap_or(usize::MAX);
+        let page = chapter.find("ChapterMove::Page").unwrap_or(0);
+        assert!(
+            choice < page,
+            "a contents choice drops the unfinished PDF slide before that page is shown"
+        );
+        assert!(chapter.contains("pdf_glide"));
         let edge = source
             .split("fn page_edge_at")
             .nth(1)

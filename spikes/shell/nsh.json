@@ -1,12 +1,12 @@
 {
   "name": "Slowpage",
   "id": "app.slowpage.reader",
-  "version": "0.1.0",
+  "version": "0.1.0-alpha.2",
   "build": 1,
   "rust": ".",
   "root": "SpikeApp",
   "appearance": "light",
-  "icon": "../../assets/icon/Slowpage.svg",
+  "icon": "../../assets/icon/Slowpage.png",
   "fileTypes": [
     {
       "name": "EPUB",

@@ -9,6 +9,9 @@ target/
 # Verify run artifacts (committed summaries are added explicitly)
 docs/verify/runs/
 
+# Typeset census scratch (the committed record is ci/census.json)
+docs/design/typeset-gate/ci/run/
+
 # Python / editor
 __pycache__/
 **/*.rs.bk
@@ -16,3 +19,9 @@ __pycache__/
 # Local agent / worktree clutter (not part of the product tree)
 .audit/
 .worktrees/
+
+# Official website (website/)
+website/node_modules/
+website/dist/
+website/.vite/
+website/.cloudflare/

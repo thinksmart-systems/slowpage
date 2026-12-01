@@ -350,6 +350,17 @@ pub fn product_page_footer(page: u32, pages: u32) -> (String, String) {
     footer_zh(page, pages)
 }
 
+/// The page row `publish` emits. The installed app uses the Chinese footer.
+/// The dev spike keeps the English row.
+pub fn shown_page_footer(product: bool, current: u32, pages: u32) -> (String, String) {
+    if product {
+        product_page_footer(current, pages)
+    } else {
+        let left = pages.saturating_sub(current);
+        (format!("{current}/{pages}"), format!("{left} pages left"))
+    }
+}
+
 pub fn title_alpha(shown_ms: u32) -> f32 {
     fade_down(shown_ms, TITLE_DELAY_MS, TITLE_OVER_MS).clamp(0.0, 1.0)
 }
@@ -427,6 +438,16 @@ fn approach_chrome(current: f32, target: f32) -> f32 {
 /// The book is on screen. The library is not.
 pub fn reader_shown(book_open: bool, on_library: bool) -> bool {
     book_open && !on_library
+}
+
+/// An open PDF has no web view. The reading clock still uses that book.
+pub fn reading_clock_open(web: bool, pdf: bool) -> bool {
+    web || pdf
+}
+
+/// The glyph-run page is a reader too. The clock stays on while it is showing.
+pub fn reading_surface_open(web: bool, pdf: bool, typeset: bool) -> bool {
+    reading_clock_open(web, pdf) || typeset
 }
 
 /// The first status for a shell book. The open-time title is the other path.
@@ -777,7 +798,7 @@ const SCRIPT: &str = r#"
   function post(extra) {
     const box = column();
     const fill = columnFill();
-    const body = { page: busy ? settled : box.page, pages: box.pages, sx: root.scrollLeft, view_w: window.innerWidth, view_h: window.innerHeight, layout_gen: layoutGen, doc: window.spikeDoc|0, leaf: !!document.getElementById("spike-leaf"), sentence: heldOffset() };
+    const body = { page: busy ? settled : box.page, pages: box.pages, sx: root.scrollLeft, view_w: window.innerWidth, view_h: window.innerHeight, layout_gen: layoutGen, doc: window.spikeDoc|0, load: pageLoad, leaf: !!document.getElementById("spike-leaf"), sentence: heldOffset() };
     body.fill_gap = fill.fill_gap;
     body.line_h = fill.line_h;
     body.content_bottom = fill.content_bottom;
@@ -1157,6 +1178,10 @@ const SCRIPT: &str = r#"
       });
     });
   }
+  window.spikeLoad = function (load) {
+    window.__spikeLoad = load | 0;
+    pageLoad = window.__spikeLoad;
+  };
   window.spikeReveal = function (offset) {
     endFollow();
     const gen = followGen;
@@ -1271,7 +1296,7 @@ const SCRIPT: &str = r#"
       if (source === "restore") post({ frames: [], chase: true });
       else {
         pendingUser = true;
-        post({ kind: "turn", edge: delta < 0 ? "prev" : "next", frames: [] });
+        post({ kind: "turn", edge: delta < 0 ? "prev" : "next", frames: [], sentence: 0 });
         easeOut(delta);
       }
       return;
@@ -1517,6 +1542,16 @@ const SCRIPT: &str = r#"
     }
     return null;
   }
+  function fragmentElement(id) {
+    if (!id || !document.getElementById) return null;
+    const byId = document.getElementById(id);
+    if (byId) return byId;
+    const byName = document.getElementsByName;
+    if (typeof byName !== "function") return null;
+    const named = byName.call(document, id);
+    if (!named || !named.length) return null;
+    return named[0];
+  }
   function followLink(event) {
     const node = event.target;
     if (!node || !node.closest) return false;
@@ -1532,7 +1567,7 @@ const SCRIPT: &str = r#"
     const hash = lookup.indexOf('#');
     const fragment = hash < 0 ? '' : lookup.slice(hash + 1);
     if (fragment && linkInDocument(raw)) {
-      const at = textOffsetIn(document.getElementById(fragment));
+      const at = textOffsetIn(fragmentElement(fragment));
       if (at == null) {
         post({ kind: "link", raw: raw, load: pageLoad, measured: false });
         return true;
@@ -1742,12 +1777,18 @@ const SCRIPT: &str = r#"
       post();
     });
   }
-  if (window.__spikeFragment) {
+  function postFragment(waited) {
     const stored = String(window.__spikeFragment);
     const id = decodeHref(stored);
-    const at = id == null ? null : textOffsetIn(document.getElementById(id));
+    const el = id == null ? null : fragmentElement(id);
+    const at = el ? textOffsetIn(el) : null;
+    if (el && at == null && !waited) {
+      requestAnimationFrame(function () { postFragment(true); });
+      return;
+    }
     post({ kind: "link", raw: '#' + (id == null ? stored : id), load: pageLoad, offset: at == null ? 0 : at, measured: at != null, auto: true });
   }
+  if (window.__spikeFragment) postFragment(false);
   requestAnimationFrame(function () { post(); });
 })();
 "#;
@@ -1824,6 +1865,49 @@ mod tests {
         assert_eq!(v["far"]["offset"], 4);
         assert_eq!(v["vis"]["raw"], "#vis");
         assert_eq!(v["vis"]["measured"], serde_json::json!(false));
+        assert_eq!(v["named"]["raw"], "#fn1");
+        assert_eq!(v["named"]["measured"], true);
+        assert_eq!(v["named"]["offset"], 13);
+    }
+
+    #[test]
+    fn a_fragment_waits_for_a_rect_then_posts_the_offset() {
+        let script = page_script("en");
+        let dir = std::env::temp_dir();
+        let page = dir.join(format!(
+            "superreader-fragment-wait-{}.js",
+            std::process::id()
+        ));
+        let drive = dir.join(format!(
+            "superreader-fragment-wait-drive-{}.js",
+            std::process::id()
+        ));
+        std::fs::write(&page, &script).unwrap();
+        std::fs::write(&drive, super::FRAGMENT_WAIT_DRIVE).unwrap();
+        let ran = std::process::Command::new("node")
+            .arg(&drive)
+            .arg(&page)
+            .output()
+            .expect("node");
+        let _ = std::fs::remove_file(&page);
+        let _ = std::fs::remove_file(&drive);
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        let v: serde_json::Value = serde_json::from_slice(&ran.stdout)
+            .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&ran.stdout)));
+        assert_eq!(v["waited"]["before"], 0);
+        assert_eq!(v["waited"]["measured"], true);
+        assert_eq!(v["waited"]["offset"], 2);
+        assert_eq!(v["waited"]["raw"], "#fn1");
+        assert_eq!(v["waited"]["auto"], true);
+        assert_eq!(v["ready"]["measured"], true);
+        assert_eq!(v["ready"]["offset"], 2);
+        assert_eq!(v["ready"]["sync"], 1);
+        assert_eq!(v["missing"]["measured"], false);
+        assert_eq!(v["missing"]["sync"], 1);
     }
 
     #[test]
@@ -1878,6 +1962,7 @@ mod tests {
         assert_eq!(v["back"]["edge"], "prev");
         assert_eq!(v["back"]["page"], 1);
         assert_eq!(v["back"]["sentence"], 0);
+        assert!(v["back"]["caret"].as_u64().unwrap_or(0) > 0);
         assert_eq!(v["back"]["frames"], 0);
         assert_eq!(v["shift"]["at80"], "translate3d(24px,0,0)");
         assert_eq!(v["shift"]["scroll"], 0);
@@ -1945,6 +2030,9 @@ mod tests {
         assert_eq!(v["ease"]["lateScroll"], 0);
         assert_eq!(v["ease"]["fresh"], "glide");
         assert_eq!(v["ease"]["freshScroll"], 400);
+        assert_eq!(v["epoch"]["issued"], 1);
+        assert_eq!(v["epoch"]["held"], 1);
+        assert_eq!(v["epoch"]["next"], 2);
     }
 
     #[test]
@@ -2444,6 +2532,12 @@ mod tests {
         }
         assert_eq!(clock.alpha, 1.0);
         assert_eq!(clock.away_ms, None);
+        assert!(reading_clock_open(false, true));
+        assert!(reader_shown(reading_clock_open(false, true), false));
+        assert!(!reader_shown(reading_clock_open(false, true), true));
+        assert!(!reading_clock_open(false, false));
+        assert!(reading_surface_open(false, false, true));
+        assert!(!reading_surface_open(false, false, false));
 
         clock = step_chrome(clock, chrome_sample(0, false, true, 16, false));
         assert_eq!(clock.alpha, 1.0);
@@ -2587,6 +2681,17 @@ mod tests {
         let waiting = enter_reading_chrome(true, false, 0.0, title_alpha(0));
         assert_eq!(waiting.title_opacity, 1.0);
         assert!(!waiting.chrome_shared);
+        let pump = include_str!("stage.rs");
+        let start = pump.find("fn pump_lights").expect("pump");
+        let rest = &pump[start + 1..];
+        let end = rest
+            .find("\n        fn ")
+            .map(|at| start + 1 + at)
+            .unwrap_or(pump.len());
+        let body = &pump[start..end];
+        assert!(body.contains("reading_surface_open("));
+        assert!(body.contains("state.pdf.is_some()"));
+        assert!(body.contains("Mode::Typeset"));
     }
 
     #[test]
@@ -3182,6 +3287,7 @@ const zero = { id: 'zero', compareDocumentPosition(){ return 0; } };
 const mark = { id: 'mark', compareDocumentPosition(node) { return node === tail ? 4 : 0; } };
 const far = { id: 'far', compareDocumentPosition(){ return 0; } };
 const vis = { id: 'vis', compareDocumentPosition(){ return 0; } };
+const named = { id: '', compareDocumentPosition(node) { return node === tail ? 4 : 0; } };
 function walker(list) {
   let i = -1;
   return {
@@ -3203,7 +3309,8 @@ global.document = {
   querySelectorAll: () => [],
   querySelector: () => null,
   getElementById: (id) => (id === 'note' ? note : id === 'hid' ? hid : id === 'zero' ? zero : id === 'mark' ? mark : id === 'far' ? far : id === 'vis' ? vis : null),
-  createTreeWalker: (root) => walker(root === note ? [noteSpaces, noteText] : root === hid ? [hidSpace] : root === zero ? [zeroLetter] : root === mark ? [] : root === far ? [farText] : root === vis ? [visText] : bodyNodes),
+  getElementsByName: (name) => (name === 'fn1' ? [named] : []),
+  createTreeWalker: (root) => walker(root === note ? [noteSpaces, noteText] : root === hid ? [hidSpace] : root === zero ? [zeroLetter] : root === mark ? [] : root === named ? [] : root === far ? [farText] : root === vis ? [visText] : bodyNodes),
   addEventListener(){},
   caretRangeFromPoint(){ return null; },
   createRange(){
@@ -3277,6 +3384,8 @@ bodyNodes = [prefix, farText];
 const farClick = click(200, '#far', 0, false);
 bodyNodes = [prefix, visText];
 const visClick = click(200, '#vis', 0, false);
+bodyNodes = [prefix, noteSpaces, noteText, tail];
+const namedClick = click(200, '#fn1', 0, false);
 console.log(JSON.stringify({
   link: link[0] || null,
   edgeLink: edgeLink[0] || null,
@@ -3293,6 +3402,132 @@ console.log(JSON.stringify({
   empty: empty[0] || null,
   far: farClick[0] || null,
   vis: visClick[0] || null,
+  named: namedClick[0] || null,
+}));
+"#;
+
+const FRAGMENT_WAIT_DRIVE: &str = r#"
+const fs = require('fs');
+const script = fs.readFileSync(process.argv[2], 'utf8');
+const raf = [];
+const posts = [];
+global.__now = 0;
+global.requestAnimationFrame = (fn) => { raf.push(fn); return raf.length; };
+global.performance = { now: () => global.__now };
+global.getComputedStyle = () => ({
+  position: 'static', lineHeight: '32px', paddingLeft: '0px', paddingRight: '0px',
+  fontFamily: 'serif', fontSize: '16px', fontVariant: 'normal', fontVariantNumeric: 'normal',
+  display: 'block', visibility: 'visible'
+});
+let glyph = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+function sized(w, h) { return { left: 0, right: w, top: 0, bottom: h, width: w, height: h }; }
+const textNode = {
+  nodeType: 3, textContent: '  Hello', nodeValue: '  Hello',
+  parentElement: null
+};
+function el() {
+  return {
+    id: '', lang: '', style: { setProperty(){}, transform: '', cssText: '' },
+    textContent: '', innerHTML: '', innerText: '',
+    scrollLeft: 0, scrollWidth: 400,
+    appendChild(){}, prepend(){}, remove(){},
+    querySelector(){ return null; },
+    querySelectorAll(){ return []; },
+    addEventListener(){},
+    getBoundingClientRect(){ return sized(400, 800); },
+    closest(){ return null; },
+    getContext(){ return null; },
+    parentElement: null, parentNode: null, nodeType: 1, nodeValue: ''
+  };
+}
+const body = el();
+body.innerText = '  Hello';
+textNode.parentElement = body;
+const target = el();
+target.id = 'fn1';
+const rootEl = el();
+function walker(list) {
+  let i = -1;
+  return {
+    currentNode: null,
+    nextNode() {
+      i += 1;
+      this.currentNode = list[i] || null;
+      return i < list.length;
+    }
+  };
+}
+let present = true;
+global.document = {
+  createElement(){ return el(); },
+  documentElement: rootEl,
+  head: el(),
+  body,
+  querySelectorAll(){ return []; },
+  querySelector(){ return null; },
+  getElementById(id){ return present && id === 'fn1' ? target : null; },
+  createTreeWalker(root){
+    if (root === target || root === body) return walker([textNode]);
+    return walker([]);
+  },
+  addEventListener(){},
+  caretRangeFromPoint(){ return null; },
+  createRange(){
+    return {
+      setStart(){}, setEnd(){}, selectNodeContents(){},
+      getClientRects(){ return []; },
+      getBoundingClientRect(){ return glyph; }
+    };
+  }
+};
+global.NodeFilter = { SHOW_TEXT: 4 };
+global.addEventListener = () => {};
+global.window = global;
+window.innerWidth = 400;
+window.innerHeight = 800;
+window.__spikeLoad = 7;
+window.webkit = { messageHandlers: { spike: { postMessage(raw){ posts.push(JSON.parse(raw)); } } } };
+function links() { return posts.filter((post) => post.kind === 'link'); }
+function boot() {
+  raf.length = 0;
+  posts.length = 0;
+  window.__spikeFragment = 'fn1';
+  eval(script);
+}
+glyph = sized(0, 0);
+present = true;
+boot();
+const before = links().length;
+glyph = sized(8, 12);
+const batch = raf.splice(0, raf.length);
+for (const fn of batch) fn(0);
+const waitedLink = links()[0] || null;
+glyph = sized(8, 12);
+present = true;
+boot();
+const readyLink = links()[0] || null;
+const readySync = links().length;
+present = false;
+boot();
+const missingLink = links()[0] || null;
+const missingSync = links().length;
+console.log(JSON.stringify({
+  waited: {
+    before,
+    measured: waitedLink && waitedLink.measured,
+    offset: waitedLink && waitedLink.offset,
+    raw: waitedLink && waitedLink.raw,
+    auto: waitedLink && waitedLink.auto
+  },
+  ready: {
+    measured: readyLink && readyLink.measured,
+    offset: readyLink && readyLink.offset,
+    sync: readySync
+  },
+  missing: {
+    measured: missingLink && missingLink.measured,
+    sync: missingSync
+  }
 }));
 "#;
 
@@ -3401,7 +3636,28 @@ function sample() {
 }
 function turns() { return posts.filter((post) => post.kind === 'turn'); }
 
-boot(); spy();
+const caretNode = { nodeType: 3, textContent: 'sentence', nodeValue: 'sentence', parentElement: { closest(){ return null; } } };
+const plainCaret = document.caretRangeFromPoint;
+const plainWalker = document.createTreeWalker;
+let caretHits = 0;
+document.caretRangeFromPoint = () => {
+  caretHits += 1;
+  return { startContainer: caretNode, startOffset: 4 };
+};
+document.createTreeWalker = () => {
+  let n = 0;
+  return {
+    currentNode: caretNode,
+    nextNode() {
+      n += 1;
+      this.currentNode = caretNode;
+      return n === 1;
+    },
+  };
+};
+boot();
+caretHits = 0;
+spy();
 const backAnswers = press('ArrowLeft', false);
 const backEase = sample();
 const backTurns = turns();
@@ -3412,7 +3668,10 @@ const back = Object.assign({
   page: backTurns[0] && backTurns[0].page,
   sentence: backTurns[0] && backTurns[0].sentence,
   frames: backTurns[0] && backTurns[0].frames && backTurns[0].frames.length,
+  caret: caretHits,
 }, backEase);
+document.caretRangeFromPoint = plainCaret;
+document.createTreeWalker = plainWalker;
 
 boot(); spy();
 press(' ', true);
@@ -3592,7 +3851,19 @@ const ease = {
   freshScroll: body.scrollLeft,
 };
 
-console.log(JSON.stringify({ back, shift, space, edge, right, track, cancel, forward, last, only, rapid, reverse, drop, reveal, link, reload, restore, ease }));
+boot();
+press('ArrowLeft', false);
+const issued = turns()[0] && turns()[0].load;
+window.spikeReveal(0);
+press('ArrowLeft', false);
+const held = turns()[turns().length - 1] && turns()[turns().length - 1].load;
+window.spikeLoad(2);
+posts.length = 0;
+press('ArrowRight', false);
+sample();
+const epoch = { issued: issued, held: held, next: turns()[0] && turns()[0].load };
+
+console.log(JSON.stringify({ back, shift, space, edge, right, track, cancel, forward, last, only, rapid, reverse, drop, reveal, link, reload, restore, ease, epoch }));
 "#;
 
 /// Node is not WebKit. This drive records the production script's mouseup and remeasure.

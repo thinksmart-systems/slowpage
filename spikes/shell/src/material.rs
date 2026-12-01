@@ -13,8 +13,8 @@ use nsh_core::{
     GlassEffect, MacOsBackdrop, MacOsBackdropBlending, MacOsBackdropMaterial, MacOsBackdropState,
 };
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol};
-use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+use objc2::runtime::{AnyClass, AnyObject};
+use objc2::{msg_send, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAppearance, NSAppearanceNameAqua, NSApplication, NSBackingStoreType,
     NSGlassEffectContainerView, NSGlassEffectView, NSGlassEffectViewStyle, NSScreen,
@@ -582,25 +582,6 @@ struct Plate {
     material: NSVisualEffectMaterial,
 }
 
-define_class!(
-    #[unsafe(super(NSWindow))]
-    #[thread_kind = MainThreadOnly]
-    #[ivars = ()]
-    struct HostWindow;
-
-    unsafe impl NSObjectProtocol for HostWindow {}
-
-    impl HostWindow {
-        /// The runner display is shorter than 900pt. A normal window is
-        /// clamped to that display, so the 1440×900 case never exists.
-        /// The host keeps the frame it was given.
-        #[unsafe(method(constrainFrameRect:toScreen:))]
-        fn constrain_frame_rect(&self, frame: NSRect, _screen: Option<&NSScreen>) -> NSRect {
-            frame
-        }
-    }
-);
-
 fn window_mask(fullscreen: bool) -> NSWindowStyleMask {
     let mask = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
@@ -948,22 +929,20 @@ fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
 /// The process entry is the main thread. A libtest worker is not.
 pub fn prove_material_host() {
     let mtm = MainThreadMarker::new().expect("material host runs on the main thread");
+    // AppKit clamped the 1440×900 window to the runner display. The measured
+    // content was 1440×674. The census raises a mode at least 1440×1080 so
+    // this window can exist.
+    std::env::set_var("SPIKE_DISPLAY", "1");
+    crate::chrome::raise_census_display();
     let _app = NSApplication::sharedApplication(mtm);
-    let window = {
-        let host = mtm.alloc::<HostWindow>().set_ivars(());
-        let host: Retained<HostWindow> = unsafe {
-            msg_send![
-                super(host),
-                initWithContentRect: NSRect::new(
-                    NSPoint::new(0.0, 0.0),
-                    NSSize::new(800.0, 600.0),
-                ),
-                styleMask: window_mask(false),
-                backing: NSBackingStoreType::Buffered,
-                defer: false,
-            ]
-        };
-        host.into_super()
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0)),
+            window_mask(false),
+            NSBackingStoreType::Buffered,
+            false,
+        )
     };
     force_reduce_motion(Some(false));
     force_reduce_transparency(Some(false));

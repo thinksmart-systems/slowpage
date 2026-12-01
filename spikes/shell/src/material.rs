@@ -584,8 +584,8 @@ struct Plate {
 
 fn window_mask(_fullscreen: bool) -> NSWindowStyleMask {
     // `NSWindowStyleMask::FullScreen` raises an NSException on the runner.
-    // The fullscreen case is the screen frame plus hidden lights. It does
-    // not call `toggleFullScreen`.
+    // The fullscreen case asks for `screen.frame()` and hides the lights.
+    // AppKit keeps the visible frame. It does not call `toggleFullScreen`.
     NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
@@ -594,9 +594,7 @@ fn window_mask(_fullscreen: bool) -> NSWindowStyleMask {
 }
 
 fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> NSRect {
-    eprintln!("material host: style fullscreen={fullscreen}");
     window.setStyleMask(window_mask(fullscreen));
-    eprintln!("material host: styled");
     let frame = if fullscreen {
         let mtm = MainThreadMarker::from(window);
         let screen = window
@@ -608,7 +606,6 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
         NSRect::new(window.frame().origin, NSSize::new(width, height))
     };
     window.setFrame_display_animate(frame, true, false);
-    eprintln!("material host: framed");
     window.makeKeyAndOrderFront(None);
     let content = window.contentView().expect("content");
     // `chrome::fit_full_content` does this when the content view kept the
@@ -623,33 +620,42 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
         ));
     }
     let bounds = content.bounds();
-    let want_w = if fullscreen { frame.size.width } else { width };
-    let want_h = if fullscreen {
-        frame.size.height
+    if fullscreen {
+        let mtm = MainThreadMarker::from(window);
+        let screen = window
+            .screen()
+            .or_else(|| NSScreen::mainScreen(mtm))
+            .expect("screen");
+        let full = screen.frame().size;
+        let visible = screen.visibleFrame().size;
+        eprintln!(
+            "material host: fullscreen window {}x{} content {}x{} screen {}x{} visible {}x{}",
+            window_size.width,
+            window_size.height,
+            bounds.size.width,
+            bounds.size.height,
+            full.width,
+            full.height,
+            visible.width,
+            visible.height
+        );
+        assert!(
+            (window_size.width - full.width).abs() < 0.5
+                && (window_size.height - visible.height).abs() < 0.5
+                && (bounds.size.width - window_size.width).abs() < 0.5
+                && (bounds.size.height - window_size.height).abs() < 0.5,
+            "fullscreen window does not fill the visible frame"
+        );
     } else {
-        height
-    };
-    let mtm = MainThreadMarker::from(window);
-    let screen = window
-        .screen()
-        .or_else(|| NSScreen::mainScreen(mtm))
-        .map(|screen| {
-            let frame = screen.frame();
-            let visible = screen.visibleFrame();
-            format!(
-                "screen {}x{} visible {}x{}",
-                frame.size.width, frame.size.height, visible.size.width, visible.size.height
-            )
-        })
-        .unwrap_or_else(|| "no screen".to_string());
-    assert!(
-        (bounds.size.width - want_w).abs() < 0.5 && (bounds.size.height - want_h).abs() < 0.5,
-        "content is {want_w}x{want_h}, got {}x{}, window {}x{}, {screen}",
-        bounds.size.width,
-        bounds.size.height,
-        window.frame().size.width,
-        window.frame().size.height
-    );
+        assert!(
+            (bounds.size.width - width).abs() < 0.5 && (bounds.size.height - height).abs() < 0.5,
+            "content is {width}x{height}, got {}x{}, window {}x{}",
+            bounds.size.width,
+            bounds.size.height,
+            window_size.width,
+            window_size.height
+        );
+    }
     bounds
 }
 

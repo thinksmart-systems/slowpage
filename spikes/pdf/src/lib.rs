@@ -426,6 +426,70 @@ pub fn quad_from_stored(x: f64, y: f64, w: f64, h: f64) -> Option<Quad> {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct PageMarkCache {
+    book: String,
+    gen: u64,
+    rev: u64,
+    pages: std::collections::HashMap<u32, Vec<Quad>>,
+}
+
+static MARKS_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn invalidate_saved_marks() {
+    MARKS_REV.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn marks_revision() -> u64 {
+    MARKS_REV.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Default for PageMarkCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PageMarkCache {
+    pub fn new() -> Self {
+        Self {
+            book: String::new(),
+            gen: 0,
+            rev: marks_revision(),
+            pages: std::collections::HashMap::new(),
+        }
+    }
+
+    pub fn stored(&self) -> Vec<(u32, Vec<Quad>)> {
+        self.pages
+            .iter()
+            .map(|(page, quads)| (*page, quads.clone()))
+            .collect()
+    }
+
+    pub fn load(
+        &mut self,
+        book: &str,
+        gen: u64,
+        index: u32,
+        read: impl FnOnce() -> Option<Vec<Quad>>,
+    ) -> Vec<Quad> {
+        let rev = marks_revision();
+        if self.book != book || self.gen != gen || self.rev != rev {
+            self.pages.clear();
+            self.book = book.to_string();
+            self.gen = gen;
+            self.rev = rev;
+        }
+        if !self.pages.contains_key(&index) {
+            if let Some(quads) = read() {
+                self.pages.insert(index, quads);
+            }
+        }
+        self.pages.get(&index).cloned().unwrap_or_default()
+    }
+}
+
 fn same_band(a: &Quad, b: &Quad) -> bool {
     (a.x - b.x).abs() < 0.05
         && (a.y - b.y).abs() < 0.05
@@ -1589,6 +1653,135 @@ mod tests {
         assert_eq!(word, "Hello");
     }
 
+    #[test]
+    fn a_return_reloads_saved_quads_without_a_new_book() {
+        let dir =
+            std::env::temp_dir().join(format!("slowpage-pdf-mark-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("annotations.sqlite");
+        let book = "/books/hello.pdf";
+        let gen = 7u64;
+        let _ = spike_library::margin::Notes::open(&path).unwrap();
+        let reads = std::cell::Cell::new(0u32);
+        let mut cache = PageMarkCache::new();
+        let read = |reads: &std::cell::Cell<u32>| {
+            reads.set(reads.get() + 1);
+            stored_page(&path, book, 1)
+        };
+        let first = cache.load(book, gen, 0, || read(&reads));
+        assert!(first.is_empty());
+        assert_eq!(reads.get(), 1);
+        let held = cache.load(book, gen, 0, || read(&reads));
+        assert!(held.is_empty());
+        assert_eq!(reads.get(), 1);
+        let passage = spike_library::margin::Passage {
+            book: book.into(),
+            gen,
+            page: 1,
+            spine: String::new(),
+            start: 0,
+            end: 5,
+            text: "Hello".into(),
+            quads: vec![spike_library::margin::Quad {
+                x: 10.0,
+                y: 20.0,
+                w: 30.0,
+                h: 8.0,
+            }],
+            text_right: 40.0,
+        };
+        let visible = spike_library::margin::Visible {
+            book: spike_library::margin::LiveBook {
+                book: book.into(),
+                gen,
+            },
+            page: 1,
+            spine: String::new(),
+            moving: false,
+        };
+        let blank = spike_library::margin::on_return(
+            spike_library::margin::ReturnKind::Key,
+            &spike_library::margin::NoteField {
+                passage: Some(passage.clone()),
+                ..Default::default()
+            },
+            "",
+            &visible,
+            &path,
+        );
+        assert!(!blank.notice.is_empty());
+        let still = cache.load(book, gen, 0, || read(&reads));
+        assert!(still.is_empty());
+        assert_eq!(reads.get(), 1);
+        let saved = spike_library::margin::on_return(
+            spike_library::margin::ReturnKind::Key,
+            &spike_library::margin::NoteField {
+                passage: Some(passage),
+                ..Default::default()
+            },
+            "kept",
+            &visible,
+            &path,
+        );
+        assert!(saved.body.is_empty());
+        let stale = cache.load(book, gen, 0, || read(&reads));
+        assert!(stale.is_empty());
+        assert_eq!(reads.get(), 1);
+        invalidate_saved_marks();
+        let stored = cache.load(book, gen, 0, || read(&reads));
+        assert_eq!(reads.get(), 2);
+        assert_eq!(stored.len(), 1);
+        assert!((stored[0].x - 10.0).abs() < 0.01);
+        assert!((stored[0].y - 20.0).abs() < 0.01);
+        let live = Vec::new();
+        let painted = highlight_quads(&live, &stored);
+        assert_eq!(painted, stored);
+        let scale = PixelScale::Retina1x;
+        let mut once = paper(100.0, 100.0, scale);
+        paint_highlight(&mut once, &painted, scale);
+        let mut only = paper(100.0, 100.0, scale);
+        paint_highlight(&mut only, &stored, scale);
+        assert_eq!(once.bytes, only.bytes);
+        let mut doubled = stored.clone();
+        doubled.extend(stored.iter().copied());
+        let mut twice = paper(100.0, 100.0, scale);
+        paint_highlight(&mut twice, &doubled, scale);
+        assert_ne!(once.bytes, twice.bytes);
+        let again = cache.load(book, gen, 0, || read(&reads));
+        assert_eq!(again, stored);
+        assert_eq!(reads.get(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_mark_read_is_tried_again() {
+        let mut cache = PageMarkCache::new();
+        let reads = std::cell::Cell::new(0u32);
+        let miss = cache.load("/books/hello.pdf", 7, 0, || {
+            reads.set(reads.get() + 1);
+            None
+        });
+        assert!(miss.is_empty());
+        let again = cache.load("/books/hello.pdf", 7, 0, || {
+            reads.set(reads.get() + 1);
+            Some(vec![Quad {
+                x: 10.0,
+                y: 20.0,
+                w: 30.0,
+                h: 8.0,
+            }])
+        });
+        assert_eq!(reads.get(), 2);
+        assert_eq!(again.len(), 1);
+        let held = cache.load("/books/hello.pdf", 7, 0, || {
+            reads.set(reads.get() + 1);
+            None
+        });
+        assert_eq!(held, again);
+        assert_eq!(reads.get(), 2);
+    }
+
     struct HelloAnchor {
         text: String,
         start: u32,
@@ -1641,6 +1834,17 @@ mod tests {
             first.y + first.h * 0.5,
             last.x + last.w * 0.5,
             last.y + last.h * 0.5,
+        )
+    }
+
+    fn stored_page(path: &std::path::Path, book: &str, page: u32) -> Option<Vec<Quad>> {
+        let notes = spike_library::margin::Notes::open(path).ok()?;
+        let page = notes.list(book, page, "").ok()?;
+        Some(
+            page.into_iter()
+                .flat_map(|note| note.quads)
+                .filter_map(|quad| quad_from_stored(quad.x, quad.y, quad.w, quad.h))
+                .collect(),
         )
     }
 

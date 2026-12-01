@@ -562,9 +562,7 @@ struct State {
     find_current: Option<(u32, u32, u32)>,
     excerpt_key: String,
     excerpt_text: String,
-    pdf_marks: HashMap<u32, Vec<spike_report::Quad>>,
-    pdf_marks_book: String,
-    pdf_marks_gen: u64,
+    pdf_marks: spike_pdf::PageMarkCache,
 }
 
 #[derive(Clone)]
@@ -1732,11 +1730,7 @@ impl State {
         PageDecoration {
             anchor_page: self.anchor_page,
             notes,
-            stored: self
-                .pdf_marks
-                .iter()
-                .map(|(page, quads)| (*page, quads.clone()))
-                .collect(),
+            stored: self.pdf_marks.stored(),
             paint: self.find_paint.clone(),
             current: self.find_current,
             scale: self.scale,
@@ -4540,29 +4534,24 @@ impl State {
     }
 
     fn ensure_pdf_marks(&mut self, index: usize) {
-        if self.pdf_marks_book != self.book_path || self.pdf_marks_gen != self.book_gen {
-            self.pdf_marks.clear();
-            self.pdf_marks_book = self.book_path.clone();
-            self.pdf_marks_gen = self.book_gen;
-        }
-        if self.pdf_marks.contains_key(&(index as u32)) {
-            return;
-        }
+        let book = self.book_path.clone();
+        let gen = self.book_gen;
         let page = crate::visit::margin_page_number(index);
-        let notes = if self.book_path.is_empty() || page == 0 {
-            Vec::new()
-        } else {
-            let Ok(notes) = crate::form::load_margin(&self.book_path, page, "") else {
-                return;
+        self.pdf_marks.load(&book, gen, index as u32, || {
+            if book.is_empty() || page == 0 {
+                return Some(Vec::new());
+            }
+            let Ok(notes) = crate::form::load_margin(&book, page, "") else {
+                return None;
             };
-            notes
-        };
-        let quads = notes
-            .into_iter()
-            .flat_map(|note| note.quads)
-            .filter_map(|quad| spike_pdf::quad_from_stored(quad.x, quad.y, quad.w, quad.h))
-            .collect();
-        self.pdf_marks.insert(index as u32, quads);
+            Some(
+                notes
+                    .into_iter()
+                    .flat_map(|note| note.quads)
+                    .filter_map(|quad| spike_pdf::quad_from_stored(quad.x, quad.y, quad.w, quad.h))
+                    .collect(),
+            )
+        });
     }
 
     fn page_under(&self, x: f64, y: f64, stage_w: f64, stage_h: f64) -> Option<FittedLinkPage> {
@@ -4838,9 +4827,7 @@ impl Stage {
             find_current: None,
             excerpt_key: String::new(),
             excerpt_text: String::new(),
-            pdf_marks: HashMap::new(),
-            pdf_marks_book: String::new(),
-            pdf_marks_gen: 0,
+            pdf_marks: spike_pdf::PageMarkCache::new(),
         }));
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {
             state: state.clone(),

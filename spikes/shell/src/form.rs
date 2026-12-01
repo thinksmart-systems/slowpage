@@ -4304,7 +4304,7 @@ fn margin_toggle(
     stage: ElementRef,
     note: Signal<spike_library::margin::MarginInk>,
 ) -> AnyElement {
-    let seat = crate::ease::margin_toggle_seat(width, chrome.top.max(0.0));
+    let seat = crate::ease::margin_toggle_seat(width, f64::from(chrome.top.max(0.0)));
     let mut button = view()
         .absolute()
         .left(px(seat.x as f32))

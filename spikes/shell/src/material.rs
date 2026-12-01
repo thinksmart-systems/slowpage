@@ -957,7 +957,8 @@ pub fn prove_material_host() {
 
 fn expect_plate(content: &NSView, id: &str, frame: NSRect, material: NSVisualEffectMaterial) {
     let plate = find_child(content, id).unwrap_or_else(|| panic!("missing {id}"));
-    let placed = enclosing_container(&plate).as_deref().unwrap_or(&plate);
+    let container = enclosing_container(&plate);
+    let placed = container.as_deref().unwrap_or(&plate);
     assert!(
         (placed.frame().origin.x - frame.origin.x).abs() < 0.5
             && (placed.frame().origin.y - frame.origin.y).abs() < 0.5

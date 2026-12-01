@@ -596,23 +596,43 @@ fn window_mask(fullscreen: bool) -> NSWindowStyleMask {
     }
 }
 
+fn host_window(
+    mtm: MainThreadMarker,
+    fullscreen: bool,
+    width: f64,
+    height: f64,
+) -> Retained<NSWindow> {
+    let screen = NSScreen::mainScreen(mtm).expect("screen");
+    let frame = if fullscreen {
+        screen.frame()
+    } else {
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height))
+    };
+    // The FullScreen bit is applied here, before the window is on screen.
+    // `setStyleMask:` raises when that bit changes outside a fullscreen
+    // transition, so the host never writes it later.
+    eprintln!("material host: init fullscreen={fullscreen}");
+    let window = unsafe {
+        NSWindow::initWithContentRect_styleMask_backing_defer_screen(
+            NSWindow::alloc(mtm),
+            frame,
+            window_mask(fullscreen),
+            NSBackingStoreType::Buffered,
+            false,
+            Some(&screen),
+        )
+    };
+    eprintln!(
+        "material host: inited mask {}",
+        window.styleMask().contains(NSWindowStyleMask::FullScreen)
+    );
+    window
+}
+
 fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> NSRect {
     if fullscreen {
         let behavior = window.collectionBehavior();
         window.setCollectionBehavior(behavior | NSWindowCollectionBehavior::FullScreenPrimary);
-    }
-    // The fullscreen case sets `NSWindowStyleMask::FullScreen`. It does not
-    // call `toggleFullScreen:`. On macOS 26 that write raises. Catch it so
-    // the host can record the exception instead of aborting the process.
-    let mask = window_mask(fullscreen);
-    let raised = objc2::exception::catch(std::panic::AssertUnwindSafe(|| {
-        window.setStyleMask(mask);
-    }));
-    if let Err(exception) = raised {
-        match exception {
-            Some(exception) => eprintln!("material host: style mask raised {exception}"),
-            None => eprintln!("material host: style mask raised nil"),
-        }
     }
     let frame = if fullscreen {
         let mtm = MainThreadMarker::from(window);
@@ -659,17 +679,22 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
             visible.height,
             window.styleMask().contains(NSWindowStyleMask::FullScreen)
         );
-        let masked = window.styleMask().contains(NSWindowStyleMask::FullScreen);
-        let expected_height = if masked { full.height } else { visible.height };
+        assert!(
+            window.styleMask().contains(NSWindowStyleMask::FullScreen),
+            "fullscreen case is missing NSWindowStyleMask::FullScreen"
+        );
         assert!(
             (window_size.width - full.width).abs() < 0.5
-                && (window_size.height - expected_height).abs() < 0.5
+                && (window_size.height - full.height).abs() < 0.5
                 && (bounds.size.width - window_size.width).abs() < 0.5
                 && (bounds.size.height - window_size.height).abs() < 0.5,
-            "fullscreen window is {expected_height} high on a {} screen, got {}x{}",
+            "fullscreen content is not screen.frame {}x{}, got window {}x{} content {}x{}",
+            full.width,
             full.height,
             window_size.width,
-            window_size.height
+            window_size.height,
+            bounds.size.width,
+            bounds.size.height
         );
     } else {
         assert!(
@@ -970,16 +995,7 @@ pub fn prove_material_host() {
     crate::chrome::raise_census_display();
     std::thread::sleep(std::time::Duration::from_secs(2));
     eprintln!("material host: display raised");
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0)),
-            window_mask(false),
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    eprintln!("material host: window");
+    let window = host_window(mtm, false, 800.0, 600.0);
     force_reduce_motion(Some(false));
     force_reduce_transparency(Some(false));
     // The shell flag is what `base_shows` reads. The host has no stage, so
@@ -992,7 +1008,11 @@ pub fn prove_material_host() {
         crate::tokens::library_min_height(),
     );
     prove_case(&window, false, 1440.0, 900.0);
-    prove_case(&window, true, 0.0, 0.0);
+    // A second window. Clearing the FullScreen bit on the library window
+    // with `setStyleMask:` is the same transition exception.
+    let fullscreen = host_window(mtm, true, 0.0, 0.0);
+    prove_case(&fullscreen, true, 0.0, 0.0);
+    fullscreen.orderOut(None);
     prove_case(&window, false, 1440.0, 900.0);
 
     let content = window.contentView().expect("content");

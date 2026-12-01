@@ -23,7 +23,7 @@ superreader-typeset = { path = "../../crates/superreader-typeset" }
 nsh-core = "=0.6.1"
 nsh-base = "=0.6.1"
 nsh-platform-macos = { version = "=0.6.1", default-features = false }
-objc2 = { version = "=0.6.5", features = ["exception"] }
+objc2 = "=0.6.5"
 objc2-app-kit = "=0.3.2"
 objc2-foundation = "=0.3.2"
 objc2-core-graphics = "=0.3.2"

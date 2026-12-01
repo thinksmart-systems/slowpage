@@ -1,73 +1,14 @@
-//! Writes a Slowpage fixture library. It is not a Calibre user_version 28 database.
+//! Writes a user_version 28 library. The catalog statements live in
+//! `calibre_schema` and are ours. Folder names use the same ASCII readings
+//! Calibre's default Unihan table produces.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use pinyin::ToPinyin;
+use rusqlite::functions::{Aggregate, Context, FunctionFlags};
 use rusqlite::{params, Connection, OptionalExtension};
-use unicode_normalization::char::is_combining_mark;
-use unicode_normalization::UnicodeNormalization;
 
-const SCHEMA: &str = r"
-CREATE TABLE books (
-  id INTEGER PRIMARY KEY,
-  title TEXT NOT NULL DEFAULT 'Unknown',
-  sort TEXT,
-  author_sort TEXT,
-  series_index REAL NOT NULL DEFAULT 1.0,
-  path TEXT NOT NULL DEFAULT '',
-  uuid TEXT,
-  has_cover INTEGER NOT NULL DEFAULT 0,
-  isbn TEXT,
-  timestamp TEXT,
-  pubdate TEXT,
-  last_modified TEXT
-);
-CREATE TABLE authors (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  sort TEXT
-);
-CREATE TABLE books_authors_link (
-  id INTEGER PRIMARY KEY,
-  book INTEGER NOT NULL,
-  author INTEGER NOT NULL
-);
-CREATE TABLE data (
-  id INTEGER PRIMARY KEY,
-  book INTEGER NOT NULL,
-  format TEXT NOT NULL,
-  uncompressed_size INTEGER NOT NULL DEFAULT 0,
-  name TEXT NOT NULL
-);
-CREATE TABLE metadata_dirtied (
-  book INTEGER PRIMARY KEY
-);
-CREATE TRIGGER books_insert_trg
-AFTER INSERT ON books
-FOR EACH ROW
-WHEN NEW.sort IS NULL OR NEW.sort = '' OR NEW.uuid IS NULL OR NEW.uuid = ''
-BEGIN
-  UPDATE books
-     SET sort = CASE
-                  WHEN NEW.sort IS NULL OR NEW.sort = '' THEN title_sort(NEW.title)
-                  ELSE NEW.sort
-                END,
-         uuid = CASE
-                  WHEN NEW.uuid IS NULL OR NEW.uuid = '' THEN uuid4()
-                  ELSE NEW.uuid
-                END
-   WHERE id = NEW.id;
-END;
-CREATE TRIGGER books_update_trg
-AFTER UPDATE OF title ON books
-FOR EACH ROW
-WHEN OLD.title <> NEW.title
-BEGIN
-  UPDATE books SET sort = title_sort(NEW.title) WHERE id = NEW.id;
-  INSERT OR IGNORE INTO metadata_dirtied (book) VALUES (NEW.id);
-END;
-";
+use crate::calibre_schema::{self, CATALOG_OBJECTS, USER_VERSION};
 
 const PLACEHOLDER_EPUB: &[u8] = b"PK\x03\x04fixture";
 
@@ -167,7 +108,7 @@ impl LibraryWriter {
         }
         let conn = Connection::open(&db_path)?;
         register_sql_functions(&conn)?;
-        conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(&calibre_schema::schema_sql())?;
         Ok(Self {
             root: root.to_path_buf(),
             conn,
@@ -184,7 +125,7 @@ impl LibraryWriter {
             let conn =
                 Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
             let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-            if version == 28 || !fixture_catalog(&conn)? {
+            if version != USER_VERSION || !catalog_present(&conn)? {
                 return Err(WriteError::WrongVersion);
             }
         }
@@ -199,7 +140,7 @@ impl LibraryWriter {
 
     pub fn add(&mut self, draft: &BookDraft) -> Result<StoredBook, WriteError> {
         let first = first_author_name(&draft.authors);
-        let author_sort = author_sort_name(&first);
+        let author_sort = authors_sort(&draft.authors);
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO books (title) VALUES (?1)",
@@ -230,6 +171,10 @@ impl LibraryWriter {
                 params![id, label, stem, bytes.len() as i64],
             )?;
         }
+        tx.execute(
+            "INSERT OR IGNORE INTO metadata_dirtied (book) VALUES (?1)",
+            params![id],
+        )?;
         let stored = load_stored(&tx, id)?;
         if let Err(err) = write_book_files(&book_dir, &stem, format_file.as_ref(), &stored) {
             let _ = fs::remove_dir_all(&book_dir);
@@ -248,7 +193,7 @@ impl LibraryWriter {
             Err(_) => return Err(WriteError::MissingBook(id)),
         };
         let first = first_author_name(&draft.authors);
-        let author_sort = author_sort_name(&first);
+        let author_sort = authors_sort(&draft.authors);
         let new_path = book_relative_path(&first, &draft.title, id);
         let new_stem = format_stem(&draft.title, &first);
         let old_dir = self.root.join(path_buf_from_db(&existing.relative_path));
@@ -292,6 +237,10 @@ impl LibraryWriter {
             "UPDATE books SET path = ?1 WHERE id = ?2",
             params![new_path, id],
         )?;
+        tx.execute(
+            "DELETE FROM authors WHERE id NOT IN (SELECT author FROM books_authors_link)",
+            [],
+        )?;
         let stored = load_stored(&tx, id)?;
         let old_opf = fs::read(old_dir.join("metadata.opf")).ok();
         if let Err(err) = place_edited_files(
@@ -308,6 +257,9 @@ impl LibraryWriter {
         if let Err(err) = tx.commit() {
             restore_edit(&old_dir, &new_dir, &formats, &new_stem, old_opf.as_deref());
             return Err(err.into());
+        }
+        if new_path != existing.relative_path {
+            remove_empty_dir(old_dir.parent(), &self.root);
         }
         Ok(stored)
     }
@@ -344,7 +296,10 @@ fn load_stored(conn: &Connection, id: i64) -> Result<StoredBook, WriteError> {
          ORDER BY books_authors_link.id",
     )?;
     let authors = stmt
-        .query_map(params![id], |row| row.get(0))?
+        .query_map(params![id], |row| {
+            let stored: String = row.get(0)?;
+            Ok(stored.replace('|', ","))
+        })?
         .collect::<Result<Vec<String>, _>>()?;
     Ok(StoredBook {
         id,
@@ -357,22 +312,12 @@ fn load_stored(conn: &Connection, id: i64) -> Result<StoredBook, WriteError> {
     })
 }
 
-const FIXTURE_OBJECTS: &[&str] = &[
-    "authors",
-    "books",
-    "books_authors_link",
-    "books_insert_trg",
-    "books_update_trg",
-    "data",
-    "metadata_dirtied",
-];
-
-fn fixture_catalog(conn: &Connection) -> Result<bool, WriteError> {
+fn catalog_present(conn: &Connection) -> Result<bool, WriteError> {
     let mut stmt = conn.prepare("SELECT name FROM sqlite_master")?;
     let names: Vec<String> = stmt
         .query_map([], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(FIXTURE_OBJECTS
+    Ok(CATALOG_OBJECTS
         .iter()
         .all(|required| names.iter().any(|name| name == required)))
 }
@@ -393,25 +338,26 @@ fn link_authors(conn: &Connection, authors: &[String]) -> Result<Vec<i64>, Write
 
 fn author_id(conn: &Connection, name: &str) -> Result<i64, WriteError> {
     let trimmed = name.trim();
-    let name = if trimmed.is_empty() {
+    let display = if trimmed.is_empty() {
         "Unknown"
     } else {
         trimmed
     };
+    let stored = display.replace(',', "|");
     let existing: Option<i64> = conn
         .query_row(
             "SELECT id FROM authors WHERE name = ?1",
-            params![name],
+            params![stored],
             |row| row.get(0),
         )
         .optional()?;
     if let Some(id) = existing {
         return Ok(id);
     }
-    let sort = author_sort_name(name);
+    let sort = author_sort_name(display);
     conn.execute(
         "INSERT INTO authors (name, sort) VALUES (?1, ?2)",
-        params![name, sort],
+        params![stored, sort],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -446,132 +392,302 @@ fn register_sql_functions(conn: &Connection) -> Result<(), WriteError> {
     conn.create_scalar_function(
         "title_sort",
         1,
-        rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| {
             let title: String = ctx.get(0)?;
             Ok(title_sort_impl(&title))
         },
     )?;
+    conn.create_scalar_function("uuid4", 0, FunctionFlags::SQLITE_UTF8, |_| {
+        Ok(uuid::Uuid::new_v4().hyphenated().to_string())
+    })?;
     conn.create_scalar_function(
-        "uuid4",
-        0,
-        rusqlite::functions::FunctionFlags::empty(),
-        |_| Ok(uuid::Uuid::new_v4().hyphenated().to_string()),
+        "books_list_filter",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |_| Ok(1_i64),
     )?;
+    for (name, args, kind) in [
+        ("concat", 1, ConcatKind::Plain),
+        ("sortconcat", 2, ConcatKind::Sorted),
+        ("sortconcat_bar", 2, ConcatKind::Bar),
+        ("sortconcat_amper", 2, ConcatKind::Amper),
+        ("identifiers_concat", 2, ConcatKind::Identifiers),
+    ] {
+        conn.create_aggregate_function(
+            name,
+            args,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            ConcatFn { kind },
+        )?;
+    }
     Ok(())
 }
 
-pub(crate) fn title_sort_impl(title: &str) -> String {
-    let trimmed = title.trim();
-    let mut parts = trimmed.splitn(2, ' ');
-    let first = match parts.next() {
-        Some(value) => value,
-        None => return trimmed.to_string(),
-    };
-    let rest = match parts.next() {
-        Some(value) => value.trim(),
-        None => return trimmed.to_string(),
-    };
-    if rest.is_empty() {
-        return trimmed.to_string();
+#[derive(Clone, Copy)]
+enum ConcatKind {
+    Plain,
+    Sorted,
+    Bar,
+    Amper,
+    Identifiers,
+}
+
+struct ConcatFn {
+    kind: ConcatKind,
+}
+
+impl Aggregate<Vec<(i64, String)>, Option<String>> for ConcatFn {
+    fn init(&self, _: &mut Context<'_>) -> rusqlite::Result<Vec<(i64, String)>> {
+        Ok(Vec::new())
     }
-    if first.eq_ignore_ascii_case("the")
-        || first.eq_ignore_ascii_case("a")
-        || first.eq_ignore_ascii_case("an")
-    {
-        format!("{rest}, {first}")
+
+    fn step(&self, ctx: &mut Context<'_>, acc: &mut Vec<(i64, String)>) -> rusqlite::Result<()> {
+        let item = match self.kind {
+            ConcatKind::Plain => (0, ctx.get::<String>(0)?),
+            ConcatKind::Identifiers => (
+                0,
+                format!("{}:{}", ctx.get::<String>(0)?, ctx.get::<String>(1)?),
+            ),
+            ConcatKind::Sorted | ConcatKind::Bar | ConcatKind::Amper => {
+                (ctx.get::<i64>(0)?, ctx.get::<String>(1)?)
+            }
+        };
+        acc.push(item);
+        Ok(())
+    }
+
+    fn finalize(
+        &self,
+        _: &mut Context<'_>,
+        acc: Option<Vec<(i64, String)>>,
+    ) -> rusqlite::Result<Option<String>> {
+        let Some(mut items) = acc.filter(|items| !items.is_empty()) else {
+            return Ok(None);
+        };
+        if matches!(
+            self.kind,
+            ConcatKind::Sorted | ConcatKind::Bar | ConcatKind::Amper
+        ) {
+            items.sort_by_key(|item| item.0);
+        }
+        let sep = match self.kind {
+            ConcatKind::Bar => "|",
+            ConcatKind::Amper => "&",
+            ConcatKind::Plain | ConcatKind::Sorted | ConcatKind::Identifiers => ",",
+        };
+        Ok(Some(
+            items
+                .into_iter()
+                .map(|(_, value)| value)
+                .collect::<Vec<_>>()
+                .join(sep),
+        ))
+    }
+}
+
+pub(crate) fn title_sort_impl(title: &str) -> String {
+    let mut title = strip_wrapping_quotes(title.trim());
+    let articles = ["A ", "The ", "An "];
+    let lower = title.to_ascii_lowercase();
+    for article in articles {
+        if lower.starts_with(&article.to_ascii_lowercase()) {
+            let rest = strip_wrapping_quotes(title[article.len()..].trim_start());
+            title = format!("{rest}, {}", title[..article.len()].trim_end());
+            break;
+        }
+    }
+    title.trim().to_string()
+}
+
+fn strip_wrapping_quotes(value: &str) -> String {
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return String::new();
+    };
+    let closers: &[char] = match first {
+        '"' => &['"'],
+        '\'' => &['\''],
+        '“' | '”' | '„' => &['“', '”'],
+        '‘' | '’' | '‚' => &['‘', '’'],
+        '«' | '»' => &['«', '»'],
+        '《' => &['》'],
+        '〈' => &['〉'],
+        '「' => &['」'],
+        '『' => &['』'],
+        '‹' => &['›'],
+        '›' => &['‹'],
+        _ => return value.to_string(),
+    };
+    let rest: String = chars.collect();
+    let mut end = rest.chars();
+    if end.next_back().is_some_and(|last| closers.contains(&last)) {
+        rest.chars().take(rest.chars().count() - 1).collect()
     } else {
-        trimmed.to_string()
+        rest
     }
 }
 
 pub(crate) fn author_sort_name(name: &str) -> String {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return "Unknown".to_string();
+        return String::new();
     }
-    if let Some(pos) = trimmed.rfind(' ') {
-        let (left, right) = trimmed.split_at(pos);
-        let left = left.trim();
-        let right = right.trim();
-        if !left.is_empty() && !right.is_empty() {
-            return format!("{right}, {left}");
+    let without_brackets = strip_bracketed(trimmed);
+    let scanned = without_brackets.trim();
+    if scanned.contains(',') || scanned.split_whitespace().count() < 2 {
+        return trimmed.to_string();
+    }
+    let tokens: Vec<&str> = scanned.split_whitespace().collect();
+    if tokens
+        .iter()
+        .any(|token| AUTHOR_COPYWORDS.contains(&token.to_ascii_lowercase().as_str()))
+    {
+        return trimmed.to_string();
+    }
+    let mut first = 0;
+    while first < tokens.len() && is_author_word(tokens[first], AUTHOR_PREFIXES) {
+        first += 1;
+    }
+    if first == tokens.len() {
+        return trimmed.to_string();
+    }
+    let mut last = tokens.len() - 1;
+    while last >= first && is_author_word(tokens[last], AUTHOR_SUFFIXES) {
+        if last == 0 {
+            break;
         }
+        last -= 1;
     }
-    trimmed.to_string()
+    if last < first {
+        return trimmed.to_string();
+    }
+    let mut parts = Vec::new();
+    parts.push(tokens[last].to_string());
+    parts.extend(tokens[first..last].iter().map(|token| (*token).to_string()));
+    let suffix = tokens[last + 1..].join(" ");
+    let name_tokens = parts.len();
+    if !suffix.is_empty() {
+        parts.push(suffix);
+    }
+    if name_tokens > 1 {
+        parts[0].push(',');
+    }
+    parts.join(" ")
 }
 
-/// ASCII for this writer's folders and files. pinyin 0.11's first reading, then NFKD.
-/// Not Calibre's filename spelling.
-pub(crate) fn ascii_library_name(input: &str) -> String {
-    let mut raw = String::new();
-    for ch in input.chars() {
-        if let Some(py) = ch.to_pinyin() {
-            let plain = py.plain();
-            let mut chars = plain.chars();
-            if let Some(first) = chars.next() {
-                let mut syllable = first.to_uppercase().collect::<String>();
-                syllable.extend(chars);
-                raw.push_str(&syllable);
-                raw.push(' ');
-            }
-        } else {
-            for nfkd in ch.nfkd() {
-                if !is_combining_mark(nfkd) {
-                    raw.push(nfkd);
-                }
-            }
-        }
-    }
-    finish_ascii_name(&raw)
-}
-
-fn finish_ascii_name(raw: &str) -> String {
-    let collapsed = collapse_whitespace(raw);
-    let trimmed = trim_dots_spaces(&collapsed);
-    let mut out = String::with_capacity(trimmed.len());
-    for ch in trimmed.chars() {
-        if !ch.is_ascii() {
-            continue;
-        }
-        if ch.is_ascii_control()
-            || matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
-        {
-            out.push('_');
-        } else {
-            out.push(ch);
-        }
-    }
-    let truncated: String = out.chars().take(40).collect();
-    let trimmed = trim_dots_spaces(&truncated);
-    if trimmed.is_empty() {
-        "Unknown".to_string()
+fn authors_sort(authors: &[String]) -> String {
+    let names: Vec<String> = if authors.iter().any(|name| !name.trim().is_empty()) {
+        authors
+            .iter()
+            .filter(|name| !name.trim().is_empty())
+            .map(|name| author_sort_name(name))
+            .collect()
     } else {
-        trimmed
-    }
+        vec![author_sort_name("Unknown")]
+    };
+    names.join(" & ")
 }
 
-fn collapse_whitespace(input: &str) -> String {
+fn strip_bracketed(input: &str) -> String {
     let mut out = String::new();
-    let mut pending_space = false;
+    let mut depth = 0;
     for ch in input.chars() {
-        if ch.is_whitespace() {
-            pending_space = true;
-        } else {
-            if pending_space && !out.is_empty() {
-                out.push(' ');
-            }
-            pending_space = false;
-            out.push(ch);
+        match ch {
+            '[' | '(' | '{' => depth += 1,
+            ']' | ')' | '}' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(ch),
+            _ => {}
         }
     }
     out
 }
 
-fn trim_dots_spaces(input: &str) -> String {
-    input
-        .trim_matches(|ch: char| ch.is_whitespace() || ch == '.')
-        .to_string()
+fn is_author_word(token: &str, words: &[&str]) -> bool {
+    let lower = token.to_ascii_lowercase();
+    words.contains(&lower.as_str())
+}
+
+const AUTHOR_PREFIXES: &[&str] = &[
+    "mr", "mr.", "mrs", "mrs.", "ms", "ms.", "dr", "dr.", "prof", "prof.",
+];
+const AUTHOR_SUFFIXES: &[&str] = &[
+    "jr", "jr.", "sr", "sr.", "inc", "inc.", "ph.d", "ph.d.", "phd", "phd.", "md", "md.", "m.d",
+    "m.d.", "i", "i.", "ii", "ii.", "iii", "iii.", "iv", "iv.", "junior", "junior.", "senior",
+    "senior.",
+];
+const AUTHOR_COPYWORDS: &[&str] = &[
+    "agency",
+    "corporation",
+    "company",
+    "co.",
+    "council",
+    "committee",
+    "inc.",
+    "institute",
+    "national",
+    "society",
+    "club",
+    "team",
+    "software",
+    "games",
+    "entertainment",
+    "media",
+    "studios",
+];
+
+/// ASCII folder and file component. Unidecode, then the filename character
+/// rules: `朝花夕拾` is `Zhao Hua Xi Shi`.
+pub(crate) fn ascii_library_name(input: &str) -> String {
+    sanitize_file_name(&unidecode::unidecode(input).replace('?', "_"))
+}
+
+fn sanitize_file_name(name: &str) -> String {
+    let mut one = String::new();
+    for ch in name.chars() {
+        if ch.is_whitespace() {
+            one.push(' ');
+        } else if (ch as u32) < 32
+            || matches!(
+                ch,
+                '\\' | '|' | '?' | '*' | '<' | '"' | ':' | '>' | '+' | '/'
+            )
+        {
+            one.push('_');
+        } else {
+            one.push(ch);
+        }
+    }
+    let one = one.trim().to_string();
+    let (base, ext) = split_filename_ext(&one);
+    let mut base = if base.chars().all(|ch| ch == '.') && !base.is_empty() {
+        "_".to_string()
+    } else {
+        base.replace("..", "_")
+    };
+    if base.is_empty() && !ext.is_empty() {
+        base = "_".to_string();
+    }
+    let mut one = base + &ext;
+    if one.ends_with(['.', ' ']) {
+        one.pop();
+        one.push('_');
+    }
+    if one.starts_with('.') {
+        one.replace_range(..1, "_");
+    }
+    if one.is_empty() {
+        "Unknown".to_string()
+    } else {
+        one
+    }
+}
+
+fn split_filename_ext(name: &str) -> (String, String) {
+    match name.rfind('.') {
+        Some(pos) if pos > 0 => (name[..pos].to_string(), name[pos..].to_string()),
+        _ => (name.to_string(), String::new()),
+    }
 }
 
 fn first_author_name(authors: &[String]) -> String {
@@ -583,19 +699,116 @@ fn first_author_name(authors: &[String]) -> String {
 }
 
 fn book_relative_path(first_author: &str, title: &str, id: i64) -> String {
-    format!(
-        "{}/{} ({id})",
-        ascii_library_name(first_author),
-        ascii_library_name(title),
-    )
+    let id_part = format!(" ({id})");
+    let room = path_limit() - id_part.len() / 2 - 2;
+    let mut author = truncate_component(&ascii_library_name(first_author), room, 255);
+    author = author.trim_end_matches([' ', '.']).to_string();
+    if author.is_empty() {
+        author = "Unknown".to_string();
+    }
+    if windows_reserved(&author) {
+        author.push('w');
+    }
+    let mut title = truncate_component(
+        &ascii_library_name(title.trim_start()),
+        room,
+        255usize.saturating_sub(id_part.len()),
+    );
+    title = title.trim_end().to_string();
+    if title.is_empty() {
+        title = "Unknown".to_string();
+    }
+    format!("{author}/{title}{id_part}")
 }
 
 fn format_stem(title: &str, first_author: &str) -> String {
-    format!(
-        "{} - {}",
-        ascii_library_name(title),
-        ascii_library_name(first_author),
+    let ext_room = 14;
+    let room = if cfg!(windows) {
+        path_limit() - ext_room / 2 - 2
+    } else {
+        (path_limit() - ext_room - 2) / 2
+    };
+    let byte_room = (255usize.saturating_sub(ext_room + 3)) / 2;
+    let mut title = truncate_component(&ascii_library_name(title.trim_start()), room, byte_room);
+    title = title.trim_end().to_string();
+    if title.is_empty() {
+        title = "Unknown".to_string();
+    }
+    let author = truncate_component(&ascii_library_name(first_author), room, byte_room);
+    let mut name = format!("{title} - {author}");
+    while name.ends_with('.') {
+        name.pop();
+    }
+    if name.is_empty() {
+        "Unknown".to_string()
+    } else {
+        name
+    }
+}
+
+fn path_limit() -> usize {
+    if cfg!(windows) {
+        40
+    } else {
+        100
+    }
+}
+
+fn truncate_component(value: &str, chars: usize, bytes: usize) -> String {
+    let mut count = chars;
+    for (index, ch) in value.char_indices() {
+        if count == 0 {
+            return value[..index].to_string();
+        }
+        count -= 1;
+        if index + ch.len_utf8() > bytes {
+            return value[..index].to_string();
+        }
+    }
+    value.to_string()
+}
+
+fn windows_reserved(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "con"
+            | "prn"
+            | "aux"
+            | "nul"
+            | "com1"
+            | "com2"
+            | "com3"
+            | "com4"
+            | "com5"
+            | "com6"
+            | "com7"
+            | "com8"
+            | "com9"
+            | "lpt1"
+            | "lpt2"
+            | "lpt3"
+            | "lpt4"
+            | "lpt5"
+            | "lpt6"
+            | "lpt7"
+            | "lpt8"
+            | "lpt9"
     )
+}
+
+fn remove_empty_dir(dir: Option<&Path>, root: &Path) {
+    let Some(dir) = dir else {
+        return;
+    };
+    if dir == root {
+        return;
+    }
+    let empty = fs::read_dir(dir)
+        .ok()
+        .is_some_and(|mut entries| entries.next().is_none());
+    if empty {
+        let _ = fs::remove_dir(dir);
+    }
 }
 
 fn path_buf_from_db(path: &str) -> PathBuf {
@@ -755,10 +968,12 @@ mod unit_tests {
     }
 
     #[test]
-    fn ascii_library_names_stay_ascii() {
-        // pinyin 0.11's first reading plus NFKD. Not Calibre's filename spelling.
-        assert_eq!(ascii_library_name("Pelé"), "Pele");
+    fn ascii_library_names_match_the_unihan_readings() {
+        assert_eq!(ascii_library_name("朝花夕拾"), "Zhao Hua Xi Shi");
         assert_eq!(ascii_library_name("三体"), "San Ti");
-        assert_eq!(ascii_library_name("Москва"), "Unknown");
+        assert_eq!(ascii_library_name("刘慈欣"), "Liu Ci Xin");
+        assert_eq!(ascii_library_name("鲁迅"), "Lu Xun");
+        assert_eq!(ascii_library_name("Pelé"), "Pele");
+        assert_eq!(ascii_library_name("Москва"), "Moskva");
     }
 }

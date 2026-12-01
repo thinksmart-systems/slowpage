@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
+use crate::calibre_schema::{CATALOG_OBJECTS, USER_VERSION};
 use crate::calibre_write::{ascii_library_name, BookDraft, BookFile, LibraryWriter, WriteError};
 use crate::fixture;
 use crate::{
@@ -1074,10 +1075,11 @@ fn calibre_writer_create_add_and_read_round_trip() {
         .connection()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 0);
+    assert_eq!(version, USER_VERSION);
 
     let mut writer = writer;
     let stored = writer.add(&draft("三体", "刘慈欣")).unwrap();
+    assert_eq!(stored.relative_path, "Liu Ci Xin/San Ti (1)");
     assert_eq!(stored.title, "三体");
     assert_eq!(stored.title_sort, "三体");
     assert_eq!(stored.author_sort, "刘慈欣");
@@ -1130,7 +1132,7 @@ fn calibre_writer_create_add_and_read_round_trip() {
     let retitled = writer
         .edit(stored.id, &draft("朝花夕拾", "刘慈欣"))
         .unwrap();
-    assert_ne!(retitled.relative_path, stored.relative_path);
+    assert_eq!(retitled.relative_path, "Liu Ci Xin/Zhao Hua Xi Shi (1)");
     assert!(!book_dir.exists());
     let moved = assert_ascii_folder(&root, &retitled.relative_path);
     let opf = fs::read_to_string(moved.join("metadata.opf")).unwrap();
@@ -1152,7 +1154,7 @@ fn calibre_writer_create_add_and_read_round_trip() {
     assert_eq!(count, 1);
 
     let reauthored = writer.edit(1, &draft("朝花夕拾", "鲁迅")).unwrap();
-    assert_ne!(reauthored.relative_path, retitled.relative_path);
+    assert_eq!(reauthored.relative_path, "Lu Xun/Zhao Hua Xi Shi (1)");
     assert!(!moved.exists());
     let lu_xun = assert_ascii_folder(&root, &reauthored.relative_path);
     let opf = fs::read_to_string(lu_xun.join("metadata.opf")).unwrap();
@@ -1259,7 +1261,7 @@ fn calibre_writer_title_sort_articles_and_pele_ascii() {
 }
 
 #[test]
-fn calibre_writer_refuses_user_version_28_and_lists_its_own_objects() {
+fn calibre_writer_requires_the_version_28_catalog() {
     let root = temp_calibre_library();
     let db = root.join("metadata.db");
     fs::create_dir_all(&root).unwrap();
@@ -1279,7 +1281,12 @@ fn calibre_writer_refuses_user_version_28_and_lists_its_own_objects() {
         .connection()
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 0);
+    assert_eq!(version, USER_VERSION);
+    let application_id: i32 = writer
+        .connection()
+        .query_row("PRAGMA application_id", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(application_id, 0x6361_6c69);
     let mut stmt = writer
         .connection()
         .prepare("SELECT name FROM sqlite_master")
@@ -1290,30 +1297,16 @@ fn calibre_writer_refuses_user_version_28_and_lists_its_own_objects() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     drop(stmt);
-    for required in [
-        "authors",
-        "books",
-        "books_authors_link",
-        "books_insert_trg",
-        "books_update_trg",
-        "data",
-        "metadata_dirtied",
-    ] {
+    for required in CATALOG_OBJECTS {
         assert!(
             names.iter().any(|name| name == required),
             "{required} missing from {names:?}"
         );
     }
     drop(writer);
-    let conn = Connection::open(&db).unwrap();
-    conn.execute_batch("PRAGMA user_version = 28;").unwrap();
-    drop(conn);
-    let stamped = fs::metadata(&db).unwrap().len();
-    assert!(matches!(
-        LibraryWriter::open(&root),
-        Err(WriteError::WrongVersion)
-    ));
-    assert_eq!(fs::metadata(&db).unwrap().len(), stamped);
+    let opened = fs::metadata(&db).unwrap().len();
+    LibraryWriter::open(&root).unwrap();
+    assert_eq!(fs::metadata(&db).unwrap().len(), opened);
     assert!(matches!(
         LibraryWriter::create(&root),
         Err(WriteError::AlreadyExists)
@@ -1348,6 +1341,38 @@ fn calibre_writer_reuses_one_author_row() {
         )
         .unwrap();
     assert_eq!(linked, 2);
+    writer
+        .add(&BookDraft {
+            title: "Dune".into(),
+            authors: vec!["Herbert, Frank".into()],
+            file: None,
+        })
+        .unwrap();
+    writer
+        .add(&BookDraft {
+            title: "Dune Messiah".into(),
+            authors: vec!["Herbert, Frank".into()],
+            file: None,
+        })
+        .unwrap();
+    let stored_name: String = writer
+        .connection()
+        .query_row(
+            "SELECT name FROM authors WHERE name = 'Herbert| Frank'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(stored_name, "Herbert| Frank");
+    let herbert: i64 = writer
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM authors WHERE name = 'Herbert| Frank'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(herbert, 1);
     let _ = fs::remove_dir_all(&root);
 }
 

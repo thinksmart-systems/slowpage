@@ -325,6 +325,12 @@ pub fn margin_owns_point(
     width > 0.0 && height > 0.0 && x >= left && y >= top && x <= left + width && y <= top + height
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GlyphDown {
+    pub x: f32,
+    pub y: f32,
+}
+
 pub fn fitted_glyph_point(
     x: f64,
     y: f64,
@@ -334,7 +340,7 @@ pub fn fitted_glyph_point(
     height: f64,
     page_w: f32,
     page_h: f32,
-) -> Option<(f32, f32)> {
+) -> Option<GlyphDown> {
     if !(width > 0.0 && height > 0.0 && page_w > 0.0 && page_h > 0.0) {
         return None;
     }
@@ -343,7 +349,10 @@ pub fn fitted_glyph_point(
     }
     let px = ((x - left) / width) * f64::from(page_w);
     let py = ((y - top) / height) * f64::from(page_h);
-    Some((px as f32, py as f32))
+    Some(GlyphDown {
+        x: px as f32,
+        y: py as f32,
+    })
 }
 
 pub fn select_fitted(
@@ -356,10 +365,15 @@ pub fn select_fitted(
     height: f64,
     page_w: f32,
     page_h: f32,
+    page: u32,
 ) -> Option<spike_report::Anchor> {
     let a = fitted_glyph_point(start.0, start.1, left, top, width, height, page_w, page_h)?;
     let b = fitted_glyph_point(end.0, end.1, left, top, width, height, page_w, page_h)?;
-    select_points(text, a, b)
+    let mut anchor = select_points(text, (a.x, a.y), (b.x, b.y))?;
+    if let spike_report::Anchor::Pdf { page: slot, .. } = &mut anchor {
+        *slot = page;
+    }
+    Some(anchor)
 }
 
 /// Map a view click through the painted page and test that page's links.
@@ -1329,7 +1343,7 @@ mod tests {
         let outside = (fit_a.0 - 8.0, fit_a.1 + 4.0);
         let inside = view_point(tight.2, tight.3, fit_a, page_w, page_h);
         assert!(select_fitted(
-            &text, outside, inside, fit_a.0, fit_a.1, fit_a.2, fit_a.3, page_w, page_h,
+            &text, outside, inside, fit_a.0, fit_a.1, fit_a.2, fit_a.3, page_w, page_h, 0,
         )
         .is_none());
 
@@ -1456,15 +1470,16 @@ mod tests {
         let start = view_point(tight.0, tight.1, fit, page_w, page_h);
         let end = view_point(tight.2, tight.3, fit, page_w, page_h);
         let Some(spike_report::Anchor::Pdf {
+            page,
             start,
             end,
             text,
             quads,
-            ..
-        }) = select_fitted(text, start, end, fit.0, fit.1, fit.2, fit.3, page_w, page_h)
+        }) = select_fitted(text, start, end, fit.0, fit.1, fit.2, fit.3, page_w, page_h, 0)
         else {
             panic!("fitted selection");
         };
+        assert_eq!(page, 0);
         HelloAnchor {
             text,
             start,

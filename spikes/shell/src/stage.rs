@@ -4516,14 +4516,20 @@ impl State {
                 return false;
             };
             let text = pdf.text.entry(index).or_insert_with(|| pdf.doc.text(index));
-            let Some(mut anchor) = select_fitted(
-                text, start, end, from.x, from.y, from.w, from.h, from.pw, from.ph,
+            let Some(anchor) = select_fitted(
+                text,
+                start,
+                end,
+                from.x,
+                from.y,
+                from.w,
+                from.h,
+                from.pw,
+                from.ph,
+                index as u32,
             ) else {
                 return false;
             };
-            if let Anchor::Pdf { page, .. } = &mut anchor {
-                *page = index as u32;
-            }
             anchor
         };
         self.store_pdf_anchor(anchor);

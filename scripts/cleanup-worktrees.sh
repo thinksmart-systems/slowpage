@@ -1,5 +1,5 @@
 #!/bin/sh
-# Remove stale SuperReader worktrees whose PR is merged or closed.
+# Remove stale Slowpage worktrees whose PR is merged or closed.
 # Dry-run unless --apply. Idempotent. Never uses --force.
 set -eu
 
@@ -85,7 +85,7 @@ remove_build_dirs() {
   done
 }
 
-plan=/tmp/superreader-worktree-plan.$$
+plan=/tmp/slowpage-worktree-plan.$$
 trap 'rm -f "$plan"' EXIT
 git worktree list --porcelain > "$plan"
 

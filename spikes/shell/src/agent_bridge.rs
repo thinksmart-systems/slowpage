@@ -17,10 +17,11 @@ use std::time::Duration;
 use nsh_core::prelude::*;
 use nsh_ui_agent::ipc::{AllowPolicy, IpcServer};
 use nsh_ui_nsh::{
-    agent_choice, current_change_source, provide_agent_registry, register_control,
-    register_signal_control, spawn_agent_ipc, start_agent_ipc as sdk_start_agent_ipc,
-    with_agent_scope, ActionOutcome, AgentChangeSource, AgentChoice, AgentIpcOptions, AgentItem,
-    AgentRegistry, AgentScope, ComponentDescriptor, SignalControl,
+    agent_choice, current_change_source, declare_agent_off_page, provide_agent_registry,
+    register_control, register_signal_control, spawn_agent_ipc,
+    start_agent_ipc as sdk_start_agent_ipc, with_agent_scope, ActionOutcome, AgentChangeSource,
+    AgentChoice, AgentIpcOptions, AgentItem, AgentRegistry, AgentScope, ComponentDescriptor,
+    OffPageDescriptor, SignalControl,
 };
 use serde_json::{json, Value};
 
@@ -124,6 +125,7 @@ pub fn mount_without_appearance(handles: BridgeHandles) -> AgentRegistry {
     provide_agent_registry(registry.clone());
     register_library_controls(&registry, &handles);
     register_reader_controls(&registry, &handles);
+    declare_appearance_off_page();
     register_settings_controls(&registry, &handles);
     registry
 }
@@ -900,6 +902,28 @@ fn register_reader_controls(registry: &AgentRegistry, handles: &BridgeHandles) {
     });
 }
 
+/// Declares cold-start `offPage: true` stubs for Appearance controls before
+/// `register_appearance_controls_local` mounts inside the Appearance subtree.
+pub fn declare_appearance_off_page() {
+    with_agent_scope(
+        AgentScope::section("Appearance").reveal_by("library-section", "settings"),
+        || {
+            let _ = declare_agent_off_page(
+                OffPageDescriptor::new("select")
+                    .id("reading-trim")
+                    .label("Page Trim")
+                    .closed(true)
+                    .items(ReadingTrimChoice::agent_items()),
+            );
+            let _ = declare_agent_off_page(
+                OffPageDescriptor::new("switch")
+                    .id("bold-word-starts")
+                    .label("Bold Word Starts"),
+            );
+        },
+    );
+}
+
 /// Registers the local Appearance controls (`Page Trim` and `Bold Word Starts`)
 /// on the active `Owner`'s ambient `AgentRegistry`.
 pub fn register_appearance_controls_local(
@@ -907,40 +931,47 @@ pub fn register_appearance_controls_local(
     bold_on: Signal<bool>,
     stage: Arc<dyn form::StageCommand + Send + Sync>,
 ) {
-    with_agent_scope(AgentScope::section("Appearance"), || {
-        // 1. Page trim (`32kai`, `paperback`, `trade`).
-        {
-            let stage = Arc::clone(&stage);
+    with_agent_scope(
+        AgentScope::section("Appearance").reveal_by("library-section", "settings"),
+        || {
+            // 1. Page trim (`32kai`, `paperback`, `trade`).
+            {
+                let stage = Arc::clone(&stage);
+                register_signal_control(
+                    SignalControl::new("select", "value", trim_id)
+                        .id("reading-trim")
+                        .label("Page Trim")
+                        .closed(true)
+                        .items(ReadingTrimChoice::agent_items())
+                        .on_before_set(move |id| {
+                            let _ = settings::store(&settings::path(), id);
+                            stage.stage_command("trim", json!(id));
+                            true
+                        }),
+                );
+            }
+
+            // 2. Bold Word Starts (`Signal<bool>`).
             register_signal_control(
-                SignalControl::new("select", "value", trim_id)
-                    .id("reading-trim")
-                    .label("Page Trim")
-                    .closed(true)
-                    .items(ReadingTrimChoice::agent_items())
-                    .on_before_set(move |id| {
-                        let _ = settings::store(&settings::path(), id);
-                        stage.stage_command("trim", json!(id));
+                SignalControl::new("switch", "checked", bold_on)
+                    .id("bold-word-starts")
+                    .label("Bold Word Starts")
+                    .on_before_set(move |on| {
+                        let _ = settings::store_bold(&settings::path(), *on);
+                        stage.stage_command("bold", json!(*on));
                         true
                     }),
             );
-        }
-
-        // 2. Bold Word Starts (`Signal<bool>`).
-        register_signal_control(
-            SignalControl::new("switch", "checked", bold_on)
-                .id("bold-word-starts")
-                .label("Bold Word Starts")
-                .on_before_set(move |on| {
-                    let _ = settings::store_bold(&settings::path(), *on);
-                    stage.stage_command("bold", json!(*on));
-                    true
-                }),
-        );
-    });
+        },
+    );
 }
 
 fn register_appearance_controls(_registry: &AgentRegistry, handles: &BridgeHandles) {
-    register_appearance_controls_local(handles.trim_id, handles.bold_on, Arc::clone(&handles.stage));
+    register_appearance_controls_local(
+        handles.trim_id,
+        handles.bold_on,
+        Arc::clone(&handles.stage),
+    );
 }
 
 fn register_settings_controls(registry: &AgentRegistry, handles: &BridgeHandles) {
@@ -1806,18 +1837,38 @@ mod tests {
             let stage = Arc::new(MockStage::default());
             let (handles, _, _) = make_handles(&guard.dir, Arc::clone(&stage));
             let registry = mount_without_appearance(handles.clone());
+
+            // Cold-start before `register_appearance_controls_local` mounts:
+            // Appearance stubs are discoverable with `offPage: true`.
+            let cold_appearance = registry.snapshot(&AgentSnapshotOptions {
+                section: Some("Appearance".to_string()),
+                ..Default::default()
+            });
+            assert_eq!(cold_appearance.len(), 2);
+            assert!(cold_appearance.iter().all(|c| c.off_page == Some(true)));
+            let stub_trim_ref = cold_appearance
+                .iter()
+                .find(|c| c.label.as_deref() == Some("Page Trim"))
+                .expect("cold-start Page Trim stub")
+                .r#ref
+                .clone();
+
             register_appearance_controls_local(
                 handles.trim_id,
                 handles.bold_on,
                 Arc::clone(&handles.stage),
             );
 
-            // Appearance controls are registered locally once (no duplicates).
+            // Appearance controls are registered locally once (no duplicates) and reclaim cold-start refs.
             let appearance_snap = registry.snapshot(&AgentSnapshotOptions {
                 section: Some("Appearance".to_string()),
                 ..Default::default()
             });
             assert_eq!(appearance_snap.len(), 2);
+            assert!(appearance_snap.iter().all(|c| c.off_page.is_none()));
+            assert!(appearance_snap
+                .iter()
+                .any(|c| c.r#ref == stub_trim_ref && c.label.as_deref() == Some("Page Trim")));
 
             // `expect` step fails closed on mismatch, succeeds when satisfied.
             let fail_expect = registry.act(
@@ -1858,11 +1909,11 @@ mod tests {
                         "act",
                         json!({
                             "steps": [
-                                { "ref": "Clear Reading History", "action": "click" }
+                                { "ref": "Clear Reading History", "action": "press" }
                             ]
                         }),
                     ))
-                    .expect("phase1 act");
+                    .expect("phase1 act (via press->click synonym)");
                 assert!(phase1.ok, "phase1 ipc error: {phase1:?}");
                 let r1 = &phase1.result.unwrap()["results"][0];
                 assert_eq!(r1["ok"], json!(false));
@@ -1880,7 +1931,7 @@ mod tests {
                             "steps": [
                                 {
                                     "ref": "Clear Reading History",
-                                    "action": "click",
+                                    "action": "press",
                                     "confirmToken": token
                                 }
                             ]
@@ -1898,6 +1949,23 @@ mod tests {
             }
             client_thread.join().expect("client thread passed");
             assert!(handles.history.get_untracked().is_empty());
+
+            // v0.4.0 AgentLayerStack LIFO dismissal check.
+            let layers = nsh_ui_nsh::provide_layer_stack();
+            let a = signal(false);
+            let b = signal(false);
+            layers.register_layer("layer-a", a, move |_| a.set(false));
+            layers.register_layer("layer-b", b, move |_| b.set(false));
+            a.set(true);
+            b.set(true);
+            assert_eq!(
+                layers
+                    .dismiss_top(nsh_ui_nsh::nsh_ui_behaviors::LayerDismissReason::EscapeKey)
+                    .map(|l| l.id),
+                Some("layer-b".to_string())
+            );
+            assert!(!b.get_untracked());
+            assert!(a.get_untracked());
 
             receiver.close();
             server.shutdown();

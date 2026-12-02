@@ -19,11 +19,11 @@ if [ "$gate" != "off" ]; then
   echo "product updater gate is $gate" >&2
   exit 1
 fi
-if grep -q '"updater"' "$root/spikes/shell/nsh.json"; then
+if grep -q '"updater"' "$root/apps/macos/nsh.json"; then
   echo "nsh.json sets updater" >&2
   exit 1
 fi
-if ! grep -q 'default-features = false' "$root/spikes/shell/Cargo.toml"; then
+if ! grep -q 'default-features = false' "$root/apps/macos/Cargo.toml"; then
   echo "nsh-platform-macos features are not closed" >&2
   exit 1
 fi

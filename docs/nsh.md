@@ -30,7 +30,7 @@ SVG loading through `asset!` or `assets!` needs the `svg` feature in 0.6.1. This
 
 The previous pin was NSH 0.5.1, published on 2026-11-14 as tag `v0.5.1`, commit `224d9a7`. 0.5.1 is a bug-fix release of 0.5.0 with no API change, so the 0.5.0 notes below still describe that shell.
 
-The app stays a Rust root. `spikes/shell/nsh.json` names `SpikeApp`. Headless checks stay in `spikes/shell/shell.test.tsx`, run by `nsh test`.
+The app stays a Rust root. `apps/macos/nsh.json` names `SpikeApp`. Headless checks stay in `apps/macos/shell.test.tsx`, run by `nsh test`.
 
 ## What 0.4.0 changed for this shell
 

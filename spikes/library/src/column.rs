@@ -2048,10 +2048,10 @@ mod tests {
 
     #[test]
     fn navigation_and_bold_share_one_gate() {
-        let stage = include_str!("../../shell/src/stage.rs");
-        let web = include_str!("../../shell/src/web.rs");
-        let shell = include_str!("../../shell/src/lib.rs");
-        let form = include_str!("../../shell/src/form.rs");
+        let stage = include_str!("../../../apps/macos/src/stage.rs");
+        let web = include_str!("../../../apps/macos/src/web.rs");
+        let shell = include_str!("../../../apps/macos/src/lib.rs");
+        let form = include_str!("../../../apps/macos/src/form.rs");
 
         let page = between(stage, "\"page\" =>", "\"immersive\" =>");
         earlier(page, "page_command", "arm_nav");

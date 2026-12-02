@@ -10,7 +10,7 @@ Agent operating rules have one entry, [AGENTS.md](AGENTS.md). This file stays th
 
 Use **`just`** from the repository root ([`docs/tooling.md`](docs/tooling.md)):
 
-- **Toolchain:** Rust **1.98.1** (`rust-toolchain.toml`, `spikes/rust-toolchain.toml`). Workspace: `spikes/Cargo.toml`.
+- **Toolchain:** Rust **1.98.1** (`rust-toolchain.toml`, `spikes/rust-toolchain.toml`). Workspace: `Cargo.toml`. The app is `apps/macos`.
 - **Fixtures:** `spikes/fetch-fixtures.sh` before PDF or full-shell work.
 - **Shell:** `just build`.
 - **Headless tests:** `just test`.

@@ -25,7 +25,7 @@ fi
 target_dir="$("$root/scripts/cargo-target-dir.sh")"
 renderer="$target_dir/release/spike-icon"
 if [ ! -x "$renderer" ]; then
-  cargo build --manifest-path "$root/spikes/Cargo.toml" -p spike-icon --release
+  cargo build --manifest-path "$root/Cargo.toml" -p spike-icon --release
   target_dir="$("$root/scripts/cargo-target-dir.sh")"
   renderer="$target_dir/release/spike-icon"
 fi

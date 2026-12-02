@@ -25,7 +25,7 @@ There is no `DESIGN.md` in this repo. Do not add one to satisfy this skill.
 
 ## Fonts
 
-Chrome uses the system font. On macOS that stack is SF Pro and PingFang SC, as `docs/design/shell-tokens.md` records. Do not add a distinctive display face. The window title is `title_face` in `spikes/shell/src/chrome.rs`. A title with a CJK character uses Songti SC. Any other title uses Iowan Old Style.
+Chrome uses the system font. On macOS that stack is SF Pro and PingFang SC, as `docs/design/shell-tokens.md` records. Do not add a distinctive display face. The window title is `title_face` in `apps/macos/src/chrome.rs`. A title with a CJK character uses Songti SC. Any other title uses Iowan Old Style.
 
 Book text uses the publication's own face. The reader fallbacks already in `docs/design/north-star.md` are Iowan Old Style for Latin and Songti SC for Chinese and Japanese. The typesetter's existing faces are EB Garamond and Noto Serif CJK SC. Do not add another face.
 

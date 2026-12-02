@@ -622,7 +622,7 @@ mod tests {
         assert_eq!(live, 32);
         let (hits, live) = recount_kept(None, 0, 0);
         assert_eq!(reported_break_source(hits, live), None);
-        let source = include_str!("../../justify/justify.js");
+        let source = include_str!("../../../spikes/justify/justify.js");
         assert!(source.contains("p.setAttribute(\"data-kp-from\", \"cached\")"));
         assert!(source.contains("p.setAttribute(\"data-kp-from\", \"live\")"));
         assert!(source.contains("if (from === \"live\") cacheLive += 1;"));

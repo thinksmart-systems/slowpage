@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-manifest="$root/spikes/shell/nsh.json"
+manifest="$root/apps/macos/nsh.json"
 name="$(sed -n 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$manifest" | head -n 1)"
 app="$root/dist/${name}.app"
 if [ -z "$name" ] || [ ! -d "$app" ]; then

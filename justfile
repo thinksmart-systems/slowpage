@@ -1,6 +1,6 @@
 # Slowpage task entry point (see docs/tooling.md).
 
-manifest := "spikes/Cargo.toml"
+manifest := "Cargo.toml"
 
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
@@ -35,7 +35,7 @@ bold-word-starts-ip:
     scripts/lint-bold-word-starts.sh
 
 deny:
-    cd spikes && cargo deny --config ../deny.toml check
+    cargo deny --manifest-path Cargo.toml --config deny.toml check
 
 verify *ARGS:
     @scripts/verify-lock.sh {{ARGS}}

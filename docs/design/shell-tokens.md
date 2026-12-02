@@ -1,6 +1,6 @@
 # Full-form tokens
 
-The approved B mockup stylesheet is the source for these numbers. `spikes/shell/src/tokens.rs` is the only place the shell reads them. The window in that stylesheet is 1440 by 900 points.
+The approved B mockup stylesheet is the source for these numbers. `apps/macos/src/tokens.rs` is the only place the shell reads them. The window in that stylesheet is 1440 by 900 points.
 
 The card in the stylesheet starts at the sidebar's right edge. The shell keeps a 6 point inset on every side of the card. `shell-card-inset` measures that gap, and `b-rows.png` shows the stylesheet's flush card. The inset stays.
 

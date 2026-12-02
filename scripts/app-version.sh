@@ -1,12 +1,12 @@
 #!/bin/bash
-# Read one release field from spikes/shell/nsh.json.
+# Read one release field from apps/macos/nsh.json.
 # version is semver, the same string CFBundleShortVersionString and the disk image use.
 # build is the integer nsh.json stores. It becomes CFBundleVersion.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 field="${1:-version}"
-file="${2:-$root/spikes/shell/nsh.json}"
+file="${2:-$root/apps/macos/nsh.json}"
 
 if [ ! -f "$file" ]; then
   echo "missing $file" >&2

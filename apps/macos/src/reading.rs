@@ -510,18 +510,18 @@ pub fn frames_within_floor(frames: &[f64]) -> bool {
 }
 
 pub fn justify_source(enabled: bool) -> String {
-    include_str!("../../justify/justify.js")
+    include_str!("../../../spikes/justify/justify.js")
         .replace(
             "__TEX_LAYOUT__",
-            include_str!("../../justify/vendor/tex-linebreak/layout.js"),
+            include_str!("../../../spikes/justify/vendor/tex-linebreak/layout.js"),
         )
         .replace(
             "__PATTERNS_US__",
-            include_str!("../../justify/vendor/hyphenated-en-us/patterns.json"),
+            include_str!("../../../spikes/justify/vendor/hyphenated-en-us/patterns.json"),
         )
         .replace(
             "__PATTERNS_GB__",
-            include_str!("../../justify/vendor/hyphenated-en-gb/patterns.json"),
+            include_str!("../../../spikes/justify/vendor/hyphenated-en-gb/patterns.json"),
         )
         .replace("__JUSTIFY_ON__", if enabled { "true" } else { "false" })
         .replace("__BREAK_ALGO__", crate::breaks::BREAK_ALGO)
@@ -2473,8 +2473,8 @@ mod tests {
             .expect("node");
         let _ = std::fs::remove_file(&path);
         assert!(status.success());
-        let harvest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../justify/harvest.test.js");
-        let justify = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../justify/justify.js");
+        let harvest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spikes/justify/harvest.test.js");
+        let justify = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../spikes/justify/justify.js");
         let harvested = std::process::Command::new("node")
             .arg(&harvest)
             .arg(&justify)

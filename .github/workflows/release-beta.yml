@@ -50,14 +50,14 @@ jobs:
           python3 - <<'PY'
           import datetime, json, os, pathlib, re
 
-          manifest = json.loads(pathlib.Path("spikes/shell/nsh.json").read_text(encoding="utf-8"))
+          manifest = json.loads(pathlib.Path("apps/macos/nsh.json").read_text(encoding="utf-8"))
           name = manifest["name"].strip()
           raw_version = manifest["version"].strip()
           match = re.match(r"^(\d+\.\d+\.\d+)(?:[-+].*)?$", raw_version)
           if not name:
-              raise SystemExit("spikes/shell/nsh.json needs name")
+              raise SystemExit("apps/macos/nsh.json needs name")
           if not match:
-              raise SystemExit(f"Invalid spikes/shell/nsh.json version for beta calculation: {raw_version!r}")
+              raise SystemExit(f"Invalid apps/macos/nsh.json version for beta calculation: {raw_version!r}")
           base = match.group(1)
 
           yyyymmdd = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")

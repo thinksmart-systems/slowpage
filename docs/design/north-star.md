@@ -52,11 +52,11 @@ Recorded on 2026-11-10, against the 0.4.0 docs. The shell follows the Rust app i
 
 Patterns we follow:
 
-- `spikes/shell/nsh.json` is the app root. `rust` is `.` and `root` is `SpikeApp`. `lib.rs` registers that component with `#[native_module]` and `#[component]`, as the Rust example does.
+- `apps/macos/nsh.json` is the app root. `rust` is `.` and `root` is `SpikeApp`. `lib.rs` registers that component with `#[native_module]` and `#[component]`, as the Rust example does.
 - The window sets a hidden title bar through `window().attributes`, with `TitleBarStyle::Hidden` and height `chrome::TOP` (48 points). NSH 0.7.2 centers the traffic lights in that height and does not install a toolbar. The `run_app` host stays hidden. In full screen the title bar area is zero, and AppKit shows the bar when the pointer reaches the top of the screen.
 - The page and the card are Books-white `#ffffff`, with no cream or yellow paper. Until S1 the spike uses that white as the root view background, and NSH copies an opaque view that fills the window onto the surface layer. S1 paints the window base the light gray field in `docs/design/shell/spec.md` and keeps the card white.
 - The menu is the documented `AppMenu` pattern. An `effect` calls `set_application_menu` and rebuilds it when the trim signal changes. On macOS the first menu is the app menu of roles (About, Hide, Hide Others, Quit). Edit is the edit roles, including Select All. View items use `.checked` against the current trim. The Window menu's full screen item is `MenuRole::ToggleFullScreen`.
-- `spikes/shell/shell.test.tsx` imports `expect`, `open`, and `test` from `nsh/test`. Three checks use `toContain`. The title check uses `not.toContain` for `SuperReader spike`. `scripts/verify` runs them with `nsh test`.
+- `apps/macos/shell.test.tsx` imports `expect`, `open`, and `test` from `nsh/test`. Three checks use `toContain`. The title check uses `not.toContain` for `SuperReader spike`. `scripts/verify` runs them with `nsh test`.
 
 Where we differ, on purpose:
 

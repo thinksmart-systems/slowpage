@@ -13,7 +13,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SPIKES = ROOT / "spikes"
-SHELL_BIN = SPIKES / "target" / "release" / "spike-shell"
 GATE_BIN = ROOT / "crates" / "superreader-typeset" / "target" / "release" / "typeset-gate"
 FIXTURES = Path(os.environ.get("SPIKE_FIXTURES", "/tmp/superreader-fixtures"))
 PRIDE = Path(os.environ.get("SPIKE_PRIDE", str(FIXTURES / "pride-se.epub")))
@@ -340,6 +339,18 @@ def wait_load() -> float:
             return load
         print(f"waiting for load < 8 (now {load})", file=sys.stderr)
         time.sleep(15)
+
+
+def shell_bin() -> Path:
+    proc = subprocess.run(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        cwd=SPIKES,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    target = Path(json.loads(proc.stdout)["target_directory"])
+    return target / "release" / "spike-shell"
 
 
 def build() -> None:
@@ -924,7 +935,7 @@ def launch(extra: dict, log_path: Path | None = None) -> dict:
         env["SPIKE_DISPLAY"] = "1"
     log = open(log_path, "a") if log_path is not None else subprocess.DEVNULL
     proc = subprocess.Popen(
-        [str(SHELL_BIN)],
+        [str(shell_bin())],
         env=env,
         cwd=SPIKES,
         stdout=log,

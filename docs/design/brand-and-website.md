@@ -23,7 +23,7 @@ Slowpage's visual identity is built on the contrast between **still, opaque read
   - UI neutral ink scale: `#1D1D1F` (primary), `#3A3A3F` (chip), `#55555B` (cite), `#6E6E73` (secondary/icons), `#8E8E93` (quiet), `#A1A1A6` (faint)
   - Marginalia semantic list hues: `#E0773A`, `#5B8DEF`, `#7D8C6A`
 - **Icons**: IconMCP only (`assets/icons/`, outline `stroke-width="1.25"`, `radius 2`). No emoji icons.
-- **Motion**: `160 ms` cosine curve `(1 - cos(π · t / 160)) / 2` for page turns and shell form transitions (`docs/design/shell/spec.md`, `spikes/shell/src/ease.rs`).
+- **Motion**: `160 ms` cosine curve `(1 - cos(π · t / 160)) / 2` for page turns and shell form transitions (`docs/design/shell/spec.md`, `apps/macos/src/ease.rs`).
 - **Guardrails**: No dark mode or theme switch, no purple/decorative gradients, no SaaS card soup, no all-caps eyebrows, and no hairlines separating shell regions or reading footers.
 
 ## Website stack (`website/`)

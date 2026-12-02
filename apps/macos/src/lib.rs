@@ -839,11 +839,6 @@ fn ShellRoot() -> impl IntoElement {
         margin_note: margin_note.clone(),
         margin_fault: margin_fault.clone(),
     });
-    agent_bridge::register_appearance_controls_local(
-        trim_id.clone(),
-        bold_on.clone(),
-        std::sync::Arc::new(stage.clone()),
-    );
     if let Some(socket_path) = agent_bridge::configured_socket_path() {
         let _ = agent_bridge::start_agent_ipc(socket_path, agent_registry);
     }

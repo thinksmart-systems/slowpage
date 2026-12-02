@@ -4461,23 +4461,44 @@ fn side_row(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(crate::tokens::ROW_GAP))
-        .accessible(true)
-        .label(row.label.clone())
-        .on_press(move || {
-            if add {
-                menu.set(!menu.get());
-                return;
-            }
-            if dotted {
-                return;
-            }
-            menu.set(false);
-            selected.set(id.clone());
-            if library_row_leaves_the_book(&id) {
-                on_all_books();
-            }
-        });
+        .gap(px(crate::tokens::ROW_GAP));
+
+    let section_key = (!add && !dotted).then(|| crate::shelf::select_id_value(&id));
+    let tabs_parts = section_key
+        .as_ref()
+        .and_then(|_| nsh_core::prelude::use_context::<nsh_ui_nsh::TabsParts>());
+    if let (Some(tabs), Some(key)) = (tabs_parts, section_key) {
+        let tabs_press = tabs.clone();
+        let on_all_books_tab = on_all_books.clone();
+        let id_tab = id.clone();
+        line = tabs
+            .bind_trigger(line, key.clone(), row.label.clone())
+            .on_press(move || {
+                menu.set(false);
+                let _ = tabs_press.select(&key);
+                if library_row_leaves_the_book(&id_tab) {
+                    on_all_books_tab();
+                }
+            });
+    } else {
+        line = line
+            .accessible(true)
+            .label(row.label.clone())
+            .on_press(move || {
+                if add {
+                    menu.set(!menu.get());
+                    return;
+                }
+                if dotted {
+                    return;
+                }
+                menu.set(false);
+                selected.set(id.clone());
+                if library_row_leaves_the_book(&id) {
+                    on_all_books();
+                }
+            });
+    }
     if row.selected {
         line = line.bg(wash(crate::tokens::ROW_ON_ALPHA));
     }

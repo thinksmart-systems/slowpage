@@ -1,9 +1,9 @@
-use spike_library::{Book, Catalog, OpenKind, plate_color};
+use spike_library::{plate_color, Book, Catalog, OpenKind};
 
 use crate::form::{CoverCard, LibraryCounts, LibraryIn, SelectId, SourceIn};
 use crate::settings::ReadingRecord;
 
-fn select_id_value(id: &SelectId) -> String {
+pub(crate) fn select_id_value(id: &SelectId) -> String {
     match id {
         SelectId::AllBooks => "all-books".to_string(),
         SelectId::Reading => "reading".to_string(),
@@ -57,75 +57,88 @@ fn chat_shown(current: crate::form::Form) -> bool {
     )
 }
 
-/// Registers Library section semantic controls on the active `AgentRegistry`.
+/// Registers Library section semantic controls on the active `AgentRegistry`
+/// and returns the composable [`nsh_ui_nsh::TabsParts`] handle for sidebar binding.
 pub fn register_agent_controls(
     registry: &nsh_ui_nsh::AgentRegistry,
     handles: &crate::agent_bridge::BridgeHandles,
-) {
+) -> nsh_ui_nsh::TabsParts {
     use std::collections::BTreeMap;
 
     use nsh_core::prelude::untracked;
     use nsh_ui_nsh::{
-        ActionOutcome, AgentItem, AgentScope, AgentToggleBinding, ComponentDescriptor,
-        SignalControl, register_control, register_signal_control, use_agent_toggle,
-        with_agent_scope,
+        register_control, register_signal_control, use_agent_toggle, use_tabs_parts,
+        with_agent_scope, ActionOutcome, AgentItem, AgentScope, AgentToggleBinding,
+        ComponentDescriptor, RovingOrientation, SignalControl, TabsPartsConfig,
     };
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
-    with_agent_scope(AgentScope::section("Library"), || {
+    let library_section = with_agent_scope(AgentScope::section("Library"), || {
         let selected = handles.shell_selected;
         let library = handles.shell_library;
-        register_control(
-            ComponentDescriptor::new("tabs")
-                .id("library-section")
-                .label("Library Section")
-                .closed(true)
-                .reveals(true)
-                .auto_observe(true)
-                .items_fn(move || {
-                    let mut items = vec![
-                        AgentItem::new("all-books", "全部书籍"),
-                        AgentItem::new("reading", "正在读"),
-                        AgentItem::new("want", "想读"),
-                        AgentItem::new("done", "已读完"),
-                        AgentItem::new("pdf", "PDF"),
-                        AgentItem::new("notes", "高亮与笔记"),
-                        AgentItem::new("settings", "设置"),
-                    ];
-                    if let Some(lib) = untracked(|| library.try_get()) {
-                        items.extend(
-                            lib.sources
-                                .into_iter()
-                                .map(|s| AgentItem::new(format!("source:{}", s.label), s.label)),
-                        );
-                    }
-                    items
-                })
-                .state_fn(move || {
+        let library_tabs = use_tabs_parts(
+            TabsPartsConfig::new(
+                "library-section",
+                "Library Section",
+                vec![
+                    AgentItem::new("all-books", "全部书籍"),
+                    AgentItem::new("reading", "正在读"),
+                    AgentItem::new("want", "想读"),
+                    AgentItem::new("done", "已读完"),
+                    AgentItem::new("pdf", "PDF"),
+                    AgentItem::new("notes", "高亮与笔记"),
+                    AgentItem::new("settings", "设置"),
+                ],
+                move || {
                     untracked(|| selected.try_get())
-                        .map(|cur| {
-                            BTreeMap::from([
-                                ("value".to_string(), json!(select_id_value(&cur))),
-                                (
-                                    "title".to_string(),
-                                    json!(crate::form::selected_title(&cur)),
-                                ),
-                            ])
-                        })
-                        .unwrap_or_default()
-                })
-                .action("setValue", move |args: &[Value]| {
-                    let Some(raw) = args.first().and_then(Value::as_str) else {
-                        return ActionOutcome::Error("missing section value".to_string());
-                    };
-                    let Some(next) = parse_select_id(raw) else {
-                        return ActionOutcome::Error(format!("unknown library section: {raw}"));
-                    };
+                        .map(|cur| select_id_value(&cur))
+                        .unwrap_or_else(|| "all-books".to_string())
+                },
+                move |raw| {
+                    let next = parse_select_id(raw)
+                        .ok_or_else(|| format!("unknown library section: {raw}"))?;
+                    let is_settings = matches!(next, SelectId::Settings);
                     if !selected.try_set(next) {
-                        return ActionOutcome::Error("section signal disposed".to_string());
+                        return Err("section signal disposed".to_string());
                     }
-                    ActionOutcome::Ok
-                }),
+                    if let Some(sync) = crate::agent_bridge::current_appearance_sync() {
+                        sync(is_settings);
+                    }
+                    Ok(())
+                },
+            )
+            .orientation(RovingOrientation::Vertical)
+            .closed(true)
+            .reveals(true)
+            .items_fn(move || {
+                let mut items = vec![
+                    AgentItem::new("all-books", "全部书籍"),
+                    AgentItem::new("reading", "正在读"),
+                    AgentItem::new("want", "想读"),
+                    AgentItem::new("done", "已读完"),
+                    AgentItem::new("pdf", "PDF"),
+                    AgentItem::new("notes", "高亮与笔记"),
+                    AgentItem::new("settings", "设置"),
+                ];
+                if let Some(lib) = untracked(|| library.try_get()) {
+                    items.extend(
+                        lib.sources
+                            .into_iter()
+                            .map(|s| AgentItem::new(format!("source:{}", s.label), s.label)),
+                    );
+                }
+                items
+            })
+            .extra_state_fn(move || {
+                untracked(|| selected.try_get())
+                    .map(|cur| {
+                        BTreeMap::from([(
+                            "title".to_string(),
+                            json!(crate::form::selected_title(&cur)),
+                        )])
+                    })
+                    .unwrap_or_default()
+            }),
         );
 
         let query = handles.search_query;
@@ -306,7 +319,11 @@ pub fn register_agent_controls(
                     .unwrap_or(true)
             }),
         );
+
+        library_tabs
     });
+
+    library_section
 }
 
 pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord]) -> LibraryIn {
@@ -682,7 +699,7 @@ fn percent(record: &ReadingRecord) -> Option<u8> {
 mod tests {
     use super::*;
     use crate::settings::record_open;
-    use spike_library::{Home, Scope, fixture, open};
+    use spike_library::{fixture, open, Home, Scope};
     use std::path::PathBuf;
 
     fn scope(root: PathBuf, support: PathBuf) -> Scope {

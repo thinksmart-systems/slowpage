@@ -1,8 +1,9 @@
 //! Phase 1 check for one chapter.
 //!
 //! Lays the chapter out on strict Knuth-Plass and compares its all-lines
-//! word-gap p95 with the reader's all-lines p95. `--font-expand` and
-//! `--letter-space` fail the gate. `--list-faces` prints the faces in a file.
+//! word-gap p95 with the reader's all-lines p95. The crate p95 also has to
+//! be at most 2.0. `--font-expand` and `--letter-space` fail the gate.
+//! `--list-faces` prints the faces in a file.
 
 use std::fs;
 use std::time::Instant;
@@ -195,6 +196,7 @@ fn failure_name(failure: &Phase1Failure) -> &'static str {
         Phase1Failure::FontExpand => "font-expand",
         Phase1Failure::LetterSpace => "letter-space",
         Phase1Failure::WorseThanReader => "crate p95 > reader p95",
+        Phase1Failure::WordGapP95 => "word-gap p95 > 2.0",
         Phase1Failure::Kinsoku => "kinsoku",
         Phase1Failure::Overflow => "overflow",
         Phase1Failure::ChapterMs => "chapter_ms",

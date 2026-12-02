@@ -5,13 +5,15 @@
 //! so is a line with fewer than two spaces, a CJK line, and a line that is
 //! not justified. Nearest-rank p95 matches the reader's `percentile`.
 //!
-//! The crate's all-lines p95 has to be no worse than the reader's all-lines
-//! p95 from the same build, fonts, and width. The other conditions are zero
-//! kinsoku violations, zero overflow, and at most 50 ms per chapter. Font
-//! expansion and letter-spacing fail the gate. The recorded Pride numbers are
-//! a baseline, not the bar. Tighten later.
+//! This is the tightened bar Morris approved on 2026-12-02. The ceiling is
+//! 2.0 (`WORD_GAP_P95_CEILING`). Equal to 2.0 passes. A greater value fails
+//! even when the crate is tighter than the reader. The reader compare still
+//! applies. A chapter with no scored gaps skips the p95 compare, including
+//! this ceiling. The other Phase 1 failures stay. The recorded Pride numbers
+//! remain a baseline, not the bar. The worst-line max is not capped.
 
 pub const PHASE1_CHAPTER_MS: f64 = 50.0;
+pub const WORD_GAP_P95_CEILING: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Phase1Input {
@@ -31,6 +33,7 @@ pub enum Phase1Failure {
     FontExpand,
     LetterSpace,
     WorseThanReader,
+    WordGapP95,
     Kinsoku,
     Overflow,
     ChapterMs,
@@ -59,6 +62,9 @@ pub fn phase1(input: Phase1Input) -> Result<(), Vec<Phase1Failure>> {
         Some(reader) if input.crate_p95 > reader => failures.push(Phase1Failure::WorseThanReader),
         None if input.crate_gaps > 0 => failures.push(Phase1Failure::WorseThanReader),
         _ => {}
+    }
+    if input.crate_gaps > 0 && input.crate_p95 > WORD_GAP_P95_CEILING {
+        failures.push(Phase1Failure::WordGapP95);
     }
     if input.kinsoku > 0 {
         failures.push(Phase1Failure::Kinsoku);
@@ -105,22 +111,44 @@ mod tests {
 
     #[test]
     fn phase1_passes_when_the_crate_is_no_worse() {
-        assert!(phase1(passing()).is_ok());
-        let mut equal = passing();
-        equal.crate_p95 = 3.4286;
-        equal.reader_p95 = Some(3.4286);
-        assert!(phase1(equal).is_ok());
-        equal.chapter_ms = PHASE1_CHAPTER_MS;
-        assert!(phase1(equal).is_ok());
+        assert_eq!(WORD_GAP_P95_CEILING, 2.0);
+        let mut at_ceiling = passing();
+        at_ceiling.crate_p95 = 2.0;
+        at_ceiling.reader_p95 = Some(3.4286);
+        assert!(phase1(at_ceiling).is_ok());
+        at_ceiling.reader_p95 = Some(2.0);
+        assert!(phase1(at_ceiling).is_ok());
+        at_ceiling.chapter_ms = PHASE1_CHAPTER_MS;
+        assert!(phase1(at_ceiling).is_ok());
+    }
+
+    #[test]
+    fn phase1_fails_when_the_crate_p95_is_above_the_ceiling() {
+        let mut input = passing();
+        input.crate_p95 = 2.1;
+        input.reader_p95 = Some(3.4286);
+        assert_eq!(phase1(input).unwrap_err(), vec![Phase1Failure::WordGapP95]);
     }
 
     #[test]
     fn phase1_fails_when_the_crate_is_looser_than_the_reader() {
         let mut input = passing();
-        input.crate_p95 = 3.5;
+        input.crate_p95 = 1.8;
+        input.reader_p95 = Some(1.5);
         assert_eq!(
             phase1(input).unwrap_err(),
             vec![Phase1Failure::WorseThanReader]
+        );
+    }
+
+    #[test]
+    fn phase1_keeps_the_reader_failure_when_the_ceiling_also_fails() {
+        let mut input = passing();
+        input.crate_p95 = 2.1;
+        input.reader_p95 = Some(2.0);
+        assert_eq!(
+            phase1(input).unwrap_err(),
+            vec![Phase1Failure::WorseThanReader, Phase1Failure::WordGapP95,]
         );
     }
 
@@ -156,8 +184,9 @@ mod tests {
         let mut input = passing();
         input.reader_p95 = None;
         input.crate_gaps = 0;
-        input.crate_p95 = 0.0;
+        input.crate_p95 = 2.1;
         assert!(phase1(input).is_ok());
+        input.crate_p95 = 0.0;
         input.crate_gaps = 4;
         assert_eq!(
             phase1(input).unwrap_err(),

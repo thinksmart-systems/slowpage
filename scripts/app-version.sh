@@ -15,7 +15,11 @@ fi
 
 case "$field" in
   version)
-    value="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" | head -n 1)"
+    if [ -n "${SR_APP_VERSION:-}" ]; then
+      value="$SR_APP_VERSION"
+    else
+      value="$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$file" | head -n 1)"
+    fi
     if ! printf '%s' "$value" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
       echo "nsh.json version is not semver: ${value:-missing}" >&2
       exit 1

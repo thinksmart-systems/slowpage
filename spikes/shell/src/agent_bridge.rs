@@ -1,40 +1,65 @@
-//! Semantic Agent Bridge (`nsh-agent/0.2`) for Slowpage.
+//! Semantic Agent Bridge (`nsh-agent/0.3`) for Slowpage.
 //!
 //! Registers Slowpage's real library, reader, appearance, and settings controls
 //! into an ambient `nsh_ui_agent::AgentRegistry` bound to `nsh-core`'s reactive
 //! `Owner` lifecycle, and provides an opt-in `0o600` Unix domain socket IPC
-//! server marshaled onto the NSH engine thread.
+//! server marshaled onto the NSH engine thread via `nsh-ui-nsh`.
 //!
 //! Visual layout, reading chrome, and Slowpage's North Star constraints (single
 //! page only, no night mode, no theme switch) remain untouched.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::future::Future;
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex};
-use std::task::{Context, Poll, Waker};
+use std::sync::Arc;
 use std::time::Duration;
 
 use nsh_core::prelude::*;
-use nsh_ui_agent::ipc::{dispatch_request, AllowPolicy, IpcRequest, IpcResponse, IpcServer};
+use nsh_ui_agent::ipc::{AllowPolicy, IpcServer};
 use nsh_ui_nsh::{
-    current_change_source, provide_agent_registry, register_control, register_signal_control,
-    with_agent_scope, ActionOutcome, AgentChangeSource, AgentItem, AgentRegistry, AgentScope,
-    ComponentDescriptor, SignalControl,
+    agent_choice, current_change_source, provide_agent_registry, register_control,
+    register_signal_control, spawn_agent_ipc, start_agent_ipc as sdk_start_agent_ipc,
+    with_agent_scope, ActionOutcome, AgentChangeSource, AgentChoice, AgentIpcOptions, AgentItem,
+    AgentRegistry, AgentScope, ComponentDescriptor, SignalControl,
 };
 use serde_json::{json, Value};
 
 use crate::{form, reading, settings, shelf, visit};
 
-/// Environment variable that opts into exposing the `nsh-agent/0.2` Unix domain
+/// Environment variable that opts into exposing the `nsh-agent/0.3` Unix domain
 /// socket for a running Slowpage instance. When unset or blank, no socket or
 /// background IPC thread is created.
 pub const AGENT_SOCKET_ENV: &str = "SLOWPAGE_AGENT_SOCKET";
 
 const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadingTrimChoice {
+    Kai32,
+    Paperback,
+    Trade,
+}
+
+agent_choice! {
+    ReadingTrimChoice {
+        Kai32 => ("32kai", "32开"),
+        Paperback => ("paperback", "Paperback"),
+        Trade => ("trade", "US Trade"),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZoomScaleChoice {
+    Retina1x,
+    Zoom2x,
+}
+
+agent_choice! {
+    ZoomScaleChoice {
+        Retina1x => ("retina-1x", "1x Retina"),
+        Zoom2x => ("zoom-2x", "2x Zoom"),
+    }
+}
 
 /// Returns the configured agent IPC socket path when `SLOWPAGE_AGENT_SOCKET` is
 /// set to a non-blank path.
@@ -88,6 +113,18 @@ pub fn mount(handles: BridgeHandles) -> AgentRegistry {
     let registry = AgentRegistry::new();
     provide_agent_registry(registry.clone());
     register_all(&registry, handles);
+    registry
+}
+
+/// Provides a fresh [`AgentRegistry`] on the current `nsh-core` `Owner` and
+/// registers Library, Reader, and Settings controls, leaving Appearance controls
+/// to be registered locally by `ShellRoot`.
+pub fn mount_without_appearance(handles: BridgeHandles) -> AgentRegistry {
+    let registry = AgentRegistry::new();
+    provide_agent_registry(registry.clone());
+    register_library_controls(&registry, &handles);
+    register_reader_controls(&registry, &handles);
+    register_settings_controls(&registry, &handles);
     registry
 }
 
@@ -793,10 +830,7 @@ fn register_reader_controls(registry: &AgentRegistry, handles: &BridgeHandles) {
                     .id("reader-zoom")
                     .label("Page Zoom")
                     .closed(true)
-                    .items(vec![
-                        AgentItem::new("retina-1x", "1x Retina"),
-                        AgentItem::new("zoom-2x", "2x Zoom"),
-                    ])
+                    .items(ZoomScaleChoice::agent_items())
                     .on_before_set(move |scale| {
                         stage.stage_command("zoom", json!(scale));
                         true
@@ -866,22 +900,23 @@ fn register_reader_controls(registry: &AgentRegistry, handles: &BridgeHandles) {
     });
 }
 
-fn register_appearance_controls(_registry: &AgentRegistry, handles: &BridgeHandles) {
+/// Registers the local Appearance controls (`Page Trim` and `Bold Word Starts`)
+/// on the active `Owner`'s ambient `AgentRegistry`.
+pub fn register_appearance_controls_local(
+    trim_id: Signal<String>,
+    bold_on: Signal<bool>,
+    stage: Arc<dyn form::StageCommand + Send + Sync>,
+) {
     with_agent_scope(AgentScope::section("Appearance"), || {
         // 1. Page trim (`32kai`, `paperback`, `trade`).
         {
-            let trim_id = handles.trim_id;
-            let stage = Arc::clone(&handles.stage);
-            let items: Vec<AgentItem> = reading::TRIMS
-                .iter()
-                .map(|trim| AgentItem::new(trim.id, trim.label))
-                .collect();
+            let stage = Arc::clone(&stage);
             register_signal_control(
                 SignalControl::new("select", "value", trim_id)
                     .id("reading-trim")
                     .label("Page Trim")
                     .closed(true)
-                    .items(items)
+                    .items(ReadingTrimChoice::agent_items())
                     .on_before_set(move |id| {
                         let _ = settings::store(&settings::path(), id);
                         stage.stage_command("trim", json!(id));
@@ -891,21 +926,21 @@ fn register_appearance_controls(_registry: &AgentRegistry, handles: &BridgeHandl
         }
 
         // 2. Bold Word Starts (`Signal<bool>`).
-        {
-            let bold_on = handles.bold_on;
-            let stage = Arc::clone(&handles.stage);
-            register_signal_control(
-                SignalControl::new("switch", "checked", bold_on)
-                    .id("bold-word-starts")
-                    .label("Bold Word Starts")
-                    .on_before_set(move |on| {
-                        let _ = settings::store_bold(&settings::path(), *on);
-                        stage.stage_command("bold", json!(*on));
-                        true
-                    }),
-            );
-        }
+        register_signal_control(
+            SignalControl::new("switch", "checked", bold_on)
+                .id("bold-word-starts")
+                .label("Bold Word Starts")
+                .on_before_set(move |on| {
+                    let _ = settings::store_bold(&settings::path(), *on);
+                    stage.stage_command("bold", json!(*on));
+                    true
+                }),
+        );
     });
+}
+
+fn register_appearance_controls(_registry: &AgentRegistry, handles: &BridgeHandles) {
+    register_appearance_controls_local(handles.trim_id, handles.bold_on, Arc::clone(&handles.stage));
 }
 
 fn register_settings_controls(registry: &AgentRegistry, handles: &BridgeHandles) {
@@ -1044,149 +1079,7 @@ fn register_settings_controls(registry: &AgentRegistry, handles: &BridgeHandles)
     });
 }
 
-struct PendingIpcRequest {
-    request: IpcRequest,
-    reply: mpsc::SyncSender<IpcResponse>,
-}
-
-struct QueueState {
-    pending: VecDeque<PendingIpcRequest>,
-    waker: Option<Waker>,
-    closed: bool,
-}
-
-/// Thread-safe bridge queue between `IpcServer` connection threads and the
-/// `nsh-core` reactive runtime thread.
-#[derive(Clone)]
-struct AgentIpcQueue {
-    inner: Arc<(Mutex<QueueState>, Condvar)>,
-}
-
-impl AgentIpcQueue {
-    fn new() -> Self {
-        Self {
-            inner: Arc::new((
-                Mutex::new(QueueState {
-                    pending: VecDeque::new(),
-                    waker: None,
-                    closed: false,
-                }),
-                Condvar::new(),
-            )),
-        }
-    }
-
-    fn dispatch_blocking(&self, request: IpcRequest, timeout: Duration) -> IpcResponse {
-        let req_id = request.id.clone();
-        let (tx, rx) = mpsc::sync_channel(1);
-        {
-            let mut state = self.inner.0.lock().unwrap_or_else(|e| e.into_inner());
-            if state.closed {
-                return IpcResponse::err(req_id, "closed", "Agent IPC dispatcher closed");
-            }
-            state
-                .pending
-                .push_back(PendingIpcRequest { request, reply: tx });
-            if let Some(waker) = state.waker.take() {
-                waker.wake();
-            }
-            self.inner.1.notify_one();
-        }
-        match rx.recv_timeout(timeout) {
-            Ok(response) => response,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                IpcResponse::err(req_id, "timeout", "Timed out waiting for engine thread")
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                IpcResponse::err(req_id, "closed", "Agent IPC dispatcher stopped")
-            }
-        }
-    }
-
-    fn close(&self) {
-        let mut state = self.inner.0.lock().unwrap_or_else(|e| e.into_inner());
-        state.closed = true;
-        if let Some(waker) = state.waker.take() {
-            waker.wake();
-        }
-        self.inner.1.notify_all();
-    }
-}
-
-/// Engine-thread receiver paired with an `IpcServer` bound via
-/// [`start_agent_ipc_dispatched`].
-pub struct AgentIpcReceiver {
-    queue: AgentIpcQueue,
-    registry: AgentRegistry,
-    allow: Option<AllowPolicy>,
-}
-
-impl AgentIpcReceiver {
-    /// Async future yielding the next queued IPC request on the NSH engine thread.
-    fn next_request(&self) -> NextIpcRequest {
-        NextIpcRequest {
-            queue: self.queue.clone(),
-        }
-    }
-
-    /// Synchronously blocks up to `timeout` waiting for one IPC request and
-    /// dispatches it on the current thread (where `nsh_core::element::Runtime`
-    /// is entered). Returns `true` if a request was processed.
-    pub fn pump_one(&self, timeout: Duration) -> bool {
-        let pending = {
-            let guard = self.queue.inner.0.lock().unwrap_or_else(|e| e.into_inner());
-            let result = self
-                .queue
-                .inner
-                .1
-                .wait_timeout_while(guard, timeout, |state| {
-                    state.pending.is_empty() && !state.closed
-                })
-                .unwrap_or_else(|e| e.into_inner());
-            let mut state = result.0;
-            state.pending.pop_front()
-        };
-        let Some(item) = pending else {
-            return false;
-        };
-        self.handle_pending(item);
-        true
-    }
-
-    /// Closes the queue so any pending callers unblock cleanly.
-    pub fn close(&self) {
-        self.queue.close();
-    }
-
-    fn handle_pending(&self, item: PendingIpcRequest) {
-        let allow_ref = self
-            .allow
-            .as_ref()
-            .map(|cb| cb.as_ref() as &dyn Fn(&nsh_ui_agent::AgentActionRequest) -> bool);
-        let response = dispatch_request(&self.registry, &item.request, allow_ref);
-        let _ = item.reply.send(response);
-    }
-}
-
-struct NextIpcRequest {
-    queue: AgentIpcQueue,
-}
-
-impl Future for NextIpcRequest {
-    type Output = Option<PendingIpcRequest>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut state = self.queue.inner.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(item) = state.pending.pop_front() {
-            return Poll::Ready(Some(item));
-        }
-        if state.closed {
-            return Poll::Ready(None);
-        }
-        state.waker = Some(cx.waker().clone());
-        Poll::Pending
-    }
-}
+pub use nsh_ui_nsh::AgentIpcReceiver;
 
 /// Binds a `0o600` Unix domain socket IPC server backed by `registry`,
 /// marshaling `ping`/`snapshot`/`query`/`act` onto the caller's reactive
@@ -1197,36 +1090,32 @@ pub fn start_agent_ipc_dispatched(
     registry: AgentRegistry,
     allow: Option<AllowPolicy>,
 ) -> io::Result<(IpcServer, AgentIpcReceiver)> {
-    let queue = AgentIpcQueue::new();
-    let dispatch_queue = queue.clone();
-    let server =
-        IpcServer::bind_with_registry_and_dispatcher(socket_path, registry.clone(), move |req| {
-            dispatch_queue.dispatch_blocking(req, DISPATCH_TIMEOUT)
-        })?;
-    let receiver = AgentIpcReceiver {
-        queue,
+    sdk_start_agent_ipc(
         registry,
-        allow,
-    };
-    Ok((server, receiver))
+        AgentIpcOptions {
+            socket_path: Some(socket_path.into()),
+            allow,
+            timeout: Some(DISPATCH_TIMEOUT),
+            two_phase_confirm: true,
+            ..Default::default()
+        },
+    )
 }
 
 /// Starts the opt-in `0o600` Unix domain socket IPC server on the active NSH
 /// `Owner`. Requests are dispatched asynchronously on the NSH engine thread via
-/// `nsh_core::prelude::spawn` and the socket is cleanly shut down and unlinked
+/// `nsh_ui_nsh::spawn_agent_ipc` and the socket is cleanly shut down and unlinked
 /// when the `Owner` disposes.
 pub fn start_agent_ipc(socket_path: impl Into<PathBuf>, registry: AgentRegistry) -> io::Result<()> {
-    let (server, receiver) = start_agent_ipc_dispatched(socket_path, registry, None)?;
-    let close_queue = receiver.queue.clone();
-    spawn(async move {
-        while let Some(item) = receiver.next_request().await {
-            receiver.handle_pending(item);
-        }
-    });
-    cleanup(move || {
-        close_queue.close();
-        drop(server);
-    });
+    spawn_agent_ipc(
+        registry,
+        AgentIpcOptions {
+            socket_path: Some(socket_path.into()),
+            timeout: Some(DISPATCH_TIMEOUT),
+            two_phase_confirm: true,
+            ..Default::default()
+        },
+    )?;
     Ok(())
 }
 
@@ -1235,15 +1124,18 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
     use std::thread;
 
     use nsh_core::element::reactive::{create_root, Runtime};
-    use nsh_ui_agent::ipc::IpcClient;
+    use nsh_ui_agent::ipc::{IpcClient, IpcRequest};
     use nsh_ui_agent::wire::IpcId;
     use nsh_ui_nsh::{
-        AgentErrorCode, AgentQueryOptions, AgentSnapshotOptions, AgentStep, ObserveOptions,
-        ObservedChange, PROTOCOL_VERSION,
+        ActOptions, AgentErrorCode, AgentQueryOptions, AgentSnapshotOptions, AgentStep,
+        ObserveOptions, ObservedChange, PROTOCOL_VERSION,
     };
+
+    static TEST_ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[derive(Default)]
     struct MockStage {
@@ -1269,10 +1161,12 @@ mod tests {
         prior_immersive: bool,
         prior_library: bool,
         prior_scroll: f32,
+        _lock: std::sync::MutexGuard<'static, ()>,
     }
 
     impl SupportDirGuard {
         fn new(label: &str) -> Self {
+            let _lock = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
             let dir = std::env::temp_dir().join(format!(
                 "slowpage-agent-bridge-{}-{}",
                 label,
@@ -1289,6 +1183,7 @@ mod tests {
                 prior_immersive: form::immersive_on(),
                 prior_library: visit::on_library(),
                 prior_scroll: form::shelf_scroll(),
+                _lock,
             }
         }
     }
@@ -1431,7 +1326,7 @@ mod tests {
             for section in ["Library", "Reader", "Appearance", "Settings"] {
                 let in_section = registry.snapshot(&AgentSnapshotOptions {
                     section: Some(section.to_string()),
-                    include_off_page: None,
+                    ..Default::default()
                 });
                 assert!(
                     !in_section.is_empty(),
@@ -1625,13 +1520,31 @@ mod tests {
             handles.bold_on.set(true);
             register_all(&registry, handles.clone());
 
-            // Fail-closed: calling destructive controls without `allow` is denied.
-            let denied = registry.act(
+            // Fail-closed: default `act` stops fail-fast after the first denied step.
+            let denied_fast = registry.act(
                 &[
                     AgentStep::new("Clear Reading History", "click"),
                     AgentStep::new("Reset Reading Preferences", "click"),
                 ],
                 None,
+            );
+            assert_eq!(denied_fast.len(), 1);
+            assert!(!denied_fast[0].ok);
+            assert_eq!(
+                denied_fast[0].error,
+                Some(AgentErrorCode::ConfirmationDenied)
+            );
+
+            // With `continue_on_error: true`, both confirm-gated actions fail closed.
+            let denied = registry.act_with_options(
+                &[
+                    AgentStep::new("Clear Reading History", "click"),
+                    AgentStep::new("Reset Reading Preferences", "click"),
+                ],
+                ActOptions {
+                    continue_on_error: true,
+                    ..Default::default()
+                },
             );
             assert_eq!(denied.len(), 2);
             assert!(!denied[0].ok);
@@ -1764,7 +1677,7 @@ mod tests {
                     .unwrap()
                     .to_string();
 
-                // 5. act (normal + confirm fail-closed over IPC)
+                // 5. act (normal + two-phase confirm required over IPC)
                 let act = client
                     .send(&IpcRequest::new(
                         IpcId::Number(5),
@@ -1784,7 +1697,10 @@ mod tests {
                 assert_eq!(results[0]["ok"], json!(true));
                 assert_eq!(results[1]["ok"], json!(true));
                 assert_eq!(results[2]["ok"], json!(false));
-                assert_eq!(results[2]["error"], json!("confirmation-denied"));
+                assert_eq!(results[2]["error"], json!("confirmation-required"));
+                assert!(results[2]["confirmToken"]
+                    .as_str()
+                    .is_some_and(|t| !t.is_empty()));
 
                 // Verify streaming change event arrived with ChangeSource::Agent.
                 let ev = client.read_event().expect("read observe event");
@@ -1875,6 +1791,116 @@ mod tests {
                 visit::Surface::Library
             );
             assert_eq!(handles.notice.get_untracked(), visit::OPEN_REFUSAL);
+        });
+        owner.dispose();
+    }
+
+    #[test]
+    fn agent_bridge_v03_pilot_decentralized_appearance_two_phase_confirm_and_expect() {
+        let guard = SupportDirGuard::new("p");
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let socket_path = guard.dir.join("v3.sock");
+        let (owner, _) = create_root(|| {
+            let stage = Arc::new(MockStage::default());
+            let (handles, _, _) = make_handles(&guard.dir, Arc::clone(&stage));
+            let registry = mount_without_appearance(handles.clone());
+            register_appearance_controls_local(
+                handles.trim_id,
+                handles.bold_on,
+                Arc::clone(&handles.stage),
+            );
+
+            // Appearance controls are registered locally once (no duplicates).
+            let appearance_snap = registry.snapshot(&AgentSnapshotOptions {
+                section: Some("Appearance".to_string()),
+                ..Default::default()
+            });
+            assert_eq!(appearance_snap.len(), 2);
+
+            // `expect` step fails closed on mismatch, succeeds when satisfied.
+            let fail_expect = registry.act(
+                &[
+                    AgentStep::new("Page Trim", "select").with_arg("32开"),
+                    AgentStep::new("Page Trim", "expect").with_arg(json!({ "value": "trade" })),
+                ],
+                None,
+            );
+            assert!(fail_expect[0].ok);
+            assert!(!fail_expect[1].ok);
+            assert_eq!(
+                fail_expect[1].error,
+                Some(AgentErrorCode::ExpectationFailed)
+            );
+
+            let ok_expect = registry.act(
+                &[AgentStep::new("Page Trim", "expect").with_arg(json!({ "value": "32kai" }))],
+                None,
+            );
+            assert!(ok_expect[0].ok, "expect failed: {:?}", ok_expect[0]);
+
+            // Two-phase confirmToken round-trip over v0.3 IPC.
+            let (server, receiver) =
+                start_agent_ipc_dispatched(&socket_path, registry.clone(), None)
+                    .expect("bind v03 pilot ipc socket");
+            let client_path = socket_path.clone();
+            let done = Arc::new(AtomicBool::new(false));
+            let done_client = Arc::clone(&done);
+
+            let client_thread = thread::spawn(move || {
+                let mut client =
+                    IpcClient::connect(&client_path, Duration::from_secs(5)).expect("connect");
+
+                let phase1 = client
+                    .send(&IpcRequest::new(
+                        IpcId::Number(1),
+                        "act",
+                        json!({
+                            "steps": [
+                                { "ref": "Clear Reading History", "action": "click" }
+                            ]
+                        }),
+                    ))
+                    .expect("phase1 act");
+                assert!(phase1.ok, "phase1 ipc error: {phase1:?}");
+                let r1 = &phase1.result.unwrap()["results"][0];
+                assert_eq!(r1["ok"], json!(false));
+                assert_eq!(r1["error"], json!("confirmation-required"));
+                let token = r1["confirmToken"]
+                    .as_str()
+                    .expect("missing confirmToken")
+                    .to_string();
+
+                let phase2 = client
+                    .send(&IpcRequest::new(
+                        IpcId::Number(2),
+                        "act",
+                        json!({
+                            "steps": [
+                                {
+                                    "ref": "Clear Reading History",
+                                    "action": "click",
+                                    "confirmToken": token
+                                }
+                            ]
+                        }),
+                    ))
+                    .expect("phase2 act");
+                assert!(phase2.ok, "phase2 ipc error: {phase2:?}");
+                let r2 = &phase2.result.unwrap()["results"][0];
+                assert_eq!(r2["ok"], json!(true));
+                done_client.store(true, Ordering::SeqCst);
+            });
+
+            while !done.load(Ordering::SeqCst) {
+                receiver.pump_one(Duration::from_millis(20));
+            }
+            client_thread.join().expect("client thread passed");
+            assert!(handles.history.get_untracked().is_empty());
+
+            receiver.close();
+            server.shutdown();
         });
         owner.dispose();
     }

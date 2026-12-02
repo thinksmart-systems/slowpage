@@ -2,6 +2,185 @@ use std::path::{Path, PathBuf};
 
 use crate::reading;
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum ReadingTrimChoice {
+    Kai32,
+    Paperback,
+    Trade,
+}
+
+nsh_ui_nsh::agent_choice! {
+    ReadingTrimChoice {
+        Kai32 => ("32kai", "32开"),
+        Paperback => ("paperback", "平装"),
+        Trade => ("trade", "Trade"),
+    }
+}
+
+/// Declares cold-start `offPage: true` stubs for Appearance before subtree mount.
+pub fn declare_appearance_off_page() {
+    use nsh_ui_nsh::{
+        AgentChoice, AgentScope, OffPageDescriptor, declare_agent_off_page, with_agent_scope,
+    };
+
+    with_agent_scope(
+        AgentScope::section("Appearance").reveal_by("library-section", "settings"),
+        || {
+            let _ = declare_agent_off_page(
+                OffPageDescriptor::new("select")
+                    .id("reading-trim")
+                    .label("Page Trim")
+                    .closed(true)
+                    .items(ReadingTrimChoice::agent_items()),
+            );
+            let _ = declare_agent_off_page(
+                OffPageDescriptor::new("switch")
+                    .id("bold-word-starts")
+                    .label("Bold Word Starts"),
+            );
+        },
+    );
+}
+
+/// Registers Appearance controls (`Page Trim` and `Bold Word Starts`) on the active `Owner`.
+pub fn register_appearance_controls(
+    trim_id: nsh_core::prelude::Signal<String>,
+    bold_on: nsh_core::prelude::Signal<bool>,
+    stage: std::sync::Arc<dyn crate::form::StageCommand + Send + Sync>,
+) {
+    use std::sync::Arc;
+
+    use nsh_ui_nsh::{
+        AgentChoice, AgentScope, SignalControl, register_signal_control, with_agent_scope,
+    };
+    use serde_json::json;
+
+    let stage_trim = Arc::clone(&stage);
+    with_agent_scope(
+        AgentScope::section("Appearance").reveal_by("library-section", "settings"),
+        || {
+            register_signal_control(
+                SignalControl::new("select", "value", trim_id)
+                    .id("reading-trim")
+                    .label("Page Trim")
+                    .closed(true)
+                    .items(ReadingTrimChoice::agent_items())
+                    .on_before_set(move |id| {
+                        let _ = store(&path(), id);
+                        stage_trim.stage_command("trim", json!(id));
+                        true
+                    }),
+            );
+            register_signal_control(
+                SignalControl::new("switch", "checked", bold_on)
+                    .id("bold-word-starts")
+                    .label("Bold Word Starts")
+                    .on_before_set(move |on| {
+                        let _ = store_bold(&path(), *on);
+                        stage.stage_command("bold", json!(*on));
+                        true
+                    }),
+            );
+        },
+    );
+}
+
+/// Registers Settings section semantic controls (`settings-summary`, `clear-reading-history`, `reset-reading-preferences`).
+pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+
+    use nsh_core::prelude::untracked;
+    use nsh_ui_nsh::{
+        ActionOutcome, AgentActionBinding, AgentScope, AgentStatusBinding, use_agent_action_ctl,
+        use_agent_status, with_agent_scope,
+    };
+    use serde_json::json;
+
+    with_agent_scope(AgentScope::section("Settings"), || {
+        let trim_s = handles.trim_id;
+        let bold_s = handles.bold_on;
+        let hist_s = handles.history;
+        let lib_s = handles.shell_library;
+        let hist_ref = handles.history;
+        let _ = use_agent_status(
+            AgentStatusBinding::new("settings-summary", "Reader Settings", move || {
+                let mut map = BTreeMap::new();
+                if let Some(t) = untracked(|| trim_s.try_get()) {
+                    map.insert("trim".to_string(), json!(t));
+                }
+                if let Some(b) = untracked(|| bold_s.try_get()) {
+                    map.insert("boldWordStarts".to_string(), json!(b));
+                }
+                if let Some(rows) = untracked(|| hist_s.try_get()) {
+                    map.insert("historyCount".to_string(), json!(rows.len()));
+                }
+                if let Some(lib) = untracked(|| lib_s.try_get()) {
+                    map.insert("libraryBooks".to_string(), json!(lib.counts.all));
+                    map.insert("sourceCount".to_string(), json!(lib.sources.len()));
+                }
+                map
+            })
+            .action("refreshHistory", move |_| {
+                hist_ref.try_set(load_history(&path()));
+                ActionOutcome::Ok
+            }),
+        );
+
+        let hist_clear_act = handles.history;
+        let hist_clear_state = handles.history;
+        let _ = use_agent_action_ctl(
+            AgentActionBinding::new(
+                "clear-reading-history",
+                "Clear Reading History",
+                move || {
+                    clear_history(&path())?;
+                    hist_clear_act.try_set(Vec::new());
+                    Ok(())
+                },
+            )
+            .confirm("Clear all reading history and saved places?")
+            .state_fn(move || {
+                let count = untracked(|| hist_clear_state.try_get()).map_or(0, |r| r.len());
+                BTreeMap::from([("historyCount".to_string(), json!(count))])
+            }),
+        );
+
+        let trim_r1 = handles.trim_id;
+        let trim_r2 = handles.trim_id;
+        let bold_r1 = handles.bold_on;
+        let bold_r2 = handles.bold_on;
+        let stage_r = Arc::clone(&handles.stage);
+        let _ = use_agent_action_ctl(
+            AgentActionBinding::new(
+                "reset-reading-preferences",
+                "Reset Reading Preferences",
+                move || {
+                    let p = path();
+                    store(&p, reading::DEFAULT_TRIM)?;
+                    store_bold(&p, false)?;
+                    trim_r1.try_set(reading::DEFAULT_TRIM.to_string());
+                    bold_r1.try_set(false);
+                    stage_r.stage_command("trim", json!(reading::DEFAULT_TRIM));
+                    stage_r.stage_command("bold", json!(false));
+                    Ok(())
+                },
+            )
+            .confirm("Reset reading trim and Bold Word Starts to defaults?")
+            .state_fn(move || {
+                let mut map = BTreeMap::new();
+                if let Some(t) = untracked(|| trim_r2.try_get()) {
+                    map.insert("trim".to_string(), json!(t));
+                }
+                if let Some(b) = untracked(|| bold_r2.try_get()) {
+                    map.insert("boldWordStarts".to_string(), json!(b));
+                }
+                map
+            }),
+        );
+    });
+}
+
 pub fn path() -> PathBuf {
     support_dir().join("settings.json")
 }
@@ -490,20 +669,23 @@ pub fn store_form_chrome(
 ) -> Result<(), String> {
     let mut value = read_value(path);
     if value.get("lists").is_none() {
-        value["lists"] = serde_json::json!(lists
-            .iter()
-            .map(|row| serde_json::json!({
-                "label": row.label,
-                "count": row.count,
-                "color": format!("#{:06X}", row.color & 0x00FF_FFFF),
-            }))
-            .collect::<Vec<_>>());
+        value["lists"] = serde_json::json!(
+            lists
+                .iter()
+                .map(|row| serde_json::json!({
+                    "label": row.label,
+                    "count": row.count,
+                    "color": format!("#{:06X}", row.color & 0x00FF_FFFF),
+                }))
+                .collect::<Vec<_>>()
+        );
     }
     if value.get("chat").is_none() {
-        value["chat"] = serde_json::json!(chat
-            .iter()
-            .map(|row| serde_json::json!({ "kind": row.kind, "text": row.text }))
-            .collect::<Vec<_>>());
+        value["chat"] = serde_json::json!(
+            chat.iter()
+                .map(|row| serde_json::json!({ "kind": row.kind, "text": row.text }))
+                .collect::<Vec<_>>()
+        );
     }
     write_value(path, &value)
 }
@@ -520,11 +702,7 @@ pub fn library_folder(path: &Path) -> Option<PathBuf> {
     let value = read_value(path);
     let folder = value.get("libraryFolder").and_then(|item| item.as_str())?;
     let folder = PathBuf::from(folder);
-    if folder.is_dir() {
-        Some(folder)
-    } else {
-        None
-    }
+    if folder.is_dir() { Some(folder) } else { None }
 }
 
 pub fn store_library_folder(path: &Path, folder: &Path) -> Result<(), String> {
@@ -2124,16 +2302,18 @@ mod tests {
         let mut reader = crate::visit::Reader::default();
         crate::visit::open_resume(&mut reader, &store);
         crate::visit::stop_walk(&mut reader);
-        assert!(crate::visit::poll_resume(
-            reader.walk,
-            3,
-            40,
-            false,
-            reader.restore_ack,
-            reader.restore_load
-        )
-        .command
-        .is_none());
+        assert!(
+            crate::visit::poll_resume(
+                reader.walk,
+                3,
+                40,
+                false,
+                reader.restore_ack,
+                reader.restore_load
+            )
+            .command
+            .is_none()
+        );
         assert_eq!(resume_page(&file, book), 10);
         assert_eq!(resume_offset(&file, book), 0);
 
@@ -2465,16 +2645,18 @@ mod tests {
         assert_eq!(resume_page(&file, book), screen);
         assert_eq!(reader.place.page, screen);
         assert!(reader.walk.is_none());
-        assert!(crate::visit::poll_resume(
-            reader.walk,
-            screen,
-            40,
-            false,
-            reader.restore_ack,
-            reader.restore_load
-        )
-        .command
-        .is_none());
+        assert!(
+            crate::visit::poll_resume(
+                reader.walk,
+                screen,
+                40,
+                false,
+                reader.restore_ack,
+                reader.restore_load
+            )
+            .command
+            .is_none()
+        );
 
         record_progress(&file, book, 40, None, 0, "ch.xhtml").unwrap();
         crate::visit::open_resume(&mut reader, &store);
@@ -3370,9 +3552,11 @@ mod tests {
         assert_eq!(reader.walk, Some(10));
         assert_eq!(resume_page(&file, book), 10);
         assert_eq!(resume_offset(&file, book), 0);
-        assert!(crate::visit::poll_anchored(&mut reader, 15, 40, false)
-            .command
-            .is_none());
+        assert!(
+            crate::visit::poll_anchored(&mut reader, 15, 40, false)
+                .command
+                .is_none()
+        );
         tick.awaiting = false;
         tick.hold = None;
         tick.fitted_same = false;

@@ -1,23 +1,43 @@
 //! Native Rust `nsh-agent/0.3` semantic bridge coordinator for Slowpage (`apps/macos`).
 //!
 //! Coordinates registration across owning domain modules (`shelf`, `reading`,
-//! `settings`) powered by `nsh-ui-sdk v0.6.0` (`auto_observe`, Tier B hooks,
-//! cold-start `offPage` declarations, and fail-closed two-phase `confirmToken` IPC).
+//! `settings`) powered by `nsh-ui-sdk v0.7.0` (`use_*_parts`, `auto_observe`,
+//! cold-start `offPage` lifecycle, and fail-closed two-phase `confirmToken` IPC).
 
+use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use nsh_core::prelude::*;
 use nsh_ui_nsh::{
-    AgentChangeSource, AgentIpcOptions, AgentRegistry, AllowDecision, current_change_source,
-    provide_agent_registry, spawn_agent_ipc,
+    current_change_source, provide_agent_registry, spawn_agent_ipc, use_agent_registry,
+    AgentChangeSource, AgentIpcOptions, AgentRegistry, AllowDecision, SelectParts, SwitchParts,
+    TabsParts,
 };
 use serde_json::json;
 
 use crate::{form, reading, settings, shelf, visit};
 
 pub use nsh_ui_nsh::AgentIpcReceiver;
+
+pub type AppearanceSyncFn = Rc<dyn Fn(bool)>;
+
+#[derive(Clone, Default)]
+pub struct SlowpagePartsContext {
+    pub library_section: Option<TabsParts>,
+    pub appearance_sync: Option<AppearanceSyncFn>,
+    pub appearance_parts: Rc<RefCell<Option<(SelectParts, SwitchParts)>>>,
+}
+
+pub(crate) fn current_appearance_sync() -> Option<AppearanceSyncFn> {
+    use_context::<SlowpagePartsContext>().and_then(|ctx| ctx.appearance_sync)
+}
+
+pub(crate) fn current_parts_context() -> SlowpagePartsContext {
+    use_context::<SlowpagePartsContext>().unwrap_or_default()
+}
 
 pub const AGENT_SOCKET_ENV: &str = "SLOWPAGE_AGENT_SOCKET";
 pub const DEFAULT_SOCKET_FILE: &str = "agent.sock";
@@ -62,35 +82,105 @@ pub struct BridgeHandles {
     pub margin_fault: Signal<String>,
 }
 
-/// Provides a fresh [`AgentRegistry`] on the active `Owner` and registers all sections.
+/// Provides a fresh [`AgentRegistry`] (or reuses an existing harness registry) and registers all sections.
 pub fn mount(handles: BridgeHandles) -> AgentRegistry {
-    let registry = AgentRegistry::new();
-    provide_agent_registry(registry.clone());
+    let registry = use_agent_registry().unwrap_or_else(|| {
+        let fresh = AgentRegistry::new();
+        provide_agent_registry(fresh.clone());
+        fresh
+    });
     register_all(&registry, handles);
     registry
 }
 
-/// Registers Library, Reader, Settings, and `offPage` Appearance stubs for lazy subtree mount.
+/// Registers Library, Reader, Settings, and `offPage` Appearance stubs with
+/// reactive `effect`-managed lazy Appearance parts mounting when Settings is active.
 pub fn mount_without_appearance(handles: BridgeHandles) -> AgentRegistry {
-    let registry = AgentRegistry::new();
-    provide_agent_registry(registry.clone());
-    shelf::register_agent_controls(&registry, &handles);
+    let registry = use_agent_registry().unwrap_or_else(|| {
+        let fresh = AgentRegistry::new();
+        provide_agent_registry(fresh.clone());
+        fresh
+    });
+    let library_section = shelf::register_agent_controls(&registry, &handles);
+    provide_context(library_section.clone());
     reading::register_agent_controls(&registry, &handles);
     settings::declare_appearance_off_page();
     settings::register_settings_controls(&handles);
+
+    let appearance_parts: Rc<RefCell<Option<(SelectParts, SwitchParts)>>> =
+        Rc::new(RefCell::new(None));
+    let sub_owner: Rc<RefCell<Option<nsh_core::element::Owner>>> = Rc::new(RefCell::new(None));
+    let owner_cleanup = Rc::clone(&sub_owner);
+    let parts_cleanup = Rc::clone(&appearance_parts);
+    cleanup(move || {
+        *parts_cleanup.borrow_mut() = None;
+        if let Some(prev) = owner_cleanup.borrow_mut().take() {
+            prev.dispose();
+        }
+    });
+
+    let sync_appearance: AppearanceSyncFn = {
+        let reg_eff = registry.clone();
+        let trim_eff = handles.trim_id;
+        let bold_eff = handles.bold_on;
+        let stage_eff = Arc::clone(&handles.stage);
+        let sub_owner = Rc::clone(&sub_owner);
+        let parts_slot = Rc::clone(&appearance_parts);
+        Rc::new(move |open: bool| {
+            if open {
+                if sub_owner.borrow().is_some() {
+                    return;
+                }
+                let r = reg_eff.clone();
+                let s = Arc::clone(&stage_eff);
+                let (o, (trim_parts, bold_parts)) = nsh_core::element::create_root(move || {
+                    provide_agent_registry(r);
+                    settings::register_appearance_controls(trim_eff, bold_eff, s)
+                });
+                *parts_slot.borrow_mut() = Some((trim_parts, bold_parts));
+                if let Some(prev) = sub_owner.borrow_mut().replace(o) {
+                    prev.dispose();
+                }
+            } else {
+                *parts_slot.borrow_mut() = None;
+                if let Some(prev) = sub_owner.borrow_mut().take() {
+                    prev.dispose();
+                }
+            }
+        })
+    };
+
+    provide_context(SlowpagePartsContext {
+        library_section: Some(library_section),
+        appearance_sync: Some(Rc::clone(&sync_appearance)),
+        appearance_parts,
+    });
+
+    let selected_sig = handles.shell_selected;
+    effect(move || {
+        let open = matches!(selected_sig.get(), form::SelectId::Settings);
+        sync_appearance(open);
+    });
+
     registry
 }
 
 /// Registers Slowpage's controls into an existing ambient [`AgentRegistry`].
 pub fn register_all(registry: &AgentRegistry, handles: BridgeHandles) {
-    shelf::register_agent_controls(registry, &handles);
+    let library_section = shelf::register_agent_controls(registry, &handles);
+    provide_context(library_section.clone());
     reading::register_agent_controls(registry, &handles);
-    settings::register_appearance_controls(
+    let appearance = settings::register_appearance_controls(
         handles.trim_id,
         handles.bold_on,
         Arc::clone(&handles.stage),
     );
     settings::register_settings_controls(&handles);
+    provide_context(SlowpagePartsContext {
+        library_section: Some(library_section),
+        appearance_sync: None,
+        appearance_parts: Rc::new(RefCell::new(Some(appearance))),
+    });
 }
 
 /// Declares cold-start `offPage: true` stubs for Appearance before subtree mount.
@@ -104,7 +194,7 @@ pub fn register_appearance_controls_local(
     bold_on: Signal<bool>,
     stage: Arc<dyn form::StageCommand + Send + Sync>,
 ) {
-    settings::register_appearance_controls(trim_id, bold_on, stage);
+    let _ = settings::register_appearance_controls(trim_id, bold_on, stage);
 }
 
 pub(crate) fn surface_name(surface: visit::Surface) -> &'static str {
@@ -218,10 +308,9 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    use nsh_core::element::reactive::create_root;
     use nsh_ui_nsh::testing::{
-        AgentTestHarness, assert_confirm_token_guardrail, assert_ipc_socket_contract,
-        assert_off_page_auto_reveal,
+        assert_confirm_token_guardrail, assert_ipc_socket_contract, assert_off_page_auto_reveal,
+        assert_parts_parity, AgentCoreHarness,
     };
     use nsh_ui_nsh::{
         ActOptions, AgentErrorCode, AgentQueryOptions, AgentSnapshotOptions, AgentStep,
@@ -384,22 +473,23 @@ mod tests {
     #[test]
     fn agent_bridge_snapshot_query_and_north_star() {
         let guard = SupportDirGuard::new("snapshot");
-        AgentTestHarness::run(|registry| {
+        let dir = guard.dir.clone();
+        let mut harness = AgentCoreHarness::mount(move || {
             let stage = Arc::new(MockStage::default());
-            let (handles, _) = make_handles(&guard.dir, stage);
-            register_all(&registry, handles);
-
+            let (handles, _) = make_handles(&dir, stage);
+            let _registry = mount(handles);
+            view()
+        });
+        harness.with_agent(|registry| {
             let snap = registry.snapshot(&AgentSnapshotOptions::default());
             assert!(snap.len() >= 13);
             for sec in ["Library", "Reader", "Appearance", "Settings"] {
-                assert!(
-                    !registry
-                        .snapshot(&AgentSnapshotOptions {
-                            section: Some(sec.to_string()),
-                            ..Default::default()
-                        })
-                        .is_empty()
-                );
+                assert!(!registry
+                    .snapshot(&AgentSnapshotOptions {
+                        section: Some(sec.to_string()),
+                        ..Default::default()
+                    })
+                    .is_empty());
             }
             let joined = serde_json::to_string(&snap).unwrap().to_lowercase();
             assert!(
@@ -430,11 +520,14 @@ mod tests {
     #[test]
     fn agent_bridge_act_drives_transitions_and_auto_observes() {
         let guard = SupportDirGuard::new("act");
-        AgentTestHarness::run(|registry| {
+        let dir = guard.dir.clone();
+        let (mut harness, (handles, epub_path, stage)) = AgentCoreHarness::mount_with(move || {
             let stage = Arc::new(MockStage::default());
-            let (handles, epub_path) = make_handles(&guard.dir, Arc::clone(&stage));
-            register_all(&registry, handles.clone());
-
+            let (handles, epub_path) = make_handles(&dir, Arc::clone(&stage));
+            let _registry = mount(handles.clone());
+            (view(), (handles, epub_path, stage))
+        });
+        harness.with_agent(move |registry| {
             let observed: Arc<Mutex<Vec<ObservedChange>>> = Arc::new(Mutex::new(Vec::new()));
             let sink = Arc::clone(&observed);
             let _obs = registry.observe(
@@ -476,45 +569,35 @@ mod tests {
             );
 
             let cmds = stage.take();
-            assert!(
-                cmds.iter()
-                    .any(|(n, a)| n == "open" && a == &json!(epub_path.display().to_string()))
-            );
-            assert!(
-                cmds.iter()
-                    .any(|(n, a)| n == "trim" && a == &json!("32kai"))
-            );
+            assert!(cmds
+                .iter()
+                .any(|(n, a)| n == "open" && a == &json!(epub_path.display().to_string())));
+            assert!(cmds
+                .iter()
+                .any(|(n, a)| n == "trim" && a == &json!("32kai")));
 
             let events = observed.lock().unwrap();
             assert!(events.iter().all(|e| e.source == AgentChangeSource::Agent));
-            assert!(
-                events
-                    .iter()
-                    .any(|e| e.key == "query" && e.value == json!("Field"))
-            );
-            assert!(
-                events
-                    .iter()
-                    .any(|e| e.key == "page" && e.value == json!(38))
-            );
+            assert!(events
+                .iter()
+                .any(|e| e.key == "query" && e.value == json!("Field")));
+            assert!(events
+                .iter()
+                .any(|e| e.key == "page" && e.value == json!(38)));
         });
     }
 
     #[test]
     fn agent_bridge_guardrails_confirm_token_offpage_and_ipc_contract() {
         let guard = SupportDirGuard::new("guardrails");
-        AgentTestHarness::run(|registry| {
+        let dir = guard.dir.clone();
+        let (mut harness, handles) = AgentCoreHarness::mount_with(move || {
             let stage = Arc::new(MockStage::default());
-            let (handles, _) = make_handles(&guard.dir, Arc::clone(&stage));
-            shelf::register_agent_controls(&registry, &handles);
-            reading::register_agent_controls(&registry, &handles);
-            settings::register_appearance_controls(
-                handles.trim_id,
-                handles.bold_on,
-                Arc::clone(&handles.stage),
-            );
-            settings::register_settings_controls(&handles);
-
+            let (handles, _) = make_handles(&dir, stage);
+            let _registry = mount(handles.clone());
+            (view(), handles)
+        });
+        harness.with_agent(move |registry| {
             let denied = registry.act_with_options(
                 &[
                     AgentStep::new("Clear Reading History", "click"),
@@ -525,11 +608,9 @@ mod tests {
                     ..Default::default()
                 },
             );
-            assert!(
-                denied
-                    .iter()
-                    .all(|r| !r.ok && r.error == Some(AgentErrorCode::ConfirmationDenied))
-            );
+            assert!(denied
+                .iter()
+                .all(|r| !r.ok && r.error == Some(AgentErrorCode::ConfirmationDenied)));
 
             let bad_trim = registry.act(
                 &[AgentStep::new("Page Trim", "select").with_arg("night")],
@@ -543,49 +624,144 @@ mod tests {
             assert_confirm_token_guardrail(&registry, "Clear Reading History", "click", &[]);
             assert!(handles.history.get_untracked().is_empty());
 
-            assert_ipc_socket_contract(&registry, "slowpage", 10);
+            assert_ipc_socket_contract(registry, "slowpage", 10);
         });
 
-        // Verify cold-start offPage auto-reveal in an independent Owner where effects flush on set.
-        let runtime = nsh_core::element::reactive::Runtime::default();
-        let _entered = runtime.enter();
-        let stage = Arc::new(MockStage::default());
-        let registry = AgentRegistry::new();
-        let reg_setup = registry.clone();
-        let (owner, (handles, sub_owner)) = create_root(move || {
-            provide_agent_registry(reg_setup.clone());
-            let (handles, _) = make_handles(&guard.dir, Arc::clone(&stage));
-            shelf::register_agent_controls(&reg_setup, &handles);
-            declare_appearance_off_page();
-            let sub_owner: Arc<Mutex<Option<nsh_core::element::Owner>>> =
-                Arc::new(Mutex::new(None));
-            let so_eff = Arc::clone(&sub_owner);
-            let reg_eff = reg_setup;
-            let trim_eff = handles.trim_id;
-            let bold_eff = handles.bold_on;
-            let stage_eff = Arc::clone(&handles.stage);
-            effect(move || {
-                let open = handles.shell_selected.get() == form::SelectId::Settings;
-                if let Some(o) = so_eff.lock().unwrap().take() {
-                    o.dispose();
-                }
-                if open {
-                    let r = reg_eff.clone();
-                    let s = Arc::clone(&stage_eff);
-                    let (o, ()) = create_root(move || {
-                        provide_agent_registry(r);
-                        register_appearance_controls_local(trim_eff, bold_eff, s);
-                    });
-                    *so_eff.lock().unwrap() = Some(o);
-                }
-            });
-            (handles, sub_owner)
+        // Verify cold-start offPage auto-reveal via mount_without_appearance inside AgentCoreHarness.
+        let dir_off = guard.dir.clone();
+        let (mut off_harness, (handles_off, ctx_off)) = AgentCoreHarness::mount_with(move || {
+            let stage = Arc::new(MockStage::default());
+            let (handles, _) = make_handles(&dir_off, stage);
+            let _registry = mount_without_appearance(handles.clone());
+            let ctx = current_parts_context();
+            (view(), (handles, ctx))
         });
-        assert_off_page_auto_reveal(&registry, "bold-word-starts", "setChecked", &[json!(true)]);
-        assert!(handles.bold_on.get_untracked());
-        if let Some(o) = sub_owner.lock().unwrap().take() {
-            o.dispose();
-        }
-        owner.dispose();
+        off_harness.with_agent(move |registry| {
+            let cold = registry.snapshot(&AgentSnapshotOptions {
+                include_off_page: Some(true),
+                ..Default::default()
+            });
+            assert!(
+                cold.iter()
+                    .any(|c| c.label.as_deref() == Some("Page Trim") && c.is_off_page()),
+                "Page Trim must start offPage: true before Settings opens"
+            );
+            assert!(
+                cold.iter()
+                    .any(|c| c.label.as_deref() == Some("Bold Word Starts") && c.is_off_page()),
+                "Bold Word Starts must start offPage: true before Settings opens"
+            );
+
+            assert_off_page_auto_reveal(registry, "bold-word-starts", "setChecked", &[json!(true)]);
+            assert!(handles_off.bold_on.get_untracked());
+            assert!(matches!(
+                handles_off.shell_selected.get_untracked(),
+                form::SelectId::Settings
+            ));
+
+            // Leaving Settings via TabsParts disposes the child Owner so Appearance returns to offPage: true.
+            ctx_off
+                .library_section
+                .as_ref()
+                .expect("library_section parts")
+                .select("all-books")
+                .expect("leave Settings via library-section");
+            let after_leave = registry.snapshot(&AgentSnapshotOptions {
+                include_off_page: Some(true),
+                ..Default::default()
+            });
+            assert!(
+                after_leave
+                    .iter()
+                    .any(|c| c.label.as_deref() == Some("Page Trim") && c.is_off_page()),
+                "Page Trim must return to offPage: true when leaving Settings"
+            );
+        });
+    }
+
+    #[test]
+    fn agent_bridge_v07_headless_parts_core_harness_and_parity() {
+        let guard = SupportDirGuard::new("v07_parts_parity");
+        let (mut harness, (handles, parts_ctx)) = AgentCoreHarness::mount_with(move || {
+            let stage = Arc::new(MockStage::default());
+            let (handles, _) = make_handles(&guard.dir, stage);
+            let _registry = mount_without_appearance(handles.clone());
+            let ctx = current_parts_context();
+            let form_view = form::mount(
+                handles.shell_form,
+                handles.shell_selected,
+                signal(form::Window {
+                    width: 1200.0,
+                    height: 800.0,
+                }),
+                signal(crate::tokens::ChromeIn {
+                    lights: false,
+                    bar: 0.0,
+                    top: 0.0,
+                }),
+                handles.shell_library,
+                signal(false),
+                signal(0u64),
+                handles.search_query,
+                |_| {},
+                |_, _| {},
+            );
+            (form_view, (handles, ctx))
+        });
+
+        harness.with_agent(move |registry| {
+            let library_tabs = parts_ctx
+                .library_section
+                .clone()
+                .expect("library-section TabsParts mounted");
+
+            assert_parts_parity(
+                registry,
+                "library-section",
+                "value",
+                || {
+                    library_tabs.select("reading").expect("select reading");
+                },
+                json!("reading"),
+                AgentStep::new("library-section", "select").with_arg("pdf"),
+                json!("pdf"),
+            );
+
+            assert_off_page_auto_reveal(registry, "reading-trim", "setValue", &[json!("trade")]);
+            assert_eq!(handles.trim_id.get_untracked(), "trade");
+
+            let (trim_parts, bold_parts) = parts_ctx
+                .appearance_parts
+                .borrow()
+                .clone()
+                .expect("appearance parts mounted after reveal");
+
+            assert_parts_parity(
+                registry,
+                "reading-trim",
+                "value",
+                || {
+                    trim_parts.select("32kai").expect("select 32kai trim");
+                },
+                json!("32kai"),
+                AgentStep::new("reading-trim", "select").with_arg("paperback"),
+                json!("paperback"),
+            );
+
+            let bold_after_ui = !bold_parts.checked();
+            assert_parts_parity(
+                registry,
+                "bold-word-starts",
+                "checked",
+                || {
+                    bold_parts.toggle().expect("toggle bold word starts");
+                },
+                json!(bold_after_ui),
+                AgentStep::new("bold-word-starts", "setChecked").with_arg(json!(!bold_after_ui)),
+                json!(!bold_after_ui),
+            );
+        });
+
+        let _ = harness.commit();
     }
 }

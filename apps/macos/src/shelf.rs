@@ -1,7 +1,313 @@
-use spike_library::{plate_color, Book, Catalog, OpenKind};
+use spike_library::{Book, Catalog, OpenKind, plate_color};
 
 use crate::form::{CoverCard, LibraryCounts, LibraryIn, SelectId, SourceIn};
 use crate::settings::ReadingRecord;
+
+fn select_id_value(id: &SelectId) -> String {
+    match id {
+        SelectId::AllBooks => "all-books".to_string(),
+        SelectId::Reading => "reading".to_string(),
+        SelectId::Want => "want".to_string(),
+        SelectId::Done => "done".to_string(),
+        SelectId::Pdf => "pdf".to_string(),
+        SelectId::Notes => "notes".to_string(),
+        SelectId::AddSource => "add-source".to_string(),
+        SelectId::Settings => "settings".to_string(),
+        SelectId::Source(label) => format!("source:{label}"),
+    }
+}
+
+fn parse_select_id(raw: &str) -> Option<SelectId> {
+    match raw {
+        "all-books" => Some(SelectId::AllBooks),
+        "reading" => Some(SelectId::Reading),
+        "want" => Some(SelectId::Want),
+        "done" => Some(SelectId::Done),
+        "pdf" => Some(SelectId::Pdf),
+        "notes" => Some(SelectId::Notes),
+        "add-source" => Some(SelectId::AddSource),
+        "settings" => Some(SelectId::Settings),
+        other => other
+            .strip_prefix("source:")
+            .filter(|label| !label.is_empty())
+            .map(|label| SelectId::Source(label.to_string())),
+    }
+}
+
+fn sidebar_shown(current: crate::form::Form) -> bool {
+    matches!(
+        current,
+        crate::form::Form::Full {
+            sidebar: crate::form::Presence::Shown,
+            ..
+        } | crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Shown,
+            ..
+        }
+    )
+}
+
+fn chat_shown(current: crate::form::Form) -> bool {
+    matches!(
+        current,
+        crate::form::Form::Full {
+            chat: crate::form::Presence::Shown,
+            ..
+        }
+    )
+}
+
+/// Registers Library section semantic controls on the active `AgentRegistry`.
+pub fn register_agent_controls(
+    registry: &nsh_ui_nsh::AgentRegistry,
+    handles: &crate::agent_bridge::BridgeHandles,
+) {
+    use std::collections::BTreeMap;
+
+    use nsh_core::prelude::untracked;
+    use nsh_ui_nsh::{
+        ActionOutcome, AgentItem, AgentScope, AgentToggleBinding, ComponentDescriptor,
+        SignalControl, register_control, register_signal_control, use_agent_toggle,
+        with_agent_scope,
+    };
+    use serde_json::{Value, json};
+
+    with_agent_scope(AgentScope::section("Library"), || {
+        let selected = handles.shell_selected;
+        let library = handles.shell_library;
+        register_control(
+            ComponentDescriptor::new("tabs")
+                .id("library-section")
+                .label("Library Section")
+                .closed(true)
+                .reveals(true)
+                .auto_observe(true)
+                .items_fn(move || {
+                    let mut items = vec![
+                        AgentItem::new("all-books", "全部书籍"),
+                        AgentItem::new("reading", "正在读"),
+                        AgentItem::new("want", "想读"),
+                        AgentItem::new("done", "已读完"),
+                        AgentItem::new("pdf", "PDF"),
+                        AgentItem::new("notes", "高亮与笔记"),
+                        AgentItem::new("settings", "设置"),
+                    ];
+                    if let Some(lib) = untracked(|| library.try_get()) {
+                        items.extend(
+                            lib.sources
+                                .into_iter()
+                                .map(|s| AgentItem::new(format!("source:{}", s.label), s.label)),
+                        );
+                    }
+                    items
+                })
+                .state_fn(move || {
+                    untracked(|| selected.try_get())
+                        .map(|cur| {
+                            BTreeMap::from([
+                                ("value".to_string(), json!(select_id_value(&cur))),
+                                (
+                                    "title".to_string(),
+                                    json!(crate::form::selected_title(&cur)),
+                                ),
+                            ])
+                        })
+                        .unwrap_or_default()
+                })
+                .action("setValue", move |args: &[Value]| {
+                    let Some(raw) = args.first().and_then(Value::as_str) else {
+                        return ActionOutcome::Error("missing section value".to_string());
+                    };
+                    let Some(next) = parse_select_id(raw) else {
+                        return ActionOutcome::Error(format!("unknown library section: {raw}"));
+                    };
+                    if !selected.try_set(next) {
+                        return ActionOutcome::Error("section signal disposed".to_string());
+                    }
+                    ActionOutcome::Ok
+                }),
+        );
+
+        let query = handles.search_query;
+        let lib_search = handles.shell_library;
+        register_signal_control(
+            SignalControl::new("search-field", "query", query)
+                .id("library-search")
+                .label("Library Search")
+                .extra_state_fn(move || {
+                    let needle = untracked(|| query.try_get()).unwrap_or_default();
+                    untracked(|| lib_search.try_get())
+                        .map(|lib| {
+                            BTreeMap::from([(
+                                "matchingBooks".to_string(),
+                                json!(searched(lib, &needle).book_count),
+                            )])
+                        })
+                        .unwrap_or_default()
+                })
+                .action("clear", move |_| {
+                    if !query.try_set(String::new()) {
+                        return ActionOutcome::Error("search signal disposed".to_string());
+                    }
+                    ActionOutcome::Ok
+                }),
+        );
+
+        let lib_books = handles.shell_library;
+        let lib_text = handles.shell_library;
+        let lib_state = handles.shell_library;
+        let q_books = handles.search_query;
+        let q_text = handles.search_query;
+        let q_state = handles.search_query;
+        let visit_sig = handles.visit;
+        let handles_open = handles.clone();
+        let reg_open = registry.clone();
+        register_control(
+            ComponentDescriptor::new("list")
+                .id("library-books")
+                .label("Shelf Books")
+                .auto_observe(true)
+                .items_fn(move || {
+                    let Some(lib) = untracked(|| lib_books.try_get()) else {
+                        return Vec::new();
+                    };
+                    let needle = untracked(|| q_books.try_get()).unwrap_or_default();
+                    searched(lib, &needle)
+                        .covers
+                        .into_iter()
+                        .map(|card| match card.open_path {
+                            Some(path) => AgentItem::new(path, card.title),
+                            None => AgentItem::with_disabled(card.title.clone(), card.title, true),
+                        })
+                        .collect()
+                })
+                .text_fn(move || {
+                    let Some(lib) = untracked(|| lib_text.try_get()) else {
+                        return Vec::new();
+                    };
+                    let needle = untracked(|| q_text.try_get()).unwrap_or_default();
+                    searched(lib, &needle)
+                        .continue_reading
+                        .into_iter()
+                        .map(|c| {
+                            if c.position.is_empty() {
+                                c.title
+                            } else {
+                                format!("{} ({})", c.title, c.position)
+                            }
+                        })
+                        .collect()
+                })
+                .state_fn(move || {
+                    let mut map = BTreeMap::new();
+                    if let Some(lib) = untracked(|| lib_state.try_get()) {
+                        let needle = untracked(|| q_state.try_get()).unwrap_or_default();
+                        let f = searched(lib, &needle);
+                        map.insert("count".to_string(), json!(f.book_count));
+                        map.insert("empty".to_string(), json!(f.empty));
+                        map.insert(
+                            "continueReadingCount".to_string(),
+                            json!(f.continue_reading.len()),
+                        );
+                    }
+                    if let Some(v) = untracked(|| visit_sig.try_get()) {
+                        map.insert(
+                            "surface".to_string(),
+                            json!(crate::agent_bridge::surface_name(v.surface)),
+                        );
+                    }
+                    map
+                })
+                .action("open", move |args: &[Value]| {
+                    let Some(target) = args.first().and_then(Value::as_str) else {
+                        return ActionOutcome::Error("missing book path or title".to_string());
+                    };
+                    let Some(lib) = untracked(|| handles_open.shell_library.try_get()) else {
+                        return ActionOutcome::Error("library unavailable".to_string());
+                    };
+                    let needle =
+                        untracked(|| handles_open.search_query.try_get()).unwrap_or_default();
+                    let filtered = searched(lib.clone(), &needle);
+                    let path = filtered
+                        .covers
+                        .iter()
+                        .chain(lib.covers.iter())
+                        .chain(lib.continue_reading.iter())
+                        .find_map(|c| {
+                            let p = c.open_path.as_deref()?;
+                            (p == target
+                                || c.title.eq_ignore_ascii_case(target)
+                                || c.title == target)
+                                .then(|| p.to_string())
+                        })
+                        .ok_or_else(|| format!("book not found on shelf: {target}"));
+                    match path {
+                        Ok(p) => {
+                            crate::agent_bridge::open_shelf_book(
+                                &handles_open,
+                                &reg_open,
+                                &p,
+                                true,
+                            );
+                            ActionOutcome::Ok
+                        }
+                        Err(e) => ActionOutcome::Error(e),
+                    }
+                }),
+        );
+
+        let sf1 = handles.shell_form;
+        let sf2 = handles.shell_form;
+        let sf3 = handles.shell_form;
+        let _ = use_agent_toggle(
+            AgentToggleBinding::new(
+                "library-sidebar",
+                "Sidebar",
+                move || untracked(|| sf1.try_get()).is_some_and(sidebar_shown),
+                move |desired| {
+                    let cur = untracked(|| sf2.try_get())
+                        .ok_or_else(|| "form signal disposed".to_string())?;
+                    if sidebar_shown(cur) != desired {
+                        sf2.try_set(crate::form::step(cur, crate::form::Command::ToggleSidebar));
+                    }
+                    Ok(())
+                },
+            )
+            .disabled_fn(move || {
+                untracked(|| sf3.try_get())
+                    .map(|c| matches!(c, crate::form::Form::Immersive))
+                    .unwrap_or(true)
+            }),
+        );
+
+        let cf1 = handles.shell_form;
+        let cf2 = handles.shell_form;
+        let cf3 = handles.shell_form;
+        let _ = use_agent_toggle(
+            AgentToggleBinding::new(
+                "library-chat",
+                "Library Chat Panel",
+                move || untracked(|| cf1.try_get()).is_some_and(chat_shown),
+                move |desired| {
+                    let cur = untracked(|| cf2.try_get())
+                        .ok_or_else(|| "form signal disposed".to_string())?;
+                    if !matches!(cur, crate::form::Form::Full { .. }) {
+                        return Err("chat panel requires Full shell form".to_string());
+                    }
+                    if chat_shown(cur) != desired {
+                        cf2.try_set(crate::form::step(cur, crate::form::Command::TogglePanel));
+                    }
+                    Ok(())
+                },
+            )
+            .disabled_fn(move || {
+                untracked(|| cf3.try_get())
+                    .map(|c| !matches!(c, crate::form::Form::Full { .. }))
+                    .unwrap_or(true)
+            }),
+        );
+    });
+}
 
 pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord]) -> LibraryIn {
     let ready: Vec<&Book> = catalog
@@ -376,7 +682,7 @@ fn percent(record: &ReadingRecord) -> Option<u8> {
 mod tests {
     use super::*;
     use crate::settings::record_open;
-    use spike_library::{fixture, open, Home, Scope};
+    use spike_library::{Home, Scope, fixture, open};
     use std::path::PathBuf;
 
     fn scope(root: PathBuf, support: PathBuf) -> Scope {

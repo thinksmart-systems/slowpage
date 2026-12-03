@@ -249,19 +249,26 @@ pub fn retarget(immersive: bool, margin: bool) -> Trip {
 
 pub fn follow_margin(shown: bool) {
     let trip = current();
-    if trip.moving() || trip.u() > 1e-3 {
+    if trip.u() > 1e-3 {
         return;
     }
-    let pose = trip.pose();
-    let already = if shown {
-        pose.shown >= 1.0 - 1e-6
-    } else {
-        pose.hidden >= 1.0 - 1e-6
-    };
-    if already {
+    if !trip.moving() {
+        let pose = trip.pose();
+        let landed = if shown {
+            pose.shown >= 1.0 - 1e-6
+        } else {
+            pose.hidden >= 1.0 - 1e-6
+        };
+        if landed {
+            return;
+        }
+    }
+    if crate::shelf_pass::moving() {
+        settle(false, shown);
         return;
     }
-    settle(false, shown);
+    let mut trip = lock();
+    *trip = (*trip).aim(false, shown);
 }
 
 pub fn advance(elapsed_ms: u32) -> Trip {
@@ -1041,5 +1048,22 @@ mod tests {
         let again = present(1440.0, 900.0, 0.0, current());
         near(again.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
         near(again.page, mid.page.x, mid.page.y, mid.page.w, mid.page.h);
+    }
+
+    #[test]
+    fn a_shelf_flight_keeps_a_margin_toggle_from_easing() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, false);
+        crate::shelf_pass::intend_reading("a.pdf", None);
+        assert!(crate::shelf_pass::moving());
+        follow_margin(true);
+        assert_eq!(current().span_ms, 0);
+        assert!(!current().moving());
+        crate::shelf_pass::advance(10_000);
+        assert!(!crate::shelf_pass::moving());
+        let landed = present(1440.0, 900.0, 0.0, current());
+        assert_margin_blend(landed, 1.0);
+        assert_page_is_card(landed);
     }
 }

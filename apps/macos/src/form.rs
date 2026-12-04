@@ -2554,6 +2554,22 @@ pub(crate) fn source_menu_frame(unit: f64) -> SourceMenuBox {
     }
 }
 
+pub(crate) fn source_menu_pad(unit: f64) -> f64 {
+    if unit >= 1.0 - 1e-9 {
+        6.0
+    } else {
+        6.0 * unit.clamp(0.0, 1.0)
+    }
+}
+
+pub(crate) fn source_menu_radius(unit: f64) -> f64 {
+    if unit >= 1.0 - 1e-9 {
+        12.0
+    } else {
+        12.0 * unit.clamp(0.0, 1.0)
+    }
+}
+
 fn aim_source_menu(menu: &Signal<bool>, open: bool, stage: &Option<ElementRef>) {
     let leg = crate::ease::menu_leg();
     crate::ease::follow_menu(open);
@@ -2575,21 +2591,23 @@ fn source_menu(
         ("calibre", Peer::Calibre),
         ("添加文件夹", Peer::AddFolder),
     ];
-    let menu_box = source_menu_frame(crate::ease::menu_amount());
+    let unit = crate::ease::menu_amount();
+    let menu_box = source_menu_frame(unit);
+    let pad = source_menu_pad(unit) as f32;
     let mut list = view()
         .absolute()
         .left(px(menu_box.x as f32))
         .bottom(px(menu_box.bottom as f32))
         .w(px(menu_box.w as f32))
         .h(px(menu_box.h as f32))
-        .rounded(px(12.0))
+        .rounded(px(source_menu_radius(unit) as f32))
         .overflow_hidden()
         .test_id("slowpage.anchor.menu");
     list = match crate::material::face(crate::material::Slot::Menu) {
         crate::material::Face::Solid => list.bg(rgb(0x00FF_FFFF).to_hsla()),
         crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
     };
-    list = list.shadow_lg().p(px(6.0)).flex().flex_col().justify_end();
+    list = list.shadow_lg().p(px(pad)).flex().flex_col().justify_end();
     for (label, peer) in choices {
         let menu = menu.clone();
         let on_peer = on_peer.clone();

@@ -584,16 +584,21 @@ pub(crate) fn follow_menu(open: bool) {
     let mut menu = menu_lock();
     let painted = menu.amount();
     let desired = if open { 1.0 } else { 0.0 };
-    if (painted - desired).abs() < 1e-6 && menu.span_ms == 0 {
+    if (menu.to - desired).abs() < 1e-9 && (menu.moving() || (painted - desired).abs() < 1e-6) {
+        return;
+    }
+    if (painted - desired).abs() < 1e-6 {
         menu.from = desired;
         menu.to = desired;
+        menu.span_ms = 0;
+        menu.elapsed_ms = 0;
         return;
     }
     menu.leg = menu.leg.wrapping_add(1);
     menu.from = painted;
     menu.to = desired;
     menu.elapsed_ms = 0;
-    if crate::material::reduce_motion() || (painted - desired).abs() < 1e-6 {
+    if crate::material::reduce_motion() {
         menu.from = desired;
         menu.span_ms = 0;
         return;
@@ -1959,6 +1964,13 @@ mod tests {
         assert!((frame.bottom - rest.bottom).abs() < 1e-9);
         assert!((frame.w - rest.w * u).abs() < 1e-4);
         assert!((frame.h - rest.h * u).abs() < 1e-4);
+        let pad = crate::form::source_menu_pad(unit);
+        assert!(frame.w + 1e-6 >= pad * 2.0);
+        assert!(frame.h + 1e-6 >= pad * 2.0);
+        if unit >= 1.0 - 1e-9 {
+            assert!((pad - 6.0).abs() < 1e-9);
+            assert!((crate::form::source_menu_radius(unit) - 12.0).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -2080,5 +2092,27 @@ mod tests {
         assert!(!menu_moving());
         assert!((menu_amount() - 0.0).abs() < 1e-9);
         assert_menu_pose(0.0);
+    }
+
+    #[test]
+    fn a_second_close_keeps_the_menu_cosine() {
+        let _reset = MotionReset;
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(false);
+        crate::material::force_reduce_motion(Some(false));
+        follow_menu(true);
+        advance_menu(EASE_MS);
+        follow_menu(false);
+        advance_menu(80);
+        let mid = menu_amount();
+        assert!((mid - (1.0 - ease_u(80, EASE_MS))).abs() < 1e-6);
+        let leg = menu_leg();
+        follow_menu(false);
+        assert_eq!(menu_leg(), leg);
+        assert!((menu_amount() - mid).abs() < 1e-6);
+        advance_menu(81);
+        assert!(menu_moving());
+        assert!((menu_amount() - (1.0 - ease_u(81, EASE_MS))).abs() < 1e-4);
+        assert!(menu_amount() > 0.2);
     }
 }

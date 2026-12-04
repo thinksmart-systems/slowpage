@@ -710,6 +710,7 @@ impl State {
 
     fn draw(&mut self, view: &StageView) {
         self.sync_ease(view);
+        self.sync_menu_plate(view);
         self.poll_web();
         self.bind_swipe();
         self.note_probe(view);
@@ -1996,6 +1997,18 @@ impl State {
         crate::ease::present(width, height, 0.0, crate::ease::current())
     }
 
+    fn sync_menu_plate(&self, view: &StageView) {
+        let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
+        if let Some(window) = window {
+            crate::material::sync_anchor_plate(
+                &window,
+                "slowpage.anchor.menu",
+                "slowpage.plate.menu",
+                crate::material::Slot::Menu,
+            );
+        }
+    }
+
     fn sync_ease(&mut self, view: &StageView) {
         let trip = crate::ease::current();
         if trip.leg() != self.ease_leg {
@@ -2050,7 +2063,8 @@ impl State {
             self.menu_leg = menu_leg;
             self.menu_started = Some(Instant::now());
         }
-        let menu_elapsed = if crate::ease::menu_moving() {
+        let menu_was = crate::ease::menu_moving();
+        let menu_elapsed = if menu_was {
             self.menu_started
                 .map(|started| started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32)
                 .unwrap_or(0)
@@ -2076,7 +2090,7 @@ impl State {
         if pumped.chat_moving {
             schedule_chrome_pump(view, 0.016);
         }
-        if pumped.menu_moving {
+        if pumped.menu_moving || menu_was {
             schedule_chrome_pump(view, 0.016);
         }
         let cover_emit = crate::cover_move::poll();

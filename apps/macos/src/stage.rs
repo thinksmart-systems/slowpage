@@ -845,10 +845,10 @@ impl State {
             crate::ease::current(),
         );
         let token = self.typeset_swipe.commit_token().unwrap_or(0);
-        let committing = self
-            .typeset_glide
-            .as_ref()
-            .is_some_and(|glide| glide.glide.write.is_some());
+        let (_, held) = self.typeset_pose();
+        let committing = self.typeset_glide.as_ref().is_some_and(|glide| {
+            crate::visit::finger_commit_flying(glide.glide.token, glide.glide.write)
+        });
         let key_slide = self
             .typeset_motion
             .as_ref()
@@ -860,7 +860,7 @@ impl State {
             page,
             pages,
             width,
-            self.typeset_drag,
+            held,
             committing,
             key_slide,
         );
@@ -878,16 +878,7 @@ impl State {
             crate::visit::TypesetWheel::Pass => {}
             crate::visit::TypesetWheel::Follow { shift } => {
                 self.typeset_drag = shift;
-                if self
-                    .typeset_glide
-                    .as_ref()
-                    .is_some_and(|glide| glide.glide.write.is_none())
-                {
-                    self.typeset_glide = None;
-                    if let Some(sentence) = self.typeset_land.take() {
-                        self.apply_typeset_sentence(sentence);
-                    }
-                }
+                self.abandon_typeset_jump();
                 if self
                     .typeset_motion
                     .as_ref()
@@ -897,6 +888,7 @@ impl State {
                 }
             }
             crate::visit::TypesetWheel::Begin(glide) => {
+                self.abandon_typeset_jump();
                 self.typeset_drag = 0.0;
                 self.typeset_motion = None;
                 self.typeset_land = None;
@@ -969,10 +961,11 @@ impl State {
             crate::ease::current(),
         );
         let token = self.pdf_swipe.commit_token().unwrap_or(0);
-        let committing = self
-            .pdf_glide
-            .as_ref()
-            .is_some_and(|glide| glide.glide.write.is_some());
+        let index = self.current_page().min(pages as usize - 1);
+        let (_, _, held) = self.pdf_shift(index);
+        let committing = self.pdf_glide.as_ref().is_some_and(|glide| {
+            crate::visit::finger_commit_flying(glide.glide.token, glide.glide.write)
+        });
         let decision = crate::visit::pdf_wheel(
             effect,
             token,
@@ -980,7 +973,7 @@ impl State {
             page,
             pages,
             width,
-            self.pdf_drag,
+            held,
             committing,
             self.pdf_motion.is_some(),
         );
@@ -995,15 +988,10 @@ impl State {
             crate::visit::PdfWheel::Pass => {}
             crate::visit::PdfWheel::Follow { shift } => {
                 self.pdf_drag = shift;
-                if self
-                    .pdf_glide
-                    .as_ref()
-                    .is_some_and(|glide| glide.glide.write.is_none())
-                {
-                    self.pdf_glide = None;
-                }
+                self.abandon_pdf_jump();
             }
             crate::visit::PdfWheel::Begin(glide) => {
+                self.abandon_pdf_jump();
                 self.pdf_drag = 0.0;
                 self.pdf_motion = None;
                 self.pdf_glide = Some(PdfGlide {
@@ -1692,6 +1680,7 @@ impl State {
             file: &path,
             book: &self.book_path,
         };
+        let _ = self.pdf_swipe.cancel_release();
         let wrote = crate::visit::apply_contents_choice(
             &mut self.pdf_glide,
             &mut self.pdf_motion,
@@ -2482,11 +2471,27 @@ impl State {
         true
     }
 
+    /// A finger took the picture. The jump's paper stays where it is, and the
+    /// place file returns to that page instead of the page the jump had chosen.
+    fn abandon_pdf_jump(&mut self) {
+        let jump = self
+            .pdf_glide
+            .as_ref()
+            .is_some_and(|glide| glide.glide.token == 0);
+        if !jump {
+            return;
+        }
+        self.pdf_glide = None;
+        self.note_page();
+    }
+
     fn turn_pdf(&mut self, delta: i64) {
         let _ = self.pdf_swipe.abandon();
         self.pdf_drag = 0.0;
         if let Some(glide) = self.pdf_glide.as_mut() {
-            if glide.glide.write.is_some() && glide.glide.book == self.book_gen {
+            if crate::visit::finger_commit_flying(glide.glide.token, glide.glide.write)
+                && glide.glide.book == self.book_gen
+            {
                 glide.glide.queued = if delta < 0 { -1 } else { 1 };
                 if let Some(token) = self.pdf_swipe.commit_token() {
                     if token != glide.glide.token {
@@ -2496,6 +2501,7 @@ impl State {
                 return;
             }
         }
+        self.abandon_pdf_jump();
         self.pdf_glide = None;
         if let Some(motion) = self.pdf_motion.as_mut() {
             if motion.slide.book == self.book_gen {
@@ -4006,9 +4012,39 @@ impl State {
         self.typeset_card = (width, height);
     }
 
+    /// A finger took the picture. A jump to another page had already stored
+    /// its sentence; that sentence is put back so the finger's landing writes
+    /// the finger's page. A same-page ease applies the sentence it was
+    /// finishing, which is still this page.
+    fn abandon_typeset_jump(&mut self) {
+        let wrote = self
+            .typeset_glide
+            .as_ref()
+            .and_then(|glide| (glide.glide.token == 0).then_some(glide.glide.write.is_some()));
+        let Some(wrote) = wrote else {
+            return;
+        };
+        self.typeset_glide = None;
+        if wrote {
+            self.typeset_land = None;
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            let local = session.held();
+            let page = session.page().saturating_add(1);
+            let shared = session.shared_offset(local);
+            let href = session.href().to_string();
+            self.write_typeset_place(page, shared, &href);
+        } else if let Some(sentence) = self.typeset_land.take() {
+            self.apply_typeset_sentence(sentence);
+        }
+    }
+
     fn typeset_turn(&mut self, delta: i32) {
         if let Some(glide) = self.typeset_glide.as_mut() {
-            if glide.glide.write.is_some() && glide.glide.book == self.book_gen {
+            if crate::visit::finger_commit_flying(glide.glide.token, glide.glide.write)
+                && glide.glide.book == self.book_gen
+            {
                 glide.glide.queued = if delta < 0 { -1 } else { 1 };
                 if let Some(token) = self.typeset_swipe.commit_token() {
                     if token != glide.glide.token {
@@ -4018,6 +4054,7 @@ impl State {
                 return;
             }
         }
+        self.abandon_typeset_jump();
         let _ = self.typeset_swipe.abandon();
         self.typeset_drag = 0.0;
         self.typeset_glide = None;
@@ -4082,7 +4119,9 @@ impl State {
                     shift,
                     incoming,
                 } => {
-                    let to = incoming.unwrap_or(page);
+                    let Some(to) = incoming else {
+                        return TypesetPaint::Ease(-shift);
+                    };
                     let forward = if glide.glide.to > 0.0 {
                         true
                     } else if glide.glide.to < 0.0 {

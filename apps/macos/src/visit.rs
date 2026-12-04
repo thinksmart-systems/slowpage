@@ -3500,6 +3500,12 @@ pub enum PageJump {
     Glide(FingerGlide),
 }
 
+/// A finger commit owns the wheel. A page jump uses token 0, so a finger or
+/// an edge turn during it is not queued behind the 160 ms.
+pub fn finger_commit_flying(token: u64, write: Option<usize>) -> bool {
+    token != 0 && write.is_some()
+}
+
 /// The page a following jump reads. The picture can still be the departing
 /// page. A jump that already wrote `saved` is that page. A finger glide has
 /// not written yet, so the picture's page stays the place.
@@ -3562,7 +3568,11 @@ pub fn retarget_page_jump(
         page,
         from: shift,
         to,
-        incoming: (target != page).then_some(target),
+        incoming: if target != page {
+            Some(target)
+        } else {
+            finger_neighbor((page as u32).saturating_add(1), count as u32, shift)
+        },
         write: (target != page).then_some(target),
         queued: 0,
         token: 0,
@@ -6177,6 +6187,8 @@ mod tests {
             }
         );
         assert_eq!(glide_shift(0.0, 200.0, 80), 100.0);
+        assert!(!finger_commit_flying(0, Some(3)));
+        assert!(finger_commit_flying(4, Some(3)));
         assert_eq!(page_for_the_next_jump(5, 9, Some(8)), 9);
         assert_eq!(page_for_the_next_jump(5, 5, Some(8)), 5);
         assert_eq!(page_for_the_next_jump(5, 9, None), 5);
@@ -6277,14 +6289,14 @@ mod tests {
         assert_eq!(glide.from, 80.0);
         assert_eq!(glide.to, 0.0);
         assert_eq!(glide.write, None);
-        assert_eq!(glide.incoming, None);
+        assert_eq!(glide.incoming, finger_neighbor(2, 8, 80.0));
         assert_eq!(glide.queued, 0);
         assert_eq!(
             glide_at(&glide, 0, 1),
             GlideAt::Moving {
                 page: 1,
                 shift: 80.0,
-                incoming: None,
+                incoming: finger_neighbor(2, 8, 80.0),
             }
         );
         let home = glide_shift(80.0, 0.0, 80);
@@ -6294,7 +6306,7 @@ mod tests {
             GlideAt::Moving {
                 page: 1,
                 shift: home,
-                incoming: None,
+                incoming: finger_neighbor(2, 8, 80.0),
             }
         );
         assert_eq!(

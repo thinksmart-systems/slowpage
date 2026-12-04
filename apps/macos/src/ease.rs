@@ -584,7 +584,10 @@ pub(crate) fn follow_menu(open: bool) {
     let mut menu = menu_lock();
     let painted = menu.amount();
     let desired = if open { 1.0 } else { 0.0 };
-    if (menu.to - desired).abs() < 1e-9 && (menu.moving() || (painted - desired).abs() < 1e-6) {
+    if !crate::material::reduce_motion()
+        && (menu.to - desired).abs() < 1e-9
+        && (menu.moving() || (painted - desired).abs() < 1e-6)
+    {
         return;
     }
     if (painted - desired).abs() < 1e-6 {
@@ -2092,6 +2095,17 @@ mod tests {
         assert!(!menu_moving());
         assert!((menu_amount() - 0.0).abs() < 1e-9);
         assert_menu_pose(0.0);
+
+        crate::material::force_reduce_motion(Some(false));
+        follow_menu(true);
+        advance_menu(EASE_MS);
+        follow_menu(false);
+        advance_menu(80);
+        assert!(menu_moving());
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(false);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 0.0).abs() < 1e-9);
     }
 
     #[test]

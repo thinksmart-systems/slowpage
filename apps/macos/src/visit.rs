@@ -3500,6 +3500,16 @@ pub enum PageJump {
     Glide(FingerGlide),
 }
 
+/// The page a following jump reads. The picture can still be the departing
+/// page. A jump that already wrote `saved` is that page. A finger glide has
+/// not written yet, so the picture's page stays the place.
+pub fn page_for_the_next_jump(visual: u32, saved: u32, write: Option<usize>) -> u32 {
+    match write {
+        Some(index) if saved == index as u32 + 1 && saved > 0 => saved,
+        _ => visual.max(1),
+    }
+}
+
 /// Retarget the page glide. The clock starts at the shift already on screen.
 /// A second call uses that shift as `from` and does not keep the previous
 /// destination or a queued turn. Reduce Motion and a zero width do not tween.
@@ -6167,6 +6177,9 @@ mod tests {
             }
         );
         assert_eq!(glide_shift(0.0, 200.0, 80), 100.0);
+        assert_eq!(page_for_the_next_jump(5, 9, Some(8)), 9);
+        assert_eq!(page_for_the_next_jump(5, 5, Some(8)), 5);
+        assert_eq!(page_for_the_next_jump(5, 9, None), 5);
         let web = include_str!("web.rs");
         let choose = web
             .split("fn choose_sentence")

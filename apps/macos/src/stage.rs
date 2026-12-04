@@ -1623,11 +1623,22 @@ impl State {
     fn visit_place(&self) -> crate::visit::ReadingPlace {
         if self.mode == Mode::Typeset {
             if let Some(session) = &self.typeset {
-                let local = session.held();
+                let (page, offset) = if let Some(local) = self.typeset_land {
+                    (
+                        session.page_of_sentence(local).saturating_add(1),
+                        session.shared_offset(local),
+                    )
+                } else {
+                    let local = session.held();
+                    (
+                        session.page().saturating_add(1),
+                        session.shared_offset(local),
+                    )
+                };
                 return crate::visit::ReadingPlace {
                     href: session.href().to_string(),
-                    page: session.page().saturating_add(1),
-                    offset: session.shared_offset(local),
+                    page,
+                    offset,
                 };
             }
         }
@@ -1642,9 +1653,11 @@ impl State {
                 offset: place.offset,
             };
         }
+        let visual = self.current_page() as u32 + 1;
+        let write = self.pdf_glide.as_ref().and_then(|glide| glide.glide.write);
         crate::visit::ReadingPlace {
             href: String::new(),
-            page: self.current_page() as u32 + 1,
+            page: crate::visit::page_for_the_next_jump(visual, self.pdf_saved_page, write),
             offset: 0,
         }
     }
@@ -4449,17 +4462,29 @@ impl State {
     }
 
     fn apply_typeset_chapter(&mut self, tag: isize) {
+        let land = self.typeset_land;
         let (spine, title, href, page, offset) = {
             let Some(session) = self.typeset.as_ref() else {
                 return;
             };
-            let local = session.held();
+            let (page, offset) = if let Some(local) = land {
+                (
+                    session.page_of_sentence(local).saturating_add(1),
+                    session.shared_offset(local),
+                )
+            } else {
+                let local = session.held();
+                (
+                    session.page().saturating_add(1),
+                    session.shared_offset(local),
+                )
+            };
             (
                 session.spine().to_vec(),
                 session.title().to_string(),
                 session.href().to_string(),
-                session.page().saturating_add(1),
-                session.shared_offset(local),
+                page,
+                offset,
             )
         };
         crate::web::remember_place(&href, page, offset);

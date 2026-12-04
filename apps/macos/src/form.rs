@@ -627,7 +627,7 @@ pub struct SideRow {
 }
 
 pub fn place(input: &PlaceIn, library: &LibraryIn) -> Placement {
-    if !crate::shelf_pass::moving() {
+    if !crate::shelf_pass::moving() || crate::shelf_pass::bare_open() {
         return place_now(input, library);
     }
     let mut placed = place_now(

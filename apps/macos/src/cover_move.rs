@@ -249,7 +249,8 @@ pub(crate) fn note(next: &[CoverSeat], reduce: bool) -> bool {
         live.land = false;
         return false;
     }
-    live.started = Some(Instant::now());
+    // The clock starts on the first grid sample, after the shelf has the cards.
+    live.started = None;
     live.glide.advance_to(0);
     live.land = true;
     true
@@ -257,7 +258,12 @@ pub(crate) fn note(next: &[CoverSeat], reduce: bool) -> bool {
 
 pub(crate) fn frames() -> Vec<CoverFrame> {
     let mut live = lock();
-    live.sync_elapsed();
+    if live.glide.moving() && live.started.is_none() {
+        live.started = Some(Instant::now());
+        live.glide.advance_to(0);
+    } else {
+        live.sync_elapsed();
+    }
     let elapsed = live.glide.elapsed;
     live.glide.frames_at(elapsed)
 }
@@ -474,5 +480,23 @@ mod tests {
         near(frame.y, 10.0);
         near(frame.alpha, 1.0);
         assert!(glide.frames_at(80).iter().all(|frame| frame.id != "a"));
+    }
+
+    #[test]
+    fn the_cover_clock_starts_when_the_grid_is_sampled() {
+        super::halt();
+        assert!(!super::note(
+            &seats(&[("a", 0.0, 0.0), ("b", 200.0, 0.0)]),
+            false
+        ));
+        assert!(super::note(&seats(&[("b", 0.0, 0.0)]), false));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let frame = super::frames()
+            .into_iter()
+            .find(|frame| frame.id == "b")
+            .expect("b");
+        near(frame.x, 200.0);
+        near(frame.y, 0.0);
+        super::halt();
     }
 }

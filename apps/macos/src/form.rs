@@ -2,6 +2,7 @@
 //! `mount` paints that geometry and does not invent a second one.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -1086,12 +1087,22 @@ fn remember_font(label: &str, size: f32, weight: FontWeight) {
     }
 }
 
+struct CoverCache {
+    cards: HashMap<String, CoverCard>,
+    live: Vec<String>,
+    holding: bool,
+}
+
 thread_local! {
     static SHELF_SCROLL: RefCell<Option<ElementRef>> = const { RefCell::new(None) };
     static SHELF_OFFSET: Cell<f32> = const { Cell::new(0.0) };
     static SHELF_HIT: Cell<[f32; 4]> = const { Cell::new([0.0, 0.0, 0.0, 0.0]) };
     static GRID_ORIGIN: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
-    static COVER_CACHE: RefCell<Vec<CoverCard>> = const { RefCell::new(Vec::new()) };
+    static COVER_CACHE: RefCell<CoverCache> = RefCell::new(CoverCache {
+        cards: HashMap::new(),
+        live: Vec::new(),
+        holding: false,
+    });
 }
 
 fn note_shelf_hit(frame: [f32; 4]) {
@@ -5261,31 +5272,50 @@ fn grid_origin() -> (f64, f64) {
     GRID_ORIGIN.with(|slot| slot.get())
 }
 
+fn cover_is(card: &CoverCard, id: &str) -> bool {
+    match &card.open_path {
+        Some(path) => path == id,
+        None => id
+            .split_once('\0')
+            .is_some_and(|(title, author)| title == card.title && author == card.author),
+    }
+}
+
 fn remember_covers(library: &LibraryIn) {
+    let moving = crate::cover_move::moving();
     COVER_CACHE.with(|slot| {
         let mut cache = slot.borrow_mut();
+        let same = cache.live.len() == library.covers.len()
+            && cache
+                .live
+                .iter()
+                .zip(&library.covers)
+                .all(|(id, card)| cover_is(card, id));
+        if same && (moving || !cache.holding) {
+            return;
+        }
+        if same {
+            let live: HashSet<&str> = cache.live.iter().map(String::as_str).collect();
+            cache.cards.retain(|id, _| live.contains(id.as_str()));
+            cache.holding = false;
+            return;
+        }
+        if !moving {
+            cache.cards.clear();
+        }
+        let mut live = Vec::with_capacity(library.covers.len());
         for card in &library.covers {
             let id = cover_id(card);
-            if let Some(found) = cache.iter_mut().find(|cached| cover_id(cached) == id) {
-                *found = card.clone();
-            } else {
-                cache.push(card.clone());
-            }
+            live.push(id.clone());
+            cache.cards.insert(id, card.clone());
         }
-        if !crate::cover_move::moving() {
-            let live: Vec<String> = library.covers.iter().map(cover_id).collect();
-            cache.retain(|card| live.iter().any(|id| id == &cover_id(card)));
-        }
+        cache.holding = moving && cache.cards.len() > live.len();
+        cache.live = live;
     });
 }
 
 fn cover_by_id(id: &str) -> Option<CoverCard> {
-    COVER_CACHE.with(|slot| {
-        slot.borrow()
-            .iter()
-            .find(|card| cover_id(card) == id)
-            .cloned()
-    })
+    COVER_CACHE.with(|slot| slot.borrow().cards.get(id).cloned())
 }
 
 fn moving_covers(

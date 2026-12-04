@@ -225,6 +225,13 @@ jobs:
             leaving_and_entering_covers_stay_off_the_traveling_seats \
             a_resize_snaps_the_cover_grid_without_a_trip \
             the_cover_clock_starts_when_the_grid_is_sampled \
+            a_hovered_card_grows_on_the_cosine \
+            a_mid_trip_focus_change_retargets_from_the_current_height \
+            reduce_motion_snaps_the_annotation_card \
+            neighbors_and_scroll_follow_the_easing_height \
+            a_reflow_snaps_the_card_height_without_a_trip \
+            the_annotation_clock_starts_when_the_height_is_sampled \
+            a_hover_keeps_the_painted_card_on_its_current_height \
             reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
             reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha \
             | tee "$log"
@@ -358,6 +365,13 @@ jobs:
             leaving_and_entering_covers_stay_off_the_traveling_seats \
             a_resize_snaps_the_cover_grid_without_a_trip \
             the_cover_clock_starts_when_the_grid_is_sampled \
+            a_hovered_card_grows_on_the_cosine \
+            a_mid_trip_focus_change_retargets_from_the_current_height \
+            reduce_motion_snaps_the_annotation_card \
+            neighbors_and_scroll_follow_the_easing_height \
+            a_reflow_snaps_the_card_height_without_a_trip \
+            the_annotation_clock_starts_when_the_height_is_sampled \
+            a_hover_keeps_the_painted_card_on_its_current_height \
             reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
             reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha
           do

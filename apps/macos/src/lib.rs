@@ -4,6 +4,7 @@ mod bold_word;
 mod books;
 mod breaks;
 mod chrome;
+mod card_ease;
 mod cover_move;
 mod ease;
 mod form;
@@ -1040,16 +1041,22 @@ fn ShellRoot() -> impl IntoElement {
                                     let cover_step =
                                         (event.data["cover"].as_f64().unwrap_or(0.0) * 1000.0)
                                             .round() as u64;
+                                    let card_leg = event.data["card_leg"].as_u64().unwrap_or(0);
+                                    let card_step =
+                                        (event.data["card"].as_f64().unwrap_or(0.0) * 1000.0)
+                                            .round() as u64;
                                     let stamp = leg.wrapping_mul(0x9E37_79B1)
                                         ^ shelf_leg.wrapping_mul(0xBF58_476D)
                                         ^ side_leg.wrapping_mul(0x94D0_49BB)
                                         ^ chat_leg.wrapping_mul(0x1656_67B1)
                                         ^ cover_leg.wrapping_mul(0x27BB_2EE6)
+                                        ^ card_leg.wrapping_mul(0x85EB_CA6B)
                                         ^ step
                                         ^ shelf_step.wrapping_shl(20)
                                         ^ side_step.wrapping_shl(10)
                                         ^ chat_step.wrapping_shl(30)
-                                        ^ cover_step.wrapping_shl(5);
+                                        ^ cover_step.wrapping_shl(5)
+                                        ^ card_step.wrapping_shl(15);
                                     if ease_tick.get() != stamp {
                                         ease_tick.set(stamp);
                                     }

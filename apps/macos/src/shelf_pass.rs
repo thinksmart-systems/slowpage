@@ -185,7 +185,7 @@ fn shown_body(pass: &Pass, progress: f64) -> f64 {
 }
 
 pub(crate) fn bare_open() -> bool {
-    with_pass(bare)
+    with_pass(|pass| bare(pass))
 }
 
 pub(crate) fn body_alpha() -> f64 {

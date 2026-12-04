@@ -884,6 +884,9 @@ impl State {
                     .is_some_and(|glide| glide.glide.write.is_none())
                 {
                     self.typeset_glide = None;
+                    if let Some(sentence) = self.typeset_land.take() {
+                        self.apply_typeset_sentence(sentence);
+                    }
                 }
                 if self
                     .typeset_motion
@@ -896,6 +899,7 @@ impl State {
             crate::visit::TypesetWheel::Begin(glide) => {
                 self.typeset_drag = 0.0;
                 self.typeset_motion = None;
+                self.typeset_land = None;
                 if glide.token != 0 {
                     self.typeset_swipe.note_answer(glide.token, "glide");
                 }

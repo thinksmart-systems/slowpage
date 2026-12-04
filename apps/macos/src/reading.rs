@@ -1394,6 +1394,10 @@ const SCRIPT: &str = r#"
   }
   function endFollow() {
     if (flying === "restore" || (flying === "user" && !committing)) releaseFlying();
+    else if (!committing) {
+      const sheet = document.getElementById("spike-leaf");
+      if (sheet) sheet.remove();
+    }
     followGen++;
     motion++;
     followX = 0;
@@ -1445,9 +1449,13 @@ const SCRIPT: &str = r#"
       leaf.style.cssText = "position:fixed;inset:0;z-index:5;pointer-events:none;background:" + PAPER + ";will-change:transform";
       document.documentElement.appendChild(leaf);
     }
+    leaf.dataset.live = String(live);
     const t0 = performance.now();
     function frame(t) {
-      if (live !== motion || gen !== followGen) return;
+      if (live !== motion || gen !== followGen) {
+        if (leaf.dataset.live === String(live)) leaf.remove();
+        return;
+      }
       const u = Math.min(1, (t - t0) / DURATION);
       const eased = (1 - Math.cos(Math.PI * u)) / 2;
       leaf.style.transform = "translate3d(" + (fromX + (targetX - fromX) * eased) + "px,0,0)";
@@ -1455,7 +1463,10 @@ const SCRIPT: &str = r#"
         requestAnimationFrame(frame);
         return;
       }
-      if (live !== motion || gen !== followGen) return;
+      if (live !== motion || gen !== followGen) {
+        if (leaf.dataset.live === String(live)) leaf.remove();
+        return;
+      }
       leaf.remove();
     }
     requestAnimationFrame(frame);
@@ -1675,6 +1686,9 @@ const SCRIPT: &str = r#"
   }
   function slide(box, delta, token, source) {
     seek(box.w * (box.page + delta - 1));
+    const previous = document.getElementById("spike-leaf");
+    if (previous) previous.remove();
+    motion++;
     const live = motion;
     const leaf = document.createElement("div");
     leaf.id = "spike-leaf";

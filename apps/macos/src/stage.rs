@@ -558,6 +558,8 @@ struct State {
     shelf_started: Option<Instant>,
     side_leg: u64,
     side_started: Option<Instant>,
+    chat_leg: u64,
+    chat_started: Option<Instant>,
     shelf_alpha: f64,
     find: Option<FindJob>,
     find_paint: Vec<FindPaint>,
@@ -1995,7 +1997,19 @@ impl State {
         } else {
             0
         };
-        let pumped = pump_ease(trip_elapsed, shelf_elapsed, side_elapsed);
+        let chat_leg = crate::ease::chat_leg();
+        if chat_leg != self.chat_leg {
+            self.chat_leg = chat_leg;
+            self.chat_started = Some(Instant::now());
+        }
+        let chat_elapsed = if crate::ease::chat_moving() {
+            self.chat_started
+                .map(|started| started.elapsed().as_millis().min(u128::from(u32::MAX)) as u32)
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let pumped = pump_ease(trip_elapsed, shelf_elapsed, side_elapsed, chat_elapsed);
         if pumped.trip_moving {
             schedule_chrome_pump(view, 0.016);
         }
@@ -2003,6 +2017,9 @@ impl State {
             schedule_chrome_pump(view, 0.016);
         }
         if pumped.side_moving {
+            schedule_chrome_pump(view, 0.016);
+        }
+        if pumped.chat_moving {
             schedule_chrome_pump(view, 0.016);
         }
         if pumped.emit {
@@ -2015,6 +2032,8 @@ impl State {
                     "shelf_leg": crate::shelf_pass::leg(),
                     "side": crate::ease::sidebar_amount(),
                     "side_leg": crate::ease::sidebar_leg(),
+                    "chat": crate::ease::chat_amount(),
+                    "chat_leg": crate::ease::chat_leg(),
                 }),
             );
         }
@@ -4842,6 +4861,8 @@ impl Stage {
             shelf_started: None,
             side_leg: 0,
             side_started: None,
+            chat_leg: 0,
+            chat_started: None,
             shelf_alpha: -1.0,
             find: None,
             find_paint: Vec::new(),
@@ -5330,12 +5351,18 @@ pub(crate) struct EasePump {
     pub trip_moving: bool,
     pub shelf_moving: bool,
     pub side_moving: bool,
+    pub chat_moving: bool,
     pub trip: crate::ease::Trip,
 }
 
 /// The production clock `sync_ease` runs. `trip_was` is the trip before
 /// `ease::advance`, and the emit flag stays on for the landing call.
-pub(crate) fn pump_ease(trip_elapsed: u32, shelf_elapsed: u32, side_elapsed: u32) -> EasePump {
+pub(crate) fn pump_ease(
+    trip_elapsed: u32,
+    shelf_elapsed: u32,
+    side_elapsed: u32,
+    chat_elapsed: u32,
+) -> EasePump {
     let trip = crate::ease::current();
     let trip_was = trip.moving();
     let trip = if trip_was {
@@ -5351,11 +5378,16 @@ pub(crate) fn pump_ease(trip_elapsed: u32, shelf_elapsed: u32, side_elapsed: u32
     if side_was {
         crate::ease::advance_sidebar(side_elapsed);
     }
+    let chat_was = crate::ease::chat_moving();
+    if chat_was {
+        crate::ease::advance_chat(chat_elapsed);
+    }
     EasePump {
-        emit: ease_tick_due(trip.moving(), trip_was, shelf_was) || side_was,
+        emit: ease_tick_due(trip.moving(), trip_was, shelf_was) || side_was || chat_was,
         trip_moving: trip.moving(),
         shelf_moving: crate::shelf_pass::moving(),
         side_moving: crate::ease::sidebar_moving(),
+        chat_moving: crate::ease::chat_moving(),
         trip,
     }
 }
@@ -5370,15 +5402,15 @@ mod tests {
         crate::ease::settle(false, false);
         crate::ease::retarget(true, true);
         assert!(crate::ease::current().moving());
-        let early = pump_ease(0, 0, 0);
+        let early = pump_ease(0, 0, 0, 0);
         assert!(early.emit);
         assert!(early.trip_moving);
         assert!(crate::ease::current().moving());
-        let landed = pump_ease(10_000, 0, 0);
+        let landed = pump_ease(10_000, 0, 0, 0);
         assert!(landed.emit);
         assert!(!landed.trip_moving);
         assert!(!crate::ease::current().moving());
-        let idle = pump_ease(10_000, 0, 0);
+        let idle = pump_ease(10_000, 0, 0, 0);
         assert!(!idle.emit);
         assert!(!idle.trip_moving);
 
@@ -5387,14 +5419,14 @@ mod tests {
         crate::shelf_pass::intend_reading("a.pdf", None);
         assert!(crate::shelf_pass::moving());
         assert!(!crate::ease::current().moving());
-        let shelf_early = pump_ease(0, 0, 0);
+        let shelf_early = pump_ease(0, 0, 0, 0);
         assert!(shelf_early.emit);
         assert!(shelf_early.shelf_moving);
-        let shelf_landed = pump_ease(0, 10_000, 0);
+        let shelf_landed = pump_ease(0, 10_000, 0, 0);
         assert!(shelf_landed.emit);
         assert!(!shelf_landed.shelf_moving);
         assert!(!crate::shelf_pass::moving());
-        let shelf_idle = pump_ease(0, 10_000, 0);
+        let shelf_idle = pump_ease(0, 10_000, 0, 0);
         assert!(!shelf_idle.emit);
         crate::shelf_pass::reset();
         crate::ease::settle(false, false);

@@ -670,6 +670,21 @@ fn reading_sidebar_column(shown: bool) -> f64 {
     sidebar_column(shown)
 }
 
+fn chat_column(shown: bool, sidebar_w: f64, window_w: f64) -> f64 {
+    let fits = crate::tokens::chat_fits(window_w as f32, sidebar_w as f32);
+    if crate::shelf_pass::moving() || !fits {
+        return if shown && fits { CHAT_W } else { 0.0 };
+    }
+    if let Some(width) = crate::ease::chat_eased_width() {
+        return width;
+    }
+    if shown {
+        CHAT_W
+    } else {
+        0.0
+    }
+}
+
 /// The back control follows the sidebar edge and stays to the right of the
 /// toggle. `clear_x` is the hidden seat, just past that toggle.
 fn reading_back_x(sidebar_w: f64, clear_x: f64) -> f64 {
@@ -683,13 +698,7 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
     let (sidebar_w, chat_w, inset, radius, shadow, gray) = match input.form {
         Form::Full { sidebar, chat } => {
             let sidebar_w = sidebar_column(sidebar.shown());
-            let chat_w = if chat.shown()
-                && crate::tokens::chat_fits(window.width as f32, sidebar_w as f32)
-            {
-                CHAT_W
-            } else {
-                0.0
-            };
+            let chat_w = chat_column(chat.shown(), sidebar_w, window.width);
             (sidebar_w, chat_w, INSET, RADIUS, true, true)
         }
         Form::PageAndPanel { sidebar, margin } => {
@@ -2327,7 +2336,10 @@ fn paint(
         ));
     }
     if let Some(rect) = placed.chat {
-        root = root.child(fade_layer(grid, chat_pane(Some(rect), form, &library)));
+        root = root.child(fade_layer(
+            grid,
+            chat_pane(Some(rect), form, &library, stage.clone()),
+        ));
     }
     if let CardBox::Placed { rect, radius, .. } = placed.card {
         root = root.child(fade_layer(
@@ -2357,14 +2369,18 @@ fn paint(
         root = root.child(sidebar_toggle_button(
             crate::tokens::chrome_row(placed.chrome),
             form,
-            stage,
+            stage.clone(),
             None,
         ));
     }
     if placed.chat.is_none() && matches!(form.get(), Form::Full { .. }) {
+        let sidebar_w = placed.sidebar.map(|side| side.w).unwrap_or(0.0);
+        let fits = crate::tokens::chat_fits(window.width as f32, sidebar_w as f32);
         root = root.child(panel_toggle_button(
             form,
             true,
+            fits,
+            stage,
             crate::tokens::chrome_row(placed.chrome),
         ));
     }
@@ -2586,6 +2602,27 @@ fn panel_command(current: Form, floating: bool) -> Form {
         },
         _ => step(current, Command::TogglePanel),
     }
+}
+
+/// The shelf chat toggle. A window that cannot fit the panel does not ease,
+/// and a floating click on an already shown panel does not record Hidden.
+pub(crate) fn commit_chat(current: Form, floating: bool, fits: bool) -> Form {
+    let next = if floating && !fits {
+        panel_command(current, true)
+    } else if floating && matches!(current, Form::Full { .. }) && crate::ease::chat_moving() {
+        step(current, Command::TogglePanel)
+    } else {
+        panel_command(current, floating)
+    };
+    if next == current || !fits {
+        return next;
+    }
+    if let (Form::Full { chat: before, .. }, Form::Full { chat: after, .. }) = (current, next) {
+        if before != after {
+            crate::ease::follow_chat(before.shown(), after.shown());
+        }
+    }
+    next
 }
 
 thread_local! {
@@ -4407,6 +4444,8 @@ fn margin_toggle(
 fn panel_toggle_button(
     form: Signal<Form>,
     floating: bool,
+    fits: bool,
+    stage: Option<ElementRef>,
     row: crate::tokens::ChromeRow,
 ) -> AnyElement {
     let mut button = view()
@@ -4419,7 +4458,11 @@ fn panel_toggle_button(
         .accessible(true)
         .label("对话")
         .on_press(move || {
-            form.set(panel_command(form.get(), floating));
+            let next = commit_chat(form.get(), floating, fits);
+            form.set(next);
+            if let Some(stage) = stage.clone() {
+                stage.command("chat", serde_json::json!(null));
+            }
         });
     if floating {
         button = button
@@ -4650,7 +4693,12 @@ fn glyph_box(name: &str, solid: bool, size: f32, hex: Option<&str>) -> AnyElemen
     }
 }
 
-fn chat_pane(rect: Option<Rect>, form: Signal<Form>, library: &LibraryIn) -> AnyElement {
+fn chat_pane(
+    rect: Option<Rect>,
+    form: Signal<Form>,
+    library: &LibraryIn,
+    stage: Option<ElementRef>,
+) -> AnyElement {
     let chip = library
         .continue_reading
         .first()
@@ -4665,13 +4713,13 @@ fn chat_pane(rect: Option<Rect>, form: Signal<Form>, library: &LibraryIn) -> Any
             .w(px(rect.w as f32))
             .h(px(rect.h as f32));
     }
-    pane.child(chat_head(form))
+    pane.child(chat_head(form, stage))
         .child(chat_thread(library))
         .child(composer(&chip))
         .into_element()
 }
 
-fn chat_head(form: Signal<Form>) -> AnyElement {
+fn chat_head(form: Signal<Form>, stage: Option<ElementRef>) -> AnyElement {
     view()
         .h(px(crate::tokens::CHAT_HEAD_H))
         .px(px(crate::tokens::CHAT_PAD_X))
@@ -4713,6 +4761,8 @@ fn chat_head(form: Signal<Form>) -> AnyElement {
                 .child(panel_toggle_button(
                     form,
                     false,
+                    true,
+                    stage,
                     crate::tokens::chrome_row(chrome_off()),
                 )),
         )

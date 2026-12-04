@@ -1421,13 +1421,21 @@ const SCRIPT: &str = r#"
     flying = "";
     flyingDelta = 0;
   }
+  function shiftOf(transform) {
+    if (!transform || transform === "none") return null;
+    const found = /translate3d\(([-0-9.]+)px/.exec(transform);
+    return found ? parseFloat(found[1]) || 0 : null;
+  }
   function paperShift() {
     const leaf = document.getElementById("spike-leaf");
-    if (!leaf || !leaf.style || !leaf.style.transform) return 0;
-    const found = /translate3d\(([-0-9.]+)px/.exec(leaf.style.transform);
-    return found ? parseFloat(found[1]) || 0 : 0;
+    if (leaf && leaf.style) {
+      const painted = shiftOf(leaf.style.transform);
+      if (painted != null) return painted;
+    }
+    const finger = shiftOf(root.style.transform);
+    return finger == null ? 0 : finger;
   }
-  function retargetLeaf(fromPage, toIndex, gen) {
+  function retargetLeaf(fromPage, toIndex, gen, done) {
     const box = column();
     const fromX = paperShift();
     const width = box.w || 0;
@@ -1440,6 +1448,7 @@ const SCRIPT: &str = r#"
     if (window.spikeReduce || !(width > 0) || Math.abs(fromX - targetX) < 0.5) {
       const gone = document.getElementById("spike-leaf");
       if (gone) gone.remove();
+      if (done) done();
       return;
     }
     let leaf = document.getElementById("spike-leaf");
@@ -1449,6 +1458,8 @@ const SCRIPT: &str = r#"
       leaf.style.cssText = "position:fixed;inset:0;z-index:5;pointer-events:none;background:" + PAPER + ";will-change:transform";
       document.documentElement.appendChild(leaf);
     }
+    leaf.style.transform = "translate3d(" + fromX + "px,0,0)";
+    root.style.transform = "none";
     const t0 = performance.now();
     function frame(t) {
       if (live !== motion || gen !== followGen) return;
@@ -1460,6 +1471,7 @@ const SCRIPT: &str = r#"
         return;
       }
       if (live !== motion || gen !== followGen) return;
+      if (done) done();
       leaf.remove();
     }
     requestAnimationFrame(frame);
@@ -1478,6 +1490,7 @@ const SCRIPT: &str = r#"
           post({ pinned: offset, missed: true });
           return;
         }
+        const prevScroll = root.scrollLeft || 0;
         const prev = root.style.transform;
         root.style.transform = 'none';
         root.scrollLeft = 0;
@@ -1487,16 +1500,25 @@ const SCRIPT: &str = r#"
         const rect = range.getBoundingClientRect();
         const w = columnStride();
         const index = Math.max(0, Math.floor((rect.left + 8) / w));
+        root.scrollLeft = prevScroll;
         root.style.transform = prev;
         if (gen !== followGen) return;
         const fromPage = column().page;
-        seek(index * w);
-        if (ease) retargetLeaf(fromPage, index, gen);
-        settled = column().page;
-        measured = false;
         const landed = { pinned: offset };
         if (holdGoal) landed.kind = "anchor";
         holdGoal = 0;
+        if (ease) {
+          retargetLeaf(fromPage, index, gen, function () {
+            seek(index * w);
+            settled = column().page;
+            measured = false;
+            post(landed);
+          });
+          return;
+        }
+        seek(index * w);
+        settled = column().page;
+        measured = false;
         post(landed);
       });
     });
@@ -1524,7 +1546,6 @@ const SCRIPT: &str = r#"
     busy = false;
     window.spikeBusy = false;
     committing = false;
-    root.style.transform = "none";
   };
   window.spikeReveal = function (offset, ease) {
     if (!ease || window.spikeReduce) {
@@ -1551,7 +1572,6 @@ const SCRIPT: &str = r#"
     busy = false;
     window.spikeBusy = false;
     committing = false;
-    root.style.transform = "none";
     const gen = followGen;
     if (window.spikeJustify && window.spikeJustify.whenVisibleCommitted) {
       window.spikeJustify.whenVisibleCommitted().then(function () {

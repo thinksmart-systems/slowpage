@@ -5295,8 +5295,8 @@ fn remember_covers(library: &LibraryIn) {
             return;
         }
         if same {
-            let live: HashSet<&str> = cache.live.iter().map(String::as_str).collect();
-            cache.cards.retain(|id, _| live.contains(id.as_str()));
+            let live: HashSet<String> = cache.live.iter().cloned().collect();
+            cache.cards.retain(|id, _| live.contains(id));
             cache.holding = false;
             return;
         }

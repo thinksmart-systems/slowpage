@@ -1449,13 +1449,9 @@ const SCRIPT: &str = r#"
       leaf.style.cssText = "position:fixed;inset:0;z-index:5;pointer-events:none;background:" + PAPER + ";will-change:transform";
       document.documentElement.appendChild(leaf);
     }
-    leaf.dataset.live = String(live);
     const t0 = performance.now();
     function frame(t) {
-      if (live !== motion || gen !== followGen) {
-        if (leaf.dataset.live === String(live)) leaf.remove();
-        return;
-      }
+      if (live !== motion || gen !== followGen) return;
       const u = Math.min(1, (t - t0) / DURATION);
       const eased = (1 - Math.cos(Math.PI * u)) / 2;
       leaf.style.transform = "translate3d(" + (fromX + (targetX - fromX) * eased) + "px,0,0)";
@@ -1463,10 +1459,7 @@ const SCRIPT: &str = r#"
         requestAnimationFrame(frame);
         return;
       }
-      if (live !== motion || gen !== followGen) {
-        if (leaf.dataset.live === String(live)) leaf.remove();
-        return;
-      }
+      if (live !== motion || gen !== followGen) return;
       leaf.remove();
     }
     requestAnimationFrame(frame);
@@ -1480,6 +1473,8 @@ const SCRIPT: &str = r#"
         const found = locate(offset);
         if (!found) {
           holdGoal = 0;
+          const sheet = document.getElementById("spike-leaf");
+          if (sheet) sheet.remove();
           post({ pinned: offset, missed: true });
           return;
         }

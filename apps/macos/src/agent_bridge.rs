@@ -703,6 +703,7 @@ mod tests {
                 signal(false),
                 signal(0u64),
                 handles.search_query,
+                None,
                 |_| {},
                 |_, _| {},
             );

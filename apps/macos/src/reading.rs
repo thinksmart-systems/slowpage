@@ -1394,6 +1394,10 @@ const SCRIPT: &str = r#"
   }
   function endFollow() {
     if (flying === "restore" || (flying === "user" && !committing)) releaseFlying();
+    else if (!committing) {
+      const sheet = document.getElementById("spike-leaf");
+      if (sheet) sheet.remove();
+    }
     followGen++;
     motion++;
     followX = 0;
@@ -1417,7 +1421,62 @@ const SCRIPT: &str = r#"
     flying = "";
     flyingDelta = 0;
   }
-  function revealAt(offset, gen) {
+  function shiftOf(transform) {
+    if (!transform || transform === "none") return null;
+    const found = /translate3d\(([-0-9.]+)px/.exec(transform);
+    return found ? parseFloat(found[1]) || 0 : null;
+  }
+  function paperShift() {
+    const leaf = document.getElementById("spike-leaf");
+    if (leaf && leaf.style) {
+      const painted = shiftOf(leaf.style.transform);
+      if (painted != null) return painted;
+    }
+    const finger = shiftOf(root.style.transform);
+    return finger == null ? 0 : finger;
+  }
+  function retargetLeaf(fromPage, toIndex, gen, done) {
+    const box = column();
+    const fromX = paperShift();
+    const width = box.w || 0;
+    const toPage = toIndex + 1;
+    let targetX = 0;
+    if (toPage > fromPage) targetX = width;
+    else if (toPage < fromPage) targetX = -width;
+    motion++;
+    const live = motion;
+    if (window.spikeReduce || !(width > 0) || Math.abs(fromX - targetX) < 0.5) {
+      const gone = document.getElementById("spike-leaf");
+      if (gone) gone.remove();
+      if (done) done();
+      return;
+    }
+    let leaf = document.getElementById("spike-leaf");
+    if (!leaf) {
+      leaf = document.createElement("div");
+      leaf.id = "spike-leaf";
+      leaf.style.cssText = "position:fixed;inset:0;z-index:5;pointer-events:none;background:" + PAPER + ";will-change:transform";
+      document.documentElement.appendChild(leaf);
+    }
+    leaf.style.transform = "translate3d(" + fromX + "px,0,0)";
+    root.style.transform = "none";
+    const t0 = performance.now();
+    function frame(t) {
+      if (live !== motion || gen !== followGen) return;
+      const u = Math.min(1, (t - t0) / DURATION);
+      const eased = (1 - Math.cos(Math.PI * u)) / 2;
+      leaf.style.transform = "translate3d(" + (fromX + (targetX - fromX) * eased) + "px,0,0)";
+      if (u < 1) {
+        requestAnimationFrame(frame);
+        return;
+      }
+      if (live !== motion || gen !== followGen) return;
+      if (done) done();
+      leaf.remove();
+    }
+    requestAnimationFrame(frame);
+  }
+  function revealAt(offset, gen, ease) {
     if (gen !== followGen) return;
     requestAnimationFrame(function () {
       if (gen !== followGen) return;
@@ -1426,9 +1485,12 @@ const SCRIPT: &str = r#"
         const found = locate(offset);
         if (!found) {
           holdGoal = 0;
+          const sheet = document.getElementById("spike-leaf");
+          if (sheet) sheet.remove();
           post({ pinned: offset, missed: true });
           return;
         }
+        const prevScroll = root.scrollLeft || 0;
         const prev = root.style.transform;
         root.style.transform = 'none';
         root.scrollLeft = 0;
@@ -1438,14 +1500,25 @@ const SCRIPT: &str = r#"
         const rect = range.getBoundingClientRect();
         const w = columnStride();
         const index = Math.max(0, Math.floor((rect.left + 8) / w));
+        root.scrollLeft = prevScroll;
         root.style.transform = prev;
         if (gen !== followGen) return;
-        seek(index * w);
-        settled = column().page;
-        measured = false;
+        const fromPage = column().page;
         const landed = { pinned: offset };
         if (holdGoal) landed.kind = "anchor";
         holdGoal = 0;
+        if (ease) {
+          retargetLeaf(fromPage, index, gen, function () {
+            seek(index * w);
+            settled = column().page;
+            measured = false;
+            post(landed);
+          });
+          return;
+        }
+        seek(index * w);
+        settled = column().page;
+        measured = false;
         post(landed);
       });
     });
@@ -1454,16 +1527,59 @@ const SCRIPT: &str = r#"
     window.__spikeLoad = load | 0;
     pageLoad = window.__spikeLoad;
   };
-  window.spikeReveal = function (offset) {
-    endFollow();
+  window.spikeHoldLeaf = function () {
+    if (committing || queuedToken) {
+      var token = commitToken;
+      var waiting = queuedToken;
+      commitToken = 0;
+      if (token) post({ swipe: token, dropped: true });
+      if (waiting) post({ swipe: waiting, dropped: true });
+    }
+    motion++;
+    followGen++;
+    followX = 0;
+    queued = 0;
+    queuedToken = 0;
+    queuedSource = "";
+    flying = "";
+    flyingDelta = 0;
+    busy = false;
+    window.spikeBusy = false;
+    committing = false;
+  };
+  window.spikeReveal = function (offset, ease) {
+    if (!ease || window.spikeReduce) {
+      endFollow();
+      const gen = followGen;
+      if (window.spikeJustify && window.spikeJustify.whenVisibleCommitted) {
+        window.spikeJustify.whenVisibleCommitted().then(function () {
+          if (gen !== followGen) return;
+          revealAt(offset, gen);
+        });
+      } else {
+        revealAt(offset, gen);
+      }
+      return;
+    }
+    motion++;
+    followGen++;
+    followX = 0;
+    queued = 0;
+    queuedToken = 0;
+    queuedSource = "";
+    flying = "";
+    flyingDelta = 0;
+    busy = false;
+    window.spikeBusy = false;
+    committing = false;
     const gen = followGen;
     if (window.spikeJustify && window.spikeJustify.whenVisibleCommitted) {
       window.spikeJustify.whenVisibleCommitted().then(function () {
         if (gen !== followGen) return;
-        revealAt(offset, gen);
+        revealAt(offset, gen, true);
       });
     } else {
-      revealAt(offset, gen);
+      revealAt(offset, gen, true);
     }
   };
   window.spikeAlign = function (id) {
@@ -1585,6 +1701,9 @@ const SCRIPT: &str = r#"
   }
   function slide(box, delta, token, source) {
     seek(box.w * (box.page + delta - 1));
+    const previous = document.getElementById("spike-leaf");
+    if (previous) previous.remove();
+    motion++;
     const live = motion;
     const leaf = document.createElement("div");
     leaf.id = "spike-leaf";

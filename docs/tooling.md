@@ -1,6 +1,6 @@
 # Tooling
 
-SuperReader is moving toward **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks. The Cargo workspace root is the repo `Cargo.toml`. The NSH macOS app is `apps/macos`. The other libraries stay under `spikes/`. `crates/superreader-typeset` is excluded and stays on its own graph.
+SuperReader is moving toward **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks. The Cargo workspace root is the repo `Cargo.toml`. The NSH macOS app is `apps/macos`. The libraries `report`, `pdf`, `epub`, `measure`, `bold-word-starts`, `icon`, and `library` live under `crates/`. `spikes/` keeps the time-boxed `justify` experiment, `fetch-fixtures.sh`, and `rust-toolchain.toml`. `crates/superreader-typeset` is excluded and stays on its own graph.
 
 ## `just` recipes
 
@@ -34,7 +34,7 @@ Do not invoke `scripts/verify` directly; always use **`just verify`** so the loc
 | File | Lines | Purpose | Replacement | Keep? |
 |------|------:|---------|-------------|-------|
 | `scripts/verify` | 3518 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | **Phase 2:** shell + small Rust helpers (xtask) in incremental steps; same behavior as today | **Keep** until migration; do not add new Python |
-| `spikes/epub/fixtures/build_books.py` | 186 | Build minimal EPUB fixtures with Literata for epub crate tests | **Keep** (fixture generator; low churn) or **Phase 2:** Rust in `xtask` | **Keep** for Phase 1 |
+| `crates/epub/fixtures/build_books.py` | 186 | Build minimal EPUB fixtures with Literata for epub crate tests | **Keep** (fixture generator; low churn) or **Phase 2:** Rust in `xtask` | **Keep** until the fixture xtask |
 
 Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask`) instead.
 
@@ -43,7 +43,7 @@ Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask
 Planned once branches that touch the app and `scripts/verify` have landed (PRs #8, #10, #13, #14, #15, panel shell, Books-white, and related):
 
 1. **Workspace root** — The repo-root `Cargo.toml` / `Cargo.lock` is in place because the app left `spikes/`. `cargo fmt --all` and a verify run on morris-mac are still open.
-2. **Directory layout** — The NSH macOS app is `apps/macos`. Moving the remaining libraries to `crates/<name>` is still open. `spikes/` still holds those libraries and the time-boxed experiments.
+2. **Directory layout** — The NSH macOS app is `apps/macos`. The seven libraries now live at `crates/<name>` with the same `spike-*` package names. `spikes/` keeps `justify`, `fetch-fixtures.sh`, and `rust-toolchain.toml`.
 3. **Documentation per crate** — `README.md` in each crate directory plus a `//!` crate doc on the library root. Still open.
 4. **CI expansion** — Every workspace crate in `fmt`, `clippy -D warnings`, `test`, and `doc` after clippy is fixed on `spike-shell`, `spike-pdf`, and `spike-epub`. Still open.
 5. **`scripts/verify` migration** — One verifiable slice per PR: doctor and subprocess spawn in shell; parsing of `webkit.json` / summaries in Rust. Still open. This slice only retargeted paths that pointed at `spikes/shell`.
@@ -53,7 +53,7 @@ Phase 1 touches **no** files under `spikes/` or `scripts/verify`.
 
 ## CI scope (Phase 1)
 
-GitHub Actions uses **`working-directory: spikes`**. Cargo walks up to the repo workspace. `cargo deny` does not walk up, so deny checks the repo workspace from the repo root with `--config deny.toml`, then checks `crates/superreader-typeset` on its own graph:
+GitHub Actions runs from the repo root. `spikes/` no longer holds a workspace `Cargo.toml`, so cargo is not started there. `cargo deny` does not walk up, so deny checks the repo workspace from the repo root with `--config deny.toml`, then checks `crates/superreader-typeset` on its own graph:
 
 | Job | Crates / scope |
 |-----|----------------|

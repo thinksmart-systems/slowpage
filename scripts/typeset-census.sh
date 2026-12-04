@@ -61,5 +61,5 @@ if ! echo "91e59f1acb65d7bc77fa2d52fca8b223b893ad837f55c62de3e85fa848e0f293  $de
   fi
 fi
 
-python3 spikes/epub/fixtures/check_zhaohua.py
+python3 crates/epub/fixtures/check_zhaohua.py
 python3 scripts/typeset-gate --ci

@@ -14,11 +14,11 @@ name = "material_host"
 harness = false
 
 [dependencies]
-spike-report = { path = "../../spikes/report" }
-spike-pdf = { path = "../../spikes/pdf" }
-spike-epub = { path = "../../spikes/epub" }
-spike-bold-word-starts = { path = "../../spikes/bold-word-starts" }
-spike-library = { path = "../../spikes/library" }
+spike-report = { path = "../../crates/report" }
+spike-pdf = { path = "../../crates/pdf" }
+spike-epub = { path = "../../crates/epub" }
+spike-bold-word-starts = { path = "../../crates/bold-word-starts" }
+spike-library = { path = "../../crates/library" }
 superreader-typeset = { path = "../../crates/superreader-typeset" }
 nsh-core = "=0.8.0"
 nsh-base = "=0.8.0"
@@ -36,4 +36,4 @@ block2 = "0.6"
 resvg = { version = "0.50.0", default-features = false }
 
 [dev-dependencies]
-spike-library = { path = "../../spikes/library", features = ["fixture"] }
+spike-library = { path = "../../crates/library", features = ["fixture"] }

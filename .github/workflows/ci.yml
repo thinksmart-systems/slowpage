@@ -200,6 +200,11 @@ jobs:
             cards_paper_and_margin_cards_stay_opaque_white \
             the_card_inset_is_six_on_every_side_and_immersive_is_flush \
             reduce_motion_skips_the_ease_and_lands_on_the_same_frame \
+            the_margin_column_eases_open_and_closed_on_the_cosine \
+            a_margin_toggle_reverses_from_the_current_pose \
+            reduce_motion_snaps_the_margin_column \
+            an_immersive_trip_keeps_the_margin_from_starting_its_own \
+            a_shelf_flight_keeps_a_margin_toggle_from_easing \
             reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
             reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha \
             | tee "$log"
@@ -308,6 +313,11 @@ jobs:
             cards_paper_and_margin_cards_stay_opaque_white \
             the_card_inset_is_six_on_every_side_and_immersive_is_flush \
             reduce_motion_skips_the_ease_and_lands_on_the_same_frame \
+            the_margin_column_eases_open_and_closed_on_the_cosine \
+            a_margin_toggle_reverses_from_the_current_pose \
+            reduce_motion_snaps_the_margin_column \
+            an_immersive_trip_keeps_the_margin_from_starting_its_own \
+            a_shelf_flight_keeps_a_margin_toggle_from_easing \
             reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
             reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha
           do

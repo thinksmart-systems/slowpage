@@ -249,19 +249,26 @@ pub fn retarget(immersive: bool, margin: bool) -> Trip {
 
 pub fn follow_margin(shown: bool) {
     let trip = current();
-    if trip.moving() || trip.u() > 1e-3 {
+    if trip.u() > 1e-3 {
         return;
     }
-    let pose = trip.pose();
-    let already = if shown {
-        pose.shown >= 1.0 - 1e-6
-    } else {
-        pose.hidden >= 1.0 - 1e-6
-    };
-    if already {
+    if !trip.moving() {
+        let pose = trip.pose();
+        let landed = if shown {
+            pose.shown >= 1.0 - 1e-6
+        } else {
+            pose.hidden >= 1.0 - 1e-6
+        };
+        if landed {
+            return;
+        }
+    }
+    if crate::shelf_pass::moving() {
+        settle(false, shown);
         return;
     }
-    settle(false, shown);
+    let mut trip = lock();
+    *trip = (*trip).aim(false, shown);
 }
 
 pub fn advance(elapsed_ms: u32) -> Trip {
@@ -858,5 +865,205 @@ mod tests {
         near(half.card, 87.0, 4.5, 1168.5, 891.0);
         let done = present(1440.0, 900.0, 0.0, advance(80));
         near(done.card, 6.0, 6.0, 1188.0, 888.0);
+    }
+
+    struct MotionReset;
+    impl Drop for MotionReset {
+        fn drop(&mut self) {
+            crate::material::force_reduce_motion(None);
+            crate::shelf_pass::reset();
+            crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+                sidebar: crate::form::Presence::Hidden,
+                margin: crate::form::Presence::Shown,
+            });
+            settle(false, true);
+        }
+    }
+
+    fn quiet_reading() {
+        crate::material::force_reduce_motion(Some(false));
+        crate::shelf_pass::reset();
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Hidden,
+            margin: crate::form::Presence::Shown,
+        });
+    }
+
+    fn ease_u(elapsed_ms: u32, span_ms: u32) -> f64 {
+        let t = (f64::from(elapsed_ms) / f64::from(span_ms)).clamp(0.0, 1.0);
+        (1.0 - (std::f64::consts::PI * t).cos()) / 2.0
+    }
+
+    fn assert_page_is_card(frame: Presented) {
+        near(
+            frame.page,
+            frame.card.x,
+            frame.card.y,
+            frame.card.w,
+            frame.card.h,
+        );
+    }
+
+    fn assert_margin_blend(frame: Presented, shown_amt: f64) {
+        let width = 1440.0;
+        let height = 900.0;
+        let hidden_w = width - INSET * 2.0;
+        let hidden_h = height - INSET * 2.0;
+        let card_w = hidden_w - crate::form::MARGIN_W * shown_amt;
+        near(frame.card, INSET, INSET, card_w, hidden_h);
+        let margin_w = crate::form::MARGIN_W * shown_amt;
+        if margin_w <= 0.5 {
+            assert!(frame.margin.is_none(), "{:?}", frame.margin);
+            return;
+        }
+        let margin = frame.margin.expect("column");
+        near(margin, width - margin_w, 0.0, margin_w, height);
+        let card_right = frame.card.x + frame.card.w;
+        assert!(
+            (margin.x - card_right - INSET).abs() < 0.05,
+            "card right {card_right} margin {margin:?}"
+        );
+        assert!((margin.x + margin.w - width).abs() < 0.05, "{margin:?}");
+        assert!(!frame.covers);
+    }
+
+    #[test]
+    fn the_margin_column_eases_open_and_closed_on_the_cosine() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, false);
+        follow_margin(true);
+        let opening = current();
+        assert!(opening.moving());
+        assert_eq!(opening.span_ms, EASE_MS);
+        let start = present(1440.0, 900.0, 0.0, advance(0));
+        assert_margin_blend(start, 0.0);
+        assert_page_is_card(start);
+        for elapsed in [40_u32, 80, 120] {
+            let frame = present(1440.0, 900.0, 0.0, advance(elapsed));
+            assert_margin_blend(frame, ease_u(elapsed, EASE_MS));
+        }
+        let open = present(1440.0, 900.0, 0.0, advance(EASE_MS));
+        assert!(!current().moving());
+        assert_margin_blend(open, 1.0);
+        assert_page_is_card(open);
+        near(open.margin.unwrap(), 1200.0, 0.0, 240.0, 900.0);
+
+        follow_margin(false);
+        let closing = current();
+        assert!(closing.moving());
+        assert_eq!(closing.span_ms, EASE_MS);
+        let close_start = present(1440.0, 900.0, 0.0, advance(0));
+        assert_margin_blend(close_start, 1.0);
+        assert_page_is_card(close_start);
+        for elapsed in [40_u32, 80, 120] {
+            let frame = present(1440.0, 900.0, 0.0, advance(elapsed));
+            assert_margin_blend(frame, 1.0 - ease_u(elapsed, EASE_MS));
+        }
+        let closed = present(1440.0, 900.0, 0.0, advance(EASE_MS));
+        assert!(!current().moving());
+        assert_margin_blend(closed, 0.0);
+        assert_page_is_card(closed);
+        assert!(closed.margin.is_none());
+    }
+
+    #[test]
+    fn a_margin_toggle_reverses_from_the_current_pose() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, false);
+        follow_margin(true);
+        let mid = present(1440.0, 900.0, 0.0, advance(80));
+        let mid_shown = ease_u(80, EASE_MS);
+        assert_margin_blend(mid, mid_shown);
+        let leg = current().leg();
+        follow_margin(true);
+        assert_eq!(current().leg(), leg);
+        let held = present(1440.0, 900.0, 0.0, current());
+        near(held.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
+        follow_margin(false);
+        let turned = current();
+        assert_ne!(turned.leg(), leg);
+        assert!(turned.moving());
+        assert_eq!(turned.span_ms, 80);
+        let at_turn = present(1440.0, 900.0, 0.0, advance(0));
+        assert_margin_blend(at_turn, mid_shown);
+        near(at_turn.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
+        let sample = 20_u32;
+        let returning = present(1440.0, 900.0, 0.0, advance(sample));
+        let shown_amt = mid_shown * (1.0 - ease_u(sample, turned.span_ms));
+        assert_margin_blend(returning, shown_amt);
+        assert!((returning.card.w - mid.card.w).abs() > 1.0);
+        assert!((returning.card.w - (1440.0 - INSET * 2.0)).abs() > 1.0);
+        let done = present(1440.0, 900.0, 0.0, advance(turned.span_ms));
+        assert!(!current().moving());
+        assert_margin_blend(done, 0.0);
+        assert_page_is_card(done);
+    }
+
+    #[test]
+    fn reduce_motion_snaps_the_margin_column() {
+        let _reset = MotionReset;
+        quiet_reading();
+        crate::material::force_reduce_motion(Some(true));
+        settle(false, false);
+        follow_margin(true);
+        let opened = current();
+        assert_eq!(opened.span_ms, 0);
+        assert!(!opened.moving());
+        let shown = present(1440.0, 900.0, 0.0, opened);
+        assert_margin_blend(shown, 1.0);
+        assert_page_is_card(shown);
+        follow_margin(false);
+        let closed_trip = current();
+        assert_eq!(closed_trip.span_ms, 0);
+        assert!(!closed_trip.moving());
+        let hidden = present(1440.0, 900.0, 0.0, closed_trip);
+        assert_margin_blend(hidden, 0.0);
+        assert_page_is_card(hidden);
+        assert!(hidden.margin.is_none());
+    }
+
+    #[test]
+    fn an_immersive_trip_keeps_the_margin_from_starting_its_own() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(true, true);
+        let leg = current().leg();
+        follow_margin(false);
+        follow_margin(true);
+        assert_eq!(current().leg(), leg);
+        assert!((current().u() - 1.0).abs() < 1e-6);
+        assert!(!current().moving());
+        let leaving = retarget(false, true);
+        assert_eq!(leaving.span_ms, EASE_MS);
+        assert!(leaving.moving());
+        let mid = present(1440.0, 900.0, 0.0, advance(40));
+        let leave_leg = current().leg();
+        let leave_u = current().u();
+        follow_margin(true);
+        follow_margin(false);
+        assert_eq!(current().leg(), leave_leg);
+        assert!((current().u() - leave_u).abs() < 1e-9);
+        let again = present(1440.0, 900.0, 0.0, current());
+        near(again.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
+        near(again.page, mid.page.x, mid.page.y, mid.page.w, mid.page.h);
+    }
+
+    #[test]
+    fn a_shelf_flight_keeps_a_margin_toggle_from_easing() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, false);
+        crate::shelf_pass::intend_reading("a.pdf", None);
+        assert!(crate::shelf_pass::moving());
+        follow_margin(true);
+        assert_eq!(current().span_ms, 0);
+        assert!(!current().moving());
+        crate::shelf_pass::advance(10_000);
+        assert!(!crate::shelf_pass::moving());
+        let landed = present(1440.0, 900.0, 0.0, current());
+        assert_margin_blend(landed, 1.0);
+        assert_page_is_card(landed);
     }
 }

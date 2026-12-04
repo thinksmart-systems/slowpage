@@ -1417,7 +1417,50 @@ const SCRIPT: &str = r#"
     flying = "";
     flyingDelta = 0;
   }
-  function revealAt(offset, gen) {
+  function paperShift() {
+    const leaf = document.getElementById("spike-leaf");
+    if (!leaf || !leaf.style || !leaf.style.transform) return 0;
+    const found = /translate3d\(([-0-9.]+)px/.exec(leaf.style.transform);
+    return found ? parseFloat(found[1]) || 0 : 0;
+  }
+  function retargetLeaf(fromPage, toIndex, gen) {
+    const box = column();
+    const fromX = paperShift();
+    const width = box.w || 0;
+    const toPage = toIndex + 1;
+    let targetX = 0;
+    if (toPage > fromPage) targetX = width;
+    else if (toPage < fromPage) targetX = -width;
+    motion++;
+    const live = motion;
+    if (window.spikeReduce || !(width > 0) || Math.abs(fromX - targetX) < 0.5) {
+      const gone = document.getElementById("spike-leaf");
+      if (gone) gone.remove();
+      return;
+    }
+    let leaf = document.getElementById("spike-leaf");
+    if (!leaf) {
+      leaf = document.createElement("div");
+      leaf.id = "spike-leaf";
+      leaf.style.cssText = "position:fixed;inset:0;z-index:5;pointer-events:none;background:" + PAPER + ";will-change:transform";
+      document.documentElement.appendChild(leaf);
+    }
+    const t0 = performance.now();
+    function frame(t) {
+      if (live !== motion || gen !== followGen) return;
+      const u = Math.min(1, (t - t0) / DURATION);
+      const eased = (1 - Math.cos(Math.PI * u)) / 2;
+      leaf.style.transform = "translate3d(" + (fromX + (targetX - fromX) * eased) + "px,0,0)";
+      if (u < 1) {
+        requestAnimationFrame(frame);
+        return;
+      }
+      if (live !== motion || gen !== followGen) return;
+      leaf.remove();
+    }
+    requestAnimationFrame(frame);
+  }
+  function revealAt(offset, gen, ease) {
     if (gen !== followGen) return;
     requestAnimationFrame(function () {
       if (gen !== followGen) return;
@@ -1440,7 +1483,9 @@ const SCRIPT: &str = r#"
         const index = Math.max(0, Math.floor((rect.left + 8) / w));
         root.style.transform = prev;
         if (gen !== followGen) return;
+        const fromPage = column().page;
         seek(index * w);
+        if (ease) retargetLeaf(fromPage, index, gen);
         settled = column().page;
         measured = false;
         const landed = { pinned: offset };
@@ -1454,16 +1499,40 @@ const SCRIPT: &str = r#"
     window.__spikeLoad = load | 0;
     pageLoad = window.__spikeLoad;
   };
-  window.spikeReveal = function (offset) {
-    endFollow();
+  window.spikeReveal = function (offset, ease) {
+    if (!ease || window.spikeReduce) {
+      endFollow();
+      const gen = followGen;
+      if (window.spikeJustify && window.spikeJustify.whenVisibleCommitted) {
+        window.spikeJustify.whenVisibleCommitted().then(function () {
+          if (gen !== followGen) return;
+          revealAt(offset, gen);
+        });
+      } else {
+        revealAt(offset, gen);
+      }
+      return;
+    }
+    motion++;
+    followGen++;
+    followX = 0;
+    queued = 0;
+    queuedToken = 0;
+    queuedSource = "";
+    flying = "";
+    flyingDelta = 0;
+    busy = false;
+    window.spikeBusy = false;
+    committing = false;
+    root.style.transform = "none";
     const gen = followGen;
     if (window.spikeJustify && window.spikeJustify.whenVisibleCommitted) {
       window.spikeJustify.whenVisibleCommitted().then(function () {
         if (gen !== followGen) return;
-        revealAt(offset, gen);
+        revealAt(offset, gen, true);
       });
     } else {
-      revealAt(offset, gen);
+      revealAt(offset, gen, true);
     }
   };
   window.spikeAlign = function (id) {

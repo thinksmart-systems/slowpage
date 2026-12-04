@@ -3480,6 +3480,85 @@ pub enum GlideAt {
     Dropped,
 }
 
+/// The picture a jump retargets. `page` is the page under the paper.
+/// `shift` is how far that page has already moved, in the same points the
+/// 160 ms glide uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PagePose {
+    pub page: usize,
+    pub shift: f64,
+}
+
+/// A contents, link, bookmark, find, or footnote jump. `Rest` is already
+/// there. `Snap` is Reduce Motion, or a card with no width: the caller shows
+/// `page` on this frame. `Glide` is the existing cosine from the pose on
+/// screen, over a fresh 160 ms, with nothing queued behind it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PageJump {
+    Rest,
+    Snap { page: usize },
+    Glide(FingerGlide),
+}
+
+/// Retarget the page glide. The clock starts at the shift already on screen.
+/// A second call uses that shift as `from` and does not keep the previous
+/// destination or a queued turn. Reduce Motion and a zero width do not tween.
+pub fn retarget_page_jump(
+    book: u64,
+    pose: PagePose,
+    target: usize,
+    count: usize,
+    width: f64,
+    reduce: bool,
+) -> PageJump {
+    if count == 0 {
+        return PageJump::Rest;
+    }
+    let target = target.min(count - 1);
+    let page = pose.page.min(count - 1);
+    let shift = if pose.shift.is_finite() {
+        pose.shift
+    } else {
+        0.0
+    };
+    let width = if width.is_finite() {
+        width.max(0.0)
+    } else {
+        0.0
+    };
+    if reduce || width <= 0.0 {
+        return if target == page && shift.abs() < 0.5 {
+            PageJump::Rest
+        } else {
+            PageJump::Snap { page: target }
+        };
+    }
+    let to = if target > page {
+        width
+    } else if target < page {
+        -width
+    } else {
+        0.0
+    };
+    if (shift - to).abs() < 0.5 {
+        return if target == page {
+            PageJump::Rest
+        } else {
+            PageJump::Snap { page: target }
+        };
+    }
+    PageJump::Glide(FingerGlide {
+        book,
+        page,
+        from: shift,
+        to,
+        incoming: (target != page).then_some(target),
+        write: (target != page).then_some(target),
+        queued: 0,
+        token: 0,
+    })
+}
+
 /// The finger-up glide. A changed book writes nothing. The page is written
 /// only when `elapsed_ms` reaches the existing 160 ms and `write` is set.
 pub fn glide_at(glide: &FingerGlide, elapsed_ms: u32, live_book: u64) -> GlideAt {
@@ -6046,6 +6125,225 @@ mod tests {
         assert_eq!(same_store.resume().offset, 12);
         assert_eq!(opened_store.resume().page, 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_page_jump_retargets_on_the_cosine() {
+        let opened = retarget_page_jump(
+            1,
+            PagePose {
+                page: 0,
+                shift: 0.0,
+            },
+            3,
+            10,
+            200.0,
+            false,
+        );
+        let PageJump::Glide(glide) = opened else {
+            panic!("a jump from rest starts the page glide");
+        };
+        assert_eq!(glide.from, 0.0);
+        assert_eq!(glide.to, 200.0);
+        assert_eq!(glide.page, 0);
+        assert_eq!(glide.incoming, Some(3));
+        assert_eq!(glide.write, Some(3));
+        assert_eq!(glide.queued, 0);
+        assert_eq!(glide.token, 0);
+        assert_eq!(
+            glide_at(&glide, 0, 1),
+            GlideAt::Moving {
+                page: 0,
+                shift: 0.0,
+                incoming: Some(3),
+            }
+        );
+        assert_eq!(
+            glide_at(&glide, 80, 1),
+            GlideAt::Moving {
+                page: 0,
+                shift: 100.0,
+                incoming: Some(3),
+            }
+        );
+        assert_eq!(glide_shift(0.0, 200.0, 80), 100.0);
+        assert!(matches!(glide_at(&glide, 159, 1), GlideAt::Moving { .. }));
+        assert_eq!(
+            glide_at(&glide, 160, 1),
+            GlideAt::Landed {
+                page: 3,
+                write: Some(3),
+                queued: 0,
+                token: 0,
+            }
+        );
+        let carried = retarget_page_jump(
+            1,
+            PagePose {
+                page: 0,
+                shift: 100.0,
+            },
+            4,
+            10,
+            200.0,
+            false,
+        );
+        let PageJump::Glide(next) = carried else {
+            panic!("a second jump keeps the shift on screen");
+        };
+        assert_eq!(next.from, 100.0);
+        assert_eq!(next.to, 200.0);
+        assert_eq!(next.incoming, Some(4));
+        assert_eq!(next.queued, 0);
+        assert_eq!(
+            glide_at(&next, 0, 1),
+            GlideAt::Moving {
+                page: 0,
+                shift: 100.0,
+                incoming: Some(4),
+            }
+        );
+        assert_eq!(
+            retarget_page_jump(
+                1,
+                PagePose {
+                    page: 2,
+                    shift: 0.0,
+                },
+                2,
+                10,
+                200.0,
+                false,
+            ),
+            PageJump::Rest
+        );
+        assert_eq!(
+            retarget_page_jump(
+                1,
+                PagePose {
+                    page: 2,
+                    shift: 0.0,
+                },
+                4,
+                10,
+                0.0,
+                false,
+            ),
+            PageJump::Snap { page: 4 }
+        );
+    }
+
+    #[test]
+    fn a_page_jump_reverses_from_the_current_pose() {
+        let back = retarget_page_jump(
+            1,
+            PagePose {
+                page: 1,
+                shift: 80.0,
+            },
+            1,
+            8,
+            200.0,
+            false,
+        );
+        let PageJump::Glide(glide) = back else {
+            panic!("a jump back to the page on screen eases the shift home");
+        };
+        assert_eq!(glide.from, 80.0);
+        assert_eq!(glide.to, 0.0);
+        assert_eq!(glide.write, None);
+        assert_eq!(glide.incoming, None);
+        assert_eq!(glide.queued, 0);
+        assert_eq!(
+            glide_at(&glide, 0, 1),
+            GlideAt::Moving {
+                page: 1,
+                shift: 80.0,
+                incoming: None,
+            }
+        );
+        let home = glide_shift(80.0, 0.0, 80);
+        assert!((home - 40.0).abs() < 1e-9);
+        assert_eq!(
+            glide_at(&glide, 80, 1),
+            GlideAt::Moving {
+                page: 1,
+                shift: home,
+                incoming: None,
+            }
+        );
+        assert_eq!(
+            glide_at(&glide, 160, 1),
+            GlideAt::Landed {
+                page: 1,
+                write: None,
+                queued: 0,
+                token: 0,
+            }
+        );
+        let earlier = retarget_page_jump(
+            1,
+            PagePose {
+                page: 3,
+                shift: 50.0,
+            },
+            1,
+            8,
+            200.0,
+            false,
+        );
+        let PageJump::Glide(reverse) = earlier else {
+            panic!("a jump to an earlier page leaves from the current shift");
+        };
+        assert_eq!(reverse.from, 50.0);
+        assert_eq!(reverse.to, -200.0);
+        assert_eq!(reverse.page, 3);
+        assert_eq!(reverse.incoming, Some(1));
+        assert_eq!(reverse.write, Some(1));
+        assert_eq!(reverse.queued, 0);
+        assert_eq!(
+            glide_at(&reverse, 0, 1),
+            GlideAt::Moving {
+                page: 3,
+                shift: 50.0,
+                incoming: Some(1),
+            }
+        );
+    }
+
+    #[test]
+    fn reduce_motion_snaps_a_page_jump() {
+        let pose = PagePose {
+            page: 2,
+            shift: 70.0,
+        };
+        assert_eq!(
+            retarget_page_jump(1, pose, 6, 12, 240.0, true),
+            PageJump::Snap { page: 6 }
+        );
+        assert_eq!(
+            retarget_page_jump(1, pose, 2, 12, 240.0, true),
+            PageJump::Snap { page: 2 }
+        );
+        assert_eq!(
+            retarget_page_jump(
+                1,
+                PagePose {
+                    page: 2,
+                    shift: 0.0,
+                },
+                2,
+                12,
+                240.0,
+                true,
+            ),
+            PageJump::Rest
+        );
+        let PageJump::Glide(glide) = retarget_page_jump(1, pose, 6, 12, 240.0, false) else {
+            panic!("motion still glides");
+        };
+        assert_eq!(glide.from, 70.0);
+        assert_ne!(glide.from, glide.to);
     }
 
     #[test]

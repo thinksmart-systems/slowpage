@@ -1103,11 +1103,16 @@ impl WebChapter {
         }) else {
             return;
         };
+        let ease = if crate::material::reduce_motion() {
+            0
+        } else {
+            1
+        };
         let (web, _, href) = self.shown();
         eval(
             &web,
             &format!(
-                "window.spikeLoad&&window.spikeLoad({load});window.spikeReveal&&window.spikeReveal({offset})"
+                "window.spikeReduce={ease};window.spikeLoad&&window.spikeLoad({load});window.spikeReveal&&window.spikeReveal({offset},{ease})"
             ),
             self.inbox.clone(),
             href,

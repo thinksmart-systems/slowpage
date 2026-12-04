@@ -313,6 +313,10 @@ impl Session {
         self.clean = None;
     }
 
+    pub fn page_of_sentence(&self, sentence: u32) -> u32 {
+        self.layout.page_of_sentence(sentence)
+    }
+
     pub fn show_sentence(&mut self, sentence: u32) {
         self.page = self.layout.page_of_sentence(sentence);
         self.held = sentence;

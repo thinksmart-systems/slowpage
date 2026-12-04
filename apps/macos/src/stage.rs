@@ -526,6 +526,9 @@ struct State {
     typeset_swipe: crate::visit::Swipe,
     typeset_card: (f64, f64),
     typeset_fragment: String,
+    /// The sentence a jump shows when its glide lands. Empty while a finger
+    /// or a key owns the glide.
+    typeset_land: Option<u32>,
     web_pages: usize,
     trim_id: String,
     declared: Option<(f64, f64)>,
@@ -1039,6 +1042,7 @@ impl State {
     }
 
     fn drop_pdf_finger(&mut self) {
+        self.park_pdf_jump();
         self.pdf_drag = 0.0;
         self.pdf_glide = None;
         if self
@@ -1652,13 +1656,26 @@ impl State {
             }
             pdf.sizes.clone()
         };
-        self.offset = page_offset(&sizes, page, self.scale);
+        let count = sizes.len();
+        let index = self.current_page().min(count - 1);
+        let (from, shift) = {
+            let (page_ix, _, shift) = self.pdf_shift(index);
+            (page_ix.min(count - 1), shift)
+        };
+        let jump = crate::visit::retarget_page_jump(
+            self.book_gen,
+            crate::visit::PagePose { page: from, shift },
+            (page as usize).saturating_sub(1),
+            count,
+            self.fitted_width(from),
+            crate::material::reduce_motion(),
+        );
         let path = crate::settings::path();
         let mut store = crate::settings::SettingsBook {
             file: &path,
             book: &self.book_path,
         };
-        let _ = crate::visit::apply_contents_choice(
+        let wrote = crate::visit::apply_contents_choice(
             &mut self.pdf_glide,
             &mut self.pdf_motion,
             &mut self.pdf_drag,
@@ -1667,6 +1684,26 @@ impl State {
             &crate::visit::ChapterMove::Page { page },
             &mut store,
         );
+        match jump {
+            crate::visit::PageJump::Rest => {
+                if !wrote {
+                    self.note_page();
+                }
+            }
+            crate::visit::PageJump::Snap { page: index } => {
+                self.offset = page_offset(&sizes, index as u32 + 1, self.scale);
+                if !wrote {
+                    self.note_page();
+                }
+            }
+            crate::visit::PageJump::Glide(glide) => {
+                self.pdf_drag = 0.0;
+                self.pdf_glide = Some(PdfGlide {
+                    glide,
+                    started: Instant::now(),
+                });
+            }
+        }
         true
     }
 
@@ -1764,12 +1801,18 @@ impl State {
             .go
             .clone()
             .unwrap_or(crate::visit::ChapterMove::Stay);
+        if let crate::visit::ChapterMove::Page { page } = go {
+            if matches!(self.mode, Mode::Pdfium | Mode::Hayro) {
+                let _ = self.show_pdf_page(page);
+                return;
+            }
+        }
         let path = crate::settings::path();
         let mut store = crate::settings::SettingsBook {
             file: &path,
             book: &self.book_path,
         };
-        let saved = crate::visit::apply_contents_choice(
+        let _saved = crate::visit::apply_contents_choice(
             &mut self.pdf_glide,
             &mut self.pdf_motion,
             &mut self.pdf_drag,
@@ -1794,22 +1837,7 @@ impl State {
                 true
             }
             crate::visit::ChapterMove::Chapter { index, .. } => web.show_chapter(*index).is_some(),
-            crate::visit::ChapterMove::Page { page } => {
-                if matches!(self.mode, Mode::Pdfium | Mode::Hayro) {
-                    if let Some(pdf) = self.pdf.as_ref() {
-                        let sizes = pdf.sizes.clone();
-                        self.offset = page_offset(&sizes, *page, self.scale);
-                        if !saved {
-                            self.note_page();
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                }
-            }
+            crate::visit::ChapterMove::Page { .. } => false,
         };
         if moved && matches!(go, crate::visit::ChapterMove::Chapter { .. }) {
             self.anchor_payload.clear();
@@ -2053,6 +2081,7 @@ impl State {
     }
 
     fn release_for_ease(&mut self) {
+        self.park_pdf_jump();
         self.pdf_drag = 0.0;
         self.pdf_glide = None;
         self.pdf_motion = None;
@@ -2112,12 +2141,7 @@ impl State {
             f64::from(pw),
             f64::from(ph),
         );
-        let key_forward = self
-            .pdf_motion
-            .as_ref()
-            .map(|motion| motion.slide.forward)
-            .unwrap_or(true);
-        let forward = crate::visit::neighbor_on_the_right(shift, key_forward);
+        let forward = self.pdf_neighbor_forward(shift);
         let next_page = incoming.and_then(|next| {
             let (nw, nh) = self.pdf.as_ref()?.sizes.get(next).copied()?;
             if nw < 1.0 || nh < 1.0 {
@@ -2150,6 +2174,44 @@ impl State {
             self.paint_pdf_page(ctx, next, nx - shift + step, ny, ndw, ndh);
         }
         unsafe { CGContext::restore_g_state(Some(ctx)) };
+    }
+
+    /// A glide names its destination side, so a retarget keeps the incoming
+    /// page there while the shift is still on the old side. A key slide
+    /// follows the shift, as it always has.
+    fn pdf_neighbor_forward(&self, shift: f64) -> bool {
+        if let Some(glide) = &self.pdf_glide {
+            if glide.glide.to > 0.0 {
+                return true;
+            }
+            if glide.glide.to < 0.0 {
+                return false;
+            }
+        }
+        let key_forward = self
+            .pdf_motion
+            .as_ref()
+            .map(|motion| motion.slide.forward)
+            .unwrap_or(true);
+        crate::visit::neighbor_on_the_right(shift, key_forward)
+    }
+
+    /// The chosen page is already in the place file. A resize or an immersive
+    /// trip ends the picture on that page instead of leaving the old offset.
+    fn park_pdf_jump(&mut self) {
+        let page = self.pdf_glide.as_ref().and_then(|glide| {
+            let write = glide.glide.write?;
+            let shown = write as u32 + 1;
+            (self.pdf_saved_page == shown).then_some(shown)
+        });
+        let Some(page) = page else {
+            return;
+        };
+        let Some(pdf) = self.pdf.as_ref() else {
+            return;
+        };
+        let sizes = pdf.sizes.clone();
+        self.offset = page_offset(&sizes, page, self.scale);
     }
 
     fn pdf_shift(&self, index: usize) -> (usize, Option<usize>, f64) {
@@ -3855,10 +3917,65 @@ impl State {
     }
 
     fn drop_typeset_gesture(&mut self) {
+        let land = self.typeset_land.take();
         self.typeset_drag = 0.0;
         self.typeset_glide = None;
         self.typeset_motion = None;
         let _ = self.typeset_swipe.cancel_release();
+        if let Some(sentence) = land {
+            self.apply_typeset_sentence(sentence);
+        }
+    }
+
+    fn typeset_pose(&self) -> (usize, f64) {
+        if let Some(glide) = &self.typeset_glide {
+            let elapsed = glide
+                .started
+                .elapsed()
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32;
+            if let crate::visit::GlideAt::Moving { page, shift, .. } =
+                crate::visit::glide_at(&glide.glide, elapsed, self.book_gen)
+            {
+                return (page, shift);
+            }
+        }
+        if self.typeset_drag != 0.0 {
+            let page = self
+                .typeset
+                .as_ref()
+                .map(|session| session.page())
+                .unwrap_or(0) as usize;
+            return (page, self.typeset_drag);
+        }
+        let key = self.typeset_motion.as_ref().and_then(|motion| {
+            if motion.ease {
+                return None;
+            }
+            let elapsed = motion
+                .started
+                .elapsed()
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32;
+            Some((motion.slide, elapsed))
+        });
+        if let Some((slide, elapsed)) = key {
+            let width = self
+                .typeset_raster_frame()
+                .map(|frame| frame.w)
+                .unwrap_or(0.0);
+            if let crate::visit::SlideAt::Moving { page, shift } =
+                crate::visit::slide_at(&slide, elapsed, self.book_gen, width)
+            {
+                return (page, shift);
+            }
+        }
+        let page = self
+            .typeset
+            .as_ref()
+            .map(|session| session.page())
+            .unwrap_or(0) as usize;
+        (page, 0.0)
     }
 
     fn note_typeset_card(&mut self, width: f64, height: f64) {
@@ -3949,11 +4066,18 @@ impl State {
                     incoming,
                 } => {
                     let to = incoming.unwrap_or(page);
+                    let forward = if glide.glide.to > 0.0 {
+                        true
+                    } else if glide.glide.to < 0.0 {
+                        false
+                    } else {
+                        shift > 0.0
+                    };
                     return TypesetPaint::Slide {
                         from: page,
                         to,
                         shift,
-                        forward: shift > 0.0 || (shift == 0.0 && glide.glide.to > 0.0),
+                        forward,
                     };
                 }
                 crate::visit::GlideAt::Landed {
@@ -3963,7 +4087,9 @@ impl State {
                     token,
                 } => {
                     self.typeset_glide = None;
-                    if write.is_some()
+                    if let Some(sentence) = self.typeset_land.take() {
+                        self.apply_typeset_sentence(sentence);
+                    } else if write.is_some()
                         && crate::visit::accept_landed(&mut self.typeset_swipe, token)
                     {
                         self.commit_typeset_page(page as u32);
@@ -4125,12 +4251,61 @@ impl State {
     }
 
     fn typeset_reveal(&mut self, offset: u32) {
-        self.drop_typeset_gesture();
+        let Some(local) = self
+            .typeset
+            .as_ref()
+            .map(|session| session.local_offset(offset))
+        else {
+            return;
+        };
+        let (from, shift) = self.typeset_pose();
+        let width = self
+            .typeset_raster_frame()
+            .map(|frame| frame.w)
+            .unwrap_or(0.0);
+        let (target, count) = {
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            (
+                session.page_of_sentence(local) as usize,
+                session.page_count() as usize,
+            )
+        };
+        let jump = crate::visit::retarget_page_jump(
+            self.book_gen,
+            crate::visit::PagePose { page: from, shift },
+            target,
+            count,
+            width,
+            crate::material::reduce_motion(),
+        );
+        self.typeset_drag = 0.0;
+        self.typeset_motion = None;
+        self.typeset_glide = None;
+        let _ = self.typeset_swipe.cancel_release();
+        match jump {
+            crate::visit::PageJump::Glide(glide) => {
+                self.note_typeset_sentence(local);
+                self.typeset_land = Some(local);
+                self.typeset_glide = Some(TypesetGlide {
+                    glide,
+                    started: Instant::now(),
+                });
+                self.paint_typeset_hits();
+            }
+            crate::visit::PageJump::Rest | crate::visit::PageJump::Snap { .. } => {
+                self.typeset_land = None;
+                self.apply_typeset_sentence(local);
+            }
+        }
+    }
+
+    fn apply_typeset_sentence(&mut self, local: u32) {
         let (page, held, href) = {
             let Some(session) = self.typeset.as_mut() else {
                 return;
             };
-            let local = session.local_offset(offset);
             session.show_sentence(local);
             (
                 session.page().saturating_add(1),
@@ -4144,7 +4319,22 @@ impl State {
         self.paint_typeset_hits();
     }
 
+    fn note_typeset_sentence(&mut self, local: u32) {
+        let (page, shared, href) = {
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            (
+                session.page_of_sentence(local).saturating_add(1),
+                session.shared_offset(local),
+                session.href().to_string(),
+            )
+        };
+        self.write_typeset_place(page, shared, &href);
+    }
+
     fn typeset_chapter(&mut self, index: usize, offset: u32) {
+        self.typeset_land = None;
         self.drop_typeset_gesture();
         let fragment = std::mem::take(&mut self.typeset_fragment);
         let href = self
@@ -4212,7 +4402,6 @@ impl State {
             .unwrap_or_default();
         let step = crate::visit::place_jump(&here, &dest, &spine, crate::web::reader_back());
         crate::web::set_reader_back(step.back);
-        self.drop_typeset_gesture();
         match step.go {
             crate::visit::ChapterMove::Reveal { offset } => self.typeset_reveal(offset),
             crate::visit::ChapterMove::Chapter { index, offset } => {
@@ -4252,7 +4441,6 @@ impl State {
                 0
             }
         };
-        self.drop_typeset_gesture();
         self.jump_place(&dest.href, 1, sentence, sentence);
     }
 
@@ -4277,7 +4465,6 @@ impl State {
             return;
         }
         spike_library::column::arm_nav(spike_library::column::NavIntent::Toc);
-        self.drop_typeset_gesture();
         match decided.go.unwrap_or(crate::visit::ChapterMove::Stay) {
             crate::visit::ChapterMove::Reveal { offset } => self.typeset_reveal(offset),
             crate::visit::ChapterMove::Chapter { index, offset } => {
@@ -4628,12 +4815,7 @@ impl State {
         let index = self.current_page().min(pdf.sizes.len() - 1);
         let (from, incoming, shift) = self.pdf_shift(index);
         let page = shown.page;
-        let key_forward = self
-            .pdf_motion
-            .as_ref()
-            .map(|motion| motion.slide.forward)
-            .unwrap_or(true);
-        let forward = crate::visit::neighbor_on_the_right(shift, key_forward);
+        let forward = self.pdf_neighbor_forward(shift);
         let mut painted = Vec::new();
         if let Some(slot) = fitted_link_page(pdf, from, page, 0.0, shift) {
             painted.push(slot);
@@ -4831,6 +5013,7 @@ impl Stage {
             typeset_swipe: crate::visit::Swipe::default(),
             typeset_card: (0.0, 0.0),
             typeset_fragment: String::new(),
+            typeset_land: None,
             web_pages: 1,
             trim_id: crate::settings::load(&crate::settings::path()),
             declared: None,
@@ -5493,13 +5676,23 @@ mod tests {
             .nth(1)
             .and_then(|rest| rest.split("fn return_saved_place").next())
             .unwrap_or("");
-        let choice = chapter.find("apply_contents_choice").unwrap_or(usize::MAX);
-        let page = chapter.find("ChapterMove::Page").unwrap_or(0);
         assert!(
-            choice < page,
-            "a contents choice drops the unfinished PDF slide before that page is shown"
+            chapter.contains("show_pdf_page"),
+            "a PDF contents page retargets through the page glide"
         );
+        assert!(chapter.contains("apply_contents_choice"));
         assert!(chapter.contains("pdf_glide"));
+        let show = source
+            .split("fn show_pdf_page")
+            .nth(1)
+            .and_then(|rest| rest.split("fn ensure_forward_size").next())
+            .unwrap_or("");
+        let posed = show.find("retarget_page_jump").unwrap_or(usize::MAX);
+        let moved = show.find("page_offset").unwrap_or(0);
+        assert!(
+            posed < moved,
+            "the jump reads the pose on screen before a snap moves the page"
+        );
         let edge = source
             .split("fn page_edge_at")
             .nth(1)

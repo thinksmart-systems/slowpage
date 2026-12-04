@@ -78,8 +78,13 @@ pub(crate) fn intend_reading(path: &str, tile: Option<form::CoverFrom>) {
         if settled_here {
             return;
         }
-        let from = progress_of(pass);
-        let already_open = pass.span_ms == 0 && pass.seat == Seat::Reading && from > 1.0 - 1e-3;
+        let progress = progress_of(pass);
+        let already_open = pass.span_ms == 0 && pass.seat == Seat::Reading && progress > 1.0 - 1e-3;
+        let from = if tile.is_none() {
+            shown_body(pass, progress)
+        } else {
+            progress
+        };
         pass.generation = pass.generation.wrapping_add(1);
         pass.path = path.to_string();
         // None is a real answer: a file open has no clicked tile, so the previous cover must not fly.
@@ -160,6 +165,29 @@ pub(crate) fn progress() -> f64 {
     with_pass(|pass| progress_of(pass))
 }
 
+/// A trip with no clicked cover. The reading card stays. The body follows this progress.
+fn bare(pass: &Pass) -> bool {
+    pass.span_ms > 0 && pass.tile.is_none()
+}
+
+/// Text on screen now. A cover flight holds it back, so a file open continues from that.
+fn shown_body(pass: &Pass, progress: f64) -> f64 {
+    if pass.generation == 0 {
+        return 0.0;
+    }
+    if pass.span_ms == 0 {
+        return if pass.seat == Seat::Reading { 1.0 } else { 0.0 };
+    }
+    if pass.tile.is_none() {
+        return progress;
+    }
+    alphas(progress).body
+}
+
+pub(crate) fn bare_open() -> bool {
+    with_pass(|pass| bare(pass))
+}
+
 pub(crate) fn body_alpha() -> f64 {
     with_pass(|pass| {
         if pass.generation == 0 {
@@ -168,13 +196,16 @@ pub(crate) fn body_alpha() -> f64 {
         if pass.span_ms == 0 {
             return if pass.seat == Seat::Reading { 1.0 } else { 0.0 };
         }
+        if bare(pass) {
+            return progress_of(pass);
+        }
         alphas(progress_of(pass)).body
     })
 }
 
 pub(crate) fn grid_alpha() -> f64 {
     with_pass(|pass| {
-        if pass.span_ms == 0 {
+        if pass.span_ms == 0 || bare(pass) {
             return 1.0;
         }
         alphas(progress_of(pass)).grid
@@ -184,7 +215,7 @@ pub(crate) fn grid_alpha() -> f64 {
 /// The shelf layer covers the page only while its grid or its cover is up.
 pub(crate) fn shelf_veil() -> f64 {
     with_pass(|pass| {
-        if pass.span_ms == 0 {
+        if pass.span_ms == 0 || bare(pass) {
             return 1.0;
         }
         let fade = alphas(progress_of(pass));
@@ -198,7 +229,7 @@ pub(crate) fn shelf_veil() -> f64 {
 
 pub(crate) fn show_shelf_layer() -> bool {
     with_pass(|pass| {
-        if pass.span_ms == 0 {
+        if pass.span_ms == 0 || bare(pass) {
             return false;
         }
         let fade = alphas(progress_of(pass));
@@ -212,6 +243,9 @@ pub(crate) fn reading_mounted(surface_reading: bool) -> bool {
             return surface_reading;
         }
         if pass.span_ms > 0 {
+            if bare(pass) {
+                return pass.to >= 0.5 || progress_of(pass) > 0.001;
+            }
             return alphas(progress_of(pass)).body > 0.001;
         }
         surface_reading && pass.seat == Seat::Reading
@@ -232,10 +266,12 @@ pub(crate) fn accepts_margin(book: &str) -> bool {
 }
 
 pub(crate) fn card_blend(width: f64, height: f64, top: f64) -> Option<Rect> {
-    let (moving_now, p) = with_pass(|pass| (pass.span_ms > 0, progress_of(pass)));
-    if !moving_now {
-        return None;
-    }
+    let p = with_pass(|pass| {
+        if pass.span_ms == 0 || bare(pass) {
+            return None;
+        }
+        Some(progress_of(pass))
+    })?;
     Some(lerp_rect(
         shelf_card(width, height, top),
         reading_card(width, height, top),
@@ -754,6 +790,178 @@ mod tests {
         assert!(flight(window, chrome, &library, card).is_some());
         intend_reading("b.epub", None);
         assert!(flight(window, chrome, &library, card).is_none());
+    }
+
+    struct MotionReset;
+
+    impl Drop for MotionReset {
+        fn drop(&mut self) {
+            crate::material::force_reduce_motion(None);
+            reset();
+            crate::ease::settle(false, false);
+            crate::form::publish_reading_sidebar(crate::form::Form::Full {
+                sidebar: crate::form::Presence::Shown,
+                chat: crate::form::Presence::Shown,
+            });
+        }
+    }
+
+    fn reading_form() -> crate::form::Form {
+        crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Hidden,
+            margin: crate::form::Presence::Shown,
+        }
+    }
+
+    fn seat_library() -> crate::form::LibraryIn {
+        crate::form::LibraryIn {
+            empty: true,
+            book_count: 0,
+            counts: crate::form::LibraryCounts::default(),
+            sources: Vec::new(),
+            selected: crate::form::SelectId::AllBooks,
+            continue_reading: Vec::new(),
+            covers: Vec::new(),
+            lists: Vec::new(),
+            chat: Vec::new(),
+            notice: None,
+        }
+    }
+
+    fn presented_card() -> Rect {
+        crate::ease::present(1440.0, 900.0, 0.0, crate::ease::current()).card
+    }
+
+    fn open_file_at_rest() {
+        crate::form::publish_reading_sidebar(reading_form());
+        crate::ease::settle(false, true);
+    }
+
+    #[test]
+    fn a_file_open_keeps_the_reading_card_and_fades_the_body() {
+        let _reset = MotionReset;
+        reset();
+        crate::material::force_reduce_motion(Some(false));
+        open_file_at_rest();
+        let frame = form::reading_frame(1440.0, 900.0, 0.0, 0.0, true).card;
+        let shelf = shelf_card(1440.0, 900.0, 0.0);
+        intend_reading("a.pdf", None);
+        assert!(moving());
+        assert!(card_blend(1440.0, 900.0, 0.0).is_none());
+        assert!(body_alpha().abs() < 1e-6);
+        assert!((shelf_veil() - 1.0).abs() < 1e-6);
+        assert!((grid_alpha() - 1.0).abs() < 1e-6);
+        assert!(!show_shelf_layer());
+        assert!(reading_mounted(true));
+        let opened = presented_card();
+        assert!((opened.x - frame.x).abs() < 0.01, "{}", opened.x);
+        assert!((opened.y - frame.y).abs() < 0.01, "{}", opened.y);
+        assert!((opened.w - frame.w).abs() < 0.01, "{}", opened.w);
+        assert!((opened.h - frame.h).abs() < 0.01, "{}", opened.h);
+        assert!((opened.x - shelf.x).abs() > 1.0 || (opened.w - shelf.w).abs() > 1.0);
+        let placed = form::place(
+            &form::PlaceIn {
+                form: reading_form(),
+                window: form::Window {
+                    width: 1440.0,
+                    height: 900.0,
+                },
+                chrome: crate::tokens::ChromeIn {
+                    lights: false,
+                    bar: 0.0,
+                    top: 0.0,
+                },
+            },
+            &seat_library(),
+        );
+        let form::CardBox::Placed { rect, .. } = placed.card else {
+            panic!("card");
+        };
+        assert!((rect.x - frame.x).abs() < 0.01);
+        assert!((rect.w - frame.w).abs() < 0.01);
+        assert!(matches!(placed.face, form::CardFace::Page));
+        advance(80);
+        let mid = body_alpha();
+        assert!((mid - 0.5).abs() < 0.02, "{mid}");
+        assert!(alphas(progress()).body < 0.001);
+        assert!(card_blend(1440.0, 900.0, 0.0).is_none());
+        let held = presented_card();
+        assert!((held.x - opened.x).abs() < 0.01);
+        assert!((held.w - opened.w).abs() < 0.01);
+        advance(160);
+        assert!(!moving());
+        assert!((body_alpha() - 1.0).abs() < 1e-6);
+        assert!(accepts_margin("a.pdf"));
+        let landed = presented_card();
+        assert!((landed.x - frame.x).abs() < 0.01, "{}", landed.x);
+        assert!((landed.w - frame.w).abs() < 0.01, "{}", landed.w);
+        assert!((landed.h - frame.h).abs() < 0.01, "{}", landed.h);
+
+        reset();
+        open_file_at_rest();
+        intend_reading("a.pdf", Some(form::CoverFrom::Shelf));
+        advance(80);
+        assert!(body_alpha() < 0.001);
+        intend_reading("b.epub", None);
+        assert!(body_alpha() < 0.02, "{}", body_alpha());
+        assert!(card_blend(1440.0, 900.0, 0.0).is_none());
+        let taken = presented_card();
+        assert!((taken.x - frame.x).abs() < 0.01, "{}", taken.x);
+
+        reset();
+        open_file_at_rest();
+        intend_reading("a.pdf", Some(form::CoverFrom::Shelf));
+        advance(112);
+        let shown = body_alpha();
+        assert!(shown > 0.4, "{shown}");
+        intend_reading("b.epub", None);
+        assert!((body_alpha() - shown).abs() < 0.02, "{}", body_alpha());
+        assert!(moving());
+    }
+
+    #[test]
+    fn a_file_open_reverses_from_the_current_body() {
+        let _reset = MotionReset;
+        reset();
+        crate::material::force_reduce_motion(Some(false));
+        open_file_at_rest();
+        intend_reading("a.pdf", None);
+        advance(80);
+        let mid = body_alpha();
+        assert!((mid - 0.5).abs() < 0.02, "{mid}");
+        intend_shelf();
+        assert!((body_alpha() - mid).abs() < 0.02, "{}", body_alpha());
+        assert!(moving());
+        assert!(card_blend(1440.0, 900.0, 0.0).is_none());
+        assert!(reading_mounted(false));
+        advance(40);
+        assert!(body_alpha() < mid - 0.15, "{}", body_alpha());
+        advance(80);
+        assert!(body_alpha() < 0.02, "{}", body_alpha());
+        assert!(!moving());
+        assert!(!accepts_margin("a.pdf"));
+        assert!(progress() < 0.001);
+        assert!(!reading_mounted(false));
+    }
+
+    #[test]
+    fn reduce_motion_snaps_a_file_open() {
+        let _reset = MotionReset;
+        reset();
+        open_file_at_rest();
+        let frame = form::reading_frame(1440.0, 900.0, 0.0, 0.0, true).card;
+        crate::material::force_reduce_motion(Some(true));
+        intend_reading("a.pdf", None);
+        assert!(!moving());
+        assert!((body_alpha() - 1.0).abs() < 1e-6);
+        assert!(accepts_margin("a.pdf"));
+        assert!(card_blend(1440.0, 900.0, 0.0).is_none());
+        assert!((shelf_veil() - 1.0).abs() < 1e-6);
+        assert!(reading_mounted(true));
+        let snapped = presented_card();
+        assert!((snapped.x - frame.x).abs() < 0.01, "{}", snapped.x);
+        assert!((snapped.w - frame.w).abs() < 0.01, "{}", snapped.w);
+        assert!((snapped.h - frame.h).abs() < 0.01, "{}", snapped.h);
     }
 
     #[test]

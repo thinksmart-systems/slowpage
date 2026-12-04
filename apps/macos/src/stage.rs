@@ -2056,7 +2056,11 @@ impl State {
         if pumped.chat_moving {
             schedule_chrome_pump(view, 0.016);
         }
-        if pumped.emit {
+        let cover_emit = crate::cover_move::poll();
+        if crate::cover_move::moving() {
+            schedule_chrome_pump(view, 0.016);
+        }
+        if pumped.emit || cover_emit {
             self.context.emit(
                 "ease",
                 json!({
@@ -2068,6 +2072,8 @@ impl State {
                     "side_leg": crate::ease::sidebar_leg(),
                     "chat": crate::ease::chat_amount(),
                     "chat_leg": crate::ease::chat_leg(),
+                    "cover": crate::cover_move::unit(),
+                    "cover_leg": crate::cover_move::leg(),
                 }),
             );
         }

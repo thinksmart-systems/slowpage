@@ -1031,12 +1031,18 @@ fn ShellRoot() -> impl IntoElement {
                                     let side_step =
                                         (event.data["side"].as_f64().unwrap_or(0.0) * 1000.0)
                                             .round() as u64;
+                                    let chat_leg = event.data["chat_leg"].as_u64().unwrap_or(0);
+                                    let chat_step =
+                                        (event.data["chat"].as_f64().unwrap_or(0.0) * 1000.0)
+                                            .round() as u64;
                                     let stamp = leg.wrapping_mul(0x9E37_79B1)
                                         ^ shelf_leg.wrapping_mul(0xBF58_476D)
                                         ^ side_leg.wrapping_mul(0x94D0_49BB)
+                                        ^ chat_leg.wrapping_mul(0x1656_67B1)
                                         ^ step
                                         ^ shelf_step.wrapping_shl(20)
-                                        ^ side_step.wrapping_shl(10);
+                                        ^ side_step.wrapping_shl(10)
+                                        ^ chat_step.wrapping_shl(30);
                                     if ease_tick.get() != stamp {
                                         ease_tick.set(stamp);
                                     }

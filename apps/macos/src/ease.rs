@@ -237,6 +237,7 @@ pub(crate) fn immersive_landed() -> bool {
 pub fn settle(immersive: bool, margin: bool) {
     let mut trip = lock();
     park_sidebar();
+    park_chat();
     let leg = trip.leg.wrapping_add(1);
     *trip = Trip {
         leg,
@@ -414,6 +415,132 @@ pub(crate) fn eased_reading_side() -> Option<f64> {
         return Some(mix(trip.side_from, trip.side_to, trip.eased()));
     }
     sidebar_eased_width()
+}
+
+/// Shown-amount of the shelf chat panel, 0 hidden and 1 shown. Its own clock
+/// keeps a chat toggle from marking the page trip moving.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChatTrip {
+    leg: u64,
+    from: f64,
+    to: f64,
+    span_ms: u32,
+    elapsed_ms: u32,
+}
+
+impl ChatTrip {
+    fn amount(self) -> f64 {
+        if self.span_ms == 0 {
+            return self.to;
+        }
+        let t = (f64::from(self.elapsed_ms) / f64::from(self.span_ms)).clamp(0.0, 1.0);
+        let u = (1.0 - (std::f64::consts::PI * t).cos()) / 2.0;
+        mix(self.from, self.to, u)
+    }
+
+    fn moving(self) -> bool {
+        self.span_ms > 0 && self.elapsed_ms < self.span_ms
+    }
+}
+
+static CHAT: Mutex<ChatTrip> = Mutex::new(ChatTrip {
+    leg: 0,
+    from: 0.0,
+    to: 0.0,
+    span_ms: 0,
+    elapsed_ms: 0,
+});
+
+fn chat_lock() -> std::sync::MutexGuard<'static, ChatTrip> {
+    CHAT.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn park_chat() {
+    let mut chat = chat_lock();
+    if !chat.moving() {
+        return;
+    }
+    let amount = chat.amount();
+    chat.from = amount;
+    chat.to = amount;
+    chat.span_ms = 0;
+    chat.elapsed_ms = 0;
+}
+
+/// `painted_shown` is the chat panel on screen. `shown` is the toggle target.
+/// The same goal keeps the current pose. A page trip or a cover flight is left alone.
+pub fn follow_chat(painted_shown: bool, shown: bool) {
+    let trip = current();
+    if trip.moving() || trip.u() > 1e-3 || crate::shelf_pass::moving() {
+        return;
+    }
+    let desired = if shown { 1.0 } else { 0.0 };
+    let mut chat = chat_lock();
+    let painted = if chat.moving() {
+        chat.amount()
+    } else if painted_shown {
+        1.0
+    } else {
+        0.0
+    };
+    if (chat.to - desired).abs() < 1e-9 && (chat.moving() || (painted - desired).abs() < 1e-6) {
+        return;
+    }
+    if (painted - desired).abs() < 1e-6 {
+        chat.from = desired;
+        chat.to = desired;
+        chat.span_ms = 0;
+        chat.elapsed_ms = 0;
+        return;
+    }
+    chat.leg = chat.leg.wrapping_add(1);
+    chat.from = painted;
+    chat.to = desired;
+    if crate::material::reduce_motion() {
+        chat.from = desired;
+        chat.span_ms = 0;
+        chat.elapsed_ms = 0;
+        return;
+    }
+    let distance = (desired - painted).abs();
+    chat.span_ms = ((distance * f64::from(EASE_MS)).round() as u32).max(1);
+    chat.elapsed_ms = 0;
+}
+
+pub(crate) fn advance_chat(elapsed_ms: u32) {
+    let mut chat = chat_lock();
+    if chat.span_ms == 0 {
+        return;
+    }
+    if elapsed_ms >= chat.span_ms {
+        chat.from = chat.to;
+        chat.span_ms = 0;
+        chat.elapsed_ms = 0;
+        return;
+    }
+    chat.elapsed_ms = elapsed_ms;
+}
+
+pub(crate) fn chat_moving() -> bool {
+    chat_lock().moving()
+}
+
+pub(crate) fn chat_leg() -> u64 {
+    chat_lock().leg
+}
+
+pub(crate) fn chat_amount() -> f64 {
+    chat_lock().amount()
+}
+
+/// Width of a chat panel that is still easing. `None` is a settled pose.
+pub(crate) fn chat_eased_width() -> Option<f64> {
+    let chat = chat_lock();
+    if !chat.moving() {
+        None
+    } else {
+        Some(crate::tokens::CHAT_W * chat.amount())
+    }
 }
 
 pub fn advance(elapsed_ms: u32) -> Trip {
@@ -1541,5 +1668,196 @@ mod tests {
             &place_library(crate::form::launch()),
             crate::tokens::SIDEBAR_W,
         );
+    }
+
+    fn place_shelf(form: crate::form::Form, width: f64) -> crate::form::Placement {
+        crate::form::place(
+            &crate::form::PlaceIn {
+                form,
+                window: crate::form::Window {
+                    width,
+                    height: 900.0,
+                },
+                chrome: crate::form::chrome_off(),
+            },
+            &library_in(),
+        )
+    }
+
+    fn assert_chat_edge(placed: &crate::form::Placement, chat_w: f64) {
+        let card = card_of(placed);
+        let sidebar = placed.sidebar.expect("sidebar").w;
+        assert!((card.x - (sidebar + INSET)).abs() < 0.05, "{card:?}");
+        let right = card.x + card.w;
+        assert!(
+            (right - (1440.0 - chat_w - INSET)).abs() < 0.05,
+            "{card:?} {chat_w}"
+        );
+        if chat_w > 0.5 {
+            let chat = placed.chat.expect("chat");
+            assert!((chat.w - chat_w).abs() < 0.05, "{chat:?}");
+            assert!((chat.x - (1440.0 - chat_w)).abs() < 0.05, "{chat:?}");
+            assert!((right + INSET - chat.x).abs() < 0.05, "{card:?} {chat:?}");
+        } else {
+            assert!(placed.chat.is_none(), "{placed:?}");
+        }
+    }
+
+    #[test]
+    fn the_chat_panel_eases_open_and_closed_on_the_cosine() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        let shown = crate::form::launch();
+        let hidden = crate::form::commit_chat(shown, false, true);
+        assert!(matches!(
+            hidden,
+            crate::form::Form::Full {
+                chat: crate::form::Presence::Hidden,
+                ..
+            }
+        ));
+        assert_eq!(chat_lock().span_ms, EASE_MS);
+        assert!(chat_moving());
+        assert!(!current().moving());
+        assert_chat_edge(&place_library(hidden), crate::tokens::CHAT_W);
+        for elapsed in [40_u32, 80, 120] {
+            advance_chat(elapsed);
+            let width = crate::tokens::CHAT_W * (1.0 - ease_u(elapsed, EASE_MS));
+            assert_chat_edge(&place_library(hidden), width);
+        }
+        advance_chat(EASE_MS);
+        assert!(!chat_moving());
+        assert_chat_edge(&place_library(hidden), 0.0);
+
+        let reopened = crate::form::commit_chat(hidden, false, true);
+        assert_eq!(reopened, shown);
+        assert_eq!(chat_lock().span_ms, EASE_MS);
+        assert_chat_edge(&place_library(shown), 0.0);
+        for elapsed in [40_u32, 80, 120] {
+            advance_chat(elapsed);
+            let width = crate::tokens::CHAT_W * ease_u(elapsed, EASE_MS);
+            assert_chat_edge(&place_library(shown), width);
+        }
+        advance_chat(EASE_MS);
+        assert!(!chat_moving());
+        assert_chat_edge(&place_library(shown), crate::tokens::CHAT_W);
+    }
+
+    #[test]
+    fn a_chat_toggle_reverses_from_the_current_pose() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        let shown = crate::form::launch();
+        let hidden = crate::form::commit_chat(shown, false, true);
+        advance_chat(80);
+        let mid_w = crate::tokens::CHAT_W * (1.0 - ease_u(80, EASE_MS));
+        assert_chat_edge(&place_library(hidden), mid_w);
+        let leg = chat_leg();
+        follow_chat(true, false);
+        assert_eq!(chat_leg(), leg);
+        assert_chat_edge(&place_library(hidden), mid_w);
+        let turned = crate::form::commit_chat(hidden, false, true);
+        assert_eq!(turned, shown);
+        let turned_span = chat_lock().span_ms;
+        assert_ne!(chat_leg(), leg);
+        assert_eq!(turned_span, 80);
+        assert_chat_edge(&place_library(shown), mid_w);
+        advance_chat(20);
+        let width = mid_w + (crate::tokens::CHAT_W - mid_w) * ease_u(20, turned_span);
+        assert_chat_edge(&place_library(shown), width);
+        assert!((width - mid_w).abs() > 1.0);
+        assert!((width - crate::tokens::CHAT_W).abs() > 1.0);
+        advance_chat(turned_span);
+        assert!(!chat_moving());
+        assert_chat_edge(&place_library(shown), crate::tokens::CHAT_W);
+        let opening = crate::form::commit_chat(hidden, false, true);
+        assert_eq!(opening, shown);
+        advance_chat(40);
+        let open_w = crate::tokens::CHAT_W * ease_u(40, EASE_MS);
+        let cancelled = crate::form::commit_chat(shown, true, true);
+        assert_eq!(cancelled, hidden);
+        assert_chat_edge(&place_library(hidden), open_w);
+        let back_span = chat_lock().span_ms;
+        let expected = ((open_w / crate::tokens::CHAT_W) * f64::from(EASE_MS)).round() as u32;
+        assert_eq!(back_span, expected.max(1));
+        advance_chat(back_span / 2);
+        let returning = open_w * (1.0 - ease_u(back_span / 2, back_span));
+        assert_chat_edge(&place_library(hidden), returning);
+        advance_chat(back_span);
+        assert!(!chat_moving());
+        assert_chat_edge(&place_library(hidden), 0.0);
+    }
+
+    #[test]
+    fn reduce_motion_snaps_the_chat_panel() {
+        let _reset = MotionReset;
+        quiet_reading();
+        crate::material::force_reduce_motion(Some(true));
+        settle(false, true);
+        let shown = crate::form::launch();
+        let hidden = crate::form::commit_chat(shown, false, true);
+        assert_eq!(chat_lock().span_ms, 0);
+        assert!(!chat_moving());
+        assert_chat_edge(&place_library(hidden), 0.0);
+        let reopened = crate::form::commit_chat(hidden, false, true);
+        assert_eq!(reopened, shown);
+        assert!(!chat_moving());
+        assert_chat_edge(&place_library(shown), crate::tokens::CHAT_W);
+    }
+
+    #[test]
+    fn a_narrow_window_does_not_start_a_chat_trip() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        let shown = crate::form::launch();
+        assert!(!crate::tokens::chat_fits(
+            crate::tokens::MIN_WINDOW_W as f32,
+            crate::tokens::SIDEBAR_W as f32
+        ));
+        let kept = crate::form::commit_chat(shown, true, false);
+        assert_eq!(kept, shown);
+        assert!(!chat_moving());
+        let narrow = place_shelf(shown, crate::tokens::MIN_WINDOW_W);
+        assert!(narrow.chat.is_none());
+        let hidden = crate::form::step(shown, crate::form::Command::TogglePanel);
+        let recorded = crate::form::commit_chat(hidden, true, false);
+        assert_eq!(recorded, shown);
+        assert!(!chat_moving());
+
+        let closing = crate::form::commit_chat(shown, false, true);
+        advance_chat(40);
+        assert!(chat_moving());
+        let wide = crate::tokens::CHAT_W * (1.0 - ease_u(40, EASE_MS));
+        assert_chat_edge(&place_library(closing), wide);
+        let squeezed = place_shelf(closing, crate::tokens::MIN_WINDOW_W);
+        assert!(squeezed.chat.is_none());
+        let card = card_of(&squeezed);
+        assert!((card.x + card.w - (crate::tokens::MIN_WINDOW_W - INSET)).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_cover_flight_keeps_the_chat_from_easing() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        let leaving = retarget(true, true);
+        assert!(leaving.moving());
+        let mid = present(1440.0, 900.0, 0.0, advance(40));
+        follow_chat(true, false);
+        assert!(!chat_moving());
+        assert_eq!(current().leg(), leaving.leg());
+        let again = present(1440.0, 900.0, 0.0, current());
+        near(again.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
+        advance(EASE_MS);
+
+        settle(false, true);
+        crate::shelf_pass::intend_reading("a.pdf", None);
+        assert!(crate::shelf_pass::moving());
+        follow_chat(true, false);
+        assert!(!chat_moving());
+        crate::shelf_pass::reset();
     }
 }

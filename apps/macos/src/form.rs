@@ -3069,6 +3069,9 @@ pub fn reading_margin(
         &notes,
         editor,
     );
+    if crate::card_ease::take_redraw() {
+        stage.redraw();
+    }
     if hold.get() != settled.hold {
         hold.set(settled.hold);
     }
@@ -3685,16 +3688,14 @@ pub(crate) fn settle_margin(
             card.selected_h = height;
         }
     }
-    let scene = spike_library::margin::place(
-        &cards,
-        spike_library::margin::Focus {
-            hover: next.hover,
-            selected: next.selected,
-        },
-        window_h,
-        margin_x,
-        next.scroll,
-    );
+    let focus = spike_library::margin::Focus {
+        hover: next.hover,
+        selected: next.selected,
+    };
+    let targets = card_targets(&cards, focus);
+    crate::card_ease::note(&targets, crate::material::reduce_motion());
+    let cards = with_eased_height(&cards, &crate::card_ease::heights());
+    let scene = spike_library::margin::place(&cards, focus, window_h, margin_x, next.scroll);
     next.scroll = scene.scroll;
     next.scroll_min = scene.scroll_min;
     next.scroll_max = scene.scroll_max;
@@ -3703,6 +3704,51 @@ pub(crate) fn settle_margin(
         fit,
         scene,
     }
+}
+
+fn card_targets(
+    cards: &[spike_library::margin::CardIn],
+    focus: spike_library::margin::Focus,
+) -> Vec<crate::card_ease::CardHeight> {
+    cards
+        .iter()
+        .map(|card| {
+            let (h, seat) = if focus.selected == Some(card.id) {
+                (card.selected_h, crate::card_ease::CardSeat::Selected)
+            } else if focus.hover == Some(card.id) {
+                (card.hover_h, crate::card_ease::CardSeat::Hover)
+            } else {
+                (card.collapsed_h, crate::card_ease::CardSeat::Rest)
+            };
+            crate::card_ease::CardHeight {
+                id: card.id,
+                h,
+                seat,
+            }
+        })
+        .collect()
+}
+
+fn with_eased_height(
+    cards: &[spike_library::margin::CardIn],
+    shown: &[crate::card_ease::CardHeight],
+) -> Vec<spike_library::margin::CardIn> {
+    cards
+        .iter()
+        .map(|card| {
+            let h = shown
+                .iter()
+                .find(|item| item.id == card.id)
+                .map(|item| item.h)
+                .unwrap_or(card.collapsed_h);
+            spike_library::margin::CardIn {
+                collapsed_h: h,
+                hover_h: h,
+                selected_h: h,
+                ..card.clone()
+            }
+        })
+        .collect()
 }
 
 fn margin_fit(page: &Rect, page_w: f64, page_h: f64) -> spike_library::margin::Fit {
@@ -7299,6 +7345,7 @@ mod tests {
 
     #[test]
     fn the_margin_keeps_the_departing_page_and_maps_its_line() {
+        crate::card_ease::halt();
         let shown = crate::visit::margin_pdf_index(10, 4, 3, true).unwrap();
         assert_eq!(crate::visit::margin_page_number(shown), 4);
         let landed_index = crate::visit::margin_pdf_index(10, 4, 3, false).unwrap();
@@ -7476,6 +7523,89 @@ mod tests {
         assert_eq!(changed.hold.book, "b.pdf");
         assert_eq!(changed.hold.page, 1);
         assert!(changed.hold.selected.is_none());
+    }
+
+    #[test]
+    fn a_hover_keeps_the_painted_card_on_its_current_height() {
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                crate::card_ease::halt();
+                crate::material::force_reduce_motion(None);
+            }
+        }
+        let _restore = Restore;
+        crate::card_ease::halt();
+        crate::material::force_reduce_motion(Some(false));
+        let live = spike_library::margin::LivePage {
+            book: "a.pdf".into(),
+            spine: String::new(),
+            page: 1,
+            page_w: 400.0,
+            page_h: 500.0,
+            moving: false,
+        };
+        let page = Rect {
+            x: 10.0,
+            y: 20.0,
+            w: 800.0,
+            h: 1000.0,
+        };
+        let note = spike_library::margin::StoredNote {
+            id: 7,
+            page: 1,
+            spine: String::new(),
+            start: 0,
+            end: 4,
+            passage: "word ".repeat(80),
+            body: String::new(),
+            author: "读者".into(),
+            quads: vec![spike_library::margin::Quad {
+                x: 10.0,
+                y: 20.0,
+                w: 30.0,
+                h: 8.0,
+            }],
+            text_right: 90.0,
+            replies: Vec::new(),
+        };
+        let hold = spike_library::margin::Hold {
+            book: "a.pdf".into(),
+            page: 1,
+            ..spike_library::margin::Hold::default()
+        };
+        let rest = settle_margin(
+            &hold,
+            &live,
+            false,
+            &page,
+            1200.0,
+            900.0,
+            &[note.clone()],
+            None,
+        );
+        let rest_h = rest.scene.cards[0].h;
+        let target = spike_library::margin::cards_from(&[note.clone()], rest.fit)[0].hover_h;
+        assert!(target > rest_h + 1.0);
+        let hovered = settle_margin(
+            &spike_library::margin::Hold {
+                hover: Some(7),
+                ..rest.hold.clone()
+            },
+            &live,
+            false,
+            &page,
+            1200.0,
+            900.0,
+            &[note],
+            None,
+        );
+        let shown = crate::card_ease::heights();
+        let want = shown.iter().find(|card| card.id == 7).expect("card 7").h;
+        assert!((hovered.scene.cards[0].h - want).abs() < 0.01);
+        assert!((want - rest_h).abs() < 0.01);
+        assert!(hovered.scene.cards[0].open);
+        assert!(crate::card_ease::moving());
     }
 
     #[test]

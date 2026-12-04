@@ -2060,7 +2060,11 @@ impl State {
         if crate::cover_move::moving() {
             schedule_chrome_pump(view, 0.016);
         }
-        if pumped.emit || cover_emit {
+        let card_emit = crate::card_ease::poll();
+        if crate::card_ease::moving() {
+            schedule_chrome_pump(view, 0.016);
+        }
+        if pumped.emit || cover_emit || card_emit {
             self.context.emit(
                 "ease",
                 json!({
@@ -2074,6 +2078,8 @@ impl State {
                     "chat_leg": crate::ease::chat_leg(),
                     "cover": crate::cover_move::unit(),
                     "cover_leg": crate::cover_move::leg(),
+                    "card": crate::card_ease::unit(),
+                    "card_leg": crate::card_ease::leg(),
                 }),
             );
         }

@@ -661,6 +661,22 @@ fn sidebar_column(shown: bool) -> f64 {
     }
 }
 
+fn reading_sidebar_column(shown: bool) -> f64 {
+    if !crate::shelf_pass::moving() {
+        if let Some(width) = crate::ease::eased_reading_side() {
+            return width;
+        }
+    }
+    sidebar_column(shown)
+}
+
+/// The back control follows the sidebar edge and stays to the right of the
+/// toggle. `clear_x` is the hidden seat, just past that toggle.
+fn reading_back_x(sidebar_w: f64, clear_x: f64) -> f64 {
+    let edge = sidebar_w + INSET + f64::from(crate::tokens::SIDE_PAD_X);
+    edge.max(clear_x)
+}
+
 fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
     let window = input.window;
     let row = crate::tokens::chrome_row(input.chrome);
@@ -677,7 +693,7 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
             (sidebar_w, chat_w, INSET, RADIUS, true, true)
         }
         Form::PageAndPanel { sidebar, margin } => {
-            let sidebar_w = sidebar_column(sidebar.shown());
+            let sidebar_w = reading_sidebar_column(sidebar.shown());
             let frame = reading_frame(
                 window.width,
                 window.height,
@@ -2830,7 +2846,7 @@ pub fn reading_chrome(
         let size = window_b.get();
         let chrome_now = chrome_b.get();
         let shown = matches!(current, Form::PageAndPanel { sidebar, .. } if sidebar.shown());
-        let mut seats = reading_chrome_seats(chrome_now, shown);
+        let mut seats = reading_chrome_seats(chrome_now, shown && !crate::ease::sidebar_moving());
         let searched = crate::shelf::searched(library_b.get(), &query_b.get());
         let placed = place(
             &PlaceIn {
@@ -2845,8 +2861,9 @@ pub fn reading_chrome(
             .inset(px(0.0))
             .pointer_events(PointerEvents::BoxNone);
         if let Some(rect) = placed.sidebar {
+            let clear = reading_chrome_seats(chrome_now, false).back.x;
             seats.sidebar_toggle = None;
-            seats.back.x = rect.w + INSET + f64::from(crate::tokens::SIDE_PAD_X);
+            seats.back.x = reading_back_x(rect.w, clear);
             if !crate::material::base_shows() {
                 root = root.child(
                     view()
@@ -5813,6 +5830,55 @@ mod tests {
             (restored.card.w - 1188.0).abs() < 0.05,
             "{:?}",
             restored.card
+        );
+    }
+
+    fn rects_overlap(a: Rect, b: Rect) -> bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    #[test]
+    fn the_back_control_stays_clear_of_the_sidebar_toggle() {
+        let lights = crate::tokens::ChromeIn {
+            lights: true,
+            bar: 98.0,
+            top: 0.0,
+        };
+        let hidden = reading_chrome_seats(lights, false);
+        let toggle = hidden.sidebar_toggle.expect("toggle");
+        assert!((toggle.x - 134.0).abs() < 0.01, "{toggle:?}");
+        let shown = reading_chrome_seats(lights, true);
+        assert!(
+            (reading_back_x(0.0, hidden.back.x) - hidden.back.x).abs() < 0.01,
+            "the open starts on the hidden seat"
+        );
+        assert!(
+            (reading_back_x(SIDEBAR_W, hidden.back.x) - shown.back.x).abs() < 0.01,
+            "the open lands on the shown seat"
+        );
+        assert!(reading_back_x(110.0, hidden.back.x) >= toggle.x + toggle.w);
+        for width in [40.0, 80.0, 110.0, 140.0, 160.0, 200.0, SIDEBAR_W] {
+            let back = Rect {
+                x: reading_back_x(width, hidden.back.x),
+                y: hidden.back.y,
+                w: hidden.back.w,
+                h: hidden.back.h,
+            };
+            assert!(!rects_overlap(back, toggle), "{width} {back:?} {toggle:?}");
+        }
+        let dark = reading_chrome_seats(chrome_off(), false);
+        let dark_toggle = dark.sidebar_toggle.expect("toggle");
+        let dark_shown = reading_chrome_seats(chrome_off(), true);
+        assert!((reading_back_x(SIDEBAR_W, dark.back.x) - dark_shown.back.x).abs() < 0.01);
+        let narrow = Rect {
+            x: reading_back_x(20.0, dark.back.x),
+            y: dark.back.y,
+            w: dark.back.w,
+            h: dark.back.h,
+        };
+        assert!(
+            !rects_overlap(narrow, dark_toggle),
+            "{narrow:?} {dark_toggle:?}"
         );
     }
 

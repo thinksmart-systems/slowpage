@@ -146,6 +146,9 @@ impl Trip {
         let from = self.pose();
         let distance = from.travel(desired);
         let painted = reading_side(self);
+        // This leg owns the inset from here. Park after the read so `painted`
+        // is the sidebar's current width, not the settled flag.
+        park_sidebar();
         // Entering immersive reading keeps the departing inset. Leaving uses
         // the sidebar the form just published, which is hidden on the way back.
         let goal_side = if immersive {
@@ -400,6 +403,17 @@ pub(crate) fn sidebar_eased_width() -> Option<f64> {
     } else {
         Some(crate::tokens::SIDEBAR_W * side.amount())
     }
+}
+
+/// Reading sidebar width while a trip owns it. A moving page leg wins, so the
+/// column and the page card share one edge. `None` means the form's presence
+/// is the settled width.
+pub(crate) fn eased_reading_side() -> Option<f64> {
+    let trip = current();
+    if trip.moving() && trip.u() <= 1e-3 {
+        return Some(mix(trip.side_from, trip.side_to, trip.eased()));
+    }
+    sidebar_eased_width()
 }
 
 pub fn advance(elapsed_ms: u32) -> Trip {
@@ -1457,5 +1471,75 @@ mod tests {
             flying.page.h,
         );
         crate::shelf_pass::reset();
+    }
+
+    fn place_reading(sidebar: bool, margin: bool) -> crate::form::Placement {
+        let presence = |on| {
+            if on {
+                crate::form::Presence::Shown
+            } else {
+                crate::form::Presence::Hidden
+            }
+        };
+        crate::form::place(
+            &crate::form::PlaceIn {
+                form: crate::form::Form::PageAndPanel {
+                    sidebar: presence(sidebar),
+                    margin: presence(margin),
+                },
+                window: crate::form::Window {
+                    width: 1440.0,
+                    height: 900.0,
+                },
+                chrome: crate::form::chrome_off(),
+            },
+            &library_in(),
+        )
+    }
+
+    #[test]
+    fn a_margin_trip_keeps_the_sidebar_on_the_page_edge() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Shown,
+            margin: crate::form::Presence::Shown,
+        });
+        follow_sidebar(false, true);
+        advance_sidebar(80);
+        let mid_w = crate::tokens::SIDEBAR_W * ease_u(80, EASE_MS);
+        follow_margin(false);
+        assert!(!sidebar_moving());
+        assert!(current().moving());
+        let handoff = present(1440.0, 900.0, 0.0, current());
+        assert!(
+            (handoff.card.x - (mid_w + INSET)).abs() < 0.05,
+            "{:?}",
+            handoff.card
+        );
+        assert_page_is_card(handoff);
+        let column = place_reading(true, false);
+        let side = column.sidebar.expect("sidebar");
+        assert!((side.w - mid_w).abs() < 0.05, "{side:?}");
+        assert!((card_of(&column).x - handoff.card.x).abs() < 0.05);
+        advance(80);
+        let later = present(1440.0, 900.0, 0.0, current());
+        let moving = place_reading(true, false);
+        let moving_side = moving.sidebar.expect("sidebar");
+        assert!((moving_side.w - (later.card.x - INSET)).abs() < 0.05);
+        assert!((moving_side.w - crate::tokens::SIDEBAR_W).abs() > 1.0);
+        assert!((later.card.x - handoff.card.x).abs() > 1.0);
+        advance(EASE_MS);
+        let landed = present(1440.0, 900.0, 0.0, current());
+        assert!(!current().moving());
+        assert!((landed.card.x - (crate::tokens::SIDEBAR_W + INSET)).abs() < 0.05);
+        let done = place_reading(true, false);
+        let done_side = done.sidebar.expect("sidebar");
+        assert!((done_side.w - crate::tokens::SIDEBAR_W).abs() < 0.05);
+        assert_library_edge(
+            &place_library(crate::form::launch()),
+            crate::tokens::SIDEBAR_W,
+        );
     }
 }

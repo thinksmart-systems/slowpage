@@ -6167,6 +6167,18 @@ mod tests {
             }
         );
         assert_eq!(glide_shift(0.0, 200.0, 80), 100.0);
+        let web = include_str!("web.rs");
+        let choose = web
+            .split("fn choose_sentence")
+            .nth(1)
+            .and_then(|rest| rest.split("fn retire_open_document").next())
+            .unwrap_or("");
+        assert!(
+            choose.contains("window.spikeReduce={reduce}"),
+            "spikeReduce follows Reduce Motion, not the ease bit"
+        );
+        assert!(choose.contains("spikeHoldLeaf"));
+        assert!(!choose.contains("window.spikeReduce={ease}"));
         assert!(matches!(glide_at(&glide, 159, 1), GlideAt::Moving { .. }));
         assert_eq!(
             glide_at(&glide, 160, 1),

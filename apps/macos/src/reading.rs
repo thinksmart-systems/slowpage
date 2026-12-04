@@ -1499,6 +1499,27 @@ const SCRIPT: &str = r#"
     window.__spikeLoad = load | 0;
     pageLoad = window.__spikeLoad;
   };
+  window.spikeHoldLeaf = function () {
+    if (committing || queuedToken) {
+      var token = commitToken;
+      var waiting = queuedToken;
+      commitToken = 0;
+      if (token) post({ swipe: token, dropped: true });
+      if (waiting) post({ swipe: waiting, dropped: true });
+    }
+    motion++;
+    followGen++;
+    followX = 0;
+    queued = 0;
+    queuedToken = 0;
+    queuedSource = "";
+    flying = "";
+    flyingDelta = 0;
+    busy = false;
+    window.spikeBusy = false;
+    committing = false;
+    root.style.transform = "none";
+  };
   window.spikeReveal = function (offset, ease) {
     if (!ease || window.spikeReduce) {
       endFollow();

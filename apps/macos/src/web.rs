@@ -1092,7 +1092,19 @@ impl WebChapter {
     /// The drop uses the epoch the page still has. The choice then advances
     /// that epoch, and the page is told the new one before it reveals.
     pub fn choose_sentence(&self, offset: u32) {
-        self.drop_swipe();
+        let reduce = crate::material::reduce_motion();
+        if reduce {
+            self.drop_swipe();
+        } else {
+            let (web, _, href) = self.shown();
+            eval(
+                &web,
+                "window.spikeHoldLeaf&&window.spikeHoldLeaf()",
+                self.inbox.clone(),
+                href,
+                false,
+            );
+        }
         let Some(load) = SESSION.with(|session| {
             crate::visit::sentence_in_open_document(
                 &mut session.borrow_mut().reader,
@@ -1103,16 +1115,13 @@ impl WebChapter {
         }) else {
             return;
         };
-        let ease = if crate::material::reduce_motion() {
-            0
-        } else {
-            1
-        };
+        let reduce = if reduce { 1 } else { 0 };
+        let ease = if reduce == 1 { 0 } else { 1 };
         let (web, _, href) = self.shown();
         eval(
             &web,
             &format!(
-                "window.spikeReduce={ease};window.spikeLoad&&window.spikeLoad({load});window.spikeReveal&&window.spikeReveal({offset},{ease})"
+                "window.spikeReduce={reduce};window.spikeLoad&&window.spikeLoad({load});window.spikeReveal&&window.spikeReveal({offset},{ease})"
             ),
             self.inbox.clone(),
             href,

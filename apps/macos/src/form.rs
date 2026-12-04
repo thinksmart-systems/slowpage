@@ -2485,7 +2485,13 @@ fn sidebar_pane(
     for label in &placed.groups {
         groups = groups.child(group_label(label));
         for row in placed.rows.iter().filter(|row| row.group == *label) {
-            groups = groups.child(side_row(row.clone(), selected, menu, on_all_books.clone()));
+            groups = groups.child(side_row(
+                row.clone(),
+                selected,
+                menu,
+                on_all_books.clone(),
+                stage.clone(),
+            ));
         }
     }
     column = column.child(groups);
@@ -2499,11 +2505,13 @@ fn sidebar_pane(
                     selected,
                     menu,
                     on_all_books.clone(),
+                    stage.clone(),
                 )),
         );
     }
-    if menu.get() {
-        column = column.child(source_menu(menu, on_peer));
+    let target_open = menu.get();
+    if target_open || crate::ease::menu_amount() > 0.001 || crate::ease::menu_moving() {
+        column = column.child(source_menu(menu, on_peer, stage));
     }
     column.into_element()
 }
@@ -2530,29 +2538,80 @@ pub(crate) fn source_menu_box() -> SourceMenuBox {
     }
 }
 
-fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> AnyElement {
+/// The menu grown from its bottom-left corner, the corner on the add-source row.
+/// `1` is `source_menu_box`.
+pub(crate) fn source_menu_frame(unit: f64) -> SourceMenuBox {
+    let rest = source_menu_box();
+    if unit >= 1.0 - 1e-9 {
+        return rest;
+    }
+    let u = unit.clamp(0.0, 1.0);
+    SourceMenuBox {
+        x: rest.x,
+        bottom: rest.bottom,
+        w: rest.w * u,
+        h: rest.h * u,
+    }
+}
+
+pub(crate) fn source_menu_pad(unit: f64) -> f64 {
+    if unit >= 1.0 - 1e-9 {
+        6.0
+    } else {
+        6.0 * unit.clamp(0.0, 1.0)
+    }
+}
+
+pub(crate) fn source_menu_radius(unit: f64) -> f64 {
+    if unit >= 1.0 - 1e-9 {
+        12.0
+    } else {
+        12.0 * unit.clamp(0.0, 1.0)
+    }
+}
+
+fn aim_source_menu(menu: &Signal<bool>, open: bool, stage: &Option<ElementRef>) {
+    let leg = crate::ease::menu_leg();
+    crate::ease::follow_menu(open);
+    menu.set(open);
+    if crate::ease::menu_leg() != leg {
+        if let Some(stage) = stage.clone() {
+            stage.command("menu", serde_json::json!(null));
+        }
+    }
+}
+
+fn source_menu(
+    menu: Signal<bool>,
+    on_peer: impl Fn(Peer) + Clone + 'static,
+    stage: Option<ElementRef>,
+) -> AnyElement {
     let choices = [
         ("Apple Books", Peer::AppleBooks),
         ("calibre", Peer::Calibre),
         ("添加文件夹", Peer::AddFolder),
     ];
-    let menu_box = source_menu_box();
+    let unit = crate::ease::menu_amount();
+    let menu_box = source_menu_frame(unit);
+    let pad = source_menu_pad(unit) as f32;
     let mut list = view()
         .absolute()
         .left(px(menu_box.x as f32))
         .bottom(px(menu_box.bottom as f32))
         .w(px(menu_box.w as f32))
         .h(px(menu_box.h as f32))
-        .rounded(px(12.0))
+        .rounded(px(source_menu_radius(unit) as f32))
+        .overflow_hidden()
         .test_id("slowpage.anchor.menu");
     list = match crate::material::face(crate::material::Slot::Menu) {
         crate::material::Face::Solid => list.bg(rgb(0x00FF_FFFF).to_hsla()),
         crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
     };
-    list = list.shadow_lg().p(px(6.0)).flex().flex_col();
+    list = list.shadow_lg().p(px(pad)).flex().flex_col().justify_end();
     for (label, peer) in choices {
         let menu = menu.clone();
         let on_peer = on_peer.clone();
+        let stage = stage.clone();
         list = list.child(
             view()
                 .h(px(32.0))
@@ -2563,7 +2622,7 @@ fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> 
                 .accessible(true)
                 .label(label)
                 .on_press(move || {
-                    menu.set(false);
+                    aim_source_menu(&menu, false, &stage);
                     on_peer(peer);
                 })
                 .child(
@@ -4612,6 +4671,7 @@ fn side_row(
     selected: Signal<SelectId>,
     menu: Signal<bool>,
     on_all_books: impl Fn() + Clone + 'static,
+    stage: Option<ElementRef>,
 ) -> AnyElement {
     let id = row.id.clone();
     let dotted = row.dot.is_some();
@@ -4640,10 +4700,11 @@ fn side_row(
         let tabs_press = tabs.clone();
         let on_all_books_tab = on_all_books.clone();
         let id_tab = id.clone();
+        let stage_tab = stage.clone();
         line = tabs
             .bind_trigger(line, key.clone(), row.label.clone())
             .on_press(move || {
-                menu.set(false);
+                aim_source_menu(&menu, false, &stage_tab);
                 let _ = tabs_press.select(&key);
                 if library_row_leaves_the_book(&id_tab) {
                     on_all_books_tab();
@@ -4655,13 +4716,14 @@ fn side_row(
             .label(row.label.clone())
             .on_press(move || {
                 if add {
-                    menu.set(!menu.get());
+                    let open = !menu.get();
+                    aim_source_menu(&menu, open, &stage);
                     return;
                 }
                 if dotted {
                     return;
                 }
-                menu.set(false);
+                aim_source_menu(&menu, false, &stage);
                 selected.set(id.clone());
                 if library_row_leaves_the_book(&id) {
                     on_all_books();

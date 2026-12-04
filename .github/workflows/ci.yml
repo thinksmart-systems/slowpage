@@ -235,6 +235,10 @@ jobs:
             a_file_open_keeps_the_reading_card_and_fades_the_body \
             a_file_open_reverses_from_the_current_body \
             reduce_motion_snaps_a_file_open \
+            the_source_menu_grows_from_the_button_on_the_cosine \
+            a_source_menu_toggle_reverses_from_the_current_pose \
+            reduce_motion_snaps_the_source_menu \
+            a_second_close_keeps_the_menu_cosine \
             reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
             reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha \
             | tee "$log"
@@ -378,6 +382,10 @@ jobs:
             a_file_open_keeps_the_reading_card_and_fades_the_body \
             a_file_open_reverses_from_the_current_body \
             reduce_motion_snaps_a_file_open \
+            the_source_menu_grows_from_the_button_on_the_cosine \
+            a_source_menu_toggle_reverses_from_the_current_pose \
+            reduce_motion_snaps_the_source_menu \
+            a_second_close_keeps_the_menu_cosine \
             reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
             reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha
           do

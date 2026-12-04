@@ -543,6 +543,98 @@ pub(crate) fn chat_eased_width() -> Option<f64> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MenuTrip {
+    leg: u64,
+    from: f64,
+    to: f64,
+    span_ms: u32,
+    elapsed_ms: u32,
+}
+
+impl MenuTrip {
+    fn amount(self) -> f64 {
+        if self.span_ms == 0 {
+            return self.to;
+        }
+        let t = (f64::from(self.elapsed_ms) / f64::from(self.span_ms)).clamp(0.0, 1.0);
+        let u = 0.5 - 0.5 * (std::f64::consts::PI * t).cos();
+        self.from + (self.to - self.from) * u
+    }
+
+    fn moving(self) -> bool {
+        self.span_ms > 0
+    }
+}
+
+static MENU: Mutex<MenuTrip> = Mutex::new(MenuTrip {
+    leg: 0,
+    from: 0.0,
+    to: 0.0,
+    span_ms: 0,
+    elapsed_ms: 0,
+});
+
+fn menu_lock() -> std::sync::MutexGuard<'static, MenuTrip> {
+    MENU.lock().expect("menu")
+}
+
+/// Open or close the source menu from the size already on screen.
+pub(crate) fn follow_menu(open: bool) {
+    let mut menu = menu_lock();
+    let painted = menu.amount();
+    let desired = if open { 1.0 } else { 0.0 };
+    if !crate::material::reduce_motion()
+        && (menu.to - desired).abs() < 1e-9
+        && (menu.moving() || (painted - desired).abs() < 1e-6)
+    {
+        return;
+    }
+    if (painted - desired).abs() < 1e-6 {
+        menu.from = desired;
+        menu.to = desired;
+        menu.span_ms = 0;
+        menu.elapsed_ms = 0;
+        return;
+    }
+    menu.leg = menu.leg.wrapping_add(1);
+    menu.from = painted;
+    menu.to = desired;
+    menu.elapsed_ms = 0;
+    if crate::material::reduce_motion() {
+        menu.from = desired;
+        menu.span_ms = 0;
+        return;
+    }
+    let distance = (desired - painted).abs();
+    menu.span_ms = ((distance * f64::from(EASE_MS)).round() as u32).max(1);
+}
+
+pub(crate) fn advance_menu(elapsed_ms: u32) {
+    let mut menu = menu_lock();
+    if menu.span_ms == 0 {
+        return;
+    }
+    menu.elapsed_ms = elapsed_ms.min(menu.span_ms);
+    if menu.elapsed_ms >= menu.span_ms {
+        menu.from = menu.to;
+        menu.span_ms = 0;
+        menu.elapsed_ms = 0;
+    }
+}
+
+pub(crate) fn menu_moving() -> bool {
+    menu_lock().moving()
+}
+
+pub(crate) fn menu_leg() -> u64 {
+    menu_lock().leg
+}
+
+pub(crate) fn menu_amount() -> f64 {
+    menu_lock().amount()
+}
+
 pub fn advance(elapsed_ms: u32) -> Trip {
     let mut trip = lock();
     *trip = trip.clock(elapsed_ms);
@@ -1142,6 +1234,8 @@ mod tests {
     struct MotionReset;
     impl Drop for MotionReset {
         fn drop(&mut self) {
+            crate::material::force_reduce_motion(Some(true));
+            follow_menu(false);
             crate::material::force_reduce_motion(None);
             crate::shelf_pass::reset();
             crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
@@ -1859,5 +1953,180 @@ mod tests {
         follow_chat(true, false);
         assert!(!chat_moving());
         crate::shelf_pass::reset();
+    }
+
+    fn assert_menu_pose(unit: f64) {
+        let frame = crate::form::source_menu_frame(unit);
+        let rest = crate::form::source_menu_box();
+        let u = if unit >= 1.0 - 1e-9 {
+            1.0
+        } else {
+            unit.clamp(0.0, 1.0)
+        };
+        assert!((frame.x - rest.x).abs() < 1e-9);
+        assert!((frame.bottom - rest.bottom).abs() < 1e-9);
+        assert!((frame.w - rest.w * u).abs() < 1e-4);
+        assert!((frame.h - rest.h * u).abs() < 1e-4);
+        let pad = crate::form::source_menu_pad(unit);
+        assert!(frame.w + 1e-6 >= pad * 2.0);
+        assert!(frame.h + 1e-6 >= pad * 2.0);
+        if unit >= 1.0 - 1e-9 {
+            assert!((pad - 6.0).abs() < 1e-9);
+            assert!((crate::form::source_menu_radius(unit) - 12.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn the_source_menu_grows_from_the_button_on_the_cosine() {
+        let _reset = MotionReset;
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(false);
+        crate::material::force_reduce_motion(Some(false));
+        follow_menu(true);
+        assert!(menu_moving());
+        assert!((menu_amount() - 0.0).abs() < 1e-6);
+        assert_menu_pose(0.0);
+        for elapsed in [40_u32, 80, 120] {
+            advance_menu(elapsed);
+            let u = ease_u(elapsed, EASE_MS);
+            assert!((menu_amount() - u).abs() < 1e-6, "{elapsed}");
+            assert_menu_pose(u);
+            let rest = crate::form::source_menu_box();
+            let frame = crate::form::source_menu_frame(menu_amount());
+            assert!((frame.w - rest.w).abs() > 1.0);
+            assert!((frame.h - rest.h).abs() > 1.0);
+        }
+        advance_menu(EASE_MS);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 1.0).abs() < 1e-9);
+        let rest = crate::form::source_menu_box();
+        let open = crate::form::source_menu_frame(menu_amount());
+        assert_eq!(open.x, rest.x);
+        assert_eq!(open.bottom, rest.bottom);
+        assert_eq!(open.w, rest.w);
+        assert_eq!(open.h, rest.h);
+
+        follow_menu(false);
+        assert!(menu_moving());
+        assert!((menu_amount() - 1.0).abs() < 1e-6);
+        for elapsed in [40_u32, 80, 120] {
+            advance_menu(elapsed);
+            let u = 1.0 - ease_u(elapsed, EASE_MS);
+            assert!((menu_amount() - u).abs() < 1e-6, "{elapsed}");
+            assert_menu_pose(u);
+        }
+        advance_menu(EASE_MS);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 0.0).abs() < 1e-9);
+        assert_menu_pose(0.0);
+    }
+
+    #[test]
+    fn a_source_menu_toggle_reverses_from_the_current_pose() {
+        let _reset = MotionReset;
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(false);
+        crate::material::force_reduce_motion(Some(false));
+        follow_menu(true);
+        advance_menu(80);
+        let mid = menu_amount();
+        assert!((mid - ease_u(80, EASE_MS)).abs() < 1e-6);
+        let leg = menu_leg();
+        follow_menu(false);
+        assert_ne!(menu_leg(), leg);
+        assert!((menu_amount() - mid).abs() < 1e-6);
+        let span = ((mid * f64::from(EASE_MS)).round() as u32).max(1);
+        advance_menu(span / 2);
+        let dropped = mid * (1.0 - ease_u(span / 2, span));
+        assert!((menu_amount() - dropped).abs() < 1e-4);
+        assert!(menu_amount() < mid - 0.05);
+        assert!(menu_amount() > 0.05);
+        let frame = crate::form::source_menu_frame(menu_amount());
+        let rest = crate::form::source_menu_box();
+        assert!((frame.x - rest.x).abs() < 1e-9);
+        assert!((frame.bottom - rest.bottom).abs() < 1e-9);
+        advance_menu(span);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 0.0).abs() < 1e-9);
+
+        follow_menu(true);
+        advance_menu(40);
+        let opening = menu_amount();
+        follow_menu(false);
+        advance_menu(20);
+        let closing = menu_amount();
+        assert!(closing < opening);
+        follow_menu(true);
+        assert!((menu_amount() - closing).abs() < 1e-6);
+        let span = (((1.0 - closing) * f64::from(EASE_MS)).round() as u32).max(1);
+        advance_menu(span);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 1.0).abs() < 1e-6);
+        let landed = crate::form::source_menu_frame(menu_amount());
+        assert_eq!(landed.w, rest.w);
+        assert_eq!(landed.h, rest.h);
+        assert_eq!(landed.x, rest.x);
+        assert_eq!(landed.bottom, rest.bottom);
+    }
+
+    #[test]
+    fn reduce_motion_snaps_the_source_menu() {
+        let _reset = MotionReset;
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(true);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 1.0).abs() < 1e-9);
+        let rest = crate::form::source_menu_box();
+        let open = crate::form::source_menu_frame(menu_amount());
+        assert_eq!(open.x, rest.x);
+        assert_eq!(open.bottom, rest.bottom);
+        assert_eq!(open.w, rest.w);
+        assert_eq!(open.h, rest.h);
+        follow_menu(false);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 0.0).abs() < 1e-9);
+
+        crate::material::force_reduce_motion(Some(false));
+        follow_menu(true);
+        advance_menu(80);
+        assert!(menu_moving());
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(false);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 0.0).abs() < 1e-9);
+        assert_menu_pose(0.0);
+
+        crate::material::force_reduce_motion(Some(false));
+        follow_menu(true);
+        advance_menu(EASE_MS);
+        follow_menu(false);
+        advance_menu(80);
+        assert!(menu_moving());
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(false);
+        assert!(!menu_moving());
+        assert!((menu_amount() - 0.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_second_close_keeps_the_menu_cosine() {
+        let _reset = MotionReset;
+        crate::material::force_reduce_motion(Some(true));
+        follow_menu(false);
+        crate::material::force_reduce_motion(Some(false));
+        follow_menu(true);
+        advance_menu(EASE_MS);
+        follow_menu(false);
+        advance_menu(80);
+        let mid = menu_amount();
+        assert!((mid - (1.0 - ease_u(80, EASE_MS))).abs() < 1e-6);
+        let leg = menu_leg();
+        follow_menu(false);
+        assert_eq!(menu_leg(), leg);
+        assert!((menu_amount() - mid).abs() < 1e-6);
+        advance_menu(81);
+        assert!(menu_moving());
+        assert!((menu_amount() - (1.0 - ease_u(81, EASE_MS))).abs() < 1e-4);
+        assert!(menu_amount() > 0.2);
     }
 }

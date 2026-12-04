@@ -7809,7 +7809,7 @@ def run_measure(out):
     health = (
         f"load {loadavg()}, {MEASURE_RUNS} release runs, errors {error_count}, "
         f"text hits min {hits}, rgba ok {rgba}. "
-        "Each sample times Document::raster in spikes/pdf and checks the bitmap length."
+        "Each sample times Document::raster in crates/pdf and checks the bitmap length."
     )
     open_ok = healthy and open_median < OPEN_TO_FIRST_MS
     later_ok = healthy and later_median <= LATER_PAGE_MS

@@ -1,7 +1,7 @@
 ---
 description: Bold Word Starts must not copy the claimed FR3052587B1 preset.
 globs:
-  - spikes/bold-word-starts/**
+  - crates/bold-word-starts/**
   - scripts/lint-bold-word-starts.sh
   - justfile
   - .github/workflows/ci.yml

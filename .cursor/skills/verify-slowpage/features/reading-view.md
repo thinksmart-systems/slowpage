@@ -38,7 +38,7 @@ One EPUB page on the WKWebView. The book's font, size, line height, indent, alig
 Preconditions:
 
 - `scripts/verify --doctor` passes.
-- `spikes/epub/fixtures/Literata.ttf` is present. The script builds `styled.epub`, `publisher.epub`, `plain-en.epub`, `plain-zh.epub`, and `fixed.epub` under the fixtures directory.
+- `crates/epub/fixtures/Literata.ttf` is present. The script builds `styled.epub`, `publisher.epub`, `plain-en.epub`, `plain-zh.epub`, and `fixed.epub` under the fixtures directory.
 
 - **Trim.** Write `settings.json`, launch Pride with `SPIKE_SELECT=1`, and wait until `webkit.json` reports `page_w / page_h` within 1 percent of the trim and the anchor text is unchanged. Capture each ratio.
 - **朝花夕拾.** Launch with `SPIKE_BOOK=zhaohua` and `SPIKE_AT=3`. Capture page 3, then the same prose after the trim file changes.

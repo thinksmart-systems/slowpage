@@ -117,7 +117,7 @@ The annotation margin anchors each highlight, note, and agent response to the li
 
 The sidebar is the version B text rows, 220 points wide. The icon rail is rejected. The traffic lights and the sidebar toggle share the top row.
 
-S1 removes the empty-window Open button, the `open -a` and Open With checks, and the bare shelf screen. It does not repair them. `spikes/library` stays.
+S1 removes the empty-window Open button, the `open -a` and Open With checks, and the bare shelf screen. It does not repair them. `crates/library` stays.
 
 ## Reading interactions (2026-11-17)
 

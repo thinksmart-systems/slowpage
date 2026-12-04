@@ -6178,15 +6178,18 @@ mod tests {
                 incoming: Some(3),
             }
         );
-        assert_eq!(
-            glide_at(&glide, 80, 1),
+        match glide_at(&glide, 80, 1) {
             GlideAt::Moving {
-                page: 0,
-                shift: 100.0,
-                incoming: Some(3),
+                page,
+                shift,
+                incoming,
+            } => {
+                assert_eq!((page, incoming), (0, Some(3)));
+                assert!((shift - 100.0).abs() < 1e-9);
             }
-        );
-        assert_eq!(glide_shift(0.0, 200.0, 80), 100.0);
+            other => panic!("the halfway jump is still moving: {other:?}"),
+        }
+        assert!((glide_shift(0.0, 200.0, 80) - 100.0).abs() < 1e-9);
         assert!(!finger_commit_flying(0, Some(3)));
         assert!(finger_commit_flying(4, Some(3)));
         assert_eq!(page_for_the_next_jump(5, 9, Some(8)), 9);

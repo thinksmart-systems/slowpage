@@ -376,6 +376,21 @@ pub fn publish_reading_sidebar(form: Form) {
     READING_SIDEBAR.store(shown, Ordering::Relaxed);
 }
 
+pub fn sidebar_open(form: Form) -> bool {
+    match form {
+        Form::Full { sidebar, .. } | Form::PageAndPanel { sidebar, .. } => sidebar.shown(),
+        Form::Immersive => false,
+    }
+}
+
+/// Flips only the sidebar. The chat panel stays on `TogglePanel`.
+pub fn commit_sidebar(current: Form) -> Form {
+    let next = step(current, Command::ToggleSidebar);
+    publish_reading_sidebar(next);
+    crate::ease::follow_sidebar(sidebar_open(current), sidebar_open(next));
+    next
+}
+
 /// Choosing **全部书籍** closes the book. The other rows stay library filters.
 pub fn library_row_leaves_the_book(id: &SelectId) -> bool {
     matches!(id, SelectId::AllBooks)
@@ -632,12 +647,26 @@ pub fn place(input: &PlaceIn, library: &LibraryIn) -> Placement {
     placed
 }
 
+fn sidebar_column(shown: bool) -> f64 {
+    if crate::shelf_pass::moving() {
+        return if shown { SIDEBAR_W } else { 0.0 };
+    }
+    if let Some(width) = crate::ease::sidebar_eased_width() {
+        return width;
+    }
+    if shown {
+        SIDEBAR_W
+    } else {
+        0.0
+    }
+}
+
 fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
     let window = input.window;
     let row = crate::tokens::chrome_row(input.chrome);
     let (sidebar_w, chat_w, inset, radius, shadow, gray) = match input.form {
         Form::Full { sidebar, chat } => {
-            let sidebar_w = if sidebar.shown() { SIDEBAR_W } else { 0.0 };
+            let sidebar_w = sidebar_column(sidebar.shown());
             let chat_w = if chat.shown()
                 && crate::tokens::chat_fits(window.width as f32, sidebar_w as f32)
             {
@@ -648,7 +677,7 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
             (sidebar_w, chat_w, INSET, RADIUS, true, true)
         }
         Form::PageAndPanel { sidebar, margin } => {
-            let sidebar_w = if sidebar.shown() { SIDEBAR_W } else { 0.0 };
+            let sidebar_w = sidebar_column(sidebar.shown());
             let frame = reading_frame(
                 window.width,
                 window.height,
@@ -658,7 +687,7 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
             );
             return Placement {
                 gray: true,
-                sidebar: sidebar_rect(sidebar.shown(), window),
+                sidebar: sidebar_rect(sidebar_w, window),
                 card: CardBox::Placed {
                     rect: frame.card,
                     radius: RADIUS,
@@ -709,7 +738,7 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
     };
     Placement {
         gray,
-        sidebar: sidebar_rect(sidebar_w > 0.0, window),
+        sidebar: sidebar_rect(sidebar_w, window),
         card: CardBox::Placed {
             rect,
             radius,
@@ -732,14 +761,14 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
     }
 }
 
-fn sidebar_rect(shown: bool, window: Window) -> Option<Rect> {
-    if !shown {
+fn sidebar_rect(width: f64, window: Window) -> Option<Rect> {
+    if width <= 0.5 {
         return None;
     }
     Some(Rect {
         x: 0.0,
         y: 0.0,
-        w: SIDEBAR_W,
+        w: width,
         h: window.height,
     })
 }
@@ -956,6 +985,7 @@ pub fn mount(
     menu: Signal<bool>,
     ease: Signal<u64>,
     query: Signal<String>,
+    stage: Option<ElementRef>,
     on_peer: impl Fn(Peer) + Clone + 'static,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> impl IntoElement {
@@ -966,6 +996,7 @@ pub fn mount(
     let library_b = library;
     let menu_b = menu;
     let ease_b = ease;
+    let stage_b = stage;
     let on_peer_b = on_peer;
     let on_open_b = on_open;
     dynamic(move || {
@@ -991,6 +1022,7 @@ pub fn mount(
             menu_b,
             query,
             library,
+            stage_b.clone(),
             on_peer_b.clone(),
             on_open_b.clone(),
         )
@@ -2222,6 +2254,7 @@ fn paint(
     menu: Signal<bool>,
     query: Signal<String>,
     library: LibraryIn,
+    stage: Option<ElementRef>,
     on_peer: impl Fn(Peer) + Clone + 'static,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
@@ -2271,7 +2304,7 @@ fn paint(
                 menu,
                 query.clone(),
                 on_peer.clone(),
-                None,
+                stage.clone(),
                 || {},
                 None,
             ),
@@ -2308,7 +2341,7 @@ fn paint(
         root = root.child(sidebar_toggle_button(
             crate::tokens::chrome_row(placed.chrome),
             form,
-            None,
+            stage,
             None,
         ));
     }
@@ -2511,9 +2544,8 @@ fn sidebar_toggle_button(
         .accessible(true)
         .label("侧边栏")
         .on_press(move || {
-            let next = step(form.get(), Command::ToggleSidebar);
+            let next = commit_sidebar(form.get());
             form.set(next);
-            publish_reading_sidebar(next);
             if let Some(stage) = stage.clone() {
                 stage.command("sidebar", serde_json::json!(null));
             }
@@ -2776,6 +2808,7 @@ pub fn reading_chrome(
     library: Signal<LibraryIn>,
     menu: Signal<bool>,
     query: Signal<String>,
+    ease: Signal<u64>,
     on_peer: impl Fn(Peer) + Clone + 'static,
     on_back: impl Fn() + Clone + 'static,
     stage: ElementRef,
@@ -2787,15 +2820,17 @@ pub fn reading_chrome(
     let library_b = library;
     let menu_b = menu;
     let query_b = query;
+    let ease_b = ease;
     let on_peer_b = on_peer;
     let on_back_b = on_back;
     let stage_b = stage;
     dynamic(move || {
+        let _tick = ease_b.get();
         let current = form_b.get();
         let size = window_b.get();
         let chrome_now = chrome_b.get();
         let shown = matches!(current, Form::PageAndPanel { sidebar, .. } if sidebar.shown());
-        let seats = reading_chrome_seats(chrome_now, shown);
+        let mut seats = reading_chrome_seats(chrome_now, shown);
         let searched = crate::shelf::searched(library_b.get(), &query_b.get());
         let placed = place(
             &PlaceIn {
@@ -2809,21 +2844,17 @@ pub fn reading_chrome(
             .absolute()
             .inset(px(0.0))
             .pointer_events(PointerEvents::BoxNone);
-        if shown {
-            let rect = Rect {
-                x: 0.0,
-                y: 0.0,
-                w: SIDEBAR_W,
-                h: size.height,
-            };
+        if let Some(rect) = placed.sidebar {
+            seats.sidebar_toggle = None;
+            seats.back.x = rect.w + INSET + f64::from(crate::tokens::SIDE_PAD_X);
             if !crate::material::base_shows() {
                 root = root.child(
                     view()
                         .absolute()
                         .left(px(0.0))
                         .top(px(0.0))
-                        .w(px(SIDEBAR_W as f32))
-                        .h(px(size.height as f32))
+                        .w(px(rect.w as f32))
+                        .h(px(rect.h as f32))
                         .pointer_events(PointerEvents::Auto)
                         .bg_linear_to_b()
                         .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())

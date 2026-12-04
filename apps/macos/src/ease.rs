@@ -233,6 +233,7 @@ pub(crate) fn immersive_landed() -> bool {
 
 pub fn settle(immersive: bool, margin: bool) {
     let mut trip = lock();
+    park_sidebar();
     let leg = trip.leg.wrapping_add(1);
     *trip = Trip {
         leg,
@@ -269,6 +270,136 @@ pub fn follow_margin(shown: bool) {
     }
     let mut trip = lock();
     *trip = (*trip).aim(false, shown);
+}
+
+/// Shown-amount of the sidebar, 0 hidden and 1 shown. It has its own clock so
+/// a sidebar toggle does not mark the page trip moving. That trip holds the
+/// page rect and blocks pointer turns. The page card follows this amount only
+/// while the page trip is idle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SideTrip {
+    leg: u64,
+    from: f64,
+    to: f64,
+    span_ms: u32,
+    elapsed_ms: u32,
+}
+
+impl SideTrip {
+    fn amount(self) -> f64 {
+        if self.span_ms == 0 {
+            return self.to;
+        }
+        let t = (f64::from(self.elapsed_ms) / f64::from(self.span_ms)).clamp(0.0, 1.0);
+        let u = (1.0 - (std::f64::consts::PI * t).cos()) / 2.0;
+        mix(self.from, self.to, u)
+    }
+
+    fn moving(self) -> bool {
+        self.span_ms > 0 && self.elapsed_ms < self.span_ms
+    }
+}
+
+static SIDE: Mutex<SideTrip> = Mutex::new(SideTrip {
+    leg: 0,
+    from: 0.0,
+    to: 0.0,
+    span_ms: 0,
+    elapsed_ms: 0,
+});
+
+fn side_lock() -> std::sync::MutexGuard<'static, SideTrip> {
+    SIDE.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn park_sidebar() {
+    let mut side = side_lock();
+    if !side.moving() {
+        return;
+    }
+    let amount = side.amount();
+    side.from = amount;
+    side.to = amount;
+    side.span_ms = 0;
+    side.elapsed_ms = 0;
+}
+
+/// `painted_shown` is the sidebar the screen is resting on. `shown` is the
+/// sidebar the toggle just selected. A second call toward the same goal keeps
+/// the current pose. An immersive trip or a cover flight is left alone.
+pub fn follow_sidebar(painted_shown: bool, shown: bool) {
+    let trip = current();
+    if trip.moving() || trip.u() > 1e-3 || crate::shelf_pass::moving() {
+        return;
+    }
+    let desired = if shown { 1.0 } else { 0.0 };
+    let mut side = side_lock();
+    let painted = if side.moving() {
+        side.amount()
+    } else if painted_shown {
+        1.0
+    } else {
+        0.0
+    };
+    if (side.to - desired).abs() < 1e-9 && (side.moving() || (painted - desired).abs() < 1e-6) {
+        return;
+    }
+    if (painted - desired).abs() < 1e-6 {
+        side.from = desired;
+        side.to = desired;
+        side.span_ms = 0;
+        side.elapsed_ms = 0;
+        return;
+    }
+    side.leg = side.leg.wrapping_add(1);
+    side.from = painted;
+    side.to = desired;
+    if crate::material::reduce_motion() {
+        side.from = desired;
+        side.span_ms = 0;
+        side.elapsed_ms = 0;
+        return;
+    }
+    let distance = (desired - painted).abs();
+    side.span_ms = ((distance * f64::from(EASE_MS)).round() as u32).max(1);
+    side.elapsed_ms = 0;
+}
+
+pub(crate) fn advance_sidebar(elapsed_ms: u32) {
+    let mut side = side_lock();
+    if side.span_ms == 0 {
+        return;
+    }
+    if elapsed_ms >= side.span_ms {
+        side.from = side.to;
+        side.span_ms = 0;
+        side.elapsed_ms = 0;
+        return;
+    }
+    side.elapsed_ms = elapsed_ms;
+}
+
+pub(crate) fn sidebar_moving() -> bool {
+    side_lock().moving()
+}
+
+pub(crate) fn sidebar_leg() -> u64 {
+    side_lock().leg
+}
+
+pub(crate) fn sidebar_amount() -> f64 {
+    side_lock().amount()
+}
+
+/// Width of a sidebar that is still easing. `None` is a settled pose, which
+/// the form's presence owns.
+pub(crate) fn sidebar_eased_width() -> Option<f64> {
+    let side = side_lock();
+    if !side.moving() {
+        None
+    } else {
+        Some(crate::tokens::SIDEBAR_W * side.amount())
+    }
 }
 
 pub fn advance(elapsed_ms: u32) -> Trip {
@@ -410,7 +541,7 @@ fn reading_side(trip: Trip) -> f64 {
     if trip.pose().immersive >= LANDED || crate::shelf_pass::moving() {
         0.0
     } else if !trip.moving() {
-        crate::form::reading_sidebar_width()
+        sidebar_eased_width().unwrap_or_else(crate::form::reading_sidebar_width)
     } else {
         mix(trip.side_from, trip.side_to, trip.eased())
     }
@@ -1065,5 +1196,266 @@ mod tests {
         let landed = present(1440.0, 900.0, 0.0, current());
         assert_margin_blend(landed, 1.0);
         assert_page_is_card(landed);
+    }
+
+    fn library_in() -> crate::form::LibraryIn {
+        crate::form::LibraryIn {
+            empty: true,
+            book_count: 0,
+            counts: crate::form::LibraryCounts::default(),
+            sources: Vec::new(),
+            selected: crate::form::SelectId::AllBooks,
+            continue_reading: Vec::new(),
+            covers: Vec::new(),
+            lists: Vec::new(),
+            chat: Vec::new(),
+            notice: None,
+        }
+    }
+
+    fn place_library(form: crate::form::Form) -> crate::form::Placement {
+        crate::form::place(
+            &crate::form::PlaceIn {
+                form,
+                window: crate::form::Window {
+                    width: 1440.0,
+                    height: 900.0,
+                },
+                chrome: crate::form::chrome_off(),
+            },
+            &library_in(),
+        )
+    }
+
+    fn card_of(placed: &crate::form::Placement) -> Rect {
+        let crate::form::CardBox::Placed { rect, .. } = placed.card else {
+            panic!("card");
+        };
+        rect
+    }
+
+    fn assert_library_edge(placed: &crate::form::Placement, sidebar_w: f64) {
+        let chat = crate::tokens::CHAT_W;
+        let card = card_of(placed);
+        near(
+            card,
+            sidebar_w + INSET,
+            INSET,
+            1440.0 - sidebar_w - chat - INSET * 2.0,
+            900.0 - INSET * 2.0,
+        );
+        let right = card.x + card.w;
+        assert!((right - (1440.0 - chat - INSET)).abs() < 0.05, "{card:?}");
+        match placed.sidebar {
+            Some(side) => {
+                assert!(sidebar_w > 0.5);
+                near(side, 0.0, 0.0, sidebar_w, 900.0);
+                assert!((card.x - (side.w + INSET)).abs() < 0.05);
+            }
+            None => assert!(sidebar_w <= 0.5, "{sidebar_w}"),
+        }
+    }
+
+    fn assert_reading_edge(frame: Presented, sidebar_w: f64) {
+        let margin = crate::form::MARGIN_W;
+        let card_w = 1440.0 - sidebar_w - INSET * 2.0 - margin;
+        near(
+            frame.card,
+            sidebar_w + INSET,
+            INSET,
+            card_w,
+            900.0 - INSET * 2.0,
+        );
+        assert_page_is_card(frame);
+        let column = frame.margin.expect("margin");
+        near(column, 1440.0 - margin, 0.0, margin, 900.0);
+        assert!((column.x - (frame.card.x + frame.card.w + INSET)).abs() < 0.05);
+    }
+
+    #[test]
+    fn the_sidebar_eases_open_and_closed_on_the_cosine() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Shown,
+            margin: crate::form::Presence::Shown,
+        });
+        follow_sidebar(false, true);
+        assert_eq!(side_lock().span_ms, EASE_MS);
+        assert!(sidebar_moving());
+        let start = present(1440.0, 900.0, 0.0, current());
+        assert_reading_edge(start, 0.0);
+        for elapsed in [40_u32, 80, 120] {
+            advance_sidebar(elapsed);
+            let frame = present(1440.0, 900.0, 0.0, current());
+            assert_reading_edge(frame, crate::tokens::SIDEBAR_W * ease_u(elapsed, EASE_MS));
+        }
+        advance_sidebar(EASE_MS);
+        let open = present(1440.0, 900.0, 0.0, current());
+        assert!(!sidebar_moving());
+        assert_reading_edge(open, crate::tokens::SIDEBAR_W);
+
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Hidden,
+            margin: crate::form::Presence::Shown,
+        });
+        follow_sidebar(true, false);
+        assert_eq!(side_lock().span_ms, EASE_MS);
+        let close_start = present(1440.0, 900.0, 0.0, current());
+        assert_reading_edge(close_start, crate::tokens::SIDEBAR_W);
+        for elapsed in [40_u32, 80, 120] {
+            advance_sidebar(elapsed);
+            let frame = present(1440.0, 900.0, 0.0, current());
+            assert_reading_edge(
+                frame,
+                crate::tokens::SIDEBAR_W * (1.0 - ease_u(elapsed, EASE_MS)),
+            );
+        }
+        advance_sidebar(EASE_MS);
+        let closed = present(1440.0, 900.0, 0.0, current());
+        assert!(!sidebar_moving());
+        assert_reading_edge(closed, 0.0);
+
+        let shown = crate::form::launch();
+        let hidden = crate::form::step(shown, crate::form::Command::ToggleSidebar);
+        follow_sidebar(true, false);
+        assert_eq!(side_lock().span_ms, EASE_MS);
+        assert_library_edge(&place_library(hidden), crate::tokens::SIDEBAR_W);
+        for elapsed in [40_u32, 80, 120] {
+            advance_sidebar(elapsed);
+            let width = crate::tokens::SIDEBAR_W * (1.0 - ease_u(elapsed, EASE_MS));
+            assert_library_edge(&place_library(hidden), width);
+        }
+        advance_sidebar(EASE_MS);
+        assert!(!sidebar_moving());
+        assert_library_edge(&place_library(hidden), 0.0);
+        follow_sidebar(false, true);
+        assert_library_edge(&place_library(shown), 0.0);
+        advance_sidebar(EASE_MS);
+        assert_library_edge(&place_library(shown), crate::tokens::SIDEBAR_W);
+    }
+
+    #[test]
+    fn a_sidebar_toggle_reverses_from_the_current_pose() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Shown,
+            margin: crate::form::Presence::Shown,
+        });
+        follow_sidebar(false, true);
+        advance_sidebar(80);
+        let mid = present(1440.0, 900.0, 0.0, current());
+        let mid_w = crate::tokens::SIDEBAR_W * ease_u(80, EASE_MS);
+        assert_reading_edge(mid, mid_w);
+        let leg = sidebar_leg();
+        follow_sidebar(false, true);
+        assert_eq!(sidebar_leg(), leg);
+        let held = present(1440.0, 900.0, 0.0, current());
+        near(held.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Hidden,
+            margin: crate::form::Presence::Shown,
+        });
+        follow_sidebar(true, false);
+        let (turned_leg, turned_span) = {
+            let turned = side_lock();
+            (turned.leg, turned.span_ms)
+        };
+        assert_ne!(turned_leg, leg);
+        assert_eq!(turned_span, 80);
+        let at_turn = present(1440.0, 900.0, 0.0, current());
+        assert_reading_edge(at_turn, mid_w);
+        near(at_turn.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
+        let sample = 20_u32;
+        advance_sidebar(sample);
+        let returning = present(1440.0, 900.0, 0.0, current());
+        let width = mid_w * (1.0 - ease_u(sample, turned_span));
+        assert_reading_edge(returning, width);
+        assert!((returning.card.x - mid.card.x).abs() > 1.0);
+        assert!((returning.card.x - INSET).abs() > 1.0);
+        advance_sidebar(turned_span);
+        let done = present(1440.0, 900.0, 0.0, current());
+        assert!(!sidebar_moving());
+        assert_reading_edge(done, 0.0);
+        assert_page_is_card(done);
+    }
+
+    #[test]
+    fn reduce_motion_snaps_the_sidebar() {
+        let _reset = MotionReset;
+        quiet_reading();
+        crate::material::force_reduce_motion(Some(true));
+        settle(false, true);
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Shown,
+            margin: crate::form::Presence::Shown,
+        });
+        follow_sidebar(false, true);
+        assert_eq!(side_lock().span_ms, 0);
+        assert!(!sidebar_moving());
+        let shown = present(1440.0, 900.0, 0.0, current());
+        assert_reading_edge(shown, crate::tokens::SIDEBAR_W);
+        assert_page_is_card(shown);
+        crate::form::publish_reading_sidebar(crate::form::Form::PageAndPanel {
+            sidebar: crate::form::Presence::Hidden,
+            margin: crate::form::Presence::Shown,
+        });
+        follow_sidebar(true, false);
+        assert_eq!(side_lock().span_ms, 0);
+        assert!(!sidebar_moving());
+        let hidden = present(1440.0, 900.0, 0.0, current());
+        assert_reading_edge(hidden, 0.0);
+        assert_page_is_card(hidden);
+        let shelf = crate::form::step(crate::form::launch(), crate::form::Command::ToggleSidebar);
+        follow_sidebar(true, false);
+        assert!(!sidebar_moving());
+        assert_library_edge(&place_library(shelf), 0.0);
+    }
+
+    #[test]
+    fn an_immersive_or_shelf_flight_keeps_the_sidebar_from_easing() {
+        let _reset = MotionReset;
+        quiet_reading();
+        settle(false, true);
+        let leaving = retarget(true, true);
+        assert!(leaving.moving());
+        let mid = present(1440.0, 900.0, 0.0, advance(40));
+        let leg = current().leg();
+        let travel = current().u();
+        follow_sidebar(false, true);
+        follow_sidebar(true, false);
+        assert!(!sidebar_moving());
+        assert_eq!(current().leg(), leg);
+        assert!((current().u() - travel).abs() < 1e-9);
+        let again = present(1440.0, 900.0, 0.0, current());
+        near(again.card, mid.card.x, mid.card.y, mid.card.w, mid.card.h);
+        near(again.page, mid.page.x, mid.page.y, mid.page.w, mid.page.h);
+        advance(EASE_MS);
+
+        settle(false, true);
+        crate::shelf_pass::intend_reading("a.pdf", None);
+        assert!(crate::shelf_pass::moving());
+        let flying = present(1440.0, 900.0, 0.0, current());
+        follow_sidebar(false, true);
+        assert!(!sidebar_moving());
+        let still = present(1440.0, 900.0, 0.0, current());
+        near(
+            still.card,
+            flying.card.x,
+            flying.card.y,
+            flying.card.w,
+            flying.card.h,
+        );
+        near(
+            still.page,
+            flying.page.x,
+            flying.page.y,
+            flying.page.w,
+            flying.page.h,
+        );
+        crate::shelf_pass::reset();
     }
 }

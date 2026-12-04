@@ -1027,10 +1027,16 @@ fn ShellRoot() -> impl IntoElement {
                                     let shelf_step =
                                         (event.data["shelf"].as_f64().unwrap_or(0.0) * 1000.0)
                                             .round() as u64;
+                                    let side_leg = event.data["side_leg"].as_u64().unwrap_or(0);
+                                    let side_step =
+                                        (event.data["side"].as_f64().unwrap_or(0.0) * 1000.0)
+                                            .round() as u64;
                                     let stamp = leg.wrapping_mul(0x9E37_79B1)
                                         ^ shelf_leg.wrapping_mul(0xBF58_476D)
+                                        ^ side_leg.wrapping_mul(0x94D0_49BB)
                                         ^ step
-                                        ^ shelf_step.wrapping_shl(20);
+                                        ^ shelf_step.wrapping_shl(20)
+                                        ^ side_step.wrapping_shl(10);
                                     if ease_tick.get() != stamp {
                                         ease_tick.set(stamp);
                                     }
@@ -1227,6 +1233,7 @@ fn ShellRoot() -> impl IntoElement {
                                 source_menu,
                                 ease_open,
                                 search_query,
+                                Some(stage.clone()),
                                 move |peer| match peer {
                                     form::Peer::AppleBooks => import_apple(),
                                     form::Peer::Calibre => import_calibre(),
@@ -1301,6 +1308,7 @@ fn ShellRoot() -> impl IntoElement {
                 let margin_note = margin_note.clone();
                 let body_on = body_on.clone();
                 let shelf_on = shelf_on.clone();
+                let ease_chrome = ease_tick.clone();
                 move || {
                     let visit_back = visit.clone();
                     let form_back = shell_form.clone();
@@ -1309,6 +1317,7 @@ fn ShellRoot() -> impl IntoElement {
                     let body_back = body_on.clone();
                     let shelf_back = shelf_on.clone();
                     let stage_chrome = stage.clone();
+                    let ease_chrome = ease_chrome.clone();
                     form::reading_chrome(
                         shell_form,
                         shell_selected,
@@ -1317,6 +1326,7 @@ fn ShellRoot() -> impl IntoElement {
                         shell_library,
                         source_menu,
                         reading_query,
+                        ease_chrome,
                         move |peer| match peer {
                             form::Peer::AppleBooks => import_apple(),
                             form::Peer::Calibre => import_calibre(),

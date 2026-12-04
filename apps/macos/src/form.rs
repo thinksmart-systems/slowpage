@@ -1090,6 +1090,8 @@ thread_local! {
     static SHELF_SCROLL: RefCell<Option<ElementRef>> = const { RefCell::new(None) };
     static SHELF_OFFSET: Cell<f32> = const { Cell::new(0.0) };
     static SHELF_HIT: Cell<[f32; 4]> = const { Cell::new([0.0, 0.0, 0.0, 0.0]) };
+    static GRID_ORIGIN: Cell<(f64, f64)> = const { Cell::new((0.0, 0.0)) };
+    static COVER_CACHE: RefCell<Vec<CoverCard>> = const { RefCell::new(Vec::new()) };
 }
 
 fn note_shelf_hit(frame: [f32; 4]) {
@@ -1125,7 +1127,7 @@ fn painted_covers(
     rect: Rect,
     chrome: crate::tokens::ChromeIn,
     library: &LibraryIn,
-) -> (Vec<Rect>, Vec<Rect>) {
+) -> (Vec<Rect>, Vec<Rect>, (f64, f64)) {
     let content_w = (rect.w as f32 - crate::tokens::CARD_PAD_X * 2.0).max(0.0);
     let origin_x = rect.x as f32 + crate::tokens::CARD_PAD_X;
     let row = crate::tokens::chrome_row(chrome);
@@ -1154,6 +1156,7 @@ fn painted_covers(
     let grid = spike_library::shelf_grid(content_w);
     let columns = grid.columns.max(1);
     let row_h = grid.cover_h + grid.caption_h;
+    let grid_origin = (f64::from(origin_x), f64::from(y));
     let mut grid_covers = Vec::new();
     for index in 0..library.covers.len() {
         let col = index as u32 % columns;
@@ -1167,7 +1170,7 @@ fn painted_covers(
             h: f64::from(grid.cover_h),
         });
     }
-    (continue_covers, grid_covers)
+    (continue_covers, grid_covers, grid_origin)
 }
 
 /// The cover the reader clicked, in window points, after the shelf has scrolled.
@@ -1193,15 +1196,21 @@ pub(crate) fn cover_slot(
     let CardBox::Placed { rect, .. } = placed.card else {
         return None;
     };
-    let (continue_covers, grid_covers) = painted_covers(rect, placed.chrome, library);
+    let (continue_covers, grid_covers, _) = painted_covers(rect, placed.chrome, library);
     let scroll = f64::from(shelf_scroll());
+    let content = content_origin(rect, placed.chrome);
     let mut hit = match from {
         CoverFrom::Shelf => {
             let index = library
                 .covers
                 .iter()
                 .position(|card| card.open_path.as_deref() == Some(path))?;
-            *grid_covers.get(index)?
+            let mut hit = *grid_covers.get(index)?;
+            if let Some(frame) = crate::cover_move::visual(path) {
+                hit.x = content.0 + frame.x;
+                hit.y = content.1 + frame.y;
+            }
+            hit
         }
         CoverFrom::Continue => {
             let index = library
@@ -1506,7 +1515,7 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
     }
     let continued =
         crate::tokens::continue_layout(content_w, library.continue_reading.len() as u32);
-    let (continue_covers, grid_covers) = painted_covers(rect, placed.chrome, library);
+    let (continue_covers, grid_covers, _) = painted_covers(rect, placed.chrome, library);
     let continue_section_y = y;
     if continued.cards > 0 {
         y += crate::tokens::section_block();
@@ -2342,6 +2351,18 @@ fn paint(
         ));
     }
     if let CardBox::Placed { rect, radius, .. } = placed.card {
+        if matches!(placed.face, CardFace::Grid) {
+            let (seats, origin) = shelf_seats(rect, placed.chrome, &library);
+            remember_grid_origin(origin);
+            if crate::cover_move::note(&seats, crate::material::reduce_motion()) {
+                if let Some(stage) = &stage {
+                    stage.redraw();
+                }
+            }
+            remember_covers(&library);
+        } else {
+            crate::cover_move::halt();
+        }
         root = root.child(fade_layer(
             grid,
             card_face(Some(rect), radius, placed.face, &library, on_peer, on_open),
@@ -5195,6 +5216,118 @@ fn card_header(title: &str, count: u32) -> AnyElement {
         .into_element()
 }
 
+fn cover_id(card: &CoverCard) -> String {
+    if let Some(path) = &card.open_path {
+        path.clone()
+    } else {
+        format!("{}\u{0}{}", card.title, card.author)
+    }
+}
+
+fn content_origin(rect: Rect, chrome: crate::tokens::ChromeIn) -> (f64, f64) {
+    let row = crate::tokens::chrome_row(chrome);
+    (
+        rect.x + f64::from(crate::tokens::CARD_PAD_X),
+        rect.y
+            + f64::from(row.toolbar_h + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H),
+    )
+}
+
+fn shelf_seats(
+    rect: Rect,
+    chrome: crate::tokens::ChromeIn,
+    library: &LibraryIn,
+) -> (Vec<crate::cover_move::CoverSeat>, (f64, f64)) {
+    let content = content_origin(rect, chrome);
+    let (_, grid, origin) = painted_covers(rect, chrome, library);
+    let seats = library
+        .covers
+        .iter()
+        .zip(&grid)
+        .map(|(card, seat)| crate::cover_move::CoverSeat {
+            id: cover_id(card),
+            x: seat.x - content.0,
+            y: seat.y - content.1,
+        })
+        .collect();
+    (seats, (origin.0 - content.0, origin.1 - content.1))
+}
+
+fn remember_grid_origin(origin: (f64, f64)) {
+    GRID_ORIGIN.with(|slot| slot.set(origin));
+}
+
+fn grid_origin() -> (f64, f64) {
+    GRID_ORIGIN.with(|slot| slot.get())
+}
+
+fn remember_covers(library: &LibraryIn) {
+    COVER_CACHE.with(|slot| {
+        let mut cache = slot.borrow_mut();
+        for card in &library.covers {
+            let id = cover_id(card);
+            if let Some(found) = cache.iter_mut().find(|cached| cover_id(cached) == id) {
+                *found = card.clone();
+            } else {
+                cache.push(card.clone());
+            }
+        }
+        if !crate::cover_move::moving() {
+            let live: Vec<String> = library.covers.iter().map(cover_id).collect();
+            cache.retain(|card| live.iter().any(|id| id == &cover_id(card)));
+        }
+    });
+}
+
+fn cover_by_id(id: &str) -> Option<CoverCard> {
+    COVER_CACHE.with(|slot| {
+        slot.borrow()
+            .iter()
+            .find(|card| cover_id(card) == id)
+            .cloned()
+    })
+}
+
+fn moving_covers(
+    library: &LibraryIn,
+    width: f32,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
+) -> AnyElement {
+    let frames = crate::cover_move::frames();
+    let (origin_x, origin_y) = grid_origin();
+    let grid = spike_library::shelf_grid(width);
+    let tile_h = grid.cover_h + grid.caption_h;
+    let columns = grid.columns.max(1) as usize;
+    let rows = if library.covers.is_empty() {
+        0
+    } else {
+        (library.covers.len() + columns - 1) / columns
+    };
+    let stride = f64::from(tile_h + grid.row_gap);
+    let mut bottom = if rows == 0 { 0.0 } else { rows as f64 * stride };
+    for frame in &frames {
+        bottom = bottom.max(frame.y - origin_y + stride);
+    }
+    let mut stage = view().relative().w_full().h(px(bottom.max(0.0) as f32));
+    for frame in frames {
+        let Some(card) = cover_by_id(&frame.id) else {
+            continue;
+        };
+        let mut tile = view()
+            .absolute()
+            .left(px((frame.x - origin_x) as f32))
+            .top(px((frame.y - origin_y) as f32))
+            .w(px(grid.cover_w))
+            .h(px(tile_h))
+            .opacity(frame.alpha as f32);
+        if frame.role == crate::cover_move::CoverRole::Arrive || frame.alpha < 0.04 {
+            tile = tile.pointer_events(PointerEvents::BoxNone);
+        }
+        stage = stage.child(tile.child(cover_tile(&card, on_open.clone(), grid)));
+    }
+    stage.into_element()
+}
+
 fn book_grid(
     library: &LibraryIn,
     width: f32,
@@ -5218,32 +5351,36 @@ fn book_grid(
         library.covers.last().map(|card| card.title.as_str()),
         width,
     );
-    let columns = grid.columns.max(1);
-    let gap = grid.column_gap;
-    let row_w = spike_library::row_width(grid);
-    let mut row = view()
-        .w(px(row_w))
-        .mb(px(grid.row_gap))
-        .flex()
-        .flex_row()
-        .gap(px(gap));
-    let mut placed = 0u32;
-    for card in &library.covers {
-        if placed == columns {
-            column = column.child(row);
-            row = view()
-                .w(px(row_w))
-                .mb(px(grid.row_gap))
-                .flex()
-                .flex_row()
-                .gap(px(gap));
-            placed = 0;
+    if crate::cover_move::moving() {
+        column = column.child(moving_covers(library, width, on_open));
+    } else {
+        let columns = grid.columns.max(1);
+        let gap = grid.column_gap;
+        let row_w = spike_library::row_width(grid);
+        let mut row = view()
+            .w(px(row_w))
+            .mb(px(grid.row_gap))
+            .flex()
+            .flex_row()
+            .gap(px(gap));
+        let mut placed = 0u32;
+        for card in &library.covers {
+            if placed == columns {
+                column = column.child(row);
+                row = view()
+                    .w(px(row_w))
+                    .mb(px(grid.row_gap))
+                    .flex()
+                    .flex_row()
+                    .gap(px(gap));
+                placed = 0;
+            }
+            row = row.child(cover_tile(card, on_open.clone(), grid));
+            placed += 1;
         }
-        row = row.child(cover_tile(card, on_open.clone(), grid));
-        placed += 1;
-    }
-    if placed > 0 {
-        column = column.child(row);
+        if placed > 0 {
+            column = column.child(row);
+        }
     }
     column.into_element()
 }

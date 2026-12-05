@@ -9,10 +9,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-defaults:
-  run:
-    working-directory: spikes
-
 jobs:
   fmt:
     runs-on: macos-latest
@@ -58,9 +54,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Detach mount regression
-        run: bash ../scripts/detach-mount.test.sh
+        run: bash scripts/detach-mount.test.sh
       - name: Candidate version
-        run: bash ../scripts/candidate-version.test.sh
+        run: bash scripts/candidate-version.test.sh
       - name: Install Rust 1.98.1
         run: rustup toolchain install 1.98.1 && rustup default 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -457,7 +453,7 @@ jobs:
             fi
           fi
       - name: Admitted chapter is the 范愛農 document
-        run: python3 epub/fixtures/check_zhaohua.py
+        run: python3 crates/epub/fixtures/check_zhaohua.py
       - name: Open the admitted chapter
         env:
           CARGO_TERM_COLOR: never
@@ -544,7 +540,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
-      - run: sh ../scripts/lint-bold-word-starts.sh
+      - run: sh scripts/lint-bold-word-starts.sh
 
   macos:
     runs-on: macos-latest

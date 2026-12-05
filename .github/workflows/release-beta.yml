@@ -309,7 +309,7 @@ jobs:
 
           verify_uploaded_assets() {
             local published asset digest
-            published="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/beta" --jq '.assets[] | [.name, .digest] | @tsv')"
+            published="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/beta" --jq '.assets[] | select(.state == "uploaded") | [.name, .digest] | @tsv')"
             for asset in "${assets[@]}"; do
               digest="$(shasum -a 256 "$asset" | cut -d ' ' -f 1)"
               if ! grep -Fxq -- "$(printf '%s\tsha256:%s' "${asset##*/}" "$digest")" <<< "$published"; then
@@ -320,12 +320,12 @@ jobs:
           }
 
           notes="${BUNDLE_NAME} rolling beta build \`${VERSION}\` (commit \`${COMMIT_SHA}\`). Updates stay off."
-          if gh release view beta >/dev/null 2>&1; then
+          if release_probe="$(gh release view beta --json tagName 2>&1)"; then
             gh release upload beta "${assets[@]}" --clobber
             verify_uploaded_assets
             move_beta_tag
             gh release edit beta --draft=false --prerelease=true --target "$TARGET_SHA" --title "Slowpage Beta" --notes "$notes"
-          else
+          elif [ "$release_probe" = "release not found" ]; then
             move_beta_tag
             gh release create beta "${assets[@]}" \
               --title "Slowpage Beta" \
@@ -333,6 +333,9 @@ jobs:
               --prerelease \
               --verify-tag
             verify_uploaded_assets
+          else
+            printf 'Could not determine whether the Beta release exists: %s\n' "$release_probe" >&2
+            exit 1
           fi
 
           remote_tag="$(git ls-remote --exit-code origin refs/tags/beta | cut -f 1)"

@@ -41,6 +41,7 @@ export function setLocale(next: Locale) {
 
 export const REPO_URL = 'https://github.com/thinksmart-systems/slowpage'
 export const RELEASES_URL = `${REPO_URL}/releases/latest`
+export const BETA_RELEASE_URL = `${REPO_URL}/releases/tag/beta`
 export const ISSUES_URL = `${REPO_URL}/issues`
 export const ALAN_URL = 'https://alanworks.app'
 export const M3_URL = 'https://m3.thinksmart.systems'
@@ -63,6 +64,7 @@ const zh = {
   heroLeadAfter: '。像读一本印得很好的纸书，把想法记在页边。',
   heroDownload: '下载 macOS 版',
   heroTry: '在网页里试试',
+  heroBeta: '查看 Beta 版本',
   heroFine: (v: string, size: string | null) => ['macOS 14+', 'Apple 芯片', '免费开源', v, size],
 
   typeEyebrow: '排印',
@@ -126,6 +128,7 @@ const en: typeof zh = {
   heroLeadAfter: '. Read it like a well-printed book, and keep your thoughts in the margin.',
   heroDownload: 'Download for macOS',
   heroTry: 'Try it in the browser',
+  heroBeta: 'View Beta release',
   heroFine: (v: string, size: string | null) => ['macOS 14+', 'Apple silicon', 'Free and open source', v, size],
 
   typeEyebrow: 'Typography',

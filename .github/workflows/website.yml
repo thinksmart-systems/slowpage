@@ -61,3 +61,5 @@ jobs:
           test -f .cloudflare/output/v1/workers/default/bundle/index.js
           grep -q "读得慢一点" .cloudflare/output/v1/workers/default/assets/index.html
           grep -q "Read slower." .cloudflare/output/v1/workers/default/assets/_i18n/en.html
+          grep -Fq 'https://github.com/thinksmart-systems/slowpage/releases/tag/beta' .cloudflare/output/v1/workers/default/assets/index.html
+          grep -Fq 'https://github.com/thinksmart-systems/slowpage/releases/tag/beta' .cloudflare/output/v1/workers/default/assets/_i18n/en.html

@@ -2,7 +2,7 @@ import { createSignal, lazy, Loading, onSettled, Show } from 'solid-js'
 import { GlassButton } from 'solid-liquid-glass'
 
 import { FactLine } from '../components/FactLine'
-import { t } from '../i18n'
+import { BETA_RELEASE_URL, t } from '../i18n'
 import { useDownloadLink, useReleaseVersion } from '../release'
 
 // The interactive window is the heaviest part of the page. It loads as its own
@@ -94,6 +94,9 @@ export function HeroSection() {
 
           <a href="#preview" class="sp-link text-[17px]">
             {t.heroTry} ›
+          </a>
+          <a href={BETA_RELEASE_URL} class="sp-link text-[17px]">
+            {t.heroBeta} ›
           </a>
         </div>
 

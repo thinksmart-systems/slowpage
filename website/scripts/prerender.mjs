@@ -8,6 +8,7 @@ const zhHtmlPath = path.join(assetsDir, 'index.html')
 const enHtmlPath = path.join(assetsDir, '_i18n/en.html')
 
 const REPO_URL = 'https://github.com/thinksmart-systems/slowpage'
+const BETA_RELEASE_URL = `${REPO_URL}/releases/tag/beta`
 // Keep in sync with the baked fallback in src/release.ts.
 const FALLBACK_VERSION = 'Alpha 1'
 const FALLBACK_DMG_URL =
@@ -33,6 +34,7 @@ const LOCALES = {
     heroLeadAfter: '。像读一本印得很好的纸书，把想法记在页边。',
     heroDownload: '下载 macOS 版',
     heroTry: '在网页里试试',
+    heroBeta: '查看 Beta 版本',
     heroFine: ['macOS 14+', 'Apple 芯片', '免费开源', FALLBACK_VERSION, FALLBACK_DMG_SIZE],
   },
   en: {
@@ -53,6 +55,7 @@ const LOCALES = {
     heroLeadAfter: '. Read it like a well-printed book, and keep your thoughts in the margin.',
     heroDownload: 'Download for macOS',
     heroTry: 'Try it in the browser',
+    heroBeta: 'View Beta release',
     heroFine: ['macOS 14+', 'Apple silicon', 'Free and open source', FALLBACK_VERSION, FALLBACK_DMG_SIZE],
   },
 }
@@ -104,6 +107,7 @@ function renderShell(c) {
     '<div class="mt-9 flex flex-wrap items-center justify-center gap-x-7 gap-y-4">',
     `<a href="${FALLBACK_DMG_URL}" rel="noopener noreferrer" data-track="download_click" class="inline-flex h-12 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1D1D1F] px-7 text-[15px] font-semibold whitespace-nowrap text-white select-none">${escapeHtml(c.heroDownload)}</a>`,
     `<a href="#preview" class="sp-link text-[17px]">${escapeHtml(c.heroTry)} ›</a>`,
+    `<a href="${BETA_RELEASE_URL}" class="sp-link text-[17px]">${escapeHtml(c.heroBeta)} ›</a>`,
     '</div>',
     `<p class="sp-tabular mt-4 text-[12.5px] text-[#59595E] [text-wrap:balance]">${c.heroFine.map((item) => `<span class="whitespace-nowrap">${escapeHtml(item)}</span>`).join(' · ')}</p>`,
     '</div>',

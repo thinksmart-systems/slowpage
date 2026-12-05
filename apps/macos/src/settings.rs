@@ -114,8 +114,8 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
 
     use nsh_core::prelude::untracked;
     use nsh_ui_nsh::{
-        use_agent_action_ctl, use_agent_status, with_agent_scope, ActionOutcome,
-        AgentActionBinding, AgentScope, AgentStatusBinding,
+        use_agent_status, use_button_parts, with_agent_scope, ActionOutcome, AgentScope,
+        AgentStatusBinding, ButtonPartsConfig,
     };
     use serde_json::json;
 
@@ -151,8 +151,8 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
 
         let hist_clear_act = handles.history;
         let hist_clear_state = handles.history;
-        let _ = use_agent_action_ctl(
-            AgentActionBinding::new(
+        let _ = use_button_parts(
+            ButtonPartsConfig::new(
                 "clear-reading-history",
                 "Clear Reading History",
                 move || {
@@ -162,7 +162,7 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
                 },
             )
             .confirm("Clear all reading history and saved places?")
-            .state_fn(move || {
+            .extra_state_fn(move || {
                 let count = untracked(|| hist_clear_state.try_get()).map_or(0, |r| r.len());
                 BTreeMap::from([("historyCount".to_string(), json!(count))])
             }),
@@ -173,8 +173,8 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
         let bold_r1 = handles.bold_on;
         let bold_r2 = handles.bold_on;
         let stage_r = Arc::clone(&handles.stage);
-        let _ = use_agent_action_ctl(
-            AgentActionBinding::new(
+        let _ = use_button_parts(
+            ButtonPartsConfig::new(
                 "reset-reading-preferences",
                 "Reset Reading Preferences",
                 move || {
@@ -189,7 +189,7 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
                 },
             )
             .confirm("Reset reading trim and Bold Word Starts to defaults?")
-            .state_fn(move || {
+            .extra_state_fn(move || {
                 let mut map = BTreeMap::new();
                 if let Some(t) = untracked(|| trim_r2.try_get()) {
                     map.insert("trim".to_string(), json!(t));

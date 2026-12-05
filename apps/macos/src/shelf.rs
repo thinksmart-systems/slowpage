@@ -57,26 +57,25 @@ fn chat_shown(current: crate::form::Form) -> bool {
     )
 }
 
-/// Registers Library section semantic controls on the active `AgentRegistry`
-/// and returns the composable [`nsh_ui_nsh::TabsParts`] handle for sidebar binding.
+/// Registers Library section semantic controls on the active `AgentRegistry`.
 pub fn register_agent_controls(
     registry: &nsh_ui_nsh::AgentRegistry,
     handles: &crate::agent_bridge::BridgeHandles,
-) -> nsh_ui_nsh::TabsParts {
+) {
     use std::collections::BTreeMap;
 
     use nsh_core::prelude::untracked;
     use nsh_ui_nsh::{
-        register_control, register_signal_control, use_agent_toggle, use_tabs_parts,
-        with_agent_scope, ActionOutcome, AgentItem, AgentScope, AgentToggleBinding,
-        ComponentDescriptor, RovingOrientation, SignalControl, TabsPartsConfig,
+        register_control, use_input_parts, use_switch_parts, use_tabs_parts, with_agent_scope,
+        ActionOutcome, AgentItem, AgentScope, ComponentDescriptor, InputPartsConfig,
+        RovingOrientation, SwitchPartsConfig, TabsPartsConfig,
     };
     use serde_json::{json, Value};
 
-    let library_section = with_agent_scope(AgentScope::section("Library"), || {
+    with_agent_scope(AgentScope::section("Library"), || {
         let selected = handles.shell_selected;
         let library = handles.shell_library;
-        let library_tabs = use_tabs_parts(
+        let _ = use_tabs_parts(
             TabsPartsConfig::new(
                 "library-section",
                 "Library Section",
@@ -97,12 +96,8 @@ pub fn register_agent_controls(
                 move |raw| {
                     let next = parse_select_id(raw)
                         .ok_or_else(|| format!("unknown library section: {raw}"))?;
-                    let is_settings = matches!(next, SelectId::Settings);
                     if !selected.try_set(next) {
                         return Err("section signal disposed".to_string());
-                    }
-                    if let Some(sync) = crate::agent_bridge::current_appearance_sync() {
-                        sync(is_settings);
                     }
                     Ok(())
                 },
@@ -143,27 +138,29 @@ pub fn register_agent_controls(
 
         let query = handles.search_query;
         let lib_search = handles.shell_library;
-        register_signal_control(
-            SignalControl::new("search-field", "query", query)
-                .id("library-search")
-                .label("Library Search")
-                .extra_state_fn(move || {
-                    let needle = untracked(|| query.try_get()).unwrap_or_default();
-                    untracked(|| lib_search.try_get())
-                        .map(|lib| {
-                            BTreeMap::from([(
-                                "matchingBooks".to_string(),
-                                json!(searched(lib, &needle).book_count),
-                            )])
-                        })
-                        .unwrap_or_default()
-                })
-                .action("clear", move |_| {
-                    if !query.try_set(String::new()) {
-                        return ActionOutcome::Error("search signal disposed".to_string());
+        let _ = use_input_parts(
+            InputPartsConfig::search(
+                "library-search",
+                "Library Search",
+                move || untracked(|| query.try_get()).unwrap_or_default(),
+                move |next| {
+                    if !query.try_set(next.to_string()) {
+                        return Err("search signal disposed".to_string());
                     }
-                    ActionOutcome::Ok
-                }),
+                    Ok(())
+                },
+            )
+            .extra_state_fn(move || {
+                let needle = untracked(|| query.try_get()).unwrap_or_default();
+                untracked(|| lib_search.try_get())
+                    .map(|lib| {
+                        BTreeMap::from([(
+                            "matchingBooks".to_string(),
+                            json!(searched(lib, &needle).book_count),
+                        )])
+                    })
+                    .unwrap_or_default()
+            }),
         );
 
         let lib_books = handles.shell_library;
@@ -272,8 +269,8 @@ pub fn register_agent_controls(
         let sf1 = handles.shell_form;
         let sf2 = handles.shell_form;
         let sf3 = handles.shell_form;
-        let _ = use_agent_toggle(
-            AgentToggleBinding::new(
+        let _ = use_switch_parts(
+            SwitchPartsConfig::new(
                 "library-sidebar",
                 "Sidebar",
                 move || untracked(|| sf1.try_get()).is_some_and(sidebar_shown),
@@ -296,8 +293,8 @@ pub fn register_agent_controls(
         let cf1 = handles.shell_form;
         let cf2 = handles.shell_form;
         let cf3 = handles.shell_form;
-        let _ = use_agent_toggle(
-            AgentToggleBinding::new(
+        let _ = use_switch_parts(
+            SwitchPartsConfig::new(
                 "library-chat",
                 "Library Chat Panel",
                 move || untracked(|| cf1.try_get()).is_some_and(chat_shown),
@@ -319,11 +316,7 @@ pub fn register_agent_controls(
                     .unwrap_or(true)
             }),
         );
-
-        library_tabs
     });
-
-    library_section
 }
 
 pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord]) -> LibraryIn {

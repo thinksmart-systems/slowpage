@@ -4695,7 +4695,7 @@ fn side_row(
     let section_key = (!add && !dotted).then(|| crate::shelf::select_id_value(&id));
     let tabs_parts = section_key
         .as_ref()
-        .and_then(|_| nsh_core::prelude::use_context::<nsh_ui_nsh::TabsParts>());
+        .and_then(|_| nsh_ui_nsh::use_part::<nsh_ui_nsh::TabsParts>("library-section"));
     if let (Some(tabs), Some(key)) = (tabs_parts, section_key) {
         let tabs_press = tabs.clone();
         let on_all_books_tab = on_all_books.clone();

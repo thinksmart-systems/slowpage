@@ -1,43 +1,23 @@
 //! Native Rust `nsh-agent/0.3` semantic bridge coordinator for Slowpage (`apps/macos`).
 //!
 //! Coordinates registration across owning domain modules (`shelf`, `reading`,
-//! `settings`) powered by `nsh-ui-sdk v0.7.0` (`use_*_parts`, `auto_observe`,
-//! cold-start `offPage` lifecycle, and fail-closed two-phase `confirmToken` IPC).
+//! `settings`) powered by `nsh-ui-sdk v0.8.0` (`use_*_parts`, `use_part`,
+//! `use_revealed_scope_unit`, and fail-closed two-phase `confirmToken` IPC).
 
-use std::cell::RefCell;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::Arc;
 
 use nsh_core::prelude::*;
 use nsh_ui_nsh::{
-    current_change_source, provide_agent_registry, spawn_agent_ipc, use_agent_registry,
-    AgentChangeSource, AgentIpcOptions, AgentRegistry, AllowDecision, SelectParts, SwitchParts,
-    TabsParts,
+    current_change_source, fail_closed_confirm_policy, spawn_agent_ipc, use_agent_root,
+    use_revealed_scope_unit, AgentChangeSource, AgentIpcOptions, AgentRegistry,
 };
 use serde_json::json;
 
 use crate::{form, reading, settings, shelf, visit};
 
 pub use nsh_ui_nsh::AgentIpcReceiver;
-
-pub type AppearanceSyncFn = Rc<dyn Fn(bool)>;
-
-#[derive(Clone, Default)]
-pub struct SlowpagePartsContext {
-    pub library_section: Option<TabsParts>,
-    pub appearance_sync: Option<AppearanceSyncFn>,
-    pub appearance_parts: Rc<RefCell<Option<(SelectParts, SwitchParts)>>>,
-}
-
-pub(crate) fn current_appearance_sync() -> Option<AppearanceSyncFn> {
-    use_context::<SlowpagePartsContext>().and_then(|ctx| ctx.appearance_sync)
-}
-
-pub(crate) fn current_parts_context() -> SlowpagePartsContext {
-    use_context::<SlowpagePartsContext>().unwrap_or_default()
-}
 
 pub const AGENT_SOCKET_ENV: &str = "SLOWPAGE_AGENT_SOCKET";
 pub const DEFAULT_SOCKET_FILE: &str = "agent.sock";
@@ -82,105 +62,46 @@ pub struct BridgeHandles {
     pub margin_fault: Signal<String>,
 }
 
-/// Provides a fresh [`AgentRegistry`] (or reuses an existing harness registry) and registers all sections.
+/// Ensures an ambient [`AgentRegistry`] & layer stack exist and registers all sections.
 pub fn mount(handles: BridgeHandles) -> AgentRegistry {
-    let registry = use_agent_registry().unwrap_or_else(|| {
-        let fresh = AgentRegistry::new();
-        provide_agent_registry(fresh.clone());
-        fresh
-    });
+    let registry = use_agent_root();
     register_all(&registry, handles);
     registry
 }
 
-/// Registers Library, Reader, Settings, and `offPage` Appearance stubs with
-/// reactive `effect`-managed lazy Appearance parts mounting when Settings is active.
+/// Registers Library, Reader, Settings, and `offPage` Appearance stubs paired with
+/// [`use_revealed_scope_unit`] for automatic Settings mounting and reveal flush.
 pub fn mount_without_appearance(handles: BridgeHandles) -> AgentRegistry {
-    let registry = use_agent_registry().unwrap_or_else(|| {
-        let fresh = AgentRegistry::new();
-        provide_agent_registry(fresh.clone());
-        fresh
-    });
-    let library_section = shelf::register_agent_controls(&registry, &handles);
-    provide_context(library_section.clone());
+    let registry = use_agent_root();
+    shelf::register_agent_controls(&registry, &handles);
     reading::register_agent_controls(&registry, &handles);
     settings::declare_appearance_off_page();
     settings::register_settings_controls(&handles);
 
-    let appearance_parts: Rc<RefCell<Option<(SelectParts, SwitchParts)>>> =
-        Rc::new(RefCell::new(None));
-    let sub_owner: Rc<RefCell<Option<nsh_core::element::Owner>>> = Rc::new(RefCell::new(None));
-    let owner_cleanup = Rc::clone(&sub_owner);
-    let parts_cleanup = Rc::clone(&appearance_parts);
-    cleanup(move || {
-        *parts_cleanup.borrow_mut() = None;
-        if let Some(prev) = owner_cleanup.borrow_mut().take() {
-            prev.dispose();
-        }
-    });
-
-    let sync_appearance: AppearanceSyncFn = {
-        let reg_eff = registry.clone();
-        let trim_eff = handles.trim_id;
-        let bold_eff = handles.bold_on;
-        let stage_eff = Arc::clone(&handles.stage);
-        let sub_owner = Rc::clone(&sub_owner);
-        let parts_slot = Rc::clone(&appearance_parts);
-        Rc::new(move |open: bool| {
-            if open {
-                if sub_owner.borrow().is_some() {
-                    return;
-                }
-                let r = reg_eff.clone();
-                let s = Arc::clone(&stage_eff);
-                let (o, (trim_parts, bold_parts)) = nsh_core::element::create_root(move || {
-                    provide_agent_registry(r);
-                    settings::register_appearance_controls(trim_eff, bold_eff, s)
-                });
-                *parts_slot.borrow_mut() = Some((trim_parts, bold_parts));
-                if let Some(prev) = sub_owner.borrow_mut().replace(o) {
-                    prev.dispose();
-                }
-            } else {
-                *parts_slot.borrow_mut() = None;
-                if let Some(prev) = sub_owner.borrow_mut().take() {
-                    prev.dispose();
-                }
-            }
-        })
-    };
-
-    provide_context(SlowpagePartsContext {
-        library_section: Some(library_section),
-        appearance_sync: Some(Rc::clone(&sync_appearance)),
-        appearance_parts,
-    });
-
     let selected_sig = handles.shell_selected;
-    effect(move || {
-        let open = matches!(selected_sig.get(), form::SelectId::Settings);
-        sync_appearance(open);
-    });
+    let trim_sig = handles.trim_id;
+    let bold_sig = handles.bold_on;
+    let stage = Arc::clone(&handles.stage);
+    let _revealed = use_revealed_scope_unit(
+        move || matches!(selected_sig.get(), form::SelectId::Settings),
+        move || {
+            let _ = settings::register_appearance_controls(trim_sig, bold_sig, Arc::clone(&stage));
+        },
+    );
 
     registry
 }
 
 /// Registers Slowpage's controls into an existing ambient [`AgentRegistry`].
 pub fn register_all(registry: &AgentRegistry, handles: BridgeHandles) {
-    let library_section = shelf::register_agent_controls(registry, &handles);
-    provide_context(library_section.clone());
+    shelf::register_agent_controls(registry, &handles);
     reading::register_agent_controls(registry, &handles);
-    let appearance = settings::register_appearance_controls(
+    let _ = settings::register_appearance_controls(
         handles.trim_id,
         handles.bold_on,
         Arc::clone(&handles.stage),
     );
     settings::register_settings_controls(&handles);
-    provide_context(SlowpagePartsContext {
-        library_section: Some(library_section),
-        appearance_sync: None,
-        appearance_parts: Rc::new(RefCell::new(Some(appearance))),
-    });
 }
 
 /// Declares cold-start `offPage: true` stubs for Appearance before subtree mount.
@@ -278,13 +199,7 @@ fn ipc_options(socket_path: PathBuf) -> AgentIpcOptions {
     AgentIpcOptions {
         socket_path: Some(socket_path),
         two_phase_confirm: true,
-        allow_decision: Some(Arc::new(|req| {
-            if req.confirm.is_some() {
-                AllowDecision::RequireConfirmation
-            } else {
-                AllowDecision::Allow
-            }
-        })),
+        allow_decision: Some(fail_closed_confirm_policy()),
         ..Default::default()
     }
 }
@@ -629,12 +544,11 @@ mod tests {
 
         // Verify cold-start offPage auto-reveal via mount_without_appearance inside AgentCoreHarness.
         let dir_off = guard.dir.clone();
-        let (mut off_harness, (handles_off, ctx_off)) = AgentCoreHarness::mount_with(move || {
+        let (mut off_harness, handles_off) = AgentCoreHarness::mount_with(move || {
             let stage = Arc::new(MockStage::default());
             let (handles, _) = make_handles(&dir_off, stage);
             let _registry = mount_without_appearance(handles.clone());
-            let ctx = current_parts_context();
-            (view(), (handles, ctx))
+            (view(), handles)
         });
         off_harness.with_agent(move |registry| {
             let cold = registry.snapshot(&AgentSnapshotOptions {
@@ -659,13 +573,14 @@ mod tests {
                 form::SelectId::Settings
             ));
 
-            // Leaving Settings via TabsParts disposes the child Owner so Appearance returns to offPage: true.
-            ctx_off
-                .library_section
-                .as_ref()
-                .expect("library_section parts")
+            // Leaving Settings via UI TabsParts triggers reactive `effect` on the next Core commit
+            // so Appearance disposes its sub-root and returns to offPage: true.
+            nsh_ui_nsh::use_part_in::<nsh_ui_nsh::TabsParts>(registry, "library-section")
+                .expect("library-section parts mounted")
                 .select("all-books")
                 .expect("leave Settings via library-section");
+        });
+        off_harness.with_agent(move |registry| {
             let after_leave = registry.snapshot(&AgentSnapshotOptions {
                 include_off_page: Some(true),
                 ..Default::default()
@@ -682,11 +597,10 @@ mod tests {
     #[test]
     fn agent_bridge_v07_headless_parts_core_harness_and_parity() {
         let guard = SupportDirGuard::new("v07_parts_parity");
-        let (mut harness, (handles, parts_ctx)) = AgentCoreHarness::mount_with(move || {
+        let (mut harness, handles) = AgentCoreHarness::mount_with(move || {
             let stage = Arc::new(MockStage::default());
             let (handles, _) = make_handles(&guard.dir, stage);
             let _registry = mount_without_appearance(handles.clone());
-            let ctx = current_parts_context();
             let form_view = form::mount(
                 handles.shell_form,
                 handles.shell_selected,
@@ -707,14 +621,13 @@ mod tests {
                 |_| {},
                 |_, _| {},
             );
-            (form_view, (handles, ctx))
+            (form_view, handles)
         });
 
         harness.with_agent(move |registry| {
-            let library_tabs = parts_ctx
-                .library_section
-                .clone()
-                .expect("library-section TabsParts mounted");
+            let library_tabs =
+                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::TabsParts>(registry, "library-section")
+                    .expect("library-section TabsParts mounted");
 
             assert_parts_parity(
                 registry,
@@ -728,14 +641,32 @@ mod tests {
                 json!("pdf"),
             );
 
+            let search_parts =
+                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::InputParts>(registry, "library-search")
+                    .expect("library-search InputParts mounted");
+            assert_parts_parity(
+                registry,
+                "library-search",
+                "query",
+                || {
+                    search_parts
+                        .set_value("munger")
+                        .expect("ui search set_value");
+                },
+                json!("munger"),
+                AgentStep::new("library-search", "setQuery").with_arg("buffett"),
+                json!("buffett"),
+            );
+
             assert_off_page_auto_reveal(registry, "reading-trim", "setValue", &[json!("trade")]);
             assert_eq!(handles.trim_id.get_untracked(), "trade");
 
-            let (trim_parts, bold_parts) = parts_ctx
-                .appearance_parts
-                .borrow()
-                .clone()
-                .expect("appearance parts mounted after reveal");
+            let trim_parts =
+                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::SelectParts>(registry, "reading-trim")
+                    .expect("reading-trim SelectParts mounted after reveal");
+            let bold_parts =
+                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::SwitchParts>(registry, "bold-word-starts")
+                    .expect("bold-word-starts SwitchParts mounted after reveal");
 
             assert_parts_parity(
                 registry,

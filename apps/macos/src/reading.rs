@@ -47,11 +47,10 @@ pub fn register_agent_controls(
 
     use nsh_core::prelude::untracked;
     use nsh_ui_nsh::{
-        ActionOutcome, AgentChoice, AgentScope, AgentToggleBinding, ComponentDescriptor,
-        SignalControl, register_control, register_signal_control, use_agent_toggle,
-        with_agent_scope,
+        register_control, use_select_parts, use_switch_parts, with_agent_scope, ActionOutcome,
+        AgentChoice, AgentScope, ComponentDescriptor, SelectPartsConfig, SwitchPartsConfig,
     };
-    use serde_json::{Value, json};
+    use serde_json::{json, Value};
 
     with_agent_scope(AgentScope::section("Reader"), || {
         let h_state = handles.clone();
@@ -139,8 +138,8 @@ pub fn register_agent_controls(
         let vs = handles.visit;
         let vs_dis = handles.visit;
         let stage_imm = Arc::clone(&handles.stage);
-        let _ = use_agent_toggle(
-            AgentToggleBinding::new(
+        let _ = use_switch_parts(
+            SwitchPartsConfig::new(
                 "reader-immersive",
                 "Immersive Reading",
                 move || {
@@ -176,8 +175,8 @@ pub fn register_agent_controls(
         let sf_m = handles.shell_form;
         let vs_m = handles.visit;
         let mn = handles.margin_note;
-        let _ = use_agent_toggle(
-            AgentToggleBinding::new(
+        let _ = use_switch_parts(
+            SwitchPartsConfig::new(
                 "reader-margin",
                 "Annotation Margin",
                 move || untracked(|| sf_m.try_get()).is_some_and(crate::form::margin_column_open),
@@ -203,17 +202,25 @@ pub fn register_agent_controls(
             }),
         );
 
+        let zoom_sig = handles.zoom_scale;
         let stage_zoom = Arc::clone(&handles.stage);
-        register_signal_control(
-            SignalControl::new("select", "value", handles.zoom_scale)
-                .id("reader-zoom")
-                .label("Page Zoom")
-                .closed(true)
-                .items(ZoomScaleChoice::agent_items())
-                .on_before_set(move |scale| {
-                    stage_zoom.stage_command("zoom", json!(scale));
-                    true
-                }),
+        let _ = use_select_parts(
+            SelectPartsConfig::new(
+                "reader-zoom",
+                "Page Zoom",
+                ZoomScaleChoice::agent_items(),
+                move || untracked(|| zoom_sig.try_get()),
+                move |next| {
+                    if !zoom_sig.try_set(next.to_string()) {
+                        return Err("zoom signal disposed".to_string());
+                    }
+                    Ok(())
+                },
+            )
+            .on_before_set(move |scale| {
+                stage_zoom.stage_command("zoom", json!(scale));
+                true
+            }),
         );
 
         let m_live = handles.margin_live;
@@ -760,7 +767,11 @@ fn fade_down(elapsed: u32, delay: u32, over: u32) -> f32 {
     } else {
         1.0 - (elapsed - delay) as f32 / over as f32
     };
-    if value < 0.08 { 0.0 } else { value }
+    if value < 0.08 {
+        0.0
+    } else {
+        value
+    }
 }
 
 pub fn frames_within_floor(frames: &[f64]) -> bool {

@@ -1,8 +1,8 @@
 //! Native Rust `nsh-agent/0.3` semantic bridge coordinator for Slowpage (`apps/macos`).
 //!
 //! Coordinates registration across owning domain modules (`shelf`, `reading`,
-//! `settings`) powered by `nsh-ui-sdk v0.8.0` (`use_*_parts`, `use_part`,
-//! `use_revealed_scope_unit`, and fail-closed two-phase `confirmToken` IPC).
+//! `settings`) powered by `nsh-ui-sdk v0.9.0` (`use_*_parts`, `use_part`,
+//! `use_revealed_scope_unit`, `StatusParts`, and fail-closed two-phase `confirmToken` IPC).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -656,6 +656,12 @@ mod tests {
                 json!("munger"),
                 AgentStep::new("library-search", "setQuery").with_arg("buffett"),
                 json!("buffett"),
+            );
+
+            assert!(
+                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::StatusParts>(registry, "settings-summary")
+                    .is_some(),
+                "settings-summary StatusParts mounted"
             );
 
             assert_off_page_auto_reveal(registry, "reading-trim", "setValue", &[json!("trade")]);

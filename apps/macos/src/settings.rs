@@ -114,8 +114,8 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
 
     use nsh_core::prelude::untracked;
     use nsh_ui_nsh::{
-        use_agent_status, use_button_parts, with_agent_scope, ActionOutcome, AgentScope,
-        AgentStatusBinding, ButtonPartsConfig,
+        use_button_parts, use_status_parts, with_agent_scope, ActionOutcome, AgentScope,
+        ButtonPartsConfig, StatusPartsConfig,
     };
     use serde_json::json;
 
@@ -125,8 +125,8 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
         let hist_s = handles.history;
         let lib_s = handles.shell_library;
         let hist_ref = handles.history;
-        let _ = use_agent_status(
-            AgentStatusBinding::new("settings-summary", "Reader Settings", move || {
+        let _ = use_status_parts(
+            StatusPartsConfig::new("settings-summary", "Reader Settings", move || {
                 let mut map = BTreeMap::new();
                 if let Some(t) = untracked(|| trim_s.try_get()) {
                     map.insert("trim".to_string(), json!(t));

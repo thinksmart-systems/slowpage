@@ -4618,6 +4618,25 @@ pub(crate) const SEARCH_PLACEHOLDER: &str = "搜索书名、作者、笔记";
 
 fn search_field(query: Signal<String>) -> AnyElement {
     let write = query.clone();
+    let input_el = nsh_core::element::input()
+        .key("shelf-search")
+        .flex_1()
+        .min_w(px(0.0))
+        .font_family(SharedString::from(crate::tokens::FONT_STACK))
+        .text_size(px(crate::tokens::SEARCH_SIZE))
+        .font_weight(crate::tokens::BODY_WEIGHT)
+        .text_color(quiet())
+        .placeholder_color(quiet())
+        .placeholder(SEARCH_PLACEHOLDER)
+        .auto_correct(false)
+        .bg(transparent_black())
+        .value(move || query.get());
+    let bound_input =
+        if let Some(ip) = nsh_ui_nsh::use_part::<nsh_ui_nsh::InputParts>("library-search") {
+            ip.bind_text_input(input_el)
+        } else {
+            input_el.on_change(move |text: &str| write.set(text.to_string()))
+        };
     view()
         .w_full()
         .min_w(px(0.0))
@@ -4631,22 +4650,7 @@ fn search_field(query: Signal<String>) -> AnyElement {
         .items_center()
         .gap(px(crate::tokens::SEARCH_GAP))
         .child(glyph_box("search", false, crate::tokens::ROW_ICON, None))
-        .child(
-            nsh_core::element::input()
-                .key("shelf-search")
-                .flex_1()
-                .min_w(px(0.0))
-                .font_family(SharedString::from(crate::tokens::FONT_STACK))
-                .text_size(px(crate::tokens::SEARCH_SIZE))
-                .font_weight(crate::tokens::BODY_WEIGHT)
-                .text_color(quiet())
-                .placeholder_color(quiet())
-                .placeholder(SEARCH_PLACEHOLDER)
-                .auto_correct(false)
-                .bg(transparent_black())
-                .value(move || query.get())
-                .on_change(move |text: &str| write.set(text.to_string())),
-        )
+        .child(bound_input)
         .into_element()
 }
 

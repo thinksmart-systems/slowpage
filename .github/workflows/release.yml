@@ -8,8 +8,6 @@ on:
         type: boolean
         default: false
   push:
-    branches:
-      - cursor/alpha-install-e65d
     tags:
       - "v*"
   pull_request:
@@ -71,6 +69,7 @@ jobs:
           fi
 
       - name: Require release secrets
+        if: github.event_name != 'pull_request'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
@@ -101,7 +100,21 @@ jobs:
             .
             crates/superreader-typeset
 
+      - name: Build and verify ad-hoc DMG (PR check)
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          scripts/package-macos.sh
+          scripts/make-dmg.sh
+          dmg="dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg"
+          test -s "$dmg"
+          mount="$(mktemp -d)"
+          trap 'scripts/make-dmg.sh --detach "$mount" || true; rmdir "$mount" || true' EXIT
+          hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -readonly >/dev/null
+          codesign --verify --deep --strict --verbose=2 "$mount/${{ steps.bundle.outputs.name }}.app"
+
       - name: Import the Developer ID and notarize
+        if: github.event_name != 'pull_request'
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_P12_PASSWORD: ${{ secrets.MACOS_CERT_P12_PASSWORD }}
@@ -178,7 +191,18 @@ jobs:
           scripts/package-macos.sh
           scripts/make-dmg.sh
 
+          dmg="dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg"
+          (cd dist && shasum -a 256 "${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg" > "${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg.sha256")
+
           {
+            if [ -f dist/notary-app.json ]; then
+              echo "notary app"
+              python3 -c 'import json,pathlib; raw=pathlib.Path("dist/notary-app.json").read_text(); start=raw.find("{"); data=json.loads(raw[start:]) if start>=0 else {}; print(data.get("id")); print(data.get("status"))'
+            fi
+            if [ -f dist/notary-app.err ]; then
+              echo "notary app error"
+              grep -v -e "BEGIN " -e "PRIVATE KEY" dist/notary-app.err || true
+            fi
             if [ -f dist/notary.json ]; then
               echo "notary"
               python3 -c 'import json,pathlib; raw=pathlib.Path("dist/notary.json").read_text(); start=raw.find("{"); data=json.loads(raw[start:]) if start>=0 else {}; print(data.get("id")); print(data.get("status"))'
@@ -192,18 +216,22 @@ jobs:
             echo "codesign app"
             codesign -dv --verbose=4 "dist/${{ steps.bundle.outputs.name }}.app"
             mount="$(mktemp -d)"
-            hdiutil attach "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg" -mountpoint "$mount" -nobrowse -readonly >/dev/null
+            hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -readonly >/dev/null
             echo "codesign verify dmg app"
             codesign --verify --deep --strict --verbose=2 "$mount/${{ steps.bundle.outputs.name }}.app"
+            echo "stapler dmg app"
+            xcrun stapler validate "$mount/${{ steps.bundle.outputs.name }}.app"
+            echo "spctl dmg app"
+            spctl -a -vv "$mount/${{ steps.bundle.outputs.name }}.app"
             # codesign --deep keeps the volume busy. Same detach as make-dmg.sh.
             scripts/make-dmg.sh --detach "$mount"
             rmdir "$mount" || true
             echo "spctl dmg"
-            spctl -a -vv -t install "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg"
+            spctl -a -vv -t install "$dmg"
             echo "spctl app"
             spctl -a -vv "dist/${{ steps.bundle.outputs.name }}.app"
             echo "stapler dmg"
-            xcrun stapler validate "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg"
+            xcrun stapler validate "$dmg"
             echo "stapler app"
             xcrun stapler validate "dist/${{ steps.bundle.outputs.name }}.app"
           } 2>&1 | tee dist/signing-proof.txt
@@ -216,7 +244,10 @@ jobs:
           name: ${{ steps.bundle.outputs.artifact }}
           path: |
             dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg
+            dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg.sha256
             dist/signing-proof.txt
+            dist/notary-app.json
+            dist/notary-app.err
             dist/notary.json
             dist/notary.err
           if-no-files-found: warn
@@ -254,25 +285,84 @@ jobs:
           if-no-files-found: warn
 
       - name: Require an accepted notarization
+        if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          if [ -f dist/notary.err ] && grep -q "agreement" dist/notary.err; then
-            echo "Apple notarization refused: the Developer Program agreement is missing or expired." >&2
-            echo "Sign the current agreement at https://developer.apple.com/account and rerun this workflow." >&2
-            exit 1
-          fi
-          python3 -c 'import json,pathlib,sys; raw=pathlib.Path("dist/notary.json").read_text(); data=json.loads(raw[raw.find("{"):]); print("notary id="+str(data.get("id"))); print("notary status="+str(data.get("status"))); sys.exit(0 if data.get("status")=="Accepted" else 1)'
+          for err_file in dist/notary-app.err dist/notary.err; do
+            if [ -f "$err_file" ] && grep -q "agreement" "$err_file"; then
+              echo "Apple notarization refused: the Developer Program agreement is missing or expired." >&2
+              echo "Sign the current agreement at https://developer.apple.com/account and rerun this workflow." >&2
+              exit 1
+            fi
+          done
+          for json_file in dist/notary-app.json dist/notary.json; do
+            python3 -c 'import json,pathlib,sys; raw=pathlib.Path(sys.argv[1]).read_text(); data=json.loads(raw[raw.find("{"):]); print(sys.argv[1]+" id="+str(data.get("id"))+" status="+str(data.get("status"))); sys.exit(0 if data.get("status")=="Accepted" else 1)' "$json_file"
+          done
 
       - name: Publish the GitHub Release
-        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' && inputs.publish }}
+        if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
         env:
           GH_TOKEN: ${{ github.token }}
+          BUNDLE_NAME: ${{ steps.bundle.outputs.name }}
+          VERSION: ${{ steps.bundle.outputs.version }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          dmg_name="${BUNDLE_NAME}-${VERSION}.dmg"
+          assets=(
+            "dist/${dmg_name}"
+            "dist/${dmg_name}.sha256"
+            "dist/signing-proof.txt"
+            "dist/notary.json"
+            "dist/notary-app.json"
+          )
+          for asset in "${assets[@]}"; do
+            if [ ! -s "$asset" ]; then
+              echo "Missing or empty release asset: $asset" >&2
+              exit 1
+            fi
+          done
+          (cd dist && shasum -a 256 -c "${dmg_name}.sha256")
+
+          tag="v${VERSION}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             tag="${GITHUB_REF_NAME}"
+            if [ "$tag" != "v${VERSION}" ]; then
+              echo "Git tag $tag does not match version v${VERSION}" >&2
+              exit 1
+            fi
           fi
-          gh release create "$tag" "dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg" \
-            --title "$tag" \
-            --notes "${{ steps.bundle.outputs.name }} ${tag}. Updates stay off. This disk image has no latest.json."
+
+          verify_uploaded_assets() {
+            local published asset digest
+            published="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets[] | select(.state == "uploaded") | [.name, .digest] | @tsv')"
+            for asset in "${assets[@]}"; do
+              digest="$(shasum -a 256 "$asset" | cut -d ' ' -f 1)"
+              if ! grep -Fxq -- "$(printf '%s\tsha256:%s' "${asset##*/}" "$digest")" <<< "$published"; then
+                echo "Published release asset is missing or its SHA-256 does not match: $asset" >&2
+                return 1
+              fi
+            done
+          }
+
+          prerelease_flags=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease_flags+=(--prerelease)
+          fi
+
+          notes="${BUNDLE_NAME} ${tag}. Updates stay off. This disk image has no latest.json."
+          if release_probe="$(gh release view "$tag" --json tagName 2>&1)"; then
+            gh release upload "$tag" "${assets[@]}" --clobber
+            verify_uploaded_assets
+          elif [ "$release_probe" = "release not found" ]; then
+            create_flags=(--title "$tag" --notes "$notes" "${prerelease_flags[@]}")
+            if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+              create_flags+=(--verify-tag)
+            else
+              create_flags+=(--target "${GITHUB_SHA}")
+            fi
+            gh release create "$tag" "${assets[@]}" "${create_flags[@]}"
+            verify_uploaded_assets
+          else
+            printf 'Could not determine whether release %s exists: %s\n' "$tag" "$release_probe" >&2
+            exit 1
+          fi

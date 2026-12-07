@@ -70,4 +70,4 @@ Picked on 2026-11-03: WKWebView. It keeps the publisher CSS, paginates one page 
 
 ## Tests
 
-`cargo test --manifest-path spikes/Cargo.toml -p spike-report -p spike-epub -p spike-pdf` covers the median, the EPUB character range, the pdfium highlight sitting on the ink of `Abstract`, and the hayro gap pass restoring `Few-Shot Learners`. `nsh test` does not see inside a native view, so the page pixels are the window captures above.
+`cargo test --manifest-path Cargo.toml -p spike-report -p spike-epub -p spike-pdf` covers the median, the EPUB character range, the pdfium highlight sitting on the ink of `Abstract`, and the hayro gap pass restoring `Few-Shot Learners`. `nsh test` does not see inside a native view, so the page pixels are the window captures above.

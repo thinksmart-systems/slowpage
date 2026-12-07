@@ -1,6 +1,6 @@
 # Library shelf
 
-S1 removed the bare shelf. The checks below are deleted with that screen. Do not retarget them at the card, and do not bring the shelf strings back to make a row pass. `spikes/library` stays. The Full form is scored from `features/shell.md`.
+S1 removed the bare shelf. The checks below are deleted with that screen. Do not retarget them at the card, and do not bring the shelf strings back to make a row pass. `crates/library` stays. The Full form is scored from `features/shell.md`.
 
 ## Sub-features
 

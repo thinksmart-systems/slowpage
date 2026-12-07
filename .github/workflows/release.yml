@@ -23,10 +23,10 @@ on:
       - "scripts/packaged-open.sh"
       - "scripts/entitlements.plist"
       - "apps/macos/**"
-      - "spikes/pdf/**"
-      - "spikes/report/**"
+      - "crates/pdf/**"
+      - "crates/report/**"
       - "assets/icon/**"
-      - "spikes/icon/**"
+      - "crates/icon/**"
       - "scripts/make-icns.sh"
       - "NOTICE"
 

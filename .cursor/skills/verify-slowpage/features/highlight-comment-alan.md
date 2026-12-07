@@ -32,5 +32,5 @@ Preconditions:
 ## Gotchas
 
 - A yellow highlight is not a comment thread. Do not pass `comment-note` or `comment-ui` from `pdf-highlight-ink` or from a stored PDF highlight.
-- The anchor types in `spikes/report` are the value a later thread would store. Their presence in Rust is not the comment UI.
+- The anchor types in `crates/report` are the value a later thread would store. Their presence in Rust is not the comment UI.
 - alan's Seatbelt sandbox is irrelevant until the command exists. Do not fake a JSON reply.

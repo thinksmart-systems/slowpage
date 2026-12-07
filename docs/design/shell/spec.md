@@ -187,7 +187,7 @@ The card header shows the selected sidebar title, the count of books in that sel
 
 **继续阅读** sits under the header and above the grid. Each item shows the cover, the title, and the position the reader has already stored for that book. The row lists books the reader has opened. A book with no stored position does not get a fabricated percent.
 
-The grid uses a cover that is 2 by 3. Under each cover, the title and the author are small and gray. A PDF cover shows a PDF mark, as in the approved picture. The books are the ready rows of `Catalog` in `spikes/library`. S2 reads `Book::title`, `Book::author`, and `Book::cover`. S2 does not add calibre write support.
+The grid uses a cover that is 2 by 3. Under each cover, the title and the author are small and gray. A PDF cover shows a PDF mark, as in the approved picture. The books are the ready rows of `Catalog` in `crates/library`. S2 reads `Book::title`, `Book::author`, and `Book::cover`. S2 does not add calibre write support.
 
 An empty `Catalog` still uses this card. The card offers Apple Books, calibre, and adding a folder as peers. None is a primary button. That empty state replaces the centered shelf buttons.
 
@@ -207,7 +207,7 @@ S1 removes three temporary paths. It does not repair them.
 - The `open -a` and Finder Open With checks. S1 does not make those checks pass.
 - The bare shelf screen in `apps/macos/src/onboarding.rs`. That screen is a white window with **Drop a book to open it**, **Import from Apple Books**, **calibre library**, and **Folder** centered in it.
 
-`spikes/library` stays. `Catalog` is the store S2 draws. The checks in `.cursor/skills/verify-slowpage/features/library-shelf.md` describe the bare shelf. S1 deletes those checks with the screen. It does not retarget them at the new card.
+`crates/library` stays. `Catalog` is the store S2 draws. The checks in `.cursor/skills/verify-slowpage/features/library-shelf.md` describe the bare shelf. S1 deletes those checks with the screen. It does not retarget them at the new card.
 
 ## Slices
 

@@ -3874,10 +3874,10 @@ mod tests {
     fn fixture(name: &str) -> Vec<u8> {
         for path in [
             format!(
-                "{}/../../spikes/library/fixtures/apple/{name}",
+                "{}/../../crates/library/fixtures/apple/{name}",
                 env!("CARGO_MANIFEST_DIR")
             ),
-            format!("spikes/library/fixtures/apple/{name}"),
+            format!("crates/library/fixtures/apple/{name}"),
             format!("library/fixtures/apple/{name}"),
             format!("../library/fixtures/apple/{name}"),
         ] {
@@ -6490,7 +6490,7 @@ mod tests {
     fn a_pdf_goto_click_lands_on_the_page_and_keeps_one_return() {
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../spikes/pdf/fixtures/goto-links.pdf"
+            "/../../crates/pdf/fixtures/goto-links.pdf"
         );
         let bytes = std::fs::read(path).unwrap();
         let (doc, _, _) = spike_pdf::Document::open(

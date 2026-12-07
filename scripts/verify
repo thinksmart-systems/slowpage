@@ -4724,7 +4724,8 @@ def forbidden_crates():
     for name in names:
         if name in ("epub", "mupdf"):
             hits.append(f"Cargo.lock package {name}")
-    manifests = list(SPIKES.rglob("Cargo.toml"))
+    manifests = list((ROOT / "crates").rglob("Cargo.toml"))
+    manifests.extend(SPIKES.rglob("Cargo.toml"))
     manifests.append(SHELL / "Cargo.toml")
     for path in manifests:
         if "target" in path.parts:
@@ -5489,8 +5490,8 @@ def invoke_nsh(script, env, junit, log_path):
 
 
 def run_nsh(out):
-    apple = ROOT / "spikes" / "library" / "fixtures" / "apple"
-    calibre = ROOT / "spikes" / "library" / "fixtures" / "calibre"
+    apple = ROOT / "crates" / "library" / "fixtures" / "apple"
+    calibre = ROOT / "crates" / "library" / "fixtures" / "calibre"
     env = os.environ.copy()
     for key in (
         "SPIKE_ONBOARDING",
@@ -6317,7 +6318,7 @@ def epub_plain(path):
 def prepare_chinese_source():
     dest = Path(os.environ.get("SPIKE_FIXTURES", "/tmp/superreader-fixtures"))
     dest.mkdir(parents=True, exist_ok=True)
-    record_path = ROOT / "spikes" / "epub" / "fixtures" / "chinese-admission.json"
+    record_path = ROOT / "crates" / "epub" / "fixtures" / "chinese-admission.json"
     try:
         record = json.loads(record_path.read_text())
     except (OSError, json.JSONDecodeError):
@@ -6329,7 +6330,7 @@ def prepare_chinese_source():
         CHINESE_SOURCE["detail"] = detail
         return
     built = subprocess.run(
-        ["python3", str(ROOT / "spikes" / "epub" / "fixtures" / "build_books.py")],
+        ["python3", str(ROOT / "crates" / "epub" / "fixtures" / "build_books.py")],
         capture_output=True,
         text=True,
     )
@@ -6355,7 +6356,7 @@ def run_reading(out, window_tool, ocr_tool):
     proto = ROOT / "docs" / "prototypes" / "reading-view"
     proto.mkdir(parents=True, exist_ok=True)
     prepare_chinese_source()
-    builder = ROOT / "spikes" / "epub" / "fixtures" / "build_books.py"
+    builder = ROOT / "crates" / "epub" / "fixtures" / "build_books.py"
     built = subprocess.run(["python3", str(builder)], capture_output=True, text=True)
     if built.returncode != 0:
         rows.append(check("reading-styled", "reading-view", "window", "fail", built.stderr or built.stdout))
@@ -7809,7 +7810,7 @@ def run_measure(out):
     health = (
         f"load {loadavg()}, {MEASURE_RUNS} release runs, errors {error_count}, "
         f"text hits min {hits}, rgba ok {rgba}. "
-        "Each sample times Document::raster in spikes/pdf and checks the bitmap length."
+        "Each sample times Document::raster in crates/pdf and checks the bitmap length."
     )
     open_ok = healthy and open_median < OPEN_TO_FIRST_MS
     later_ok = healthy and later_median <= LATER_PAGE_MS
@@ -11253,7 +11254,7 @@ def wait_reader(started, want_mode, needle, timeout):
 
 
 def run_shelf_windows(out, window_tool):
-    apple = ROOT / "spikes" / "library" / "fixtures" / "apple"
+    apple = ROOT / "crates" / "library" / "fixtures" / "apple"
     env = child_env(
         {
             "SPIKE_LANG": "en",

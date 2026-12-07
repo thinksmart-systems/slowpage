@@ -2,13 +2,13 @@
 resolver = "2"
 members = [
     "apps/macos",
-    "spikes/report",
-    "spikes/pdf",
-    "spikes/epub",
-    "spikes/measure",
-    "spikes/bold-word-starts",
-    "spikes/icon",
-    "spikes/library",
+    "crates/report",
+    "crates/pdf",
+    "crates/epub",
+    "crates/measure",
+    "crates/bold-word-starts",
+    "crates/icon",
+    "crates/library",
 ]
 exclude = ["crates/superreader-typeset"]
 

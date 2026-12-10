@@ -10,7 +10,7 @@ members = [
     "spikes/icon",
     "spikes/library",
 ]
-exclude = ["crates/superreader-typeset"]
+exclude = ["crates/superreader-typeset", "fuzz"]
 
 [workspace.package]
 edition = "2021"

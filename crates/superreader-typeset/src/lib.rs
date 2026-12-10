@@ -12,8 +12,8 @@ mod face;
 mod gate;
 mod hyphen;
 mod interact;
-mod kp;
-mod parse;
+pub mod kp;
+pub mod parse;
 mod types;
 
 pub use book::{load_chapter, LoadedChapter};

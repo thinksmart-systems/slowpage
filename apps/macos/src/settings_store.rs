@@ -1,0 +1,283 @@
+//! Typed persistence for `settings.json` with atomic write-and-rename and
+//! unknown-field preservation.
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Serialize};
+
+use super::{ReadingRecord, StoredChat, StoredList};
+
+static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct SettingsFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trim: Option<String>,
+    #[serde(
+        default,
+        rename = "boldWordStarts",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub bold_word_starts: Option<bool>,
+    #[serde(
+        default,
+        rename = "libraryFolder",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub library_folder: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<StoredPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<StoredHistoryRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lists: Option<Vec<StoredListRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<Vec<StoredChatRow>>,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredPlace {
+    pub path: String,
+    pub page: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredHistoryRow {
+    pub path: String,
+    pub page: u32,
+    pub total: Option<u32>,
+    #[serde(default, rename = "openedAt")]
+    pub opened_at: i64,
+    #[serde(default)]
+    pub offset: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub href: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<String>,
+    #[serde(
+        default,
+        rename = "openedLabel",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub opened_label: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub caret: bool,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredListRow {
+    pub label: String,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub color: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct StoredChatRow {
+    pub kind: String,
+    pub text: String,
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+impl StoredHistoryRow {
+    pub(crate) fn from_record(row: &ReadingRecord) -> Self {
+        Self {
+            path: row.path.clone(),
+            page: row.page,
+            total: row.total,
+            opened_at: row.opened_at,
+            offset: row.offset,
+            href: row.href.clone(),
+            mark: row.mark.clone(),
+            opened_label: row.opened_label.clone(),
+            caret: row.caret,
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    pub(crate) fn into_record(self) -> Option<ReadingRecord> {
+        if self.path.is_empty() || self.page == 0 {
+            return None;
+        }
+        Some(ReadingRecord {
+            path: self.path,
+            page: self.page,
+            total: self.total.filter(|&total| total > 0),
+            opened_at: self.opened_at,
+            offset: self.offset,
+            href: self.href,
+            mark: self.mark.filter(|text| !text.is_empty()),
+            opened_label: self.opened_label.filter(|text| !text.is_empty()),
+            caret: self.caret,
+        })
+    }
+}
+
+impl StoredListRow {
+    pub(crate) fn from_list(row: &StoredList) -> Self {
+        Self {
+            label: row.label.clone(),
+            count: row.count,
+            color: format!("#{:06X}", row.color & 0x00FF_FFFF),
+            extra: serde_json::Map::new(),
+        }
+    }
+}
+
+impl StoredChatRow {
+    pub(crate) fn from_chat(row: &StoredChat) -> Self {
+        Self {
+            kind: row.kind.clone(),
+            text: row.text.clone(),
+            extra: serde_json::Map::new(),
+        }
+    }
+}
+
+pub(crate) fn read_settings(path: &Path) -> SettingsFile {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return SettingsFile::default(),
+        Err(err) => {
+            tracing::warn!(path = %path.display(), error = %err, "failed to read settings file");
+            return SettingsFile::default();
+        }
+    };
+    match serde_json::from_str::<SettingsFile>(&text) {
+        Ok(settings) => settings,
+        Err(err) => {
+            tracing::warn!(
+                path = %path.display(),
+                error = %err,
+                "failed to parse settings file; falling back to defaults"
+            );
+            SettingsFile::default()
+        }
+    }
+}
+
+fn temp_sibling_path(path: &Path) -> PathBuf {
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("settings.json");
+    let tmp_name = format!(".{name}.tmp.{pid}.{seq}");
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    }
+}
+
+/// Atomically persists `settings` to `path` via a sibling temp file,
+/// `File::sync_all`, and `std::fs::rename`.
+pub(crate) fn write_settings(path: &Path, settings: &SettingsFile) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+        }
+    }
+    let body = serde_json::to_string(settings).map_err(|err| err.to_string())?;
+    let tmp_path = temp_sibling_path(path);
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        file.write_all(body.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        tracing::warn!(path = %path.display(), error = %err, "atomic settings write failed");
+        return Err(err.to_string());
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        tracing::warn!(path = %path.display(), error = %err, "atomic settings rename failed");
+        return Err(err.to_string());
+    }
+
+    tracing::debug!(path = %path.display(), "persisted settings atomically");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_unknown_fields_across_atomic_round_trip() {
+        let dir =
+            std::env::temp_dir().join(format!("slowpage-settings-store-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        std::fs::write(
+            &path,
+            r#"{"trim":"trade","futureFlag":true,"nested":{"v":42}}"#,
+        )
+        .unwrap();
+
+        let mut settings = read_settings(&path);
+        assert_eq!(settings.trim.as_deref(), Some("trade"));
+        settings.bold_word_starts = Some(true);
+        write_settings(&path, &settings).unwrap();
+
+        let reloaded = read_settings(&path);
+        assert_eq!(reloaded.trim.as_deref(), Some("trade"));
+        assert_eq!(reloaded.bold_word_starts, Some(true));
+        assert_eq!(
+            reloaded.extra.get("futureFlag"),
+            Some(&serde_json::json!(true))
+        );
+        assert_eq!(
+            reloaded.extra.get("nested"),
+            Some(&serde_json::json!({"v": 42}))
+        );
+
+        let entries: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .collect();
+        assert_eq!(entries.len(), 1, "no stray temp files should remain");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_json_falls_back_to_defaults() {
+        let dir =
+            std::env::temp_dir().join(format!("slowpage-settings-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, "{not valid json").unwrap();
+
+        let settings = read_settings(&path);
+        assert!(settings.trim.is_none());
+        assert!(settings.history.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

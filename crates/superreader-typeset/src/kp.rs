@@ -233,6 +233,7 @@ fn break_lines_with(
                 if a.index != PARAGRAPH_START && (fitness as i32 - a.fitness as i32).abs() > 1 {
                     demerits += opts.adjacent_loose_tight_penalty;
                 }
+                debug_assert!(demerits.is_finite(), "kp demerits must be finite");
                 let node = Node {
                     index: b as isize,
                     line: a.line + 1,
@@ -241,6 +242,7 @@ fn break_lines_with(
                     total: a.total + demerits,
                     prev: Some(a_id),
                 };
+                debug_assert!(node.total.is_finite(), "kp node total must be finite");
                 let state_key = node.line as i64 * 4 + fitness as i64;
                 let id = nodes.len();
                 nodes.push(node);
@@ -263,6 +265,12 @@ fn break_lines_with(
                 if opts.max_adjustment_ratio == Some(current_max)
                     || (opts.max_adjustment_ratio.is_none() && current_max.is_infinite())
                 {
+                    tracing::debug!(
+                        items = items.len(),
+                        current_max,
+                        min_above,
+                        "kp adjustment ratio cap exceeded"
+                    );
                     return Err(MaxAdjustmentExceeded);
                 }
                 return break_lines_with(items, line_lengths, opts, min_above * 2.0);
@@ -316,6 +324,24 @@ fn break_lines_with(
         next = nodes[id].prev;
     }
     output.reverse();
+    debug_assert!(!output.is_empty(), "kp output must be non-empty");
+    debug_assert_eq!(output[0], 0, "kp output must start at 0");
+    debug_assert_eq!(
+        *output.last().unwrap(),
+        items.len() - 1,
+        "kp output must end at final forced break"
+    );
+    debug_assert!(
+        output.iter().all(|&idx| idx < items.len()),
+        "kp break indices must be in bounds"
+    );
+    debug_assert!(
+        output
+            .windows(2)
+            .enumerate()
+            .all(|(i, w)| if i == 0 { w[0] <= w[1] } else { w[0] < w[1] }),
+        "kp break indices must be monotonic"
+    );
     Ok(output)
 }
 

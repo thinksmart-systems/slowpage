@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(git rev-parse --show-toplevel)"
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+
+if [[ "$branch" == "main" && "${ALLOW_MAIN_COMMIT:-0}" != "1" ]]; then
+    echo "pre-commit: direct commits to 'main' are blocked (use a feature branch, or set ALLOW_MAIN_COMMIT=1 to override)." >&2
+    exit 1
+fi
+
+"$repo_root/scripts/lint-no-fast-models.sh"
+"$repo_root/scripts/lint-bold-word-starts.sh"
+"$repo_root/scripts/check-rust-source-size.sh"
+"$repo_root/scripts/check-rust-architecture.sh"

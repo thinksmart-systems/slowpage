@@ -1,0 +1,11 @@
+# Exact normal internal crate dependencies across Cargo.toml and crates/superreader-typeset/Cargo.toml.
+# Keep packages and dependencies sorted. Format: <package>|<space-separated internal deps>
+spike-bold-word-starts|
+spike-epub|spike-report
+spike-icon|
+spike-library|spike-epub
+spike-measure|spike-epub spike-pdf spike-report
+spike-pdf|spike-report
+spike-report|
+spike-shell|spike-bold-word-starts spike-epub spike-library spike-pdf spike-report superreader-typeset
+superreader-typeset|spike-bold-word-starts

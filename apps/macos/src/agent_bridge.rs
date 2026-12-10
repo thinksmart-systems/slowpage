@@ -536,7 +536,7 @@ mod tests {
                 Some(AgentErrorCode::InvalidOption("night".to_string()))
             );
 
-            assert_confirm_token_guardrail(&registry, "Clear Reading History", "click", &[]);
+            assert_confirm_token_guardrail(registry, "Clear Reading History", "click", &[]);
             assert!(handles.history.get_untracked().is_empty());
 
             assert_ipc_socket_contract(registry, "slowpage", 10);

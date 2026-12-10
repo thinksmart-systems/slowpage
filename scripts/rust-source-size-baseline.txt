@@ -6,11 +6,11 @@ apps/macos/src/form.rs 8124
 apps/macos/src/lib.rs 2319
 apps/macos/src/material.rs 1234
 apps/macos/src/reading.rs 4452
-apps/macos/src/settings.rs 5815
+apps/macos/src/settings.rs 5725
 apps/macos/src/stage.rs 5859
 apps/macos/src/visit.rs 6708
 apps/macos/src/web.rs 1835
-crates/superreader-typeset/src/compose.rs 2357
+crates/superreader-typeset/src/compose.rs 2228
 spikes/library/src/column.rs 2315
 spikes/library/src/margin.rs 3653
 spikes/library/src/tests.rs 1492

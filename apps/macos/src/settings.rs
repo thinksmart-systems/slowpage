@@ -221,9 +221,8 @@ pub fn support_dir() -> PathBuf {
 /// the real directory. The file is the same override for a process that was
 /// not given the env, such as `open -a`.
 pub fn configured_support_dir() -> Option<PathBuf> {
-    match std::env::var("SUPERREADER_SUPPORT_DIR") {
-        Ok(value) => return trimmed_dir(value.trim()),
-        Err(_) => {}
+    if let Ok(value) = std::env::var("SUPERREADER_SUPPORT_DIR") {
+        return trimmed_dir(value.trim());
     }
     let text = std::fs::read_to_string(SUPPORT_FILE).unwrap_or_default();
     trimmed_dir(text.trim())
@@ -247,43 +246,28 @@ pub(crate) fn default_support_dir() -> PathBuf {
     PathBuf::from(home).join("Library/Application Support/app.slowpage.reader")
 }
 
-fn read_value(path: &Path) -> serde_json::Value {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .filter(|value: &serde_json::Value| value.is_object())
-        .unwrap_or_else(|| serde_json::json!({}))
-}
+#[path = "settings_store.rs"]
+mod store;
 
-fn write_value(path: &Path, value: &serde_json::Value) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
-    }
-    let body = serde_json::to_string(value).map_err(|err| err.to_string())?;
-    std::fs::write(path, format!("{body}\n")).map_err(|err| err.to_string())
-}
+use store::{
+    read_settings, write_settings, StoredChatRow, StoredHistoryRow, StoredListRow, StoredPlace,
+};
 
 pub fn load(path: &Path) -> String {
-    let value = read_value(path);
-    let id = value
-        .get("trim")
-        .and_then(|item| item.as_str())
-        .unwrap_or("");
+    let settings = read_settings(path);
+    let id = settings.trim.as_deref().unwrap_or("");
     reading::trim(id).id.to_string()
 }
 
 pub fn bold_word_starts(path: &Path) -> bool {
-    read_value(path)
-        .get("boldWordStarts")
-        .and_then(|item| item.as_bool())
-        .unwrap_or(false)
+    read_settings(path).bold_word_starts.unwrap_or(false)
 }
 
 pub fn store(path: &Path, id: &str) -> Result<(), String> {
     let id = reading::trim(id).id;
-    let mut value = read_value(path);
-    value["trim"] = serde_json::json!(id);
-    write_value(path, &value)
+    let mut settings = read_settings(path);
+    settings.trim = Some(id.to_string());
+    write_settings(path, &settings)
 }
 
 pub struct Place {
@@ -292,26 +276,26 @@ pub struct Place {
 }
 
 pub fn load_place(path: &Path) -> Option<Place> {
-    let value = read_value(path);
-    let place = value.get("place")?;
-    let book = place.get("path").and_then(|item| item.as_str())?;
-    let page = place.get("page").and_then(|item| item.as_u64())?;
-    if book.is_empty() || page == 0 || !Path::new(book).exists() {
+    let place = read_settings(path).place?;
+    if place.path.is_empty() || place.page == 0 || !Path::new(&place.path).exists() {
         return None;
     }
-    if crate::books::parse_book(book).is_none() {
+    if crate::books::parse_book(&place.path).is_none() {
         return None;
     }
     Some(Place {
-        path: book.to_string(),
-        page: page as u32,
+        path: place.path,
+        page: place.page,
     })
 }
 
 pub fn store_place(path: &Path, book: &str, page: u32) -> Result<(), String> {
-    let mut value = read_value(path);
-    value["place"] = serde_json::json!({ "path": book, "page": page });
-    write_value(path, &value)
+    let mut settings = read_settings(path);
+    settings.place = Some(StoredPlace {
+        path: book.to_string(),
+        page,
+    });
+    write_settings(path, &settings)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -375,57 +359,12 @@ pub fn resume_href(path: &Path, book: &str) -> String {
 }
 
 pub fn load_history(path: &Path) -> Vec<ReadingRecord> {
-    let value = read_value(path);
-    let Some(rows) = value.get("history").and_then(|item| item.as_array()) else {
-        return Vec::new();
-    };
-    rows.iter().filter_map(record_from_value).collect()
-}
-
-fn record_from_value(value: &serde_json::Value) -> Option<ReadingRecord> {
-    let path = value.get("path").and_then(|item| item.as_str())?;
-    let page = value.get("page").and_then(|item| item.as_u64())?;
-    if path.is_empty() || page == 0 {
-        return None;
-    }
-    let total = value
-        .get("total")
-        .and_then(|item| item.as_u64())
-        .map(|total| total as u32)
-        .filter(|total| *total > 0);
-    let opened_at = value
-        .get("openedAt")
-        .and_then(|item| item.as_i64())
-        .unwrap_or(0);
-    let mark = value
-        .get("mark")
-        .and_then(|item| item.as_str())
-        .filter(|text| !text.is_empty())
-        .map(str::to_string);
-    let opened_label = value
-        .get("openedLabel")
-        .and_then(|item| item.as_str())
-        .filter(|text| !text.is_empty())
-        .map(str::to_string);
-    Some(ReadingRecord {
-        path: path.to_string(),
-        page: page as u32,
-        total,
-        opened_at,
-        offset: value
-            .get("offset")
-            .and_then(|item| item.as_u64())
-            .map(|offset| offset as u32)
-            .unwrap_or(0),
-        href: value
-            .get("href")
-            .and_then(|item| item.as_str())
-            .unwrap_or("")
-            .to_string(),
-        mark,
-        opened_label,
-        caret: value.get("caret").and_then(|item| item.as_bool()) == Some(true),
-    })
+    read_settings(path)
+        .history
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(StoredHistoryRow::into_record)
+        .collect()
 }
 
 /// Inserts or replaces the book's row and stamps `opened_at`. Also writes `place`.
@@ -544,8 +483,14 @@ fn write_history(
     if book.is_empty() || page == 0 {
         return Ok(());
     }
-    let mut value = read_value(path);
-    let mut rows = load_history(path);
+    let mut settings = read_settings(path);
+    let mut rows: Vec<ReadingRecord> = settings
+        .history
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(StoredHistoryRow::into_record)
+        .collect();
     if let Some(existing) = rows.iter_mut().find(|row| row.path == book) {
         existing.page = page;
         if total.is_some() {
@@ -576,32 +521,12 @@ fn write_history(
             caret: caret.unwrap_or(false),
         });
     }
-    value["history"] = serde_json::json!(rows.iter().map(history_value).collect::<Vec<_>>());
-    value["place"] = serde_json::json!({ "path": book, "page": page });
-    write_value(path, &value)
-}
-
-fn history_value(row: &ReadingRecord) -> serde_json::Value {
-    let mut value = serde_json::json!({
-        "path": row.path,
-        "page": row.page,
-        "total": row.total,
-        "openedAt": row.opened_at,
-        "offset": row.offset,
+    settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
+    settings.place = Some(StoredPlace {
+        path: book.to_string(),
+        page,
     });
-    if !row.href.is_empty() {
-        value["href"] = serde_json::json!(row.href);
-    }
-    if let Some(mark) = &row.mark {
-        value["mark"] = serde_json::json!(mark);
-    }
-    if let Some(label) = &row.opened_label {
-        value["openedLabel"] = serde_json::json!(label);
-    }
-    if row.caret {
-        value["caret"] = serde_json::json!(true);
-    }
-    value
+    write_settings(path, &settings)
 }
 
 pub fn record_marked(
@@ -616,8 +541,14 @@ pub fn record_marked(
     if book.is_empty() || page == 0 {
         return Ok(());
     }
-    let mut value = read_value(path);
-    let mut rows = load_history(path);
+    let mut settings = read_settings(path);
+    let mut rows: Vec<ReadingRecord> = settings
+        .history
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(StoredHistoryRow::into_record)
+        .collect();
     if let Some(existing) = rows.iter_mut().find(|row| row.path == book) {
         existing.page = page;
         existing.total = total;
@@ -637,30 +568,23 @@ pub fn record_marked(
             caret: false,
         });
     }
-    value["history"] = serde_json::json!(rows.iter().map(history_value).collect::<Vec<_>>());
-    write_value(path, &value)
+    settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
+    write_settings(path, &settings)
 }
 
 pub fn load_lists(path: &Path) -> Vec<StoredList> {
-    let value = read_value(path);
-    let Some(rows) = value.get("lists").and_then(|item| item.as_array()) else {
-        return Vec::new();
-    };
-    rows.iter()
+    read_settings(path)
+        .lists
+        .unwrap_or_default()
+        .into_iter()
         .filter_map(|row| {
-            let label = row.get("label")?.as_str()?.to_string();
-            if label.is_empty() {
+            if row.label.is_empty() {
                 return None;
             }
-            let count = row.get("count").and_then(|item| item.as_u64()).unwrap_or(0) as u32;
-            let color = row
-                .get("color")
-                .and_then(|item| item.as_str())
-                .and_then(parse_hex)
-                .unwrap_or(0x008E_8E93);
+            let color = parse_hex(&row.color).unwrap_or(0x008E_8E93);
             Some(StoredList {
-                label,
-                count,
+                label: row.label,
+                count: row.count,
                 color,
             })
         })
@@ -668,18 +592,18 @@ pub fn load_lists(path: &Path) -> Vec<StoredList> {
 }
 
 pub fn load_chat(path: &Path) -> Vec<StoredChat> {
-    let value = read_value(path);
-    let Some(rows) = value.get("chat").and_then(|item| item.as_array()) else {
-        return Vec::new();
-    };
-    rows.iter()
+    read_settings(path)
+        .chat
+        .unwrap_or_default()
+        .into_iter()
         .filter_map(|row| {
-            let kind = row.get("kind")?.as_str()?.to_string();
-            let text = row.get("text")?.as_str()?.to_string();
-            if text.is_empty() {
+            if row.text.is_empty() {
                 return None;
             }
-            Some(StoredChat { kind, text })
+            Some(StoredChat {
+                kind: row.kind,
+                text: row.text,
+            })
         })
         .collect()
 }
@@ -689,24 +613,14 @@ pub fn store_form_chrome(
     lists: &[StoredList],
     chat: &[StoredChat],
 ) -> Result<(), String> {
-    let mut value = read_value(path);
-    if value.get("lists").is_none() {
-        value["lists"] = serde_json::json!(lists
-            .iter()
-            .map(|row| serde_json::json!({
-                "label": row.label,
-                "count": row.count,
-                "color": format!("#{:06X}", row.color & 0x00FF_FFFF),
-            }))
-            .collect::<Vec<_>>());
+    let mut settings = read_settings(path);
+    if settings.lists.is_none() {
+        settings.lists = Some(lists.iter().map(StoredListRow::from_list).collect());
     }
-    if value.get("chat").is_none() {
-        value["chat"] = serde_json::json!(chat
-            .iter()
-            .map(|row| serde_json::json!({ "kind": row.kind, "text": row.text }))
-            .collect::<Vec<_>>());
+    if settings.chat.is_none() {
+        settings.chat = Some(chat.iter().map(StoredChatRow::from_chat).collect());
     }
-    write_value(path, &value)
+    write_settings(path, &settings)
 }
 
 fn parse_hex(text: &str) -> Option<u32> {
@@ -718,9 +632,7 @@ fn parse_hex(text: &str) -> Option<u32> {
 }
 
 pub fn library_folder(path: &Path) -> Option<PathBuf> {
-    let value = read_value(path);
-    let folder = value.get("libraryFolder").and_then(|item| item.as_str())?;
-    let folder = PathBuf::from(folder);
+    let folder = PathBuf::from(read_settings(path).library_folder?);
     if folder.is_dir() {
         Some(folder)
     } else {
@@ -729,29 +641,27 @@ pub fn library_folder(path: &Path) -> Option<PathBuf> {
 }
 
 pub fn store_library_folder(path: &Path, folder: &Path) -> Result<(), String> {
-    let mut value = read_value(path);
-    value["libraryFolder"] = serde_json::json!(folder.display().to_string());
-    write_value(path, &value)
+    let mut settings = read_settings(path);
+    settings.library_folder = Some(folder.display().to_string());
+    write_settings(path, &settings)
 }
 
 pub fn store_bold(path: &Path, on: bool) -> Result<(), String> {
-    let mut value = read_value(path);
-    if value.get("trim").and_then(|item| item.as_str()).is_none() {
-        value["trim"] = serde_json::json!(reading::DEFAULT_TRIM);
+    let mut settings = read_settings(path);
+    if settings.trim.is_none() {
+        settings.trim = Some(reading::DEFAULT_TRIM.to_string());
     }
-    value["boldWordStarts"] = serde_json::json!(on);
-    write_value(path, &value)
+    settings.bold_word_starts = Some(on);
+    write_settings(path, &settings)
 }
 
 /// Removes stored reading history and the last-opened place while keeping
 /// reader preferences (`trim`, `boldWordStarts`, `libraryFolder`, etc.) intact.
 pub fn clear_history(path: &Path) -> Result<(), String> {
-    let mut value = read_value(path);
-    if let Some(obj) = value.as_object_mut() {
-        obj.remove("history");
-        obj.remove("place");
-    }
-    write_value(path, &value)
+    let mut settings = read_settings(path);
+    settings.history = None;
+    settings.place = None;
+    write_settings(path, &settings)
 }
 
 #[cfg(test)]
@@ -1444,7 +1354,7 @@ mod tests {
         assert_eq!(returned.saved_offset, 0);
         assert_eq!(returned_ready.reveal_jump, Some(0));
         assert_eq!(returned_ready.reveal_pending, None);
-        assert_eq!(returned_pin.pin_write, true);
+        assert!(returned_pin.pin_write);
         assert_eq!(returned_pin.saved_offset, 0);
         assert_eq!(
             (
@@ -1863,7 +1773,7 @@ mod tests {
                 pages,
                 turning,
             );
-            shown = next_shown;
+            let _ = next_shown;
             pages = next_pages;
             turning = next_turning;
             let (_, _, live) = read_frame(&mut stdin, &mut stdout, "now 0");
@@ -4043,7 +3953,7 @@ mod tests {
             &mut store,
         );
         assert!(!second_apply.wrote);
-        assert!(picture_tick.fitted_same == false && !picture_tick.awaiting);
+        assert!(!picture_tick.fitted_same && !picture_tick.awaiting);
         let (give_saw, give_lost) = crate::visit::figure_flags(&kept, lost);
         picture_tick.figure = give_saw;
         picture_tick.figure_lost = give_lost;

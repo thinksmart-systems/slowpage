@@ -2180,7 +2180,7 @@ fn link_mark(href: &str, offset: u32) -> ChapterMark {
     }
 }
 
-fn link_message<'a>(value: &'a serde_json::Value) -> (&'a str, u64, bool, Option<u32>) {
+fn link_message(value: &serde_json::Value) -> (&str, u64, bool, Option<u32>) {
     (
         value["raw"].as_str().unwrap_or(""),
         value["load"].as_u64().unwrap_or(u64::MAX),

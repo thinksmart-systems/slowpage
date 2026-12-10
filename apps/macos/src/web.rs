@@ -1302,7 +1302,7 @@ impl WebChapter {
     }
 
     pub fn set_page_target(&self, width: f64) {
-        if !(width > 1.0) {
+        if !width.is_finite() || width <= 1.0 {
             return;
         }
         self.slot
@@ -1540,7 +1540,7 @@ struct Session {
 }
 
 thread_local! {
-    static SWIPE_SHOWN: RefCell<Option<WebChapter>> = RefCell::new(None);
+    static SWIPE_SHOWN: RefCell<Option<WebChapter>> = const { RefCell::new(None) };
     static SESSION: RefCell<Session> = RefCell::new(Session {
         reader: crate::visit::Reader::default(),
         book: String::new(),

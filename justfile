@@ -18,21 +18,32 @@ test:
         cargo nextest run --manifest-path {{manifest}} -p spike-report -p spike-epub --lib
         cargo nextest run --manifest-path {{manifest}} -p spike-bold-word-starts
         cargo nextest run --manifest-path {{manifest}} -p spike-library
+        cargo nextest run --manifest-path {{manifest}} -p spike-icon
         cargo nextest run --manifest-path {{manifest}} -p spike-pdf --lib
+        cargo nextest run --manifest-path {{manifest}} -p spike-shell --lib settings::
+        cargo nextest run --manifest-path {{typeset_manifest}}
     else
         cargo test --manifest-path {{manifest}} -p spike-report -p spike-epub --lib
         cargo test --manifest-path {{manifest}} -p spike-bold-word-starts
         cargo test --manifest-path {{manifest}} -p spike-library
+        cargo test --manifest-path {{manifest}} -p spike-icon
         cargo test --manifest-path {{manifest}} -p spike-pdf --lib
+        cargo test --manifest-path {{manifest}} -p spike-shell --lib settings::
+        cargo test --manifest-path {{typeset_manifest}}
     fi
+    node spikes/justify/harvest.test.js
     bash scripts/check-reader-bundle.test.sh
     bash scripts/test-governance-scripts.sh
 
 fmt:
-    cargo fmt --manifest-path {{manifest}} -p spike-report -p spike-bold-word-starts -p spike-library
+    cargo fmt --manifest-path {{manifest}} -p spike-report -p spike-bold-word-starts -p spike-library -p spike-icon -p spike-epub -p spike-pdf -p spike-measure
+    cargo fmt --manifest-path {{manifest}} -p spike-shell
+    cargo fmt --manifest-path {{typeset_manifest}}
 
 fmt-check:
-    cargo fmt --manifest-path {{manifest}} -p spike-report -p spike-bold-word-starts -p spike-library -- --check
+    cargo fmt --manifest-path {{manifest}} -p spike-report -p spike-bold-word-starts -p spike-library -p spike-icon -p spike-epub -p spike-pdf -p spike-measure -- --check
+    cargo fmt --manifest-path {{manifest}} -p spike-shell -- --check
+    cargo fmt --manifest-path {{typeset_manifest}} -- --check
 
 lint:
     scripts/lint-no-fast-models.sh
@@ -41,6 +52,12 @@ lint:
     cargo clippy --manifest-path {{manifest}} -p spike-report --lib -- -D warnings
     cargo clippy --manifest-path {{manifest}} -p spike-bold-word-starts --all-targets -- -D warnings
     cargo clippy --manifest-path {{manifest}} -p spike-library --all-targets --features fixture -- -D warnings
+    cargo clippy --manifest-path {{manifest}} -p spike-icon --all-targets -- -D warnings
+    cargo clippy --manifest-path {{manifest}} -p spike-epub --all-targets -- -D warnings
+    cargo clippy --manifest-path {{manifest}} -p spike-pdf --lib -- -D warnings
+    cargo clippy --manifest-path {{manifest}} -p spike-measure --all-targets -- -D warnings
+    cargo clippy --manifest-path {{manifest}} -p spike-shell --all-targets -- -D warnings
+    cargo clippy --manifest-path {{typeset_manifest}} --all-targets -- -D warnings
 
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path {{manifest}} -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
@@ -94,6 +111,9 @@ icons-fetch:
 
 fixtures-fonts:
     scripts/fixtures-fonts.sh
+
+fixtures-epubs:
+    scripts/fixtures-epubs.sh
 
 clean-worktrees *ARGS:
     scripts/cleanup-worktrees.sh {{ARGS}}

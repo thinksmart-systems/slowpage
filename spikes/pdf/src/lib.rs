@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_arguments)]
+
 use std::time::Instant;
 
 use hayro::hayro_interpret::font::{Glyph as HayroGlyph, GlyphRun};
@@ -70,6 +72,7 @@ pub enum Document {
 }
 
 pub struct PdfiumDoc {
+    #[allow(dead_code)]
     pdfium: &'static Pdfium,
     doc: PdfDocument<'static>,
     count: usize,
@@ -481,9 +484,9 @@ impl PageMarkCache {
             self.gen = gen;
             self.rev = rev;
         }
-        if !self.pages.contains_key(&index) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.pages.entry(index) {
             if let Some(quads) = read() {
-                self.pages.insert(index, quads);
+                entry.insert(quads);
             }
         }
         self.pages.get(&index).cloned().unwrap_or_default()
@@ -882,10 +885,7 @@ pub fn sample(
     }
     let mut errors = 0u32;
     let raster_started = Instant::now();
-    let first = match doc.raster(0, scale) {
-        Ok(image) => image,
-        Err(e) => return Err(e),
-    };
+    let first = doc.raster(0, scale)?;
     let first_raster_ms = raster_started.elapsed().as_secs_f64() * 1000.0;
     let open_to_first_ms = process_started.elapsed().as_secs_f64() * 1000.0;
     let rgba_ok = first.bytes.len() == first.width as usize * first.height as usize * 4;

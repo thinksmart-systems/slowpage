@@ -39,3 +39,30 @@ resvg = { version = "0.50.0", default-features = false }
 
 [dev-dependencies]
 spike-library = { path = "../../spikes/library", features = ["fixture"] }
+
+# Pre-existing legacy UI/test lints in spike-shell allowed so `-D warnings`
+# enforces correctness and catches new regressions across all targets.
+[lints.rust]
+dead_code = "allow"
+deprecated = "allow"
+irrefutable_let_patterns = "allow"
+private_interfaces = "allow"
+unreachable_patterns = "allow"
+unused_imports = "allow"
+unused_unsafe = "allow"
+
+[lints.clippy]
+borrow_deref_ref = "allow"
+clone_on_copy = "allow"
+cloned_ref_to_slice_refs = "allow"
+derivable_impls = "allow"
+field_reassign_with_default = "allow"
+items_after_test_module = "allow"
+let_unit_value = "allow"
+manual_div_ceil = "allow"
+manual_is_multiple_of = "allow"
+question_mark = "allow"
+redundant_closure = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unnecessary_cast = "allow"

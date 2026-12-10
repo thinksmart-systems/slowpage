@@ -5267,7 +5267,7 @@ impl Stage {
                 state.borrow_mut().select_phrase("Abstract");
             }
         }
-        schedule_shell_pump(&*view, 0.05);
+        schedule_shell_pump(&view, 0.05);
         let _: () = unsafe {
             msg_send![
                 &*view,

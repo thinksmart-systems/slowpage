@@ -6,7 +6,7 @@ apps/macos/src/form.rs 8124
 apps/macos/src/lib.rs 2319
 apps/macos/src/material.rs 1234
 apps/macos/src/reading.rs 4452
-apps/macos/src/settings.rs 5726
+apps/macos/src/settings.rs 5725
 apps/macos/src/stage.rs 5859
 apps/macos/src/visit.rs 6708
 apps/macos/src/web.rs 1835

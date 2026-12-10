@@ -221,9 +221,8 @@ pub fn support_dir() -> PathBuf {
 /// the real directory. The file is the same override for a process that was
 /// not given the env, such as `open -a`.
 pub fn configured_support_dir() -> Option<PathBuf> {
-    match std::env::var("SUPERREADER_SUPPORT_DIR") {
-        Ok(value) => return trimmed_dir(value.trim()),
-        Err(_) => {}
+    if let Ok(value) = std::env::var("SUPERREADER_SUPPORT_DIR") {
+        return trimmed_dir(value.trim());
     }
     let text = std::fs::read_to_string(SUPPORT_FILE).unwrap_or_default();
     trimmed_dir(text.trim())
@@ -1355,7 +1354,7 @@ mod tests {
         assert_eq!(returned.saved_offset, 0);
         assert_eq!(returned_ready.reveal_jump, Some(0));
         assert_eq!(returned_ready.reveal_pending, None);
-        assert_eq!(returned_pin.pin_write, true);
+        assert!(returned_pin.pin_write);
         assert_eq!(returned_pin.saved_offset, 0);
         assert_eq!(
             (
@@ -1774,7 +1773,7 @@ mod tests {
                 pages,
                 turning,
             );
-            shown = next_shown;
+            let _ = next_shown;
             pages = next_pages;
             turning = next_turning;
             let (_, _, live) = read_frame(&mut stdin, &mut stdout, "now 0");
@@ -3954,7 +3953,7 @@ mod tests {
             &mut store,
         );
         assert!(!second_apply.wrote);
-        assert!(picture_tick.fitted_same == false && !picture_tick.awaiting);
+        assert!(!picture_tick.fitted_same && !picture_tick.awaiting);
         let (give_saw, give_lost) = crate::visit::figure_flags(&kept, lost);
         picture_tick.figure = give_saw;
         picture_tick.figure_lost = give_lost;

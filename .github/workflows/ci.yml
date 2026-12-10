@@ -9,10 +9,6 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
-defaults:
-  run:
-    working-directory: spikes
-
 jobs:
   fmt:
     runs-on: macos-latest
@@ -28,7 +24,8 @@ jobs:
           workspaces: |
             .
             crates/superreader-typeset
-      - run: cargo fmt -p spike-report -p spike-bold-word-starts -p spike-icon -p spike-library -- --check
+      - run: cargo fmt -p spike-report -p spike-bold-word-starts -p spike-icon -p spike-library -p spike-epub -p spike-pdf -p spike-measure -- --check
+      - run: cargo fmt -p spike-shell -- --check
       - run: cargo fmt -- --check
         working-directory: crates/superreader-typeset
 
@@ -50,6 +47,11 @@ jobs:
       - run: cargo clippy -p spike-bold-word-starts --all-targets -- -D warnings
       - run: cargo clippy -p spike-icon --all-targets -- -D warnings
       - run: cargo clippy -p spike-library --all-targets --features fixture -- -D warnings
+      - run: cargo clippy -p spike-epub --all-targets -- -D warnings
+      - run: cargo clippy -p spike-pdf --lib -- -D warnings
+      - run: cargo clippy -p spike-measure --all-targets -- -D warnings
+      # One package, not combined with spike-measure: taffy calc feature conflict.
+      - run: cargo clippy -p spike-shell --all-targets -- -D warnings
       - run: cargo clippy --all-targets -- -D warnings
         working-directory: crates/superreader-typeset
 
@@ -58,9 +60,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Detach mount regression
-        run: bash ../scripts/detach-mount.test.sh
+        run: bash scripts/detach-mount.test.sh
       - name: Candidate version
-        run: bash ../scripts/candidate-version.test.sh
+        run: bash scripts/candidate-version.test.sh
+      - name: Reader bundle check tests
+        run: bash scripts/check-reader-bundle.test.sh
+      - name: Justify harvest JS tests
+        run: node spikes/justify/harvest.test.js
       - name: Install Rust 1.98.1
         run: rustup toolchain install 1.98.1 && rustup default 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -70,8 +76,8 @@ jobs:
             crates/superreader-typeset
       - run: cargo test -p spike-report -p spike-epub --lib -- --skip fixtures_open_on_chapter_text
       - run: cargo test -p spike-bold-word-starts
+      - run: cargo test -p spike-icon
       - name: Governance script self-tests
-        working-directory: ${{ github.workspace }}
         run: bash scripts/test-governance-scripts.sh
       - run: cargo test -p spike-library
       - name: Fetch pdfium
@@ -394,6 +400,8 @@ jobs:
           do
             grep -E "test .*(::)?${name} \\.\\.\\. ok$" "$log"
           done
+      - name: Shell settings store unit tests
+        run: "cargo test -p spike-shell --lib settings::store::"
       - name: Shell material host
         run: cargo test -p spike-shell --test material_host
       - name: Cache typesetter fixture fonts
@@ -407,60 +415,18 @@ jobs:
             /tmp/superreader-fixtures/NotoSerifCJKsc-Regular.otf
           key: typesetter-fonts-${{ hashFiles('scripts/fixtures-fonts.sh') }}
       - name: Fetch typesetter fonts
-        working-directory: ${{ github.workspace }}
-        run: |
-          if ! command -v just >/dev/null; then
-            brew install just
-          fi
-          just fixtures-fonts
+        run: bash scripts/fixtures-fonts.sh
       - name: Cache typesetter books
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /tmp/superreader-fixtures/pride-se.epub
             /tmp/superreader-fixtures/zhaohua.epub
-          key: typesetter-books-se-pride-25271
-      - name: Fetch admitted books
-        run: |
-          set -euo pipefail
-          dest=/tmp/superreader-fixtures
-          mkdir -p "$dest"
-          fetch() {
-            out="$1"
-            shift
-            if [ -s "$out" ]; then
-              return 0
-            fi
-            for url in "$@"; do
-              try=1
-              while [ "$try" -le 4 ]; do
-                if curl -fsSL -A "Mozilla/5.0" -o "$out" "$url"; then
-                  return 0
-                fi
-                try=$((try + 1))
-                sleep 3
-              done
-            done
-            rm -f "$out"
-            echo "network: could not download $out. This is not a product or chapter failure." >&2
-            return 1
-          }
-          fetch "$dest/pride-se.epub" \
-            "https://standardebooks.org/ebooks/jane-austen/pride-and-prejudice/downloads/jane-austen_pride-and-prejudice.epub?source=download"
-          fetch "$dest/zhaohua.epub" \
-            "https://gutenberg.pglaf.org/cache/epub/25271/pg25271.epub"
-          # A cached copy with any other bytes is not the admitted file.
-          if ! echo "91e59f1acb65d7bc77fa2d52fca8b223b893ad837f55c62de3e85fa848e0f293  $dest/zhaohua.epub" | shasum -a 256 -c -; then
-            rm -f "$dest/zhaohua.epub"
-            fetch "$dest/zhaohua.epub" \
-              "https://gutenberg.pglaf.org/cache/epub/25271/pg25271.epub"
-            if ! echo "91e59f1acb65d7bc77fa2d52fca8b223b893ad837f55c62de3e85fa848e0f293  $dest/zhaohua.epub" | shasum -a 256 -c -; then
-              echo "fixture sha mismatch for $dest/zhaohua.epub. This is not a chapter assertion." >&2
-              exit 1
-            fi
-          fi
+          key: typesetter-books-${{ hashFiles('scripts/fixtures-epubs.sh') }}
+      - name: Fetch admitted books (SHA-256 verified)
+        run: bash scripts/fixtures-epubs.sh
       - name: Admitted chapter is the 范愛農 document
-        run: python3 epub/fixtures/check_zhaohua.py
+        run: python3 spikes/epub/fixtures/check_zhaohua.py
       - name: Open the admitted chapter
         env:
           CARGO_TERM_COLOR: never
@@ -547,7 +513,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
-      - run: sh ../scripts/lint-bold-word-starts.sh
+      - run: sh scripts/lint-bold-word-starts.sh
 
   governance:
     runs-on: macos-latest

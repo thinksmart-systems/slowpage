@@ -1,5 +1,9 @@
 const fs = require("fs");
-const source = fs.readFileSync(process.argv[2], "utf8");
+const path = require("path");
+const source = fs.readFileSync(
+  process.argv[2] || path.join(__dirname, "justify.js"),
+  "utf8"
+);
 const end = source.indexOf("(function () {");
 if (end < 0) throw new Error("missing justify wrapper");
 eval(source.slice(0, end));

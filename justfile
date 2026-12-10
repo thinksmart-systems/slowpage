@@ -61,6 +61,18 @@ arch:
 test-governance:
     bash scripts/test-governance-scripts.sh
 
+formal-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if command -v quint >/dev/null 2>&1; then
+        quint typecheck formal/settings_persistence.qnt
+        quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+    else
+        echo "quint is not installed; skipping formal model check."
+        echo "Install Quint (https://quint-lang.org): npm i -g @informalsystems/quint"
+        echo "Spec present at: formal/settings_persistence.qnt"
+    fi
+
 unused-deps:
     #!/usr/bin/env bash
     set -euo pipefail

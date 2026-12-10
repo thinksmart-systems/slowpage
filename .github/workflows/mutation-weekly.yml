@@ -1,0 +1,96 @@
+name: Mutation Testing (Weekly)
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      mutate_file:
+        description: "Optional single file path to mutate (e.g. crates/superreader-typeset/src/kp.rs or spikes/bold-word-starts/src/lib.rs)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutants:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust 1.98.1
+        run: |
+          rustup toolchain install 1.98.1
+          rustup default 1.98.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            crates/superreader-typeset
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@cargo-mutants
+
+      - name: Run cargo mutants
+        env:
+          MUTATE_FILE: ${{ inputs.mutate_file }}
+        run: |
+          set -euo pipefail
+          mkdir -p mutants.out
+          status=0
+
+          run_mutants() {
+            local manifest="$1"
+            local package_flag="$2"
+            local file="$3"
+            local out_dir="$4"
+            echo "::group::cargo mutants ($file)"
+            set +e
+            if [ -n "$package_flag" ]; then
+              cargo mutants --manifest-path "$manifest" -p "$package_flag" --file "$file" --output "$out_dir" --no-shuffle
+            else
+              cargo mutants --manifest-path "$manifest" --file "$file" --output "$out_dir" --no-shuffle
+            fi
+            local rc=$?
+            set -e
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              status="$rc"
+            fi
+          }
+
+          if [ -n "$MUTATE_FILE" ]; then
+            case "$MUTATE_FILE" in
+              crates/superreader-typeset/*)
+                run_mutants "crates/superreader-typeset/Cargo.toml" "" "$MUTATE_FILE" "mutants.out/custom"
+                ;;
+              spikes/bold-word-starts/*)
+                run_mutants "Cargo.toml" "spike-bold-word-starts" "$MUTATE_FILE" "mutants.out/custom"
+                ;;
+              *)
+                run_mutants "Cargo.toml" "" "$MUTATE_FILE" "mutants.out/custom"
+                ;;
+            esac
+          else
+            run_mutants "crates/superreader-typeset/Cargo.toml" "" "crates/superreader-typeset/src/kp.rs" "mutants.out/superreader-typeset"
+            run_mutants "Cargo.toml" "spike-bold-word-starts" "spikes/bold-word-starts/src/lib.rs" "mutants.out/bold-word-starts"
+          fi
+
+          exit "$status"
+
+      - name: Upload mutants.out artifact
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-out
+          path: mutants.out
+          retention-days: 14
+          if-no-files-found: warn

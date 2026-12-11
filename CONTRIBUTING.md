@@ -41,7 +41,7 @@ Open a PR against `main`. Prefer **squash merge**. In the PR body:
 - **Why** — user or agent-visible problem.
 - **What changed** — concise technical summary.
 - **Verification** — what you ran (`just test`, `just lint`, `just verify` subset or full, timings if relevant).
-- **Operated runtime** — explicit `Operated runtime:` declaration per [AGENTS.md](AGENTS.md) and `thinksmart-workflow`.
+- **Operated runtime** — explicit `Operated runtime:` declaration per [AGENTS.md](AGENTS.md) and `tm`.
 
 Keep diffs focused. Do not add AGPL or GPL dependencies (including the `epub` crate or MuPDF). `scripts/verify` enforces a `no-agpl-gpl` doctor check.
 

@@ -698,11 +698,11 @@ impl State {
             "toolbar": toolbar,
             "product": self.product,
         });
-        let dir = "/tmp/superreader-spike";
-        let _ = std::fs::create_dir_all(dir);
+        let dir = crate::verify_session::ipc_dir();
+        let _ = std::fs::create_dir_all(&dir);
         let text = serde_json::to_string(&body).unwrap_or_default();
-        let path = format!("{dir}/reader.json");
-        let tmp = format!("{path}.tmp");
+        let path = dir.join("reader.json");
+        let tmp = dir.join("reader.json.tmp");
         if std::fs::write(&tmp, text).is_ok() {
             let _ = std::fs::rename(&tmp, path);
         }
@@ -1963,7 +1963,7 @@ impl State {
         let display = self.scale.display() as f64;
         self.offset = (line_y * display - 36.0).max(0.0);
         if let Some(Anchor::Pdf { text, .. }) = &self.anchor {
-            let _ = std::fs::write("/tmp/superreader-spike/drag.txt", text);
+            let _ = std::fs::write(crate::verify_session::ipc_path("drag.txt"), text);
         }
     }
 
@@ -5588,7 +5588,7 @@ pub(crate) fn trace_resize(source: &str, width: f64, height: f64, published: boo
         "{{\"t\":{:.4},\"src\":\"{source}\",\"w\":{width:.1},\"h\":{height:.1},\"published\":{published}}}\n",
         elapsed.as_secs_f64()
     );
-    let path = std::path::Path::new("/tmp/superreader-spike/resize-trace.jsonl");
+    let path = crate::verify_session::ipc_path("resize-trace.jsonl");
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

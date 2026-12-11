@@ -207,9 +207,6 @@ pub fn path() -> PathBuf {
     support_dir().join("settings.json")
 }
 
-/// Verify writes this when a launch cannot see `SUPERREADER_SUPPORT_DIR`.
-const SUPPORT_FILE: &str = "/tmp/superreader-spike/support-dir";
-
 pub fn support_dir() -> PathBuf {
     if let Some(dir) = configured_support_dir() {
         return dir;
@@ -224,7 +221,8 @@ pub fn configured_support_dir() -> Option<PathBuf> {
     if let Ok(value) = std::env::var("SUPERREADER_SUPPORT_DIR") {
         return trimmed_dir(value.trim());
     }
-    let text = std::fs::read_to_string(SUPPORT_FILE).unwrap_or_default();
+    let text =
+        std::fs::read_to_string(crate::verify_session::ipc_path("support-dir")).unwrap_or_default();
     trimmed_dir(text.trim())
 }
 
@@ -755,10 +753,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let previous = std::env::var("SUPERREADER_SUPPORT_DIR").ok();
-        let previous_file = std::fs::read_to_string(SUPPORT_FILE).ok();
+        let support_file = crate::verify_session::ipc_path("support-dir");
+        let previous_file = std::fs::read_to_string(&support_file).ok();
         std::env::remove_var("SUPERREADER_SUPPORT_DIR");
-        std::fs::create_dir_all("/tmp/superreader-spike").unwrap();
-        std::fs::write(SUPPORT_FILE, dir.to_string_lossy().as_bytes()).unwrap();
+        std::fs::create_dir_all(crate::verify_session::ipc_dir()).unwrap();
+        std::fs::write(&support_file, dir.to_string_lossy().as_bytes()).unwrap();
         let cache = glyph_cache_dir();
         assert!(cache.starts_with(&dir), "{cache:?}");
         let real = default_support_dir().join("shell-glyphs");
@@ -770,10 +769,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         match previous_file {
             Some(value) => {
-                let _ = std::fs::write(SUPPORT_FILE, value);
+                let _ = std::fs::write(&support_file, value);
             }
             None => {
-                let _ = std::fs::remove_file(SUPPORT_FILE);
+                let _ = std::fs::remove_file(&support_file);
             }
         }
         match previous {

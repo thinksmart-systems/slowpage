@@ -1302,9 +1302,9 @@ fn fonts_write() {
             "weight": note.weight,
         }))
         .collect::<Vec<_>>());
-    let dir = "/tmp/superreader-spike";
-    let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(format!("{dir}/fonts.json"), body.to_string());
+    let dir = crate::verify_session::ipc_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("fonts.json"), body.to_string());
 }
 
 fn fit_text(
@@ -1338,11 +1338,11 @@ fn write_layout(placed: &Placement, library: &LibraryIn) {
         "card": card,
         "gray": placed.gray,
     });
-    let path = std::path::Path::new("/tmp/superreader-spike/shell-layout.json");
+    let path = crate::verify_session::ipc_path("shell-layout.json");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, body.to_string());
+    let _ = std::fs::write(&path, body.to_string());
     write_frames(placed, library);
 }
 
@@ -2155,7 +2155,7 @@ fn push_section(
 }
 
 fn traffic_nodes(window_w: f32, window_h: f32) -> Vec<serde_json::Value> {
-    let Ok(text) = std::fs::read_to_string("/tmp/superreader-spike/chrome.json") else {
+    let Ok(text) = std::fs::read_to_string(crate::verify_session::ipc_path("chrome.json")) else {
         return Vec::new();
     };
     let Ok(body) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -2284,11 +2284,11 @@ fn write_frames(placed: &Placement, library: &LibraryIn) {
         "nodes": nodes,
     });
     crate::stage::trace_resize("layout-json", window_w, window_h, true);
-    let path = std::path::Path::new("/tmp/superreader-spike/layout.json");
+    let path = crate::verify_session::ipc_path("layout.json");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, body.to_string());
+    let _ = std::fs::write(&path, body.to_string());
 }
 
 fn paint(
@@ -5962,9 +5962,9 @@ fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, con
         "inset": INSET,
         "card_pad_x": crate::tokens::CARD_PAD_X,
     });
-    let dir = "/tmp/superreader-spike";
-    let _ = std::fs::create_dir_all(dir);
-    let _ = std::fs::write(format!("{dir}/geometry.json"), body.to_string());
+    let dir = crate::verify_session::ipc_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("geometry.json"), body.to_string());
 }
 
 fn fallback_color(title: &str) -> u32 {

@@ -52,6 +52,10 @@ unused_imports = "allow"
 unused_unsafe = "allow"
 
 [lints.clippy]
+# Mirror [workspace.lints.clippy] alongside spike-shell's legacy UI allowlist.
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 borrow_deref_ref = "allow"
 clone_on_copy = "allow"
 cloned_ref_to_slice_refs = "allow"

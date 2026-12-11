@@ -13,3 +13,6 @@ hayro = { version = "=0.9.0", features = ["embed-fonts"] }
 
 [dev-dependencies]
 spike-library = { path = "../library" }
+
+[lints]
+workspace = true

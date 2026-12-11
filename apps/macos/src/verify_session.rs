@@ -7,8 +7,36 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const SESSION_ENV: &str = "SUPERREADER_VERIFY_SESSION";
+pub const IPC_DIR_ENV: &str = "SLOWPAGE_IPC_DIR";
 pub const LOG_CAP_BYTES: u64 = 262_144;
-const SPIKE_ROOT: &str = "/tmp/superreader-spike";
+pub const DEFAULT_IPC_DIR: &str = "/tmp/superreader-spike";
+
+/// Root directory for verification IPC JSON/flag files.
+///
+/// Uses `SLOWPAGE_IPC_DIR` when set and non-blank; otherwise falls back to
+/// `/tmp/superreader-spike` for backwards compatibility.
+pub fn ipc_dir() -> PathBuf {
+    ipc_dir_from(std::env::var(IPC_DIR_ENV).ok().as_deref())
+}
+
+pub fn ipc_dir_from(raw: Option<&str>) -> PathBuf {
+    raw.map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_IPC_DIR))
+}
+
+/// Full path for an IPC file inside [`ipc_dir`].
+pub fn ipc_path(name: &str) -> PathBuf {
+    ipc_dir().join(name)
+}
+
+/// Create [`ipc_dir`] if needed and write `contents` to `name` inside it.
+pub fn write_ipc(name: &str, contents: impl AsRef<[u8]>) {
+    let dir = ipc_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join(name), contents);
+}
 
 pub fn session_id(raw: Option<&str>) -> Option<String> {
     let text = raw?.trim();
@@ -36,7 +64,8 @@ impl VerifyHooks {
 
     pub fn from_env() -> Self {
         let raw = std::env::var(SESSION_ENV).ok();
-        Self::open(raw.as_deref(), Path::new(SPIKE_ROOT))
+        let base = ipc_dir();
+        Self::open(raw.as_deref(), &base)
     }
 
     /// A hook path exists only for a valid session. No session has no path.
@@ -224,5 +253,33 @@ mod tests {
             "1\n"
         );
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn ipc_dir_defaults_and_honors_slowpage_ipc_dir_env_override() {
+        assert_eq!(ipc_dir_from(None), PathBuf::from(DEFAULT_IPC_DIR));
+        assert_eq!(ipc_dir_from(Some("")), PathBuf::from(DEFAULT_IPC_DIR));
+        assert_eq!(ipc_dir_from(Some("   ")), PathBuf::from(DEFAULT_IPC_DIR));
+        assert_eq!(
+            ipc_dir_from(Some(" /tmp/slowpage-run-42 ")),
+            PathBuf::from("/tmp/slowpage-run-42")
+        );
+
+        let previous = std::env::var(IPC_DIR_ENV).ok();
+        let custom = std::env::temp_dir().join(format!("slowpage-ipc-test-{}", std::process::id()));
+        std::env::set_var(IPC_DIR_ENV, &custom);
+        assert_eq!(ipc_dir(), custom);
+        assert_eq!(ipc_path("chrome.json"), custom.join("chrome.json"));
+
+        std::env::remove_var(IPC_DIR_ENV);
+        assert_eq!(ipc_dir(), PathBuf::from(DEFAULT_IPC_DIR));
+        assert_eq!(
+            ipc_path("chrome.json"),
+            PathBuf::from(DEFAULT_IPC_DIR).join("chrome.json")
+        );
+
+        if let Some(value) = previous {
+            std::env::set_var(IPC_DIR_ENV, value);
+        }
     }
 }

@@ -463,7 +463,10 @@ impl<'a> Parser<'a> {
                 if self.skip > 0 {
                     continue;
                 }
-                let paint = self.stack.last().unwrap().paint.clone();
+                let Some(frame) = self.stack.last() else {
+                    continue;
+                };
+                let paint = frame.paint.clone();
                 let link = self
                     .stack
                     .iter()

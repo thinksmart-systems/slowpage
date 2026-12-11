@@ -1,5 +1,7 @@
 //! spike-library. Read `open`, then `Catalog` and `Book`.
 
+#![deny(clippy::unwrap_used)]
+
 mod apple;
 mod calibre;
 #[cfg_attr(not(test), expect(dead_code))]
@@ -656,6 +658,7 @@ impl Notice {
 }
 
 #[cfg(any(test, feature = "fixture"))]
+#[allow(clippy::unwrap_used)]
 pub mod fixture;
 
 pub(crate) fn home_dir(scope: &Scope) -> Option<&PathBuf> {

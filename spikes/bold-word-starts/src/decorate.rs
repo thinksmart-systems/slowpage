@@ -278,13 +278,12 @@ struct TextPart {
 fn text_parts(text: &str) -> Vec<TextPart> {
     let mut parts = Vec::new();
     let mut rest = text;
-    while !rest.is_empty() {
+    while let Some(ch) = rest.chars().next() {
         if let Some((raw, ch, len)) = take_entity(rest) {
             parts.push(TextPart { raw, ch });
             rest = &rest[len..];
             continue;
         }
-        let ch = rest.chars().next().unwrap();
         parts.push(TextPart {
             raw: escape_char(ch),
             ch,

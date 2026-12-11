@@ -270,7 +270,7 @@ impl Typesetter {
                     let leading = block.paint.leading.max(block.paint.size);
                     if cursor > frame.top + 0.5
                         && cursor + leading > frame.bottom
-                        && !pages.last().unwrap().lines.is_empty()
+                        && pages.last().is_some_and(|page| !page.lines.is_empty())
                     {
                         pages.push(Page { lines: Vec::new() });
                         cursor = frame.top;
@@ -299,13 +299,15 @@ impl Typesetter {
                         gaps.extend(placed.gaps.iter().copied());
                     }
                     line_count += 1;
-                    pages.last_mut().unwrap().lines.push(Line {
-                        glyphs: placed.glyphs,
-                        top: cursor,
-                        height: leading,
-                        gaps: placed.gaps,
-                        hyphenated: placed.hyphenated,
-                    });
+                    if let Some(page) = pages.last_mut() {
+                        page.lines.push(Line {
+                            glyphs: placed.glyphs,
+                            top: cursor,
+                            height: leading,
+                            gaps: placed.gaps,
+                            hyphenated: placed.hyphenated,
+                        });
+                    }
                     cursor += leading;
                 }
             }
@@ -498,14 +500,11 @@ impl ChapterLayout {
         let Some(page) = self.pages.get(page as usize) else {
             return Vec::new();
         };
-        let mut runs = Vec::new();
+        let mut runs: Vec<GlyphRun> = Vec::new();
         for line in &page.lines {
             for glyph in &line.glyphs {
-                if runs
-                    .last()
-                    .is_some_and(|run: &GlyphRun| run.font == glyph.font)
-                {
-                    runs.last_mut().unwrap().glyphs.push(glyph.clone());
+                if let Some(last) = runs.last_mut().filter(|r| r.font == glyph.font) {
+                    last.glyphs.push(glyph.clone());
                 } else {
                     runs.push(GlyphRun {
                         font: glyph.font,

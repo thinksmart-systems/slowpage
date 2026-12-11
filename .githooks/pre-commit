@@ -13,3 +13,16 @@ fi
 "$repo_root/scripts/lint-bold-word-starts.sh"
 "$repo_root/scripts/check-rust-source-size.sh"
 "$repo_root/scripts/check-rust-architecture.sh"
+
+staged_rs=()
+while IFS= read -r -d '' path; do
+    staged_rs+=("$repo_root/$path")
+done < <(git diff --cached --name-only -z --diff-filter=ACM -- '*.rs')
+
+if [[ ${#staged_rs[@]} -gt 0 ]]; then
+    if command -v rustfmt >/dev/null 2>&1; then
+        rustfmt --edition 2021 --check "${staged_rs[@]}"
+    else
+        echo "pre-commit: rustfmt is not installed; skipping staged rustfmt check." >&2
+    fi
+fi

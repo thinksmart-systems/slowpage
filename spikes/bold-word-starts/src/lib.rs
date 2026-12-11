@@ -1,3 +1,5 @@
+#![deny(clippy::unwrap_used)]
+
 pub const BOLD_WORD_STARTS_LABEL: (&str, &str) = ("Bold Word Starts", "词首加粗");
 
 mod decorate;

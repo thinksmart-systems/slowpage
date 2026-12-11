@@ -6,6 +6,8 @@
 //! icu_segmenter is Unicode-3.0. rbook is Apache-2.0. harfrust is MIT.
 //! skrifa is MIT OR Apache-2.0. tiny-skia is BSD-3-Clause.
 
+#![deny(clippy::unwrap_used)]
+
 mod book;
 mod compose;
 mod face;

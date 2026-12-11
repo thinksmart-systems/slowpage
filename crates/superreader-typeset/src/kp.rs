@@ -136,10 +136,9 @@ fn break_lines_with(
     opts: BreakOpts,
     initial: f64,
 ) -> Result<Vec<usize>, MaxAdjustmentExceeded> {
-    if items.is_empty() {
+    let Some(last) = items.last() else {
         return Ok(Vec::new());
-    }
-    let last = items.last().unwrap();
+    };
     if !(last.kind == Kind::Penalty && last.cost <= MIN_COST) {
         panic!("paragraph items must end with a forced break");
     }
@@ -291,7 +290,7 @@ fn break_lines_with(
 
     let mut best: Option<usize> = None;
     for id in &active {
-        if best.is_none() || nodes[*id].total < nodes[best.unwrap()].total {
+        if best.is_none_or(|b| nodes[*id].total < nodes[b].total) {
             best = Some(*id);
         }
     }
@@ -303,7 +302,7 @@ fn break_lines_with(
                 if nodes[*cand].fallback || nodes[*cand].line as i32 != want {
                     continue;
                 }
-                if alt.is_none() || nodes[*cand].total < nodes[alt.unwrap()].total {
+                if alt.is_none_or(|a| nodes[*cand].total < nodes[a].total) {
                     alt = Some(*cand);
                 }
             }
@@ -327,8 +326,8 @@ fn break_lines_with(
     debug_assert!(!output.is_empty(), "kp output must be non-empty");
     debug_assert_eq!(output[0], 0, "kp output must start at 0");
     debug_assert_eq!(
-        *output.last().unwrap(),
-        items.len() - 1,
+        output.last().copied(),
+        Some(items.len() - 1),
         "kp output must end at final forced break"
     );
     debug_assert!(

@@ -573,10 +573,25 @@ jobs:
           version: "0.8.0"
       - name: Verify NSH CLI version
         run: nsh --version
+      - name: Fetch pdfium
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          case "$arch" in
+            arm64) name=pdfium-mac-arm64.tgz ;;
+            x86_64) name=pdfium-mac-x64.tgz ;;
+            *) echo "no pdfium build for $arch" >&2; exit 1 ;;
+          esac
+          mkdir -p /tmp/pdfium
+          curl -fsSL -L -o "/tmp/pdfium/$name" \
+            "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
+          tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
+          test -f /tmp/pdfium/lib/libpdfium.dylib
       - name: Headless UI tree tests (shell.test.tsx)
         working-directory: apps/macos
         env:
           SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
           SUPERREADER_LIBRARY: ${{ github.workspace }}/spikes/library/fixtures/apple
           SUPERREADER_CALIBRE: ${{ github.workspace }}/spikes/library/fixtures/calibre
         run: |
@@ -588,6 +603,7 @@ jobs:
         working-directory: apps/macos
         env:
           SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
         run: |
           set -euo pipefail
           deny_dir="$(mktemp -d)"

@@ -92,10 +92,10 @@ pub(crate) fn force_reduce_transparency(value: Option<bool>) {
 /// thread, and `NSWorkspace` is read only there, so those tests stay on the
 /// unreduced spans.
 pub(crate) fn reduce_motion() -> bool {
-    if let Some(value) = access().motion {
-        return value;
-    }
-    os_flag(|workspace| workspace.accessibilityDisplayShouldReduceMotion())
+    access().motion.unwrap_or_else(|| {
+        std::env::var("SPIKE_REDUCE_MOTION").as_deref() == Ok("1")
+            || os_flag(|w| w.accessibilityDisplayShouldReduceMotion())
+    })
 }
 
 pub(crate) fn reduce_transparency() -> bool {

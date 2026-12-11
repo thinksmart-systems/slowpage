@@ -9,5 +9,5 @@ description = "Bold Word Starts prefix length"
 [dev-dependencies]
 proptest = "1"
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+[lints]
+workspace = true

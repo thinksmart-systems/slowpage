@@ -7,3 +7,6 @@ publish.workspace = true
 
 [dependencies]
 resvg = { version = "0.50.0", default-features = false }
+
+[lints]
+workspace = true

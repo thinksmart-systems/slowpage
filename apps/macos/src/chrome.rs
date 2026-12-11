@@ -959,11 +959,7 @@ fn note_fit(kind: &str, target: &NSRect, before: NSRect) {
         "before_w": before.size.width as f64,
         "before_h": before.size.height as f64,
     });
-    let _ = std::fs::create_dir_all("/tmp/superreader-spike");
-    let _ = std::fs::write(
-        format!("/tmp/superreader-spike/content-fit-{kind}.json"),
-        body.to_string(),
-    );
+    crate::verify_session::write_ipc(&format!("content-fit-{kind}.json"), body.to_string());
 }
 
 fn content_window_frame(view: &NSView) -> NSRect {
@@ -1006,8 +1002,7 @@ pub fn write_bounds(stage: &NSView) {
         "parent_h": parent.map(|size| size.height as f64),
         "screen": screen,
     });
-    let _ = std::fs::create_dir_all("/tmp/superreader-spike");
-    let _ = std::fs::write("/tmp/superreader-spike/bounds.json", body.to_string());
+    crate::verify_session::write_ipc("bounds.json", body.to_string());
 }
 
 fn rect_json(rect: NSRect) -> serde_json::Value {
@@ -1184,7 +1179,7 @@ fn file_flag(path: impl AsRef<std::path::Path>) -> Option<bool> {
 }
 
 fn note_immersive(rt: &Runtime) {
-    let Some(want) = file_flag("/tmp/superreader-spike/bar-immersive") else {
+    let Some(want) = file_flag(crate::verify_session::ipc_path("bar-immersive")) else {
         return;
     };
     if rt.immersive.get() != want {
@@ -1292,11 +1287,11 @@ fn request_fullscreen(
     let decision = fullscreen_decision(FullscreenInput {
         is_full,
         want: flag("SPIKE_FULLSCREEN"),
-        exit_file: std::path::Path::new("/tmp/superreader-spike/fullscreen-exit").is_file(),
+        exit_file: crate::verify_session::ipc_path("fullscreen-exit").is_file(),
         enter_sent: rt.fullscreen_sent.get(),
         exit_sent: rt.fullscreen_exit_sent.get(),
         window_ready: armed && window.isVisible() && window.isKeyWindow(),
-        hold_arm: file_flag("/tmp/superreader-spike/fullscreen-arm") == Some(false),
+        hold_arm: file_flag(crate::verify_session::ipc_path("fullscreen-arm")) == Some(false),
         content_fitted,
         frame_settled: rt.settled.get(),
     });
@@ -2236,14 +2231,12 @@ fn write_json(window: &NSWindow, rt: &Runtime, fullscreen: bool) {
         }
     }
     let text = serde_json::to_string_pretty(&body).unwrap_or_default();
-    let dir = "/tmp/superreader-spike";
-    let _ = std::fs::create_dir_all(dir);
+    let dir = crate::verify_session::ipc_dir();
+    let _ = std::fs::create_dir_all(&dir);
     let pid = std::process::id();
-    for path in [
-        format!("{dir}/chrome.json"),
-        format!("{dir}/chrome-{pid}.json"),
-    ] {
-        let tmp = format!("{path}.{pid}.tmp");
+    for name in [String::from("chrome.json"), format!("chrome-{pid}.json")] {
+        let path = dir.join(&name);
+        let tmp = dir.join(format!("{name}.{pid}.tmp"));
         if std::fs::write(&tmp, &text).is_ok() {
             let _ = std::fs::rename(&tmp, path);
         }

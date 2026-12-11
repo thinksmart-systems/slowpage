@@ -26,3 +26,8 @@ proptest = "1"
 [[bin]]
 name = "typeset-gate"
 path = "src/bin/gate.rs"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

@@ -1,0 +1,37 @@
+# Slowpage Domain Context & Glossary
+
+This file is the canonical domain vocabulary for Slowpage. Use these terms consistently across code, specs, docs, UI copy, and reviews.
+
+## Product & Naming Boundary
+
+- **Slowpage** — The product, macOS application, bundle identity, repository, and user-facing brand for an opinionated, agent-native PDF and EPUB reader built in Rust on Longbridge NSH.
+- **SuperReader** — Legacy working name retained strictly for backwards-compatible internal identifiers: the standalone headless typesetter crate (`crates/superreader-typeset`), legacy environment variable prefixes (`SUPERREADER_*`), and the default IPC directory path (`/tmp/superreader-spike`, overridable via `SLOWPAGE_IPC_DIR`). New product copy, docs, and user-facing surfaces use **Slowpage**.
+
+## Core Domain Terms
+
+| Term | Meaning |
+| --- | --- |
+| **Library Form** | The shelf and continue-reading view for browsing books, with an optional collapsible sidebar and library chat panel when window width permits. |
+| **Reading Form** | The focused single-page reading view for one EPUB or PDF book, paired with the line-aligned Annotation Margin. |
+| **Single-Page Reading** | The sole reading layout: one book page at a time on Books-white (`#ffffff`) paper, with the book title in the toolbar and `current/total` plus pages-left-in-chapter in the footer. |
+| **Trim Preset** | A named page geometry preset (such as paperback trim) that adapts reading margins and measure cleanly across window widths. |
+| **Annotation Margin** | The right-hand marginalia stream in Reading Form where highlights, notes, and `@alan` replies align vertically with their highlighted passage and stay collapsed until hovered or selected. |
+| **Headless Typesetter (`superreader-typeset`)** | The pure-Rust EPUB chapter typesetter (`crates/superreader-typeset`) that shapes and breaks glyph runs off the UI thread (selected by default / `SPIKE_TYPESET=1`; `SPIKE_TYPESET=0` or unsupported chapters fall back to `WKWebView`). |
+| **Bold Word Starts (词首加粗)** | Slowpage's independent hybrid prefix-emphasis rule (`spikes/bold-word-starts`): onset-based through 6 letters and tier-based from 7 letters, guarded by `just bold-word-starts-ip`. |
+| **Spike Shell (`spike-shell`)** | The macOS NSH application crate (`apps/macos`) that wires AppKit/NSH chrome, the reading stage, settings persistence, and the agent bridge. |
+| **Support Directory** | Persistent local storage for settings, reading history, and glyph caches, overridable via `SUPERREADER_SUPPORT_DIR` (or the `support-dir` file in the IPC directory for `open -a` launches). |
+| **Verify Session & IPC Directory** | Run-scoped verification hooks (`SUPERREADER_VERIFY_SESSION`) and diagnostic JSON/flag files exchanged between `spike-shell` and `scripts/verify`. The IPC directory defaults to `/tmp/superreader-spike` and can be overridden per run with `SLOWPAGE_IPC_DIR`. |
+| **Evidence Classes** | Verification outcomes classified strictly as `Product defect`, `Verifier fault`, `Not executed`, or `Future scope` (see `docs/agents.md`); `failed`, `skipped`, and `not-run` are never reported as `pass`. |
+
+## _Avoid_
+
+- **Theme switching or night mode** — Slowpage is Books-white (`#ffffff`) on a light gray shell field; do not add dark reading themes or paper-color switches.
+- **Two-page spreads** — Never add a two-page spread mode or toggle; reading is single-page only.
+- **Detached chat in Reading Form** — Reading-view agent replies belong in the passage-aligned Annotation Margin, not a standalone IM sidebar.
+- **Clipped or fixed-width layouts** — Every view must adapt from minimum window size to fullscreen; text truncates with an ellipsis while preserving the full string in tooltips and accessibility labels.
+- **Unifying `spike-shell` and `spike-measure` in one Cargo invocation** — Keep them separate because of the `taffy` `calc` feature conflict.
+- **UI/AppKit dependencies in headless crates** — `superreader-typeset`, `spike-bold-word-starts`, `spike-library`, `spike-report`, `spike-epub`, `spike-pdf`, and `spike-icon` must never depend on `nsh-*`, AppKit, or Cocoa (`just arch`).
+- **Copyleft reader dependencies** — Do not introduce AGPL or GPL dependencies (such as MuPDF or the GPL `epub` crate); EPUB uses `rbook` and PDF uses `pdfium-render` / `hayro`.
+- **Direct `scripts/verify` invocations** — Always run macOS UI verification through `just verify` (`scripts/verify-lock.sh`) so lock and load-average gates hold.
+- **Claiming live GUI verification without running it** — Always declare the exact `Operated runtime:` surface actually exercised.
+- **Third-party patented reading-aid branding or ratios** — Use only **Bold Word Starts** / **词首加粗** and the hybrid rule verified by `scripts/lint-bold-word-starts.sh`; never introduce frequency, period, or Zipf inputs.

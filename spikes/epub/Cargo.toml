@@ -31,3 +31,6 @@ peniko = { version = "=0.6", optional = true }
 
 [dev-dependencies]
 spike-bold-word-starts = { path = "../bold-word-starts" }
+
+[lints]
+workspace = true

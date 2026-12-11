@@ -662,7 +662,7 @@ pub(crate) fn write_inbox(inbox: &Inbox, href: &str) {
     if inbox.open_ms.is_none() && inbox.pages.is_none() && inbox.anchor.is_none() {
         return;
     }
-    let _ = std::fs::create_dir_all("/tmp/superreader-spike");
+    let _ = std::fs::create_dir_all(crate::verify_session::ipc_dir());
     // The two footer band fields are inserted after the macro. One more key
     // inside json! pushes serde_json past the crate recursion limit.
     let mut body = serde_json::json!({
@@ -711,7 +711,7 @@ pub(crate) fn write_inbox(inbox: &Inbox, href: &str) {
     body["last_bottom"] = serde_json::json!(inbox.last_bottom);
     body["footer_text_top"] = serde_json::json!(inbox.footer_text_top);
     let _ = std::fs::write(
-        "/tmp/superreader-spike/webkit.json",
+        crate::verify_session::ipc_path("webkit.json"),
         serde_json::to_string_pretty(&body).unwrap_or_default(),
     );
 }

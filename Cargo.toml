@@ -16,3 +16,11 @@ exclude = ["crates/superreader-typeset", "fuzz"]
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

@@ -36,12 +36,12 @@ fn accept(raw: &str) {
 }
 
 fn trace(line: &str) {
-    let dir = "/tmp/superreader-spike";
-    let _ = std::fs::create_dir_all(dir);
+    let dir = crate::verify_session::ipc_dir();
+    let _ = std::fs::create_dir_all(&dir);
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(format!("{dir}/opens.log"))
+        .open(dir.join("opens.log"))
     {
         let _ = writeln!(file, "{line}");
     }

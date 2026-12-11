@@ -43,16 +43,16 @@ jobs:
           workspaces: |
             .
             crates/superreader-typeset
-      - run: cargo clippy -p spike-report --lib -- -D warnings
-      - run: cargo clippy -p spike-bold-word-starts --all-targets -- -D warnings
-      - run: cargo clippy -p spike-icon --all-targets -- -D warnings
-      - run: cargo clippy -p spike-library --all-targets --features fixture -- -D warnings
-      - run: cargo clippy -p spike-epub --all-targets -- -D warnings
-      - run: cargo clippy -p spike-pdf --lib -- -D warnings
-      - run: cargo clippy -p spike-measure --all-targets -- -D warnings
+      - run: cargo clippy --locked -p spike-report --lib -- -D warnings
+      - run: cargo clippy --locked -p spike-bold-word-starts --all-targets -- -D warnings
+      - run: cargo clippy --locked -p spike-icon --all-targets -- -D warnings
+      - run: cargo clippy --locked -p spike-library --all-targets --features fixture -- -D warnings
+      - run: cargo clippy --locked -p spike-epub --all-targets -- -D warnings
+      - run: cargo clippy --locked -p spike-pdf --lib -- -D warnings
+      - run: cargo clippy --locked -p spike-measure --all-targets -- -D warnings
       # One package, not combined with spike-measure: taffy calc feature conflict.
-      - run: cargo clippy -p spike-shell --all-targets -- -D warnings
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --locked -p spike-shell --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets -- -D warnings
         working-directory: crates/superreader-typeset
 
   test:
@@ -74,12 +74,15 @@ jobs:
           workspaces: |
             .
             crates/superreader-typeset
-      - run: cargo test -p spike-report -p spike-epub --lib -- --skip fixtures_open_on_chapter_text
-      - run: cargo test -p spike-bold-word-starts
-      - run: cargo test -p spike-icon
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: nextest
+      - run: cargo nextest run --locked -p spike-report -p spike-epub --lib -E 'not test(fixtures_open_on_chapter_text)'
+      - run: cargo nextest run --locked -p spike-bold-word-starts
+      - run: cargo nextest run --locked -p spike-icon
       - name: Governance script self-tests
         run: bash scripts/test-governance-scripts.sh
-      - run: cargo test -p spike-library
+      - run: cargo nextest run --locked -p spike-library
       - name: Fetch pdfium
         run: |
           set -euo pipefail
@@ -94,7 +97,7 @@ jobs:
             "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
           tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
           test -f /tmp/pdfium/lib/libpdfium.dylib
-      - run: cargo test -p spike-pdf --lib
+      - run: cargo nextest run --locked -p spike-pdf --lib
       # nsh-platform-macos and objc2 need the macOS SDK on this macos-latest
       # runner. One package, not the workspace: spike-measure in the same
       # cargo command unifies taffy's features and fails the build.
@@ -104,7 +107,7 @@ jobs:
         run: |
           set -euo pipefail
           log=$(mktemp)
-          cargo test -p spike-shell --lib -- --test-threads=1 \
+          cargo test --locked -p spike-shell --lib -- --test-threads=1 \
             a_stored_page_does_not_open_the_shelf_launch \
             an_explicit_file_resumes_its_stored_page \
             a_reader_forcing_launch_is_not_the_shelf_and_does_not_take_the_place \
@@ -401,9 +404,9 @@ jobs:
             grep -E "test .*(::)?${name} \\.\\.\\. ok$" "$log"
           done
       - name: Shell settings store unit tests
-        run: "cargo test -p spike-shell --lib settings::store::"
+        run: "cargo nextest run --locked -p spike-shell --lib settings::store::"
       - name: Shell material host
-        run: cargo test -p spike-shell --test material_host
+        run: cargo test --locked -p spike-shell --test material_host
       - name: Cache typesetter fixture fonts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -433,9 +436,9 @@ jobs:
         run: |
           set -euo pipefail
           log=$(mktemp)
-          cargo test -p spike-epub --lib fixtures_open_on_chapter_text -- --nocapture | tee "$log"
+          cargo test --locked -p spike-epub --lib fixtures_open_on_chapter_text -- --nocapture | tee "$log"
           grep -E "test .*fixtures_open_on_chapter_text \\.\\.\\. ok$" "$log"
-      - run: cargo test
+      - run: cargo nextest run --locked
         working-directory: crates/superreader-typeset
 
   doc:
@@ -449,8 +452,8 @@ jobs:
           workspaces: |
             .
             crates/superreader-typeset
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
         working-directory: crates/superreader-typeset
 
   deny:
@@ -526,12 +529,87 @@ jobs:
           workspaces: |
             .
             crates/superreader-typeset
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: cargo-machete
       - name: Check Rust source-size ratchet
         working-directory: ${{ github.workspace }}
         run: bash scripts/check-rust-source-size.sh
       - name: Check Rust crate-DAG architecture ratchet
         working-directory: ${{ github.workspace }}
         run: bash scripts/check-rust-architecture.sh
+      - name: Check unused Rust dependencies (cargo-machete)
+        working-directory: ${{ github.workspace }}
+        run: |
+          cargo machete
+          (cd crates/superreader-typeset && cargo machete)
+
+  formal-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Install Quint
+        run: npm install -g @informalsystems/quint
+      - name: Typecheck and simulate formal specs
+        run: |
+          quint typecheck formal/settings_persistence.qnt
+          quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+
+  nsh-test:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust 1.98.1
+        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: .
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: "0.8.0"
+      - name: Verify NSH CLI version
+        run: nsh --version
+      - name: Fetch pdfium
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          case "$arch" in
+            arm64) name=pdfium-mac-arm64.tgz ;;
+            x86_64) name=pdfium-mac-x64.tgz ;;
+            *) echo "no pdfium build for $arch" >&2; exit 1 ;;
+          esac
+          mkdir -p /tmp/pdfium
+          curl -fsSL -L -o "/tmp/pdfium/$name" \
+            "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
+          tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
+          test -f /tmp/pdfium/lib/libpdfium.dylib
+      - name: Headless UI tree tests (shell.test.tsx)
+        working-directory: apps/macos
+        env:
+          SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
+          SUPERREADER_LIBRARY: ${{ github.workspace }}/spikes/library/fixtures/apple
+          SUPERREADER_CALIBRE: ${{ github.workspace }}/spikes/library/fixtures/calibre
+        run: |
+          set -euo pipefail
+          support_dir="$(mktemp -d)"
+          trap 'rm -rf "$support_dir"' EXIT
+          SUPERREADER_SUPPORT_DIR="$support_dir" nsh test shell.test.tsx
+      - name: Headless access-denied UI tree test (shell.access.test.tsx)
+        working-directory: apps/macos
+        env:
+          SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
+        run: |
+          set -euo pipefail
+          deny_dir="$(mktemp -d)"
+          trap 'chmod 755 "$deny_dir" 2>/dev/null || true; rm -rf "$deny_dir"' EXIT
+          chmod 000 "$deny_dir"
+          SUPERREADER_LIBRARY="$deny_dir" nsh test shell.access.test.tsx
 
   macos:
     runs-on: macos-latest

@@ -3553,7 +3553,6 @@ dependencies = [
  "nsh-base",
  "nsh-core",
  "nsh-platform-macos",
- "nsh-ui-agent",
  "nsh-ui-nsh",
  "objc2",
  "objc2-app-kit",

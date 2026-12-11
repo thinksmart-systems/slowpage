@@ -111,8 +111,8 @@ fn ensure_webkit() {
     }
 }
 
-fn class(name: &CStr) -> Option<&'static AnyClass> {
-    AnyClass::get(name)
+fn class(name: &CStr) -> &'static AnyClass {
+    AnyClass::get(name).unwrap_or_else(|| panic!("missing Objective-C class {name:?}"))
 }
 
 fn poke(handler: &WebHandler) {
@@ -289,7 +289,7 @@ define_class!(
             unsafe {
                 let Some(bytes) = bytes else {
                     let err: Retained<AnyObject> = msg_send![
-                        class(c"NSError").unwrap(),
+                        class(c"NSError"),
                         errorWithDomain: &*NSString::from_str("spike"),
                         code: 404isize,
                         userInfo: std::ptr::null::<AnyObject>()
@@ -306,7 +306,7 @@ define_class!(
                 } else {
                     bytes
                 };
-                let resp_alloc: Allocated<AnyObject> = msg_send![class(c"NSURLResponse").unwrap(), alloc];
+                let resp_alloc: Allocated<AnyObject> = msg_send![class(c"NSURLResponse"), alloc];
                 let resp: Retained<AnyObject> = msg_send![
                     resp_alloc,
                     initWithURL: &*url,
@@ -776,7 +776,7 @@ fn eval(web: &AnyObject, js: &str, inbox: Rc<RefCell<Inbox>>, href: String, turn
 
 fn paper_edge() -> Retained<AnyObject> {
     unsafe {
-        let alloc: Allocated<AnyObject> = msg_send![class(c"NSView").unwrap(), alloc];
+        let alloc: Allocated<AnyObject> = msg_send![class(c"NSView"), alloc];
         let view: Retained<AnyObject> = msg_send![alloc, initWithFrame: NSRect::ZERO];
         crate::chrome::paint_paper_layer(&view);
         view
@@ -922,13 +922,13 @@ impl WebChapter {
             .host
             .set(parent as *const AnyObject as *mut AnyObject);
         let config: Retained<AnyObject> =
-            unsafe { msg_send![class(c"WKWebViewConfiguration").unwrap(), new] };
+            unsafe { msg_send![class(c"WKWebViewConfiguration"), new] };
         unsafe {
             let _: () = msg_send![&config, setURLSchemeHandler: &*handler, forURLScheme: &*NSString::from_str("epub")];
             let content: Retained<AnyObject> = msg_send![&config, userContentController];
             let _: () = msg_send![&content, addScriptMessageHandler: &*handler, name: &*NSString::from_str("spike")];
         }
-        let alloc: Allocated<AnyObject> = unsafe { msg_send![class(c"WKWebView").unwrap(), alloc] };
+        let alloc: Allocated<AnyObject> = unsafe { msg_send![class(c"WKWebView"), alloc] };
         let web: Retained<AnyObject> =
             unsafe { msg_send![alloc, initWithFrame: NSRect::ZERO, configuration: &*config] };
         paint_web_backing(&web);
@@ -944,7 +944,7 @@ impl WebChapter {
             let url = NSString::from_str(&format!("epub://book{href}"));
             let nsurl = objc2_foundation::NSURL::URLWithString(&url).ok_or("url")?;
             let request: Retained<AnyObject> =
-                msg_send![class(c"NSURLRequest").unwrap(), requestWithURL: &*nsurl];
+                msg_send![class(c"NSURLRequest"), requestWithURL: &*nsurl];
             reset_restore_epoch(inbox.borrow().doc);
             let _: Option<Retained<AnyObject>> = msg_send![&web, loadRequest: &*request];
         }
@@ -1271,7 +1271,7 @@ impl WebChapter {
             let url = NSString::from_str(&format!("epub://book{href}"));
             if let Some(nsurl) = objc2_foundation::NSURL::URLWithString(&url) {
                 let request: Retained<AnyObject> =
-                    msg_send![class(c"NSURLRequest").unwrap(), requestWithURL: &*nsurl];
+                    msg_send![class(c"NSURLRequest"), requestWithURL: &*nsurl];
                 reset_restore_epoch(self.inbox.borrow().doc);
                 let _: Option<Retained<AnyObject>> = msg_send![&web, loadRequest: &*request];
             }
@@ -1350,7 +1350,7 @@ impl WebChapter {
             let url = NSString::from_str(&format!("epub://book{href}"));
             if let Some(nsurl) = objc2_foundation::NSURL::URLWithString(&url) {
                 let request: Retained<AnyObject> =
-                    msg_send![class(c"NSURLRequest").unwrap(), requestWithURL: &*nsurl];
+                    msg_send![class(c"NSURLRequest"), requestWithURL: &*nsurl];
                 reset_restore_epoch(self.inbox.borrow().doc);
                 let _: Option<Retained<AnyObject>> = msg_send![&web, loadRequest: &*request];
             }
@@ -1521,7 +1521,7 @@ fn note_shown(slot: &Rc<RefCell<Slot>>, value: &serde_json::Value) {
             let url = NSString::from_str(&format!("epub://book{href}"));
             if let Some(nsurl) = objc2_foundation::NSURL::URLWithString(&url) {
                 let request: Retained<AnyObject> =
-                    msg_send![class(c"NSURLRequest").unwrap(), requestWithURL: &*nsurl];
+                    msg_send![class(c"NSURLRequest"), requestWithURL: &*nsurl];
                 let doc = {
                     let held = slot.borrow();
                     let doc = held.inbox.borrow().doc;

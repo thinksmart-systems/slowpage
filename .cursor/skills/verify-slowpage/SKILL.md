@@ -17,7 +17,7 @@ From the repo root:
 just verify --out docs/verify/runs/$RUN_ID
 ```
 
-`just verify` takes `/tmp/superreader-verify.lock` with `mkdir`, waiting 30 seconds between tries, and releases it with `rmdir` when the run exits. It then reads `sysctl -n vm.loadavg`. The prescribed ceiling is 8. `SR_VERIFY_MAX_LOAD` cannot raise it. If the 1-minute load is not under the ceiling, the run does not start. Do not start a second window run while the lock is held.
+`just verify` takes `/tmp/superreader-verify.lock` with `mkdir`, exiting 75 once if already held (no waiting), and releases it with `rmdir` when the run exits. It then reads `sysctl -n vm.loadavg`. The prescribed ceiling is 8. `SR_VERIFY_MAX_LOAD` cannot raise it. If the 1-minute load is not under the ceiling, the run does not start. Do not start a second window run while the lock is held.
 
 The script builds `spike-shell` and `spike-measure` in release, then starts each drive as its own process. A PDF drive is ready when Accessibility shows the paper title and a `N pages left` footer. An EPUB drive is ready when the footer shows `N/M` with more than one page and `page left in this chapter` or `pages left in this chapter`. There is no shared server and no seeded database.
 

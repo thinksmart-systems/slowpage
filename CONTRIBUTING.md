@@ -1,6 +1,6 @@
 # Contributing
 
-SuperReader is in pre-alpha. Issues and PRs are welcome; expect churn in the spike shell and in `scripts/verify`.
+Slowpage is in pre-alpha. Issues and PRs are welcome; expect churn in `apps/macos` (`spike-shell`) and in `scripts/verify`.
 
 ## Agents
 
@@ -26,11 +26,11 @@ Use outline, stroke 1.25, and radius 2. Use solid only for a selected or active 
 
 Do not call `request_icon`, `report_icon`, or `fix_icon` unless two phrasings both fail. Those three write to the remote server.
 
-NSH is pinned at **0.5.0** for the desktop shell and `nsh test`. See [docs/nsh.md](docs/nsh.md).
+NSH is pinned at **0.8.0** in `apps/macos/Cargo.toml` for the desktop shell. See [docs/nsh.md](docs/nsh.md).
 
 ## Verification
 
-Behavior changes should be justified with **`scripts/verify`**, which drives the real app (window chrome, reading layout, PDF/EPUB walks). At minimum, run the subset that covers your change, for example `scripts/verify --subset cache` for line-break cache work. Full runs belong in calm load conditions; see the verify skill under `.cursor/skills/verify-slowpage/`.
+Behavior changes should be justified with **`just verify`** (which wraps `scripts/verify` with the machine-wide lock and load gate; never invoke `scripts/verify` directly). At minimum, run the subset that covers your change, for example `just verify --subset cache` for line-break cache work. Full runs belong in calm load conditions; see the verify skill under `.cursor/skills/verify-slowpage/`.
 
 Record substantive full-run results in `docs/verify/summary.json` when appropriate. Per-run details stay under `docs/verify/runs/` (gitignored except summaries you intentionally commit).
 
@@ -41,6 +41,7 @@ Open a PR against `main`. Prefer **squash merge**. In the PR body:
 - **Why** — user or agent-visible problem.
 - **What changed** — concise technical summary.
 - **Verification** — what you ran (`just test`, `just lint`, `just verify` subset or full, timings if relevant).
+- **Operated runtime** — explicit `Operated runtime:` declaration per [AGENTS.md](AGENTS.md) and `thinksmart-workflow`.
 
 Keep diffs focused. Do not add AGPL or GPL dependencies (including the `epub` crate or MuPDF). `scripts/verify` enforces a `no-agpl-gpl` doctor check.
 

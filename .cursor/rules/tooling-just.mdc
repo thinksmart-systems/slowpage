@@ -8,4 +8,4 @@ alwaysApply: true
 - Use the root **`justfile`** for build, test, fmt, clippy, doc, `cargo deny`, verify, and worktree cleanup.
 - Prefer **shell** or **Rust** (`xtask` or small binaries) for new automation. **Do not add new Python** to this repository.
 - Existing Python (`scripts/verify`, `spikes/epub/fixtures/build_books.py`) stays until Phase 2 migration; extend it only when unavoidable, and plan a shell/Rust replacement.
-- Always run verify through **`just verify`**, never `scripts/verify` directly, so runs queue on the machine-wide lock.
+- Always run verify through **`just verify`**, never `scripts/verify` directly, so the machine-wide lock and load gate apply (exits 75 if held or load >= 8).

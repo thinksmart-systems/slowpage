@@ -1,25 +1,37 @@
 # Tooling
 
-SuperReader is moving toward **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks. The Cargo workspace root is the repo `Cargo.toml`. The NSH macOS app is `apps/macos`. The other libraries stay under `spikes/`. `crates/superreader-typeset` is excluded and stays on its own graph.
+Slowpage uses **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks.
+
+- **Workspace root (`Cargo.toml`)**: `apps/macos` (`spike-shell`), `spikes/report`, `spikes/pdf`, `spikes/epub`, `spikes/measure`, `spikes/bold-word-starts`, `spikes/icon`, and `spikes/library`.
+- **Excluded from the root workspace**: `crates/superreader-typeset` (independent Cargo graph) and `fuzz`.
+- **Workspace isolation**: Never combine `spike-shell` and `spike-measure` in a single `cargo` invocation (`taffy` `calc` feature conflict).
 
 ## `just` recipes
 
-All `cargo` recipes use `--manifest-path Cargo.toml`. Build artifacts live under the workspace **`target/`** at the repo root. This does not set `CARGO_TARGET_DIR`.
+All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-typeset/Cargo.toml` where applicable). Build artifacts live under the workspace **`target/`** at the repo root. This does not set `CARGO_TARGET_DIR`.
 
 | Recipe | Action |
 |--------|--------|
 | `just build` | Release `spike-shell` |
-| `just test` | Headless lib tests (`spike-report`, `spike-epub`) plus `spike-bold-word-starts` |
-| `just fmt` / `just fmt-check` | `cargo fmt` on `spike-report` and `spike-bold-word-starts` |
-| `just lint` | Fast-model scan (`scripts/lint-no-fast-models.sh`), then `clippy -D warnings` on `spike-report` and `spike-bold-word-starts` |
-| `just doc` | `cargo doc` with `RUSTDOCFLAGS=-D warnings` |
-| `just bold-word-starts-ip` | Prefix-length tests plus the name and input scan |
-| `just deny` | `cargo deny check` on the repo `Cargo.lock` |
-| `just verify` | Serialized `scripts/verify` (see below; macOS UI harness) |
-| `just fixtures-fonts` | Checksummed OFL test fonts into `/tmp/superreader-fixtures` (not committed) |
+| `just test` | Headless Rust tests (`spike-report`, `spike-epub --lib`, `spike-bold-word-starts`, `spike-library`, `spike-icon`, `spike-pdf --lib`, `spike-shell --lib settings::`, `superreader-typeset`, using `cargo nextest` when installed) plus JS, reader-bundle, and governance script tests |
+| `just fmt` / `just fmt-check` | `cargo fmt` across all workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
+| `just lint` | Fast-model scan, source-size ratchet, crate-DAG architecture ratchet, and `clippy -D warnings` across all workspace crates and `crates/superreader-typeset` |
+| `just doc` | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` (`spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`) |
+| `just bold-word-starts-ip` | Prefix-length tests plus the name and input IP scan (`scripts/lint-bold-word-starts.sh`) |
+| `just deny` | `cargo deny check` on root `Cargo.lock` and `crates/superreader-typeset` |
+| `just source-size` | `scripts/check-rust-source-size.sh` (1,200-line cap and shrinking baseline ratchet) |
+| `just arch` | `scripts/check-rust-architecture.sh` (crate-DAG baseline and UI isolation) |
+| `just test-governance` | `scripts/test-governance-scripts.sh` (self-tests for all four governance scripts) |
+| `just formal-check` | Quint model check for `formal/settings_persistence.qnt` (when `quint` is installed) |
+| `just unused-deps` | `cargo machete` across root workspace and `crates/superreader-typeset` |
+| `just hooks-install` | Configure `core.hooksPath` to `.githooks` |
+| `just verify` | Serialized `scripts/verify` via `scripts/verify-lock.sh` (macOS UI harness) |
+| `just icons-fetch` | Fetch IconMCP SVGs from `assets/icons/manifest.toml` |
+| `just fixtures-fonts` / `just fixtures-epubs` | Fetch checksummed test fonts and admitted EPUBs into `/tmp/superreader-fixtures` (not committed) |
 | `just clean-worktrees` | `scripts/cleanup-worktrees.sh` |
+| `just app` / `just dmg` / `just install` | Package `Slowpage.app`, build DMG, or install locally |
 
-Requires Rust **1.98.1** and, on macOS for full verify, NSH **0.5.0** plus fixtures from `spikes/fetch-fixtures.sh`.
+Requires Rust **1.98.1** (`rust-toolchain.toml`) and, on macOS for full verify, NSH **0.8.0** (`apps/macos/Cargo.toml`) plus fixtures from `spikes/fetch-fixtures.sh`.
 
 ### Verify serialization (morris-mac)
 
@@ -33,46 +45,23 @@ Do not invoke `scripts/verify` directly; always use **`just verify`** so the loc
 
 | File | Lines | Purpose | Replacement | Keep? |
 |------|------:|---------|-------------|-------|
-| `scripts/verify` | 3518 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | **Phase 2:** shell + small Rust helpers (xtask) in incremental steps; same behavior as today | **Keep** until migration; do not add new Python |
-| `spikes/epub/fixtures/build_books.py` | 186 | Build minimal EPUB fixtures with Literata for epub crate tests | **Keep** (fixture generator; low churn) or **Phase 2:** Rust in `xtask` | **Keep** for Phase 1 |
+| `scripts/verify` | 3518 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
+| `spikes/epub/fixtures/build_books.py` | 186 | Build minimal EPUB fixtures with Literata for epub crate tests | Fixture generator (low churn) or Rust in `xtask` | **Keep** |
 
 Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask`) instead.
 
-## Phase 2 layout and migration (after open PRs merge)
+## CI scope
 
-Planned once branches that touch the app and `scripts/verify` have landed (PRs #8, #10, #13, #14, #15, panel shell, Books-white, and related):
+GitHub Actions (`.github/workflows/ci.yml`) runs from the repository root (and `crates/superreader-typeset` where separate):
 
-1. **Workspace root** — The repo-root `Cargo.toml` / `Cargo.lock` is in place because the app left `spikes/`. `cargo fmt --all` and a verify run on morris-mac are still open.
-2. **Directory layout** — The NSH macOS app is `apps/macos`. Moving the remaining libraries to `crates/<name>` is still open. `spikes/` still holds those libraries and the time-boxed experiments.
-3. **Documentation per crate** — `README.md` in each crate directory plus a `//!` crate doc on the library root. Still open.
-4. **CI expansion** — Every workspace crate in `fmt`, `clippy -D warnings`, `test`, and `doc` after clippy is fixed on `spike-shell`, `spike-pdf`, and `spike-epub`. Still open.
-5. **`scripts/verify` migration** — One verifiable slice per PR: doctor and subprocess spawn in shell; parsing of `webkit.json` / summaries in Rust. Still open. This slice only retargeted paths that pointed at `spikes/shell`.
-6. **Fixture build** — Optional: fold `build_books.py` into xtask. Still open.
-
-Phase 1 touches **no** files under `spikes/` or `scripts/verify`.
-
-## CI scope (Phase 1)
-
-GitHub Actions uses **`working-directory: spikes`**. Cargo walks up to the repo workspace. `cargo deny` does not walk up, so deny checks the repo workspace from the repo root with `--config deny.toml`, then checks `crates/superreader-typeset` on its own graph:
-
-| Job | Crates / scope |
-|-----|----------------|
-| `fmt` | **`spike-report`**, **`spike-bold-word-starts`** |
-| `clippy` | **`spike-report`** (`--lib`), **`spike-bold-word-starts`** (`--all-targets`, `-D warnings`) |
-| `test` | **`spike-report`**, **`spike-epub`** (`--lib`), **`spike-bold-word-starts`** (lib and integration tests) |
-| `doc` | **`spike-report`**, **`spike-epub`**, **`spike-bold-word-starts`** (`RUSTDOCFLAGS=-D warnings`) |
-| `deny` | Repo `Cargo.lock` and the typeset graph (licenses, advisories, bans, sources) |
-| `no-fast-models` | `scripts/lint-no-fast-models.sh` on tracked `.cursor/`, `AGENTS.md`, and `docs/agents` |
+| Job | Scope |
+|-----|-------|
+| `fmt` | All workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
+| `clippy` | `-D warnings` across all workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
+| `test` | Shell/JS tests, `scripts/test-governance-scripts.sh`, headless workspace crates, `spike-pdf --lib` (with fetched pdfium), `spike-shell` unit/settings/material_host tests, admitted EPUB chapter check, and `crates/superreader-typeset` |
+| `doc` | `RUSTDOCFLAGS=-D warnings` on `spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`, and `crates/superreader-typeset` |
+| `deny` | Root `Cargo.lock` and `crates/superreader-typeset` (licenses, advisories, bans, sources) |
+| `no-fast-models` | `scripts/lint-no-fast-models.sh`, `scripts/harness-check`, and `scripts/verify --prebuilt-self-test` |
 | `bold-word-starts-ip` | `scripts/lint-bold-word-starts.sh` |
-| `macos` | Phase 1 typography census: release `spike-shell` WKWebView reader and `typeset-gate` on the same GitHub-hosted macOS runner, Iowan Old Style and Songti SC. `scripts/typeset-census.sh`. A failed gate is recorded and does not by itself fail the job. A missing report does. |
-
-**Excluded from clippy / fmt sweep (Phase 1)**
-
-| Crate | Why |
-|-------|-----|
-| `spike-epub` | Open typesetter PRs (#10, #13); clippy fixes collide |
-| `spike-shell` | Open chrome/shell PRs (#8, #14, #15, panel); GUI + NSH |
-| `spike-pdf` | pdfium dylib for integration tests |
-| `spike-measure` | Binary-only benchmark harness |
-
-**Excluded from lib `test` / `doc`**: same as clippy except `spike-epub` stays in test/doc (passes today).
+| `governance` | `scripts/check-rust-source-size.sh` and `scripts/check-rust-architecture.sh` |
+| `macos` | Typography census: release `spike-shell` WKWebView reader and `typeset-gate` via `scripts/typeset-census.sh` |

@@ -1,6 +1,6 @@
 # Agent operating rules
 
-One place for how an agent runs a task. [AGENTS.md](../AGENTS.md) points here. [CONTRIBUTING.md](../CONTRIBUTING.md) and [tooling.md](tooling.md) are not repeated below.
+Slowpage-specific agent operating rules. Org-wide workflow, Change Impact Gate, `Operated runtime:`, and NSH desktop standards live in `thinksmart-workflow` and `nsh-desktop` (see [AGENTS.md](../AGENTS.md)). [CONTRIBUTING.md](../CONTRIBUTING.md) and [tooling.md](tooling.md) are not repeated below.
 
 This file binds agents only after it is merged to `main`.
 

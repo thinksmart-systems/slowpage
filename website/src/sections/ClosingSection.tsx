@@ -25,7 +25,7 @@ export function ClosingSection() {
             alt="Slowpage"
             width="80"
             height="80"
-            class="mx-auto size-20 drop-shadow-[0_12px_28px_rgba(29,29,31,0.14)]"
+            class="mx-auto size-20 drop-shadow-[var(--sp-card-shadow)]"
           />
         </div>
 
@@ -55,7 +55,7 @@ export function ClosingSection() {
             material="tinted"
             swell="subtle"
             backdrop="section"
-            class="bg-[#1D1D1F] px-7 text-white"
+            class="bg-[var(--sp-ink)] px-7 text-white"
             href={download.href()}
             target={download.target()}
             rel="noopener noreferrer"
@@ -68,7 +68,7 @@ export function ClosingSection() {
             target="_blank"
             rel="noopener noreferrer"
             data-track="github_click"
-            class="sp-link text-[17px]"
+            class="sp-link text-[18px]"
           >
             {t.closeGithub} ›
           </a>
@@ -77,7 +77,7 @@ export function ClosingSection() {
         <p
           data-shown={shown() ? 'true' : 'false'}
           style={{ '--sp-delay': '220ms' }}
-          class="sp-reveal mt-4 text-[12.5px] text-[#59595E] [text-wrap:balance]"
+          class="sp-reveal mt-4 text-[12px] text-[var(--sp-ink-secondary)] [text-wrap:balance]"
         >
           <FactLine items={t.closeFine} />
         </p>

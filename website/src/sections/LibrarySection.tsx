@@ -115,10 +115,10 @@ export function LibrarySection() {
   }
 
   return (
-    <section id="library" class="bg-[#F5F5F7] px-5 py-24 sm:px-8 sm:py-32">
+    <section id="library" class="bg-[var(--sp-surface-studio)] px-5 py-24 sm:px-8 sm:py-32">
       <div class="mx-auto grid max-w-[1120px] items-center gap-12 lg:grid-cols-12 lg:gap-16">
         {/* Library card on the left */}
-        <div class="order-2 rounded-[28px] bg-white p-6 shadow-[var(--sp-card-shadow)] sm:p-9 lg:order-1 lg:col-span-7">
+        <div class="order-2 rounded-[24px] bg-white p-6 shadow-[var(--sp-card-shadow)] sm:p-9 lg:order-1 lg:col-span-7">
           <GlassTabs
             aria-label={t.libEyebrow}
             size="sm"
@@ -135,11 +135,11 @@ export function LibrarySection() {
             ref={(el) => {
               sourceCardRef = el
             }}
-            class="mt-6 rounded-[18px] bg-[#F5F5F7] p-5 sm:p-6"
+            class="mt-6 rounded-[16px] bg-[var(--sp-surface-studio)] p-5 sm:p-6"
           >
             <div class="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-4">
               <div class="flex items-center gap-3">
-                <div class="flex size-9 items-center justify-center rounded-[10px] bg-white text-[#1D1D1F]">
+                <div class="flex size-9 items-center justify-center rounded-[12px] bg-white text-[var(--sp-ink)]">
                   {source() === 'apple-books' ? (
                     <IconBook class="size-4.5" />
                   ) : source() === 'calibre' ? (
@@ -149,12 +149,12 @@ export function LibrarySection() {
                   )}
                 </div>
                 <div>
-                  <div class="text-[14px] font-semibold text-[#1D1D1F]">{activeSource().name}</div>
-                  <div class="text-[12px] text-[#59595E]">{activeSource().locationLabel}</div>
+                  <div class="text-[14px] font-semibold text-[var(--sp-ink)]">{activeSource().name}</div>
+                  <div class="text-[12px] text-[var(--sp-ink-secondary)]">{activeSource().locationLabel}</div>
                 </div>
               </div>
 
-              <span class="sp-tabular rounded-full bg-white px-3 py-1 text-[11.5px] font-medium text-[#55555B]">
+              <span class="sp-tabular rounded-full bg-white px-3 py-1 text-[12px] font-medium text-[var(--sp-ink-secondary)]">
                 {activeSource().countLabel}
               </span>
             </div>
@@ -164,11 +164,11 @@ export function LibrarySection() {
                 <For each={activeSource().covers}>{(coverId) => <BookCover id={coverId} size="mini" />}</For>
               </div>
 
-              <ul class="space-y-2 text-[13.5px] leading-[1.55] text-[#3A3A3F]">
+              <ul class="space-y-2 text-[14px] leading-[1.55] text-[var(--sp-chip-ink)]">
                 <For each={activeSource().assurances}>
                   {(line) => (
                     <li class="flex items-start gap-2">
-                      <IconCheck class="mt-0.5 size-4 shrink-0 text-[#B4531F]" />
+                      <IconCheck class="mt-0.5 size-4 shrink-0 text-[var(--sp-accent-text)]" />
                       <span>{line}</span>
                     </li>
                   )}

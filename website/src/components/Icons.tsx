@@ -227,7 +227,7 @@ export function SlowpageAvatar(props: { class?: string }): JSX.Element {
       src="/slowpage-icon.png"
       alt=""
       aria-hidden="true"
-      class={`shrink-0 drop-shadow-[0_1px_2px_rgba(0,0,0,0.12)] ${props.class ?? 'size-7'}`}
+      class={`shrink-0 drop-shadow-[var(--sp-hairline-shadow)] ${props.class ?? 'size-7'}`}
     />
   )
 }

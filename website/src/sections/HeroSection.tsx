@@ -62,13 +62,13 @@ export function HeroSection() {
       <div class="mx-auto flex max-w-4xl flex-col items-center text-center">
         <p class="sp-eyebrow">{t.heroEyebrow}</p>
 
-        <h1 class="mt-3 text-[44px] leading-[1.06] font-semibold tracking-[-0.035em] text-[#1D1D1F] [text-wrap:balance] sm:text-[64px] lg:text-[76px]">
+        <h1 class="mt-3 text-[48px] leading-[1.06] font-semibold tracking-[-0.035em] text-[var(--sp-ink)] [text-wrap:balance] sm:text-[64px] lg:text-[76px]">
           {t.heroTitle}
         </h1>
 
-        <p class="relative mt-6 max-w-2xl text-[17px] leading-[1.6] text-[#59595E] [text-wrap:pretty] sm:text-[20px]">
+        <p class="relative mt-6 max-w-2xl text-[18px] leading-[1.6] text-[var(--sp-ink-secondary)] [text-wrap:pretty] sm:text-[20px]">
           {t.heroLeadBefore}{' '}
-          <span tabindex="0" aria-describedby="alan-tip" class="sp-alan-term font-medium text-[#1D1D1F]">
+          <span tabindex="0" aria-describedby="alan-tip" class="sp-alan-term font-medium text-[var(--sp-ink)]">
             {t.heroAlan}
             <span id="alan-tip" role="tooltip" class="sp-alan-tip">
               {t.heroAlanTip}
@@ -83,7 +83,7 @@ export function HeroSection() {
             size="lg"
             swell="subtle"
             backdrop="#top"
-            class="bg-[#1D1D1F] px-7 text-white"
+            class="bg-[var(--sp-ink)] px-7 text-white"
             href={download.href()}
             target={download.target()}
             rel="noopener noreferrer"
@@ -92,15 +92,15 @@ export function HeroSection() {
             {t.heroDownload}
           </GlassButton>
 
-          <a href="#preview" class="sp-link text-[17px]">
+          <a href="#preview" class="sp-link text-[18px]">
             {t.heroTry} ›
           </a>
-          <a href={BETA_RELEASE_URL} class="sp-link text-[17px]">
+          <a href={BETA_RELEASE_URL} class="sp-link text-[18px]">
             {t.heroBeta} ›
           </a>
         </div>
 
-        <p class="sp-tabular mt-4 text-[12.5px] text-[#59595E] [text-wrap:balance]">
+        <p class="sp-tabular mt-4 text-[12px] text-[var(--sp-ink-secondary)] [text-wrap:balance]">
           <FactLine items={t.heroFine(version(), download.size())} />
         </p>
       </div>

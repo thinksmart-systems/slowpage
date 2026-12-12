@@ -393,23 +393,23 @@ export function MarginaliaSection() {
         </div>
 
         {/* Authentic Slowpage Reading Window Frame */}
-        <div class="mx-auto mt-14 max-w-[1040px] rounded-[22px] bg-gradient-to-b from-[#EEEEF0] to-[#E8E8EC] p-2.5 shadow-[var(--sp-window-shadow)] ring-1 ring-black/[0.08] sm:p-3">
+        <div class="mx-auto mt-14 max-w-[1040px] rounded-[16px] bg-gradient-to-b from-[#EEEEF0] to-[#E8E8EC] p-2.5 shadow-[var(--sp-window-shadow)] ring-1 ring-black/[0.08] sm:p-3">
           {/* Integrated Top Window Bar with Compact Glass Actions */}
           <div class="flex flex-wrap items-center justify-between gap-2 px-3 pt-1 pb-2.5">
             <div class="flex items-center gap-3">
               <div class="flex items-center gap-2" aria-hidden="true">
-                <span class="size-3 rounded-full bg-[#FF5F57] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
-                <span class="size-3 rounded-full bg-[#FEBC2E] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
-                <span class="size-3 rounded-full bg-[#28C840] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
+                <span class="size-3 rounded-full bg-[#FF5F57] shadow-[var(--sp-inset-hairline)]" />
+                <span class="size-3 rounded-full bg-[#FEBC2E] shadow-[var(--sp-inset-hairline)]" />
+                <span class="size-3 rounded-full bg-[#28C840] shadow-[var(--sp-inset-hairline)]" />
               </div>
-              <span class="text-[12.5px] font-medium text-[#5c544a]">
+              <span class="text-[12px] font-medium text-[#5c544a]">
                 Pride and Prejudice · Chapter I
               </span>
             </div>
 
             <div class="flex items-center gap-2.5">
               <GlassPopover subtleTrigger>
-                <GlassPopoverTrigger class="!h-8 !px-3.5 !text-[12.5px]">
+                <GlassPopoverTrigger class="!h-8 !px-3.5 !text-[12px]">
                   {isEn() ? 'Try asking @alan' : '试试问 @alan'}
                 </GlassPopoverTrigger>
                 <GlassPopoverContent>
@@ -436,7 +436,7 @@ export function MarginaliaSection() {
               </GlassPopover>
 
               <GlassMenu subtleTrigger>
-                <GlassMenuTrigger class="!h-8 !px-3.5 !text-[12.5px]">
+                <GlassMenuTrigger class="!h-8 !px-3.5 !text-[12px]">
                   {isEn() ? 'Filter notes' : '筛选批注'}
                 </GlassMenuTrigger>
                 <GlassMenuContent align="end">
@@ -520,8 +520,8 @@ export function MarginaliaSection() {
               }}
               class="sp-card relative rounded-[12px] px-7 py-10 text-left sm:px-14 sm:py-12"
             >
-              <article class="sp-reading-en mx-auto max-w-[440px] text-[19px] leading-[1.6]">
-                <div class="mb-5 flex items-center justify-between font-sans text-[11px] text-[#59595E]">
+              <article class="sp-reading-en mx-auto max-w-[440px] text-[18px] leading-[1.6]">
+                <div class="mb-5 flex items-center justify-between font-sans text-[11px] text-[var(--sp-ink-secondary)]">
                   <span>Chapter I</span>
                   <span class="sp-tabular inline-flex items-center gap-1">
                     <IconBookmark class="size-3" />{' '}
@@ -545,10 +545,10 @@ export function MarginaliaSection() {
                       if (match) setHoveredId(match.id)
                     }}
                     onMouseLeave={() => setHoveredId(null)}
-                    class={`sp-highlight-amber cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#B4531F] ${
+                    class={`sp-highlight-amber cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[var(--sp-accent-text)] ${
                       selectedAnchor() === 'n1'
-                        ? 'bg-[#F0B267]/34'
-                        : 'bg-[#F0B267]/16 hover:bg-[#F0B267]/26'
+                        ? 'bg-[var(--sp-warm-from)]/34'
+                        : 'bg-[var(--sp-warm-from)]/16 hover:bg-[var(--sp-warm-from)]/26'
                     }`}
                   >
                     It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.
@@ -602,12 +602,12 @@ export function MarginaliaSection() {
                         onClick={() => setSelectedId(note.id)}
                         class={`sp-card-enter cursor-pointer rounded-[12px] bg-white p-3.5 ${
                           selected()
-                            ? 'shadow-[0_0_0_1px_rgba(29,29,31,0.2),0_6px_18px_rgba(0,0,0,0.06)]'
-                            : 'shadow-[0_0_0_0.5px_rgba(0,0,0,0.07),0_1px_2px_rgba(0,0,0,0.03)]'
+                            ? 'shadow-[var(--sp-popover-shadow)]'
+                            : 'shadow-[var(--sp-hairline-shadow)]'
                         }`}
                       >
-                        <div class="flex items-center justify-between text-[11px] text-[#59595E]">
-                          <span class={`font-semibold ${note.author === '@alan' ? 'text-[#B4531F]' : 'text-[#1D1D1F]'}`}>
+                        <div class="flex items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
+                          <span class={`font-semibold ${note.author === '@alan' ? 'text-[var(--sp-accent-text)]' : 'text-[var(--sp-ink)]'}`}>
                             {note.author}
                           </span>
                           <div class="flex items-center gap-1.5">
@@ -619,7 +619,7 @@ export function MarginaliaSection() {
                                 e.stopPropagation()
                                 startEditing(note)
                               }}
-                              class="sp-pressable flex size-5 cursor-pointer items-center justify-center rounded text-[#59595E] hover:bg-black/[0.05]"
+                              class="sp-pressable flex size-5 cursor-pointer items-center justify-center rounded text-[var(--sp-ink-secondary)] hover:bg-black/[0.05]"
                             >
                               <IconEdit class="size-3" />
                             </button>
@@ -634,20 +634,20 @@ export function MarginaliaSection() {
                                 rows={3}
                                 value={editDraft()}
                                 onInput={(e) => setEditDraft(e.currentTarget.value)}
-                                class="w-full resize-none rounded-[8px] border border-black/12 bg-[#FAFAFC] p-2 text-[12px] leading-[1.45] text-[#1D1D1F] outline-none focus:border-black/30"
+                                class="w-full resize-none rounded-[8px] border border-black/12 bg-[var(--sp-surface-studio)] p-2 text-[12px] leading-[1.45] text-[var(--sp-ink)] outline-none focus:border-black/30"
                               />
                               <div class="flex items-center justify-end gap-2 text-[11px]">
                                 <button
                                   type="button"
                                   onClick={() => setEditingId(null)}
-                                  class="sp-pressable cursor-pointer rounded px-2 py-1 text-[#59595E] hover:bg-black/[0.05]"
+                                  class="sp-pressable cursor-pointer rounded px-2 py-1 text-[var(--sp-ink-secondary)] hover:bg-black/[0.05]"
                                 >
                                   {isEn() ? 'Cancel' : '取消'}
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => saveEdit(note.id)}
-                                  class="sp-pressable cursor-pointer rounded bg-[#1D1D1F] px-2.5 py-1 font-medium text-white"
+                                  class="sp-pressable cursor-pointer rounded bg-[var(--sp-ink)] px-2.5 py-1 font-medium text-white"
                                 >
                                   {isEn() ? 'Save' : '保存'}
                                 </button>
@@ -655,12 +655,12 @@ export function MarginaliaSection() {
                             </div>
                           }
                         >
-                          <p class={`mt-1.5 text-[13px] leading-[1.48] text-[#1D1D1F] ${selected() ? '' : 'line-clamp-2'}`}>
+                          <p class={`mt-1.5 text-[13px] leading-[1.48] text-[var(--sp-ink)] ${selected() ? '' : 'line-clamp-2'}`}>
                             {note.body}
                           </p>
 
                           <Show when={selected() && note.reply}>
-                            <div class="mt-2.5 rounded-[8px] bg-[#F5F5F7] p-2.5 text-[12px] leading-[1.48] text-[#3A3A3F]">
+                            <div class="mt-2.5 rounded-[8px] bg-[var(--sp-surface-studio)] p-2.5 text-[12px] leading-[1.48] text-[var(--sp-chip-ink)]">
                               {note.reply}
                             </div>
                           </Show>
@@ -675,14 +675,14 @@ export function MarginaliaSection() {
               <Show
                 when={!editingId()}
                 fallback={
-                  <div class="flex h-[84px] items-center justify-between rounded-[14px] bg-white/85 px-3.5 text-[12px] text-[#59595E] shadow-[0_0_0_0.5px_rgba(0,0,0,0.07)]">
+                  <div class="flex h-[84px] items-center justify-between rounded-[12px] bg-white/85 px-3.5 text-[12px] text-[var(--sp-ink-secondary)] shadow-[var(--sp-hairline-shadow)]">
                     <span class="flex items-center gap-1.5">
                       <IconNote class="size-3.5" /> {isEn() ? 'Editing note in card' : '正在编辑卡片内笔记'}
                     </span>
                     <button
                       type="button"
                       onClick={() => setEditingId(null)}
-                      class="sp-pressable cursor-pointer font-medium text-[#1D1D1F]"
+                      class="sp-pressable cursor-pointer font-medium text-[var(--sp-ink)]"
                     >
                       {isEn() ? 'Cancel' : '取消编辑'}
                     </button>
@@ -691,7 +691,7 @@ export function MarginaliaSection() {
               >
                 <form
                   onSubmit={submitNewNote}
-                  class="flex h-[84px] flex-col justify-between rounded-[14px] bg-white p-3 shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_2px_10px_rgba(0,0,0,0.04)]"
+                  class="flex h-[84px] flex-col justify-between rounded-[12px] bg-white p-3 shadow-[var(--sp-popover-shadow)]"
                 >
                   <input
                     type="text"
@@ -701,16 +701,16 @@ export function MarginaliaSection() {
                       if (savedNotice()) setSavedNotice('')
                     }}
                     placeholder={isEn() ? 'Write a margin note, or ask @alan…' : '记一笔页边注，或 @alan 提问…'}
-                    class="w-full bg-transparent text-[13px] text-[#1D1D1F] placeholder-[#636366] outline-none"
+                    class="w-full bg-transparent text-[13px] text-[var(--sp-ink)] placeholder-[#636366] outline-none"
                   />
-                  <div class="flex items-center justify-between text-[11px] text-[#59595E]">
+                  <div class="flex items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
                     <span class="truncate pr-2">
                       {savedNotice() || (isEn() ? 'Press Return to save in margin' : '按回车记在页边')}
                     </span>
                     <button
                       type="submit"
                       aria-label={isEn() ? 'Save note' : '保存批注'}
-                      class="sp-pressable flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[#1D1D1F] text-white"
+                      class="sp-pressable flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full bg-[var(--sp-ink)] text-white"
                     >
                       <IconArrowUp class="size-3.5" />
                     </button>

@@ -162,7 +162,7 @@ function EnglishPage(props: {
         root = el
       }}
       lang="en"
-      class="sp-reading-en text-[17px] leading-[1.6] sm:text-[19px]"
+      class="sp-reading-en text-[18px] leading-[1.6] sm:text-[18px]"
     >
       <Show when={props.mode === 'browser'}>
         <For each={EN_TEXT}>{(para) => <p class="sp-cmp-p sp-cmp-browser">{para}</p>}</For>
@@ -173,7 +173,7 @@ function EnglishPage(props: {
 
 function ChinesePage(props: { mode: 'browser' | 'slowpage' }) {
   return (
-    <div lang="zh-CN" class="sp-reading-zh text-[17px] leading-[1.8] sm:text-[18px]">
+    <div lang="zh-CN" class="sp-reading-zh text-[18px] leading-[1.8] sm:text-[18px]">
       <For each={ZH_TEXT}>
         {(para) => <p class={`sp-cmp-p ${props.mode === 'browser' ? 'sp-cmp-zh-naive' : 'sp-cmp-zh-set'}`}>{para}</p>}
       </For>
@@ -222,7 +222,7 @@ export function TypographySection() {
   }
 
   return (
-    <section id="typography" class="bg-[#F5F5F7] px-5 py-24 sm:px-8 sm:py-32">
+    <section id="typography" class="bg-[var(--sp-surface-studio)] px-5 py-24 sm:px-8 sm:py-32">
       <div class="mx-auto max-w-[1120px]">
         <div
           ref={(el) => {
@@ -275,7 +275,7 @@ export function TypographySection() {
         {/* Side by side: the same text, set by the browser and by the reader. */}
         <div class="mx-auto mt-8 grid max-w-[1120px] overflow-hidden rounded-[24px] bg-white shadow-[var(--sp-sheet-shadow)] md:grid-cols-2">
           <figure class="relative m-0">
-            <figcaption class="sp-compare-tag left-4 bg-[#F0F0F2] text-[#4A4A50]">{t.typeLeft}</figcaption>
+            <figcaption class="sp-compare-tag left-4 bg-[var(--sp-field-top)] text-[var(--sp-chip-ink)]">{t.typeLeft}</figcaption>
             <Page mode="browser" lang={lang()} trim={activeTrim()} />
           </figure>
           <figure class="relative m-0 border-t border-black/[0.06] md:border-t-0 md:border-l">
@@ -284,15 +284,15 @@ export function TypographySection() {
           </figure>
         </div>
 
-        <p class="sp-tabular mx-auto mt-3.5 max-w-[1120px] text-center text-[13px] leading-[1.5] text-[#59595E] [text-wrap:balance]">
+        <p class="sp-tabular mx-auto mt-3.5 max-w-[1120px] text-center text-[13px] leading-[1.5] text-[var(--sp-ink-secondary)] [text-wrap:balance]">
           <FactLine items={caption()} />
         </p>
 
         <ul class="mx-auto mt-8 grid max-w-[880px] gap-4 text-left sm:grid-cols-3 sm:gap-8 sm:text-center">
           <For each={notes()}>
             {(note) => (
-              <li class="text-[14px] leading-[1.55] text-[#59595E] [text-wrap:balance]">
-                <span class="block font-semibold text-[#1D1D1F]">{note[0]}</span>
+              <li class="text-[14px] leading-[1.55] text-[var(--sp-ink-secondary)] [text-wrap:balance]">
+                <span class="block font-semibold text-[var(--sp-ink)]">{note[0]}</span>
                 {note[1]}
               </li>
             )}

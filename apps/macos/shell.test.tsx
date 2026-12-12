@@ -178,7 +178,12 @@ test("clear an empty search with the sidebar folded at minimum width", async () 
   expect(restored).toContain("Field Guide");
   expect(restored).not.toContain("Plain Essay");
   expect(restored).not.toContain("清除搜索");
-  expect(restored).not.toContain("书库");
+  // The destination switcher still says 书库 after the sidebar is folded.
+  expect(restored).toContain("续读");
+  expect(restored).toContain("书库");
+  expect(restored).not.toContain("高亮与笔记");
+  expect(restored).not.toContain("添加来源");
+  expect(restored).not.toContain("设置");
 });
 
 test("notes and reading settings explain where the actions live", async () => {

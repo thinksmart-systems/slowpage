@@ -2060,8 +2060,8 @@ mod tests {
         earlier(page, "arm_nav", "self.publish()");
         assert!(stage.contains("\"intent\": \"edge\""));
 
-        let wheel_at = web.find("fn take_epub_wheel").expect("epub wheel");
-        let wheel = &web[wheel_at..];
+        let wheel = include_str!("../../../apps/macos/src/web/chapter.rs");
+        assert!(wheel.contains("fn take_epub_wheel"));
         assert!(wheel.contains("NavIntent::Trackpad"));
         earlier(wheel, "arm_nav", "web.follow");
         earlier(wheel, "arm_nav", "web.release_swipe");
@@ -2085,7 +2085,7 @@ mod tests {
         assert!(link.contains("NavIntent::Link"));
         earlier(link, "arm_nav", "show_chapter");
         earlier(link, "arm_nav", "chapter.choose_sentence");
-        let place = between(stage, "fn jump_place", "fn reading_excerpt");
+        let place = between(stage, "fn jump_place", "fn visit_place");
         assert!(place.contains("choose_sentence"));
         assert!(!place.contains("web.reveal"));
 

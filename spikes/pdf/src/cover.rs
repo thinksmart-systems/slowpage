@@ -7,11 +7,8 @@ pub fn first_page_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
         return Err("pdf has no pages".into());
     }
     let image = fit_cover(doc.raster(0, PixelScale::Retina1x)?, 180);
-    if image
-        .bytes
-        .chunks_exact(4)
-        .all(|px| px == &image.bytes[..4])
-    {
+    let pixels = image.bytes.as_chunks::<4>().0;
+    if pixels.iter().all(|px| px == &pixels[0]) {
         return Err("The first page has no visible cover content".into());
     }
     let mut out = Vec::new();

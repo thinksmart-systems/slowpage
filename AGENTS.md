@@ -2,12 +2,14 @@
 
 This is the Slowpage agent entry (`CLAUDE.md` is a symlink to this file).
 
-## Org-wide skills
+## Contributor baseline & org-wide skills
 
-Follow the shared ThinkSmart Systems skills before editing or verifying:
+This repository is self-sufficient for standalone clones (`just --list` exposes all gates). Before pushing a branch or opening a PR:
 
-- **`tm`** — lifecycle, 7-layer verification ladder, Change Impact Gate, `Operated runtime:` reporting, Rust guardrails, and OpenSpec discipline.
-- **`nsh-desktop`** — Longbridge NSH desktop architecture, core/UI crate isolation, macOS FFI adapter boundaries, atomic state persistence, and headless/serialized UI verification.
+- Work on a dedicated branch/worktree (never commit directly to `main`), keep PRs small and single-purpose (`<400 LOC` target), and run `just fmt-check`, `just lint`, `just test`, and `just test-governance`.
+- Keep tests behavior-driven (avoid trivial/brittle tests) and mock external/paid services by default.
+- Report checked commands, unchecked items, residual risk, and an explicit `Operated runtime:` line in every PR description and completion summary.
+- Maintainers with the optional org-scoped `thinksmart-systems/skills` package installed should also load **`tm`** and **`nsh-desktop`**.
 
 ## Repo SSOT hierarchy
 

@@ -5,85 +5,131 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  fmt:
-    runs-on: macos-latest
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      formal: ${{ steps.filter.outputs.formal }}
+      nsh: ${{ steps.filter.outputs.nsh }}
+      typeset: ${{ steps.filter.outputs.typeset }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust 1.98.1
-        run: |
-          rustup toolchain install 1.98.1
-          rustup component add rustfmt --toolchain 1.98.1
-          rustup default 1.98.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            .
-            crates/superreader-typeset
-      - run: cargo fmt -p spike-report -p spike-bold-word-starts -p spike-icon -p spike-library -p spike-epub -p spike-pdf -p spike-measure -- --check
-      - run: cargo fmt -p spike-shell -- --check
-      - run: cargo fmt -- --check
-        working-directory: crates/superreader-typeset
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            printf 'rust=true\nformal=true\nnsh=true\ntypeset=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          changed="$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
+          match() {
+            if printf '%s\n' "$changed" | grep -Eq "$1"; then
+              echo "true"
+            else
+              echo "false"
+            fi
+          }
+          {
+            echo "rust=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
+            echo "formal=$(match '^(formal/|\.github/workflows/ci\.yml)')"
+            echo "nsh=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|spikes/library/|spikes/epub/|spikes/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
+            echo "typeset=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/superreader-typeset/|spikes/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
+          } >> "$GITHUB_OUTPUT"
+
+  fmt:
+    needs: [changes]
+    runs-on: ubuntu-latest
+    steps:
+      - if: needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
+        with:
+          components: rustfmt
+      - if: needs.changes.outputs.rust == 'true'
+        run: |
+          cargo fmt -p spike-report -p spike-bold-word-starts -p spike-icon -p spike-library -p spike-epub -p spike-pdf -p spike-measure -- --check
+          cargo fmt -p spike-shell -- --check
+          (cd crates/superreader-typeset && cargo fmt -- --check)
+      - if: needs.changes.outputs.rust != 'true'
+        run: echo "No Rust/script changes; skipping rustfmt."
 
   clippy:
+    needs: [changes]
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust 1.98.1
-        run: |
-          rustup toolchain install 1.98.1
-          rustup component add clippy --toolchain 1.98.1
-          rustup default 1.98.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
+        with:
+          components: clippy
+      - if: needs.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
             crates/superreader-typeset
-      - run: cargo clippy --locked -p spike-report --lib -- -D warnings
-      - run: cargo clippy --locked -p spike-bold-word-starts --all-targets -- -D warnings
-      - run: cargo clippy --locked -p spike-icon --all-targets -- -D warnings
-      - run: cargo clippy --locked -p spike-library --all-targets --features fixture -- -D warnings
-      - run: cargo clippy --locked -p spike-epub --all-targets -- -D warnings
-      - run: cargo clippy --locked -p spike-pdf --lib -- -D warnings
-      - run: cargo clippy --locked -p spike-measure --all-targets -- -D warnings
-      # One package, not combined with spike-measure: taffy calc feature conflict.
-      - run: cargo clippy --locked -p spike-shell --all-targets -- -D warnings
-      - run: cargo clippy --locked --all-targets -- -D warnings
-        working-directory: crates/superreader-typeset
+      - if: needs.changes.outputs.rust == 'true'
+        run: |
+          cargo clippy --locked -p spike-report --lib -- -D warnings
+          cargo clippy --locked -p spike-bold-word-starts --all-targets -- -D warnings
+          cargo clippy --locked -p spike-icon --all-targets -- -D warnings
+          cargo clippy --locked -p spike-library --all-targets --features fixture -- -D warnings
+          cargo clippy --locked -p spike-epub --all-targets -- -D warnings
+          cargo clippy --locked -p spike-pdf --lib -- -D warnings
+          cargo clippy --locked -p spike-measure --all-targets -- -D warnings
+          # One package, not combined with spike-measure: taffy calc feature conflict.
+          cargo clippy --locked -p spike-shell --all-targets -- -D warnings
+          (cd crates/superreader-typeset && cargo clippy --locked --all-targets -- -D warnings)
+      - if: needs.changes.outputs.rust != 'true'
+        run: echo "No Rust/script changes; skipping clippy."
 
   test:
+    needs: [changes]
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Detach mount regression
-        run: bash scripts/detach-mount.test.sh
-      - name: Candidate version
-        run: bash scripts/candidate-version.test.sh
-      - name: Reader bundle check tests
-        run: bash scripts/check-reader-bundle.test.sh
-      - name: Justify harvest JS tests
-        run: node spikes/justify/harvest.test.js
-      - name: Install Rust 1.98.1
-        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.rust == 'true'
+        name: Shell script and JS regression tests
+        run: |
+          bash scripts/detach-mount.test.sh
+          bash scripts/candidate-version.test.sh
+          bash scripts/check-reader-bundle.test.sh
+          node spikes/justify/harvest.test.js
+      - if: needs.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
             crates/superreader-typeset
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+      - if: needs.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: nextest
-      - run: cargo nextest run --locked -p spike-report -p spike-epub --lib -E 'not test(fixtures_open_on_chapter_text)'
-      - run: cargo nextest run --locked -p spike-bold-word-starts
-      - run: cargo nextest run --locked -p spike-icon
-      - name: Governance script self-tests
-        run: bash scripts/test-governance-scripts.sh
-      - run: cargo nextest run --locked -p spike-library
-      - name: Fetch pdfium
+      - if: needs.changes.outputs.rust == 'true'
+        run: |
+          cargo nextest run --locked -p spike-report -p spike-epub --lib -E 'not test(fixtures_open_on_chapter_text)'
+          cargo nextest run --locked -p spike-bold-word-starts
+          cargo nextest run --locked -p spike-icon
+          bash scripts/test-governance-scripts.sh
+          cargo nextest run --locked -p spike-library
+      - if: needs.changes.outputs.rust == 'true'
+        name: Fetch pdfium
         run: |
           set -euo pipefail
           arch="$(uname -m)"
@@ -97,317 +143,16 @@ jobs:
             "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
           tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
           test -f /tmp/pdfium/lib/libpdfium.dylib
-      - run: cargo nextest run --locked -p spike-pdf --lib
-      # nsh-platform-macos and objc2 need the macOS SDK on this macos-latest
-      # runner. One package, not the workspace: spike-measure in the same
-      # cargo command unifies taffy's features and fails the build.
-      - name: Shell launch, break origin, and fullscreen decisions
-        env:
-          CARGO_TERM_COLOR: never
+      - if: needs.changes.outputs.rust == 'true'
+        name: PDF and shell unit/material tests
         run: |
-          set -euo pipefail
-          log=$(mktemp)
-          cargo test --locked -p spike-shell --lib -- --test-threads=1 \
-            a_stored_page_does_not_open_the_shelf_launch \
-            an_explicit_file_resumes_its_stored_page \
-            a_reader_forcing_launch_is_not_the_shelf_and_does_not_take_the_place \
-            a_later_pass_keeps_the_origin_and_an_unmarked_pass_stays_unreported \
-            fullscreen_waits_until_the_window_is_up_and_does_not_toggle_twice \
-            epub_open_keeps_the_shelf_scroll_and_returns_the_page \
-            the_default_page_is_the_typesetter_when_it_opens \
-            a_turn_stops_at_the_chapter_ends \
-            a_point_maps_into_the_paperback_page \
-            selection_tints_paper_and_the_caret_is_ink \
-            a_raster_keeps_its_aspect_inside_a_wider_page \
-            pdf_open_keeps_the_shelf_scroll_and_returns_the_page \
-            leave_keys_skip_editing_and_immersive \
-            an_empty_path_and_a_bad_offset_do_not_move_the_shelf \
-            the_shell_shows_the_library_or_the_existing_reader \
-            a_wheel_on_the_reader_reaches_the_page_and_returns_to_the_shelf \
-            a_file_open_while_running_switches_books_and_refuses_a_bad_file \
-            a_page_key_turns_one_page_and_stops_at_the_ends \
-            a_click_on_the_page_edge_turns_and_the_middle_does_not \
-            a_reopen_keeps_the_sentence_on_the_same_page \
-            a_stored_sentence_round_trips \
-            a_chapter_choice_lands_on_that_sentence_and_returns \
-            a_book_link_lands_on_the_sentence_and_returns \
-            a_pending_fragment_keeps_the_origin_sentence \
-            a_page_link_click_posts_the_character_offset \
-            a_blocked_page_eases_back_to_the_same_column \
-            a_blocked_ease_leaves_the_stored_sentence \
-            a_fragment_waits_for_a_rect_then_posts_the_offset \
-            a_reading_window_keeps_the_page_inside_the_card \
-            reading_chrome_follows_the_pointer_and_drops_a_stale_hide \
-            a_plain_launch_ignores_a_leftover_blur_file_and_writes_no_log \
-            a_killed_verify_session_does_not_reach_the_next_plain_launch \
-            the_status_log_stops_at_the_cap_and_stays_there \
-            a_session_id_with_a_path_is_not_a_session \
-            a_root_control_file_does_not_steer_a_launch_without_a_session \
-            chinese_footer_matches_the_books_line \
-            space_and_shift_space_use_the_existing_page_turn \
-            a_title_or_author_query_filters_the_shelf_and_clears \
-            a_trackpad_swipe_follows_cancels_and_commits_once \
-            a_key_during_the_release_still_turns \
-            a_direct_file_arms_the_wheel_without_the_shelf \
-            a_release_stays_open_until_chapter_or_resize_cancels_it \
-            a_reveal_during_the_release_does_not_post \
-            a_delayed_reveal_does_not_let_the_lift_replace_the_pin \
-            a_second_finger_key_keeps_the_committed_page \
-            a_commit_post_names_its_token_and_a_second_finger_key_does_not_drop_it \
-            a_long_chapter_commit_is_never_dropped \
-            a_second_commit_and_a_long_chapter_post_every_token \
-            a_finished_page_is_saved_before_chapter_or_resize \
-            a_finished_swipe_is_the_place_a_later_open_reads \
-            a_page_resume_does_not_store_the_columns_it_crosses \
-            a_resume_walk_ends_when_the_reader_moves \
-            a_taken_turn_is_the_page_the_resume_stops_on \
-            a_resize_keeps_the_saved_page_until_the_anchor_lands \
-            a_hold_reads_the_column_character \
-            the_margin_keeps_its_state_across_818_and_the_narrow_page_stays \
-            a_column_mode_does_not_move_the_page_frame \
-            a_place_jump_keeps_the_first_origin \
-            a_pdf_slide_keeps_the_departing_page_until_it_lands \
-            a_pdf_turn_writes_the_landed_page_and_drops_a_changed_book \
-            a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands \
-            a_typeset_finger_follows_the_webview_lift \
-            a_new_book_drops_the_flying_token_and_saves_its_own_page \
-            the_last_contents_choice_keeps_its_place_when_the_previous_document_posts \
-            a_same_chapter_choice_keeps_its_sentence_when_the_old_turn_arrives \
-            a_dismissed_book_does_not_write_the_book_now_open \
-            the_last_pdf_contents_page_retires_the_glide_and_is_the_saved_page \
-            a_covered_page_turns_on_the_visible_edge \
-            live_resize_publishes_from_layout_in_common_modes \
-            immersive_reading_keeps_the_page_across_escape_resize_and_fullscreen \
-            an_immersive_ease_refits_once_and_drops_the_flying_page \
-            margin_card_tokens_match_the_layout \
-            a_wheel_on_the_margin_stays_with_the_cards \
-            the_margin_keeps_the_departing_page_and_maps_its_line \
-            a_broken_annotation_store_keeps_its_error \
-            return_saves_the_margin_note_and_keeps_a_failed_draft \
-            commit_card_updates_and_replies_through_the_support_file \
-            a_second_draft_stays_visible_and_the_card_still_opens \
-            a_closed_drawer_or_the_shelf_ends_composition_and_return_saves \
-            a_selection_with_a_page_is_not_a_column_report \
-            a_node_selection_posts_scalars_and_a_reflow_remeasures \
-            shelf_enter_and_leave_follow_the_cosine \
-            a_reverse_continues_from_the_current_progress \
-            the_last_book_lands_and_a_missed_book_keeps_its_draft \
-            the_cover_keeps_its_aspect_inside_each_window \
-            a_narrow_window_does_not_squeeze_the_page \
-            an_idle_pass_does_not_change_the_immersive_frame \
-            a_continue_click_uses_that_card_and_a_shelf_click_uses_the_grid \
-            the_immersive_landing_tick_is_emitted_after_the_trip_stops \
-            the_clicked_cover_uses_the_shelf_that_is_showing \
-            the_flight_starts_on_the_painted_cover \
-            a_filtered_click_uses_the_painted_cover \
-            a_file_open_does_not_keep_the_previous_cover \
-            the_shelf_picture_owns_the_flight \
-            a_pdf_goto_click_lands_on_the_page_and_keeps_one_return \
-            an_outline_choice_lands_on_that_page_and_returns \
-            the_reading_window_offers_a_back_control_and_all_books \
-            a_sidebar_reverse_keeps_the_departing_card \
-            the_base_is_behind_window_vibrancy_unless_immersive_or_solid \
-            glass_is_only_on_macos_26_and_otherwise_a_visual_effect \
-            reduce_transparency_makes_the_plates_opaque \
-            cards_paper_and_margin_cards_stay_opaque_white \
-            the_card_inset_is_six_on_every_side_and_immersive_is_flush \
-            reduce_motion_skips_the_ease_and_lands_on_the_same_frame \
-            the_margin_column_eases_open_and_closed_on_the_cosine \
-            a_margin_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_margin_column \
-            an_immersive_trip_keeps_the_margin_from_starting_its_own \
-            a_shelf_flight_keeps_a_margin_toggle_from_easing \
-            the_sidebar_eases_open_and_closed_on_the_cosine \
-            a_sidebar_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_sidebar \
-            an_immersive_or_shelf_flight_keeps_the_sidebar_from_easing \
-            a_margin_trip_keeps_the_sidebar_on_the_page_edge \
-            the_back_control_stays_clear_of_the_sidebar_toggle \
-            the_chat_panel_eases_open_and_closed_on_the_cosine \
-            a_chat_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_chat_panel \
-            a_narrow_window_does_not_start_a_chat_trip \
-            a_cover_flight_keeps_the_chat_from_easing \
-            a_page_jump_retargets_on_the_cosine \
-            a_page_jump_reverses_from_the_current_pose \
-            reduce_motion_snaps_a_page_jump \
-            remaining_covers_travel_on_the_cosine \
-            a_second_query_retargets_from_the_current_pose \
-            reduce_motion_snaps_the_cover_grid \
-            leaving_and_entering_covers_stay_off_the_traveling_seats \
-            a_resize_snaps_the_cover_grid_without_a_trip \
-            the_cover_clock_starts_when_the_grid_is_sampled \
-            a_hovered_card_grows_on_the_cosine \
-            a_mid_trip_focus_change_retargets_from_the_current_height \
-            reduce_motion_snaps_the_annotation_card \
-            neighbors_and_scroll_follow_the_easing_height \
-            a_reflow_snaps_the_card_height_without_a_trip \
-            the_annotation_clock_starts_when_the_height_is_sampled \
-            a_hover_keeps_the_painted_card_on_its_current_height \
-            a_file_open_keeps_the_reading_card_and_fades_the_body \
-            a_file_open_reverses_from_the_current_body \
-            reduce_motion_snaps_a_file_open \
-            the_source_menu_grows_from_the_button_on_the_cosine \
-            a_source_menu_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_source_menu \
-            a_second_close_keeps_the_menu_cosine \
-            reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
-            reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha \
-            | tee "$log"
-          for name in \
-            a_stored_page_does_not_open_the_shelf_launch \
-            an_explicit_file_resumes_its_stored_page \
-            a_reader_forcing_launch_is_not_the_shelf_and_does_not_take_the_place \
-            a_later_pass_keeps_the_origin_and_an_unmarked_pass_stays_unreported \
-            fullscreen_waits_until_the_window_is_up_and_does_not_toggle_twice \
-            epub_open_keeps_the_shelf_scroll_and_returns_the_page \
-            the_default_page_is_the_typesetter_when_it_opens \
-            a_turn_stops_at_the_chapter_ends \
-            a_point_maps_into_the_paperback_page \
-            selection_tints_paper_and_the_caret_is_ink \
-            a_raster_keeps_its_aspect_inside_a_wider_page \
-            pdf_open_keeps_the_shelf_scroll_and_returns_the_page \
-            leave_keys_skip_editing_and_immersive \
-            an_empty_path_and_a_bad_offset_do_not_move_the_shelf \
-            the_shell_shows_the_library_or_the_existing_reader \
-            a_wheel_on_the_reader_reaches_the_page_and_returns_to_the_shelf \
-            a_file_open_while_running_switches_books_and_refuses_a_bad_file \
-            a_page_key_turns_one_page_and_stops_at_the_ends \
-            a_click_on_the_page_edge_turns_and_the_middle_does_not \
-            a_reopen_keeps_the_sentence_on_the_same_page \
-            a_stored_sentence_round_trips \
-            a_chapter_choice_lands_on_that_sentence_and_returns \
-            a_book_link_lands_on_the_sentence_and_returns \
-            a_pending_fragment_keeps_the_origin_sentence \
-            a_page_link_click_posts_the_character_offset \
-            a_blocked_page_eases_back_to_the_same_column \
-            a_blocked_ease_leaves_the_stored_sentence \
-            a_fragment_waits_for_a_rect_then_posts_the_offset \
-            a_reading_window_keeps_the_page_inside_the_card \
-            reading_chrome_follows_the_pointer_and_drops_a_stale_hide \
-            a_plain_launch_ignores_a_leftover_blur_file_and_writes_no_log \
-            a_killed_verify_session_does_not_reach_the_next_plain_launch \
-            the_status_log_stops_at_the_cap_and_stays_there \
-            a_session_id_with_a_path_is_not_a_session \
-            a_root_control_file_does_not_steer_a_launch_without_a_session \
-            chinese_footer_matches_the_books_line \
-            space_and_shift_space_use_the_existing_page_turn \
-            a_title_or_author_query_filters_the_shelf_and_clears \
-            a_trackpad_swipe_follows_cancels_and_commits_once \
-            a_key_during_the_release_still_turns \
-            a_direct_file_arms_the_wheel_without_the_shelf \
-            a_release_stays_open_until_chapter_or_resize_cancels_it \
-            a_reveal_during_the_release_does_not_post \
-            a_delayed_reveal_does_not_let_the_lift_replace_the_pin \
-            a_second_finger_key_keeps_the_committed_page \
-            a_commit_post_names_its_token_and_a_second_finger_key_does_not_drop_it \
-            a_long_chapter_commit_is_never_dropped \
-            a_second_commit_and_a_long_chapter_post_every_token \
-            a_finished_page_is_saved_before_chapter_or_resize \
-            a_finished_swipe_is_the_place_a_later_open_reads \
-            a_page_resume_does_not_store_the_columns_it_crosses \
-            a_resume_walk_ends_when_the_reader_moves \
-            a_taken_turn_is_the_page_the_resume_stops_on \
-            a_resize_keeps_the_saved_page_until_the_anchor_lands \
-            a_hold_reads_the_column_character \
-            the_margin_keeps_its_state_across_818_and_the_narrow_page_stays \
-            a_column_mode_does_not_move_the_page_frame \
-            a_place_jump_keeps_the_first_origin \
-            a_pdf_slide_keeps_the_departing_page_until_it_lands \
-            a_pdf_turn_writes_the_landed_page_and_drops_a_changed_book \
-            a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands \
-            a_typeset_finger_follows_the_webview_lift \
-            a_new_book_drops_the_flying_token_and_saves_its_own_page \
-            the_last_contents_choice_keeps_its_place_when_the_previous_document_posts \
-            a_same_chapter_choice_keeps_its_sentence_when_the_old_turn_arrives \
-            a_dismissed_book_does_not_write_the_book_now_open \
-            the_last_pdf_contents_page_retires_the_glide_and_is_the_saved_page \
-            a_covered_page_turns_on_the_visible_edge \
-            live_resize_publishes_from_layout_in_common_modes \
-            immersive_reading_keeps_the_page_across_escape_resize_and_fullscreen \
-            an_immersive_ease_refits_once_and_drops_the_flying_page \
-            margin_card_tokens_match_the_layout \
-            a_wheel_on_the_margin_stays_with_the_cards \
-            the_margin_keeps_the_departing_page_and_maps_its_line \
-            a_broken_annotation_store_keeps_its_error \
-            return_saves_the_margin_note_and_keeps_a_failed_draft \
-            commit_card_updates_and_replies_through_the_support_file \
-            a_second_draft_stays_visible_and_the_card_still_opens \
-            a_closed_drawer_or_the_shelf_ends_composition_and_return_saves \
-            a_selection_with_a_page_is_not_a_column_report \
-            a_node_selection_posts_scalars_and_a_reflow_remeasures \
-            shelf_enter_and_leave_follow_the_cosine \
-            a_reverse_continues_from_the_current_progress \
-            the_last_book_lands_and_a_missed_book_keeps_its_draft \
-            the_cover_keeps_its_aspect_inside_each_window \
-            a_narrow_window_does_not_squeeze_the_page \
-            an_idle_pass_does_not_change_the_immersive_frame \
-            a_continue_click_uses_that_card_and_a_shelf_click_uses_the_grid \
-            the_immersive_landing_tick_is_emitted_after_the_trip_stops \
-            the_clicked_cover_uses_the_shelf_that_is_showing \
-            the_flight_starts_on_the_painted_cover \
-            a_filtered_click_uses_the_painted_cover \
-            a_file_open_does_not_keep_the_previous_cover \
-            the_shelf_picture_owns_the_flight \
-            a_pdf_goto_click_lands_on_the_page_and_keeps_one_return \
-            an_outline_choice_lands_on_that_page_and_returns \
-            the_reading_window_offers_a_back_control_and_all_books \
-            a_sidebar_reverse_keeps_the_departing_card \
-            the_base_is_behind_window_vibrancy_unless_immersive_or_solid \
-            glass_is_only_on_macos_26_and_otherwise_a_visual_effect \
-            reduce_transparency_makes_the_plates_opaque \
-            cards_paper_and_margin_cards_stay_opaque_white \
-            the_card_inset_is_six_on_every_side_and_immersive_is_flush \
-            reduce_motion_skips_the_ease_and_lands_on_the_same_frame \
-            the_margin_column_eases_open_and_closed_on_the_cosine \
-            a_margin_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_margin_column \
-            an_immersive_trip_keeps_the_margin_from_starting_its_own \
-            a_shelf_flight_keeps_a_margin_toggle_from_easing \
-            the_sidebar_eases_open_and_closed_on_the_cosine \
-            a_sidebar_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_sidebar \
-            an_immersive_or_shelf_flight_keeps_the_sidebar_from_easing \
-            a_margin_trip_keeps_the_sidebar_on_the_page_edge \
-            the_back_control_stays_clear_of_the_sidebar_toggle \
-            the_chat_panel_eases_open_and_closed_on_the_cosine \
-            a_chat_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_chat_panel \
-            a_narrow_window_does_not_start_a_chat_trip \
-            a_cover_flight_keeps_the_chat_from_easing \
-            a_page_jump_retargets_on_the_cosine \
-            a_page_jump_reverses_from_the_current_pose \
-            reduce_motion_snaps_a_page_jump \
-            remaining_covers_travel_on_the_cosine \
-            a_second_query_retargets_from_the_current_pose \
-            reduce_motion_snaps_the_cover_grid \
-            leaving_and_entering_covers_stay_off_the_traveling_seats \
-            a_resize_snaps_the_cover_grid_without_a_trip \
-            the_cover_clock_starts_when_the_grid_is_sampled \
-            a_hovered_card_grows_on_the_cosine \
-            a_mid_trip_focus_change_retargets_from_the_current_height \
-            reduce_motion_snaps_the_annotation_card \
-            neighbors_and_scroll_follow_the_easing_height \
-            a_reflow_snaps_the_card_height_without_a_trip \
-            the_annotation_clock_starts_when_the_height_is_sampled \
-            a_hover_keeps_the_painted_card_on_its_current_height \
-            a_file_open_keeps_the_reading_card_and_fades_the_body \
-            a_file_open_reverses_from_the_current_body \
-            reduce_motion_snaps_a_file_open \
-            the_source_menu_grows_from_the_button_on_the_cosine \
-            a_source_menu_toggle_reverses_from_the_current_pose \
-            reduce_motion_snaps_the_source_menu \
-            a_second_close_keeps_the_menu_cosine \
-            reduce_motion_skips_the_shelf_flight_and_lands_on_the_same_seat \
-            reduce_motion_snaps_the_reading_chrome_to_its_landed_alpha
-          do
-            grep -E "test .*(::)?${name} \\.\\.\\. ok$" "$log"
-          done
-      - name: Shell settings store unit tests
-        run: "cargo nextest run --locked -p spike-shell --lib settings::store::"
-      - name: Shell material host
-        run: cargo test --locked -p spike-shell --test material_host
-      - name: Cache typesetter fixture fonts
+          cargo nextest run --locked -p spike-pdf --lib
+          # One package, not the workspace: spike-measure unifies taffy's calc feature.
+          cargo nextest run --locked -p spike-shell --lib --test-threads 1 \
+            -E 'not test(a_minimum_window_hides_chat_and_keeps_two_columns)'
+          cargo test --locked -p spike-shell --test material_host
+      - if: needs.changes.outputs.rust == 'true'
+        name: Cache typesetter fixture fonts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -417,62 +162,73 @@ jobs:
             /tmp/superreader-fixtures/EBGaramond-BoldItalic.ttf
             /tmp/superreader-fixtures/NotoSerifCJKsc-Regular.otf
           key: typesetter-fonts-${{ hashFiles('scripts/fixtures-fonts.sh') }}
-      - name: Fetch typesetter fonts
+      - if: needs.changes.outputs.rust == 'true'
+        name: Fetch typesetter fonts
         run: bash scripts/fixtures-fonts.sh
-      - name: Cache typesetter books
+      - if: needs.changes.outputs.rust == 'true'
+        name: Cache typesetter books
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             /tmp/superreader-fixtures/pride-se.epub
             /tmp/superreader-fixtures/zhaohua.epub
           key: typesetter-books-${{ hashFiles('scripts/fixtures-epubs.sh') }}
-      - name: Fetch admitted books (SHA-256 verified)
+      - if: needs.changes.outputs.rust == 'true'
+        name: Fetch admitted books (SHA-256 verified)
         run: bash scripts/fixtures-epubs.sh
-      - name: Admitted chapter is the 范愛農 document
-        run: python3 spikes/epub/fixtures/check_zhaohua.py
-      - name: Open the admitted chapter
+      - if: needs.changes.outputs.rust == 'true'
+        name: Admitted chapter and typesetter tests
         env:
           CARGO_TERM_COLOR: never
         run: |
           set -euo pipefail
+          python3 spikes/epub/fixtures/check_zhaohua.py
           log=$(mktemp)
           cargo test --locked -p spike-epub --lib fixtures_open_on_chapter_text -- --nocapture | tee "$log"
-          grep -E "test .*fixtures_open_on_chapter_text \\.\\.\\. ok$" "$log"
-      - run: cargo nextest run --locked
-        working-directory: crates/superreader-typeset
+          grep -E "test .*fixtures_open_on_chapter_text \.\.\. ok$" "$log"
+          (cd crates/superreader-typeset && cargo nextest run --locked)
+      - if: needs.changes.outputs.rust != 'true'
+        run: echo "No Rust/script changes; skipping test suite."
 
   doc:
-    runs-on: macos-latest
+    needs: [changes]
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust 1.98.1
-        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
             .
             crates/superreader-typeset
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
-        working-directory: crates/superreader-typeset
+      - if: needs.changes.outputs.rust == 'true'
+        run: |
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
+          (cd crates/superreader-typeset && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps)
+      - if: needs.changes.outputs.rust != 'true'
+        run: echo "No Rust/script changes; skipping rustdoc."
 
   deny:
-    runs-on: macos-latest
+    needs: [changes]
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust 1.98.1
-        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - if: needs.changes.outputs.rust == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
+      - if: needs.changes.outputs.rust == 'true'
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
-          workspaces: |
-            .
-            crates/superreader-typeset
-      - name: Install cargo-deny
-        run: cargo install cargo-deny --locked
-      - run: cargo deny --config deny.toml check
-        working-directory: ${{ github.workspace }}
-      - run: cargo deny --config ../../deny.toml check
-        working-directory: crates/superreader-typeset
+          tool: cargo-deny
+      - if: needs.changes.outputs.rust == 'true'
+        run: |
+          cargo deny --config deny.toml check
+          (cd crates/superreader-typeset && cargo deny --config ../../deny.toml check)
+      - if: needs.changes.outputs.rust != 'true'
+        run: echo "No Rust/script changes; skipping cargo-deny."
 
   no-fast-models:
     runs-on: ubuntu-latest
@@ -508,24 +264,26 @@ jobs:
           done
 
   bold-word-starts-ip:
-    runs-on: macos-latest
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust 1.98.1
-        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
+      - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
       - run: sh scripts/lint-bold-word-starts.sh
 
   governance:
-    runs-on: macos-latest
+    needs: [changes]
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Install Rust 1.98.1
-        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
+      - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |
@@ -554,6 +312,8 @@ jobs:
         run: cargo check --manifest-path fuzz/Cargo.toml
 
   formal-check:
+    needs: [changes]
+    if: needs.changes.outputs.formal == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -563,23 +323,27 @@ jobs:
       - name: Install Quint
         run: npm install -g @informalsystems/quint@0.35.0
       - name: Typecheck and simulate formal specs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           quint typecheck formal/settings_persistence.qnt
           quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
 
   nsh-test:
+    needs: [changes]
+    if: needs.changes.outputs.nsh == 'true'
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust 1.98.1
-        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
+      - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: .
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: "0.8.0"
+          cache: "true"
       - name: Verify NSH CLI version
         run: nsh --version
       - name: Fetch pdfium
@@ -621,12 +385,13 @@ jobs:
           SUPERREADER_LIBRARY="$deny_dir" nsh test shell.access.test.tsx
 
   macos:
+    needs: [changes]
+    if: needs.changes.outputs.typeset == 'true'
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install Rust 1.98.1
-        run: rustup toolchain install 1.98.1 && rustup default 1.98.1
+      - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: |

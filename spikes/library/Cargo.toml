@@ -23,7 +23,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 
 [dev-dependencies]
 tempfile = "3"
-nsh-core = "=0.8.0"
+nsh-core = "=0.9.0"
 
 [lints]
 workspace = true

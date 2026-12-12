@@ -26,7 +26,7 @@ Use outline, stroke 1.25, and radius 2. Use solid only for a selected or active 
 
 Do not call `request_icon`, `report_icon`, or `fix_icon` unless two phrasings both fail. Those three write to the remote server.
 
-NSH is pinned at **0.8.0** in `apps/macos/Cargo.toml` for the desktop shell. See [docs/nsh.md](docs/nsh.md).
+NSH is pinned at **0.9.0** in `apps/macos/Cargo.toml` for the desktop shell. See [docs/nsh.md](docs/nsh.md).
 
 ## Verification
 

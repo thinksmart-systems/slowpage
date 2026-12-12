@@ -59,13 +59,13 @@ fn chat_shown(current: crate::form::Form) -> bool {
 
 /// Registers Library section semantic controls on the active `AgentRegistry`.
 pub fn register_agent_controls(
-    registry: &nsh_ui_nsh::AgentRegistry,
+    registry: &nsh_ui_sdk::AgentRegistry,
     handles: &crate::agent_bridge::BridgeHandles,
 ) {
     use std::collections::BTreeMap;
 
     use nsh_core::prelude::untracked;
-    use nsh_ui_nsh::{
+    use nsh_ui_sdk::{
         register_control, use_input_parts, use_switch_parts, use_tabs_parts, with_agent_scope,
         ActionOutcome, AgentItem, AgentScope, ComponentDescriptor, InputPartsConfig,
         RovingOrientation, SwitchPartsConfig, TabsPartsConfig,

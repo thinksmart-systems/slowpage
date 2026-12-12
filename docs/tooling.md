@@ -4,7 +4,7 @@ Slowpage uses **Rust and shell** for repo automation. **`just`** at the reposito
 
 - **Workspace root (`Cargo.toml`)**: `apps/macos` (`spike-shell`), `spikes/report`, `spikes/pdf`, `spikes/epub`, `spikes/measure`, `spikes/bold-word-starts`, `spikes/icon`, and `spikes/library`.
 - **Excluded from the root workspace**: `crates/superreader-typeset` (independent Cargo graph) and `fuzz`.
-- **Workspace isolation**: Never combine `spike-shell` and `spike-measure` in a single `cargo` invocation (`taffy` `calc` feature conflict).
+- **Package checks**: Follow `justfile`, CI, and `scripts/verify`: run `spike-shell` and `spike-measure` in separate Cargo invocations. The old shared `taffy` feature conflict no longer applies: the EPUB stack enables `calc` on `taffy` 0.15, while NSH uses 0.16.
 
 ## `just` recipes
 
@@ -31,7 +31,7 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-t
 | `just clean-worktrees` | `scripts/cleanup-worktrees.sh` |
 | `just app` / `just dmg` / `just install` | Package `Slowpage.app`, build DMG, or install locally |
 
-Requires Rust **1.98.1** (`rust-toolchain.toml`) and, on macOS for full verify, NSH **0.8.0** (`apps/macos/Cargo.toml`) plus fixtures from `spikes/fetch-fixtures.sh`.
+Use the Rust version in `rust-toolchain.toml`. NSH CLI/core compatibility is pinned in CI and `apps/macos/Cargo.toml` (0.9.0); `nsh-ui-sdk` is versioned separately (0.11). Full macOS verify also needs fixtures from `spikes/fetch-fixtures.sh`.
 
 ### Verify serialization (morris-mac)
 

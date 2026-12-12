@@ -90,7 +90,7 @@ jobs:
           cargo clippy --locked -p spike-epub --all-targets -- -D warnings
           cargo clippy --locked -p spike-pdf --lib -- -D warnings
           cargo clippy --locked -p spike-measure --all-targets -- -D warnings
-          # One package, not combined with spike-measure: taffy calc feature conflict.
+          # Match the package-specific checks in justfile.
           cargo clippy --locked -p spike-shell --all-targets -- -D warnings
           (cd crates/superreader-typeset && cargo clippy --locked --all-targets -- -D warnings)
       - if: needs.changes.outputs.rust != 'true'
@@ -147,7 +147,7 @@ jobs:
         name: PDF and shell unit/material tests
         run: |
           cargo nextest run --locked -p spike-pdf --lib
-          # One package, not the workspace: spike-measure unifies taffy's calc feature.
+          # Run the release shell build without also building unrelated workspace packages.
           cargo nextest run --locked -p spike-shell --lib --test-threads 1 \
             -E 'not test(a_minimum_window_hides_chat_and_keeps_two_columns)'
           cargo test --locked -p spike-shell --test material_host

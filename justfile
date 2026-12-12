@@ -86,7 +86,8 @@ formal-check:
         exit 1
     fi
     quint typecheck formal/settings_persistence.qnt
-    quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+    quint test --backend=typescript formal/settings_persistence.qnt
+    quint run --backend=typescript formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
 
 fuzz-check:
     cargo check --manifest-path fuzz/Cargo.toml

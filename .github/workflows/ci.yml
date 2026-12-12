@@ -42,7 +42,7 @@ jobs:
           }
           {
             echo "rust=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
-            echo "formal=$(match '^(formal/|\.github/workflows/ci\.yml)')"
+            echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml$)')"
             echo "nsh=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|spikes/library/|spikes/epub/|spikes/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
             echo "typeset=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/superreader-typeset/|spikes/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
           } >> "$GITHUB_OUTPUT"
@@ -320,14 +320,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
+      - uses: taiki-e/install-action@just
       - name: Install Quint
         run: npm install -g @informalsystems/quint@0.35.0
-      - name: Typecheck and simulate formal specs
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          quint typecheck formal/settings_persistence.qnt
-          quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+      - name: Typecheck, replay, and simulate formal specs
+        run: just formal-check
 
   nsh-test:
     needs: [changes]

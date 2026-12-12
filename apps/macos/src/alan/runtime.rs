@@ -15,26 +15,30 @@ impl ToolPolicyHook for NoActions {
 }
 
 pub(super) fn recall(query: &str) -> Vec<String> {
-    use alan_agent_engine::{
-        list_existing_memory_domains, search_memory_domains, DomainRecallScope, MemoryDomain,
-    };
     let Ok(root) = alan_os_host::SystemStorePaths::detect().and_then(|store| store.memory_stores())
     else {
         return vec![];
+    };
+    recall_in(&root, query)
+}
+
+pub(super) fn recall_in(root: &std::path::Path, query: &str) -> Vec<String> {
+    use alan_agent_engine::{
+        list_existing_memory_domains, search_memory_domains, DomainRecallScope, MemoryDomain,
     };
     let mut domains = vec![
         MemoryDomain::Personal,
         MemoryDomain::Default,
         MemoryDomain::Continuity,
     ];
-    if let Ok(available) = list_existing_memory_domains(&root) {
+    if let Ok(available) = list_existing_memory_domains(root) {
         domains.extend(
             available
                 .into_iter()
                 .filter(|d| matches!(d, MemoryDomain::App(_))),
         );
     }
-    search_memory_domains(&root, &DomainRecallScope::Explicit(domains), query, None, 4)
+    search_memory_domains(root, &DomainRecallScope::Explicit(domains), query, None, 4)
         .unwrap_or_default()
         .into_iter()
         .map(|hit| hit.snippet.chars().take(360).collect())
@@ -118,33 +122,38 @@ fn run(source: LlmSource, system: &str, text: String, schema: Option<Value>) -> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn embedded_turn_reassembles_only_the_answer() {
-        let provider =
-            alan_llm::MockLlmProvider::new().with_response(alan_llm::GenerationResponse {
-                content: "read this".into(),
-                thinking: None,
-                thinking_signature: None,
-                redacted_thinking: vec![],
-                tool_calls: vec![],
-                usage: None,
-                finish_reason: Some("stop".into()),
-                provider_response_id: None,
-                provider_response_status: None,
-                warnings: vec![],
-            });
-        let source = LlmSource::Client(alan_os_host::embed::LlmClient::new(provider));
-        assert_eq!(
-            run(
-                source,
-                "Answer briefly.",
-                "What should I read?".into(),
-                None
-            )
-            .expect("host"),
-            "read this"
-        );
-    }
+pub(super) fn mock_turn(
+    content: String,
+    system: &str,
+    text: String,
+    schema: Option<Value>,
+) -> Result<String, ()> {
+    let provider = alan_llm::MockLlmProvider::new().with_response(alan_llm::GenerationResponse {
+        content,
+        thinking: None,
+        thinking_signature: None,
+        redacted_thinking: vec![],
+        tool_calls: vec![],
+        usage: None,
+        finish_reason: Some("stop".into()),
+        provider_response_id: None,
+        provider_response_status: None,
+        warnings: vec![],
+    });
+    let source = LlmSource::Client(alan_os_host::embed::LlmClient::new(provider));
+    run(source, system, text, schema)
+}
+
+#[test]
+fn embedded_turn_reassembles_only_the_answer() {
+    assert_eq!(
+        mock_turn(
+            "read this".into(),
+            "Answer briefly.",
+            "What should I read?".into(),
+            None
+        )
+        .expect("host"),
+        "read this"
+    );
 }

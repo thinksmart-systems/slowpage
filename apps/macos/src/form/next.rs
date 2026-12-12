@@ -22,7 +22,7 @@ pub(super) struct Next {
 }
 
 pub(crate) fn install(history: Signal<Vec<ReadingRecord>>) {
-    provide_context(Next {
+    let nav = Next {
         active: signal(false),
         history,
         source: signal(String::new()),
@@ -34,6 +34,20 @@ pub(crate) fn install(history: Signal<Vec<ReadingRecord>>) {
         notes: signal(true),
         state: signal(ResultState::Idle),
         generation: signal(0),
+    };
+    provide_context(nav);
+    let previous = RefCell::new(None);
+    // Changes to the source, prompt or permissions invalidate visible answers
+    // and any response still in flight, without initiating another turn.
+    effect(move || {
+        let inputs = (nav.source.get(), nav.request());
+        if previous
+            .replace(Some(inputs.clone()))
+            .is_some_and(|prior| prior != inputs)
+            && nav.state.get_untracked() != ResultState::Idle
+        {
+            nav.clear();
+        }
     });
 }
 
@@ -48,6 +62,23 @@ pub(super) fn entry(path: String) -> AnyElement {
 }
 
 impl Next {
+    fn request(self) -> Request {
+        Request {
+            question: self.question.get(),
+            time: self.time.get(),
+            energy: self.energy.get(),
+            notes: self.notes.get(),
+            memory: self.memory.get(),
+        }
+    }
+    fn complete(self, stamp: u64, result: Result<Vec<Pick>, ()>) {
+        if self.generation.try_get() == Some(stamp) {
+            self.state.try_set(match result {
+                Ok(picks) => ResultState::Ready(picks),
+                Err(()) => ResultState::Failed,
+            });
+        }
+    }
     fn clear(&self) {
         self.generation.update(|id| *id = id.wrapping_add(1));
         self.state.set(ResultState::Idle);
@@ -326,96 +357,91 @@ pub(super) fn screen(
                 || text("未能保存，请再试一次。"),
             ));
     }
-    let field = nsh_core::element::input()
-        .key("next-question")
-        .w_full()
-        .h(px(40.0))
-        .px(px(12.0))
-        .rounded(px(9.0))
-        .bg(wash(0.045))
-        .text_size(px(15.0))
-        .text_color(ink())
-        .placeholder("最近在想什么？也可以留空")
-        .value(move || question.get())
-        .on_change(move |s: &str| question.set(s.into()));
-    let submit = books.clone();
-    let controls = view()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(field)
-        .child(options(
-            "next-time",
-            time,
-            "时间",
-            &["15 分钟", "半小时", "一小时", "不限"],
-        ))
-        .child(options(
-            "next-energy",
-            energy,
-            "精力",
-            &["想轻松些", "可以专注", "随意"],
-        ))
-        .child(
-            view()
+    let available = books.clone();
+    column = column.child(when(
+        move || !matches!(state.get(), ResultState::Ready(_)),
+        move || {
+            let books = &available;
+            let field = nsh_core::element::input()
+                .key("next-question")
+                .w_full()
+                .h(px(40.0))
+                .px(px(12.0))
+                .rounded(px(9.0))
+                .bg(wash(0.045))
+                .text_size(px(15.0))
+                .text_color(ink())
+                .placeholder("最近在想什么？也可以留空")
+                .value(move || question.get())
+                .on_change(move |s: &str| question.set(s.into()));
+            let submit = books.clone();
+            let controls = view()
                 .flex()
-                .flex_row()
-                .gap(px(7.0))
-                .child(preference("next-notes", "参考笔记", "不用笔记", notes))
-                .child(preference(
-                    "next-memory",
-                    "参考个人记忆",
-                    "不用个人记忆",
-                    memory,
-                )),
-        )
-        .child(
-            text("将馆藏、进度及选中的相关摘录交给 Alan 当前连接的模型。")
-                .text_size(px(12.0))
-                .text_color(icon_ink())
-                .line_height(px(18.0)),
-        )
-        .child(view().flex().flex_row().mt(px(8.0)).child(dynamic(move || {
-            let submit = submit.clone();
-            if state.get() == ResultState::Loading {
-                return view()
-                    .w(px(150.0))
-                    .h(px(36.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(text("正在选书…"))
-                    .into_element();
-            }
-            home::button("请 Alan 选书", true, move || {
-                if state.get() == ResultState::Loading {
-                    return;
-                }
-                let req = Request {
-                    question: question.get(),
-                    time: time.get(),
-                    energy: energy.get(),
-                    notes: notes.get(),
-                    memory: memory.get(),
-                };
-                let books = submit.clone();
-                let stamp = generation.get();
-                state.set(ResultState::Loading);
-                owner.run(|| {
-                    spawn(async move {
-                        let result = blocking(move || alan::recommend(&books, &req)).await;
-                        if generation.try_get() != Some(stamp) {
+                .flex_col()
+                .gap(px(8.0))
+                .child(field)
+                .child(options(
+                    "next-time",
+                    time,
+                    "时间",
+                    &["15 分钟", "半小时", "一小时", "不限"],
+                ))
+                .child(options(
+                    "next-energy",
+                    energy,
+                    "精力",
+                    &["想轻松些", "可以专注", "随意"],
+                ))
+                .child(
+                    view()
+                        .flex()
+                        .flex_row()
+                        .gap(px(7.0))
+                        .child(preference("next-notes", "参考笔记", "不用笔记", notes))
+                        .child(preference(
+                            "next-memory",
+                            "参考个人记忆",
+                            "不用个人记忆",
+                            memory,
+                        )),
+                )
+                .child(
+                    text("将馆藏、进度及选中的相关摘录交给 Alan 当前连接的模型。")
+                        .text_size(px(12.0))
+                        .text_color(icon_ink())
+                        .line_height(px(18.0)),
+                )
+                .child(view().flex().flex_row().mt(px(8.0)).child(dynamic(move || {
+                    let submit = submit.clone();
+                    if state.get() == ResultState::Loading {
+                        return view()
+                            .w(px(150.0))
+                            .h(px(36.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(text("正在选书…"))
+                            .into_element();
+                    }
+                    home::button("请 Alan 选书", true, move || {
+                        if state.get() == ResultState::Loading {
                             return;
                         }
-                        state.try_set(match result {
-                            Ok(Ok(picks)) => ResultState::Ready(picks),
-                            _ => ResultState::Failed,
+                        let req = nav.request();
+                        let books = submit.clone();
+                        let stamp = generation.get();
+                        state.set(ResultState::Loading);
+                        owner.run(|| {
+                            spawn(async move {
+                                let result = blocking(move || alan::recommend(&books, &req)).await;
+                                nav.complete(stamp, result.unwrap_or(Err(())));
+                            })
                         });
                     })
-                });
-            })
-        })));
-    column = column.child(controls);
+                })));
+            controls
+        },
+    ));
     column = column.child(dynamic(move || {
         let mut results = view().flex().flex_col().w_full();
         match state.get() {
@@ -428,6 +454,19 @@ pub(super) fn screen(
                 )
             }
             ResultState::Ready(picks) => {
+                results = results.child(
+                    view()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            text(format!("{}  ·  {}", time.get(), energy.get()))
+                                .text_color(icon_ink())
+                                .text_size(px(13.0)),
+                        )
+                        .child(home::button("调整偏好", false, move || nav.clear())),
+                );
                 for (i, pick) in picks.into_iter().enumerate() {
                     results = results.child(pick_row(i, pick, &books, nav, open.clone()));
                 }
@@ -503,5 +542,53 @@ fn sdk_preferences_change_only_the_means_of_choosing() {
             !notes.get_untracked(),
             "a semantic action needs explicit confirmation"
         );
+    });
+}
+
+#[test]
+fn permission_or_question_changes_discard_late_and_visible_answers() {
+    use nsh_ui_sdk::{testing::AgentCoreHarness, AgentStep};
+    let (mut harness, nav) = AgentCoreHarness::mount_with(|| {
+        install(signal(Vec::new()));
+        let nav = use_context::<Next>().expect("navigation");
+        let root = view()
+            .child(options("next-time", nav.time, "时间", &["半小时", "不限"]))
+            .child(preference(
+                "next-memory",
+                "参考个人记忆",
+                "不用个人记忆",
+                nav.memory,
+            ));
+        (root, nav)
+    });
+    let begin = move || {
+        nav.active.set(true);
+        nav.state.set(ResultState::Loading);
+        nav.generation.get_untracked()
+    };
+    let first = harness.with_agent(move |_| begin());
+    assert!(harness.act(&[AgentStep::new("参考个人记忆", "toggle")])[0].ok);
+    harness.with_agent(move |_| {
+        assert!(!nav.memory.get_untracked());
+        nav.complete(first, Ok(vec![]));
+        assert!(nav.state.get_untracked() == ResultState::Idle);
+        nav.complete(begin(), Ok(vec![]));
+        assert!(matches!(nav.state.get_untracked(), ResultState::Ready(_)));
+    });
+    assert!(harness.act(&[AgentStep::new("时间", "select").with_arg("半小时")])[0].ok);
+    harness.with_agent(move |_| {
+        assert!(nav.state.get_untracked() == ResultState::Idle);
+        begin();
+        nav.question.set("another question".into());
+    });
+    harness.with_agent(move |_| {
+        assert!(nav.state.get_untracked() == ResultState::Idle);
+        let stamp = begin();
+        nav.close();
+        nav.active.set(true);
+        nav.complete(stamp, Err(()));
+        assert!(nav.state.get_untracked() == ResultState::Idle);
+        assert!(nav.question.get_untracked().is_empty());
+        assert!(!nav.memory.get_untracked());
     });
 }

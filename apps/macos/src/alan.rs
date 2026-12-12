@@ -78,7 +78,7 @@ fn decode(
     text: &str,
     books: &[CoverCard],
     facts: &[String],
-    finished: &HashSet<String>,
+    candidates: &HashSet<usize>,
 ) -> Result<Vec<Pick>, ()> {
     let result: Answer = serde_json::from_str(text).map_err(|_| ())?;
     let mut seen = HashSet::new();
@@ -86,7 +86,10 @@ fn decode(
     let mut outside = None;
     for choice in result.picks {
         let why = sentence(&choice.why);
-        if why.is_empty() || choice.sources.iter().any(|i| *i >= facts.len()) {
+        if why.is_empty()
+            || choice.sources.is_empty()
+            || choice.sources.iter().any(|i| *i >= facts.len())
+        {
             continue;
         }
         let mut evidence = choice
@@ -123,7 +126,9 @@ fn decode(
             let Some(path) = &book.open_path else {
                 continue;
             };
-            if finished.contains(path) || !seen.insert(book.title.trim().to_lowercase()) {
+            if !candidates.contains(&(choice.book as usize))
+                || !seen.insert(book.title.trim().to_lowercase())
+            {
                 continue;
             }
             pick.book = Some(path.clone());
@@ -154,7 +159,23 @@ fn decode(
 }
 
 pub(crate) fn recommend(books: &[CoverCard], request: &Request) -> Result<Vec<Pick>, ()> {
-    let history = crate::settings::load_history(&crate::settings::path());
+    recommend_with(
+        books,
+        request,
+        &crate::settings::support_dir(),
+        runtime::recall,
+        runtime::ask,
+    )
+}
+
+fn recommend_with(
+    books: &[CoverCard],
+    request: &Request,
+    support: &std::path::Path,
+    recall: impl FnOnce(&str) -> Vec<String>,
+    ask: impl FnOnce(&str, String, Option<Value>) -> Result<String, ()>,
+) -> Result<Vec<Pick>, ()> {
+    let history = crate::settings::load_history(&support.join("settings.json"));
     let finished = history
         .iter()
         .filter(|row| {
@@ -179,15 +200,20 @@ pub(crate) fn recommend(books: &[CoverCard], request: &Request) -> Result<Vec<Pi
     }
     let mut titles = HashMap::new();
     let mut library = vec![];
+    let mut candidates = HashSet::new();
     for (id, book) in books.iter().enumerate() {
         let Some(path) = book.open_path.as_deref() else {
             continue;
         };
+        if book.unavailable.is_some() || titles.contains_key(path) {
+            continue;
+        }
         titles.insert(path, &book.title);
         if finished.contains(path) {
             continue;
         }
         if library.len() < 500 {
+            candidates.insert(id);
             library.push(json!({"id":id,"title":book.title.chars().take(128).collect::<String>(),"author":book.author.chars().take(64).collect::<String>(),"progress":book.position,"recent":book.opened}));
         }
     }
@@ -197,7 +223,7 @@ pub(crate) fn recommend(books: &[CoverCard], request: &Request) -> Result<Vec<Pi
         if let Some(title) = titles.get(row.path.as_str()) {
             facts.push(format!(
                 "{} · {title}",
-                if row.finished {
+                if finished.contains(&row.path) {
                     "已读完"
                 } else {
                     "最近阅读"
@@ -206,7 +232,7 @@ pub(crate) fn recommend(books: &[CoverCard], request: &Request) -> Result<Vec<Pi
         }
     }
     if request.notes {
-        let file = crate::settings::support_dir().join("annotations.sqlite");
+        let file = support.join("annotations.sqlite");
         if file.is_file() {
             if let Ok(rows) = spike_library::margin::Notes::open(&file).and_then(|store| {
                 store.overview(
@@ -230,7 +256,7 @@ pub(crate) fn recommend(books: &[CoverCard], request: &Request) -> Result<Vec<Pi
             facts.join(" ")
         );
         facts.extend(
-            runtime::recall(&query)
+            recall(&query)
                 .into_iter()
                 .map(|snippet| format!("Alan 记忆 · {snippet}")),
         );
@@ -241,8 +267,8 @@ pub(crate) fn recommend(books: &[CoverCard], request: &Request) -> Result<Vec<Pi
         .map(|(i, fact)| json!({"id":i,"fact":fact}))
         .collect::<Vec<_>>();
     let payload = json!({"library":library,"sources":indexed}).to_string();
-    let answer = runtime::ask(INSTRUCTIONS, payload, Some(schema()))?;
-    decode(&answer, books, &facts, &finished)
+    let answer = ask(INSTRUCTIONS, payload, Some(schema()))?;
+    decode(&answer, books, &facts, &candidates)
 }
 
 pub(crate) fn discuss(payload: String) -> Result<String, ()> {
@@ -278,8 +304,8 @@ mod tests {
         let facts = vec!["private note".into()];
         let response =
             json!({"picks":[item(-1),item(1),item(1),item(3),item(2),item(0)]}).to_string();
-        let excluded = HashSet::from(["/library/D".into()]);
-        let picks = decode(&response, &books, &facts, &excluded).expect("recommendations");
+        let candidates = HashSet::from([0, 1, 2]);
+        let picks = decode(&response, &books, &facts, &candidates).expect("recommendations");
         assert_eq!(picks.len(), 3);
         assert_eq!(picks[0].title, "B");
         assert_eq!(picks[0].author, "Writer");
@@ -298,6 +324,103 @@ mod tests {
         let mut bogus = item(0);
         bogus["sources"] = json!([999]);
         let response = json!({"picks":[outside,bogus,item(900),item(-5)]}).to_string();
-        assert!(decode(&response, &books, &["allowed".into()], &HashSet::new()).is_err());
+        assert!(decode(&response, &books, &["allowed".into()], &HashSet::from([0])).is_err());
+    }
+
+    #[test]
+    fn embedded_choice_uses_only_permitted_sources_and_offered_books() {
+        use spike_library::margin::{NewNote, Notes};
+        use std::fs;
+        let support = std::env::temp_dir().join(format!(
+            "slowpage-choices-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let stores = support.join("stores");
+        for (domain, body) in [("personal", "personal-sample"), ("app/desk", "desk-sample")] {
+            let folder = stores.join(domain);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(
+                folder.join("MEMORY.md"),
+                format!("Reading books on astronomy. {body}"),
+            )
+            .unwrap();
+        }
+        let history = support.join("settings.json");
+        crate::settings::record_progress(&history, "/library/D", 1, None, 0, "chapter").unwrap();
+        crate::settings::resume::finish(&history, "/library/D", true).unwrap();
+        let db = Notes::open(&support.join("annotations.sqlite")).unwrap();
+        for book in ["A", "missing", "locked"] {
+            db.insert(&NewNote {
+                book: format!("/library/{book}"),
+                page: 1,
+                spine: "chapter".into(),
+                start: 1,
+                end: 3,
+                passage: "ab".into(),
+                body: format!("private-{book}"),
+                author: "reader".into(),
+                quads: vec![],
+                text_right: 50.0,
+            })
+            .unwrap();
+        }
+        drop(db);
+        let mut books = ["A", "B", "C", "D", "locked"].map(card).to_vec();
+        books[4].unavailable = Some("missing".into());
+        books.extend((0..500).map(|id| card(&format!("extra{id}"))));
+        let mut req = Request {
+            question: "astronomy".into(),
+            time: "半小时".into(),
+            energy: "可以专注".into(),
+            ..Request::default()
+        };
+        for (memory, notes) in [(false, false), (true, false), (false, true), (true, true)] {
+            req.memory = memory;
+            req.notes = notes;
+            let picks = recommend_with(
+                &books,
+                &req,
+                &support,
+                |query| {
+                    assert!(memory);
+                    assert!(query.contains("astronomy"));
+                    assert_eq!(query.contains("private-A"), notes);
+                    runtime::recall_in(&stores, query)
+                },
+                |system, payload, format| {
+                    assert!(format.is_some());
+                    let message: Value = serde_json::from_str(&payload).unwrap();
+                    assert_eq!(message["library"].as_array().unwrap().len(), 500);
+                    assert!(!payload.contains("/library/"));
+                    assert!(
+                        !payload.contains("private-missing") && !payload.contains("private-locked")
+                    );
+                    assert!(payload.contains("半小时") && payload.contains("可以专注"));
+                    assert_eq!(payload.contains("personal-sample"), memory);
+                    assert_eq!(payload.contains("desk-sample"), memory);
+                    assert_eq!(payload.contains("private-A"), notes);
+                    let mut first = item(1);
+                    first["sources"] = json!([message["sources"].as_array().unwrap().len() - 1]);
+                    let mut empty = item(2);
+                    empty["sources"] = json!([]);
+                    let answer =
+                        json!({"picks":[item(3),item(4),item(504),empty,first,item(0),item(2)]});
+                    runtime::mock_turn(answer.to_string(), system, payload, format)
+                },
+            )
+            .expect("recommendations");
+            assert_eq!(
+                picks.iter().map(|p| p.title.as_str()).collect::<Vec<_>>(),
+                ["B", "A", "C"]
+            );
+            let evidence = &picks[0].evidence[1];
+            assert_eq!(evidence.contains("-sample"), memory);
+            assert_eq!(evidence.contains("private-A"), notes && !memory);
+        }
+        fs::remove_dir_all(&support).unwrap();
     }
 }

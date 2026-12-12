@@ -172,6 +172,7 @@ pub(super) fn card_toolbar(
     placed: &Placement,
     query: Signal<String>,
     filtering: bool,
+    library: &LibraryIn,
 ) -> AnyElement {
     let leading = if placed.sidebar.is_none() {
         t::chrome_row(placed.chrome).toggle_x + t::TOGGLE_SIZE + t::TOOLBAR_GAP
@@ -190,6 +191,26 @@ pub(super) fn card_toolbar(
     if filtering {
         return bar.child(filter_bar(query)).into_element();
     }
+    let bar = if library.selected == SelectId::AllBooks {
+        if let Some(home) = use_context::<home::Home>() {
+            bar.child(home::button("首页", false, move || home.shown.set(true)))
+        } else {
+            bar
+        }
+    } else {
+        bar
+    };
+    let bar = if library.selected == SelectId::AllBooks && !library.covers.is_empty() {
+        bar.child(next::entry(
+            library
+                .continue_reading
+                .first()
+                .and_then(|b| b.open_path.clone())
+                .unwrap_or_default(),
+        ))
+    } else {
+        bar
+    };
     bar.child(sort_control())
         .child(view_toggle())
         .into_element()
@@ -274,7 +295,7 @@ pub(super) fn cover_art(card: &CoverCard, width: f32, height: f32) -> AnyElement
                 .absolute()
                 .left(px(0.0))
                 .top(px(0.0))
-                .w(px((width * 0.08).max(3.0)))
+                .w(px((width * 0.04).max(3.0)))
                 .h(px(height))
                 .bg(hsla(0.0, 0.0, 0.0, 0.18)),
         );
@@ -311,17 +332,6 @@ pub(super) fn cover_art(card: &CoverCard, width: f32, height: f32) -> AnyElement
                 )),
         );
     }
-    if !draw_image && height >= 100.0 {
-        art = art.child(
-            view()
-                .absolute()
-                .right(px(0.0))
-                .top(px(8.0))
-                .w(px(6.0))
-                .h(px((height - 16.0).max(8.0)))
-                .bg(hsla(0.0, 0.0, 0.0, 0.28)),
-        );
-    }
     art.into_element()
 }
 
@@ -335,6 +345,20 @@ fn plate_line(
 ) -> AnyElement {
     remember_font(&label, size, weight);
     let line_h = plate_line_box(size);
+    if width > 64.0 && weight == crate::tokens::H1_WEIGHT {
+        return text(label.clone())
+            .w(px(width))
+            .font_family(SharedString::from("Baskerville"))
+            .text_size(px(size + 1.0))
+            .line_height(px(line_h + 3.0))
+            .font_weight(weight)
+            .text_color(color)
+            .number_of_lines(3)
+            .text_center()
+            .accessible(true)
+            .label(label)
+            .into_element();
+    }
     view()
         .w(px(width))
         .h(px(line_h))

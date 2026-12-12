@@ -1,5 +1,6 @@
 [advisories]
 ignore = [
+  { id = "RUSTSEC-2024-0449", reason = "Alan 1232a972 via serde_yaml 0.9.34 uses unmaintained unsafe-libyaml 0.2.11. Matches Alan policy, approved 2026-12-12. Remove when the embedded dependencies migrate." },
   { id = "RUSTSEC-2025-0141", reason = "bincode 1.x via nsh-base 0.6.1 syntect; no in-tree fix" },
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser via nsh-core 0.6.1; no in-tree fix" },
   { id = "RUSTSEC-2026-0543", reason = "chrono 0.4.45 via nsh-base 0.6.1 and pdfium-render 0.9.5; unmaintained, no upgrade" },
@@ -20,6 +21,7 @@ allow = [
   "Apache-2.0 WITH LLVM-exception",
 ]
 confidence-threshold = 0.85
+exceptions = [{ name = "borrow-or-share", version = "=0.2.4", allow = ["MIT-0"] }]
 
 [bans]
 multiple-versions = "warn"
@@ -29,4 +31,4 @@ wildcards = "allow"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+allow-git = ["https://github.com/thinksmart-systems/alan.git"]

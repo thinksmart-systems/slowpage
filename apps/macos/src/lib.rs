@@ -24,6 +24,7 @@
 )]
 
 pub mod agent_bridge;
+mod alan;
 #[allow(unsafe_code, reason = "Core Graphics bitmap adapter")]
 mod bitmap;
 mod bold_word;
@@ -80,62 +81,8 @@ pub use material::prove_material_host;
 pub use stage::register;
 pub use web::mark_process_start;
 
-fn home_dir() -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| "/tmp".into())
-}
-
-fn env_path(key: &str) -> Option<PathBuf> {
-    std::env::var(key)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-fn empty_catalog() -> Catalog {
-    spike_library::open(Scope {
-        support: settings::support_dir(),
-        override_root: None,
-        remembered: None,
-        home: Home::Closed,
-    })
-}
-
-fn root_scope(root: PathBuf) -> Scope {
-    Scope {
-        support: settings::support_dir(),
-        override_root: Some(root),
-        remembered: None,
-        home: Home::Closed,
-    }
-}
-
-fn apple_scope() -> Scope {
-    if let Some(root) = env_path("SUPERREADER_LIBRARY") {
-        return root_scope(root);
-    }
-    Scope {
-        support: settings::support_dir(),
-        override_root: None,
-        remembered: None,
-        home: Home::Open(home_dir()),
-    }
-}
-
-fn calibre_scope() -> Option<Scope> {
-    if let Some(root) = env_path("SUPERREADER_CALIBRE") {
-        return Some(root_scope(root));
-    }
-    let root = home_dir().join("Calibre Library");
-    if root.join("metadata.db").is_file() {
-        Some(root_scope(root))
-    } else {
-        None
-    }
-}
-
+mod scopes;
+use scopes::{apple_scope, calibre_scope, empty_catalog, env_path, home_dir, root_scope};
 // Native readers record history in State::open_at only after the document opens.
 // The manual-clock tree has no native stage to acknowledge a validated fixture.
 fn record_simulated_open(path: &str, page: u32) {
@@ -236,9 +183,7 @@ pub fn launches_full() -> bool {
 
 /// Where a launch opens.
 ///
-/// Launch shows the library with chat closed. A stored place does not open the book
-/// by itself. That place is what an explicit file, and the shelf's 继续阅读
-/// row, resume. The row is not the S3 reading form.
+/// Launch opens the quiet home. Opening a file explicitly resumes its saved place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchTarget {
     Shelf,
@@ -315,6 +260,7 @@ fn main_window_attributes() -> WindowAttributes {
 #[component]
 fn ShellRoot() -> impl IntoElement {
     let app_owner = Owner::current();
+    form::talk::install();
     let stage = element_ref();
     let title = signal(String::new());
     let trim_id = signal(settings::load(&settings::path()));
@@ -327,6 +273,7 @@ fn ShellRoot() -> impl IntoElement {
     visit::publish_surface(visit::Surface::Library);
     let notice = signal(String::new());
     let arrival = signal((0_u64, String::new()));
+    form::home::install(arrival, imports.1);
     let arrival_menu = arrival.clone();
     let shell_form = signal(form::launch());
     let column = signal(spike_library::column::Column::default());
@@ -646,6 +593,7 @@ fn ShellRoot() -> impl IntoElement {
         }
     };
     let history = signal(settings::load_history(&settings::path()));
+    form::next::install(history);
     let source_menu = signal(false);
     let reading_query = signal(String::new());
     let shell_library = signal(shelf::project(
@@ -1239,13 +1187,28 @@ fn ShellRoot() -> impl IntoElement {
                                         &visit_open,
                                         visit::open_cover(&current, &path, page),
                                     );
-                                    shelf_pass::intend_reading(&path, Some(from));
+                                    shelf_pass::intend_reading(
+                                        &path,
+                                        matches!(
+                                            from,
+                                            form::CoverFrom::Shelf | form::CoverFrom::Continue
+                                        )
+                                        .then_some(from),
+                                    );
                                     note_shelf_flags(&visit_open, &body_open, &shelf_flag);
                                     if let Some(name) = cover_title(&library_open.get(), &path) {
                                         title_open.set(name);
                                     }
                                     variant_open.set(String::new());
-                                    stage_open.command("open", json!(path));
+                                    stage_open.command(
+                                        "open",
+                                        match from {
+                                            form::CoverFrom::Note(id) => {
+                                                json!({"path":path,"note":id})
+                                            }
+                                            _ => json!(path),
+                                        },
+                                    );
                                     history_open.set(settings::load_history(&settings::path()));
                                 },
                             )

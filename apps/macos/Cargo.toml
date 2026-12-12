@@ -14,6 +14,10 @@ name = "material_host"
 harness = false
 
 [dependencies]
+alan-os-host = { git = "https://github.com/thinksmart-systems/alan.git", rev = "1232a9723df6b5c908dad6d10bc8306be4f6304b", default-features = false, features = ["all-providers"] }
+alan-agent-engine = { git = "https://github.com/thinksmart-systems/alan.git", rev = "1232a9723df6b5c908dad6d10bc8306be4f6304b", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+alan-agent-protocol = { git = "https://github.com/thinksmart-systems/alan.git", rev = "1232a9723df6b5c908dad6d10bc8306be4f6304b" }
 spike-report = { path = "../../spikes/report" }
 spike-pdf = { path = "../../spikes/pdf" }
 spike-epub = { path = "../../spikes/epub" }
@@ -37,6 +41,7 @@ block2 = "0.6"
 resvg = { version = "0.50.0", default-features = false }
 
 [dev-dependencies]
+alan-llm = { git = "https://github.com/thinksmart-systems/alan.git", rev = "1232a9723df6b5c908dad6d10bc8306be4f6304b", default-features = false, features = ["mock"] }
 spike-library = { path = "../../spikes/library", features = ["fixture"] }
 
 [lints]

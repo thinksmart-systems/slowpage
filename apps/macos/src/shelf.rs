@@ -412,7 +412,7 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
 
 pub(crate) fn searched(mut library: LibraryIn, query: &str) -> LibraryIn {
     let needle = query.trim();
-    if needle.is_empty() {
+    if needle.is_empty() || library.selected == SelectId::Notes {
         return library;
     }
     let needle = needle.to_lowercase();
@@ -467,16 +467,19 @@ fn matches_selection(book: &Book, selected: &SelectId, record: Option<&ReadingRe
         SelectId::Reading => record.is_some_and(|row| !finished(book, row)),
         SelectId::Done => record.is_some_and(|row| finished(book, row)),
         SelectId::Source(label) => book.source().label() == label,
-        SelectId::Want | SelectId::Notes | SelectId::AddSource | SelectId::Settings => false,
+        SelectId::Notes => true,
+        SelectId::Want | SelectId::AddSource | SelectId::Settings => false,
     }
 }
 
 fn finished(book: &Book, record: &ReadingRecord) -> bool {
-    book.open_command()
-        .is_some_and(|cmd| cmd.kind() == OpenKind::Pdf)
-        && record
-            .total
-            .is_some_and(|total| total > 0 && record.page >= total)
+    record.finished
+        || book
+            .open_command()
+            .is_some_and(|cmd| cmd.kind() == OpenKind::Pdf)
+            && record
+                .total
+                .is_some_and(|total| total > 0 && record.page >= total)
 }
 
 fn opened_key(book: &Book, history: &[ReadingRecord]) -> i64 {

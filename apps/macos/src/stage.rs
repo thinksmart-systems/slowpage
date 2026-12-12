@@ -1,4 +1,5 @@
 mod chapter;
+mod excerpt;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -570,6 +571,7 @@ struct State {
     find: Option<FindJob>,
     find_paint: Vec<FindPaint>,
     find_current: Option<(u32, u32, u32)>,
+    cached_excerpt: Option<(String, crate::visit::ReadingPlace, String)>,
     excerpt_key: String,
     excerpt_text: String,
     pdf_marks: spike_pdf::PageMarkCache,
@@ -1163,6 +1165,7 @@ impl State {
                 let _ = crate::settings::store_bold(&crate::settings::path(), on);
                 self.find_paint.clear();
                 self.find_current = None;
+                self.cached_excerpt = None;
                 self.excerpt_text.clear();
                 self.excerpt_key.clear();
                 if let Some(web) = &self.web {
@@ -1568,62 +1571,6 @@ impl State {
         }
         self.paint_epub_hits();
         self.publish();
-    }
-
-    fn reading_excerpt(&mut self) -> String {
-        if self.mode == Mode::Typeset {
-            return self
-                .typeset
-                .as_ref()
-                .map(|session| excerpt_window(session.plain(), session.held()))
-                .unwrap_or_default();
-        }
-        let place = self.visit_place();
-        if place.href.is_empty() {
-            let index = place.page.saturating_sub(1) as usize;
-            return excerpt_window(&self.pdf_plain(index), 0);
-        }
-        let key = format!("{}|{}", self.book_path, place.href);
-        if self.excerpt_key != key {
-            let text = self.chapter_text(&place.href);
-            self.excerpt_text = text;
-            self.excerpt_key = key;
-        }
-        excerpt_window(&self.excerpt_text, place.offset)
-    }
-
-    fn pdf_plain(&mut self, index: usize) -> String {
-        if let Some(pdf) = self.pdf.as_ref() {
-            if let Some(text) = pdf.text.get(&index) {
-                return text.plain.clone();
-            }
-        }
-        let Some(pdf) = self.pdf.as_mut() else {
-            return String::new();
-        };
-        let text = pdf.doc.text(index);
-        let plain = text.plain.clone();
-        pdf.text.insert(index, text);
-        plain
-    }
-
-    fn chapter_text(&self, href: &str) -> String {
-        let Ok(packed) = spike_epub::pack(&self.book_path) else {
-            return String::new();
-        };
-        let want = spike_epub::normalize_href(href);
-        let Some(key) = packed
-            .spine
-            .iter()
-            .find(|item| spike_epub::normalize_href(item) == want)
-        else {
-            return String::new();
-        };
-        let Some(bytes) = packed.files.get(key) else {
-            return String::new();
-        };
-        let raw = String::from_utf8_lossy(bytes);
-        search_chapter(&raw)
     }
 
     fn visit_place(&self) -> crate::visit::ReadingPlace {
@@ -2611,6 +2558,7 @@ impl State {
         self.drag = None;
         self.clear_selection();
         self.anchor_payload.clear();
+        self.cached_excerpt = None;
         self.book_path = book.path.clone();
         self.stop_find();
         let mut replaced_href = String::new();
@@ -2688,7 +2636,7 @@ impl State {
                 self.open_web(view, &href);
                 if let Some(web) = &self.web {
                     let open = crate::visit::opened_place(&web.spine(), &href, page, sentence);
-                    if open.page != page || open.offset != sentence {
+                    if open.page != page || open.offset != sentence || href.is_empty() {
                         page = open.page;
                         offset = open.offset;
                         if offset == 0 {
@@ -5153,6 +5101,7 @@ impl Stage {
             find: None,
             find_paint: Vec::new(),
             find_current: None,
+            cached_excerpt: None,
             excerpt_key: String::new(),
             excerpt_text: String::new(),
             pdf_marks: spike_pdf::PageMarkCache::new(),
@@ -5280,7 +5229,11 @@ impl NativeComponent for Stage {
                         .map(str::to_string)
                 })
                 .unwrap_or_default();
-            self.state.borrow_mut().open_requested(&self.view, &path);
+            let mut state = self.state.borrow_mut();
+            state.open_requested(&self.view, &path);
+            if let Some(id) = args["note"].as_i64() {
+                state.revisit(&path, id);
+            }
         } else if name == "trim" {
             self.state
                 .borrow_mut()

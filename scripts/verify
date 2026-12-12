@@ -11490,8 +11490,8 @@ def main():
     parser.add_argument("--doctor", action="store_true")
     parser.add_argument(
         "--subset",
-        choices=["cache", "alpha", "shelf", "preflight", "reading-chrome"],
-        help="preflight launches only the shell form. reading-chrome launches one library session and scores the reading chrome",
+        choices=["cache", "alpha", "shelf", "preflight", "reading-chrome", "home"],
+        help="home checks three launch states. preflight launches only the shell form. reading-chrome launches one library session and scores the reading chrome",
     )
     args = parser.parse_args()
     if args.harness:
@@ -11553,6 +11553,10 @@ def main():
         rows.extend(skipped("not run because the release build failed"))
         rows.extend(reading_chrome_blocked("not run because the release build failed"))
         rows.extend(pending_rows())
+        return finish(rows)
+    if args.subset == "home":
+        import verify_home
+        rows.extend(verify_home.run(sys.modules[__name__], out))
         return finish(rows)
     if args.subset == "reading-chrome":
         try:

@@ -9,8 +9,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-#[derive(Clone, Default)]
-pub(super) struct Imports(Rc<RefCell<VecDeque<Job>>>);
+#[derive(Clone)]
+pub(super) struct Imports(Rc<RefCell<VecDeque<Job>>>, pub Signal<bool>);
+impl Default for Imports {
+    fn default() -> Self {
+        Self(Default::default(), signal(false))
+    }
+}
 
 #[derive(Clone)]
 enum Job {
@@ -75,6 +80,8 @@ impl Imports {
             }
         }
         let queue = self.0.clone();
+        let pending = self.1;
+        pending.set(true);
         owner.run(|| {
             spawn(async move {
                 loop {
@@ -141,6 +148,7 @@ impl Imports {
                     }
                     queue.borrow_mut().pop_front();
                 }
+                pending.try_set(false);
             });
         });
     }

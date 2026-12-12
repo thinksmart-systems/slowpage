@@ -1,0 +1,67 @@
+"""Isolated launch verification for the three product home states."""
+import json
+from pathlib import Path
+import tempfile
+import time
+from zipfile import ZipFile
+
+
+def run(api, out):
+    tool = api.compile_window_id(out)
+    results = []
+    with tempfile.TemporaryDirectory(prefix="slowpage-home-") as tmp:
+        base = Path(tmp).resolve()
+        source = base / "books"
+        source.mkdir()
+        zhao = api.FIXTURES / "zhaohua.epub"
+        with ZipFile(zhao) as archive:
+            chapter = next(n for n in archive.namelist() if n.endswith("-0-0.txt.html"))
+            page = archive.read(chapter).decode().replace("\n", "")
+            at = page.index("我常想在")
+            passage = "。".join(page[at:].split("。")[:2]) + "。"
+        with ZipFile(api.PRIDE) as archive:
+            page = archive.read("epub/text/chapter-1.xhtml").decode()
+            at = page.index("It is a truth universally")
+            english = page[at:].split("</p>")[0]
+        now = int(time.time() * 1000)
+        history = [
+            dict(path=str(zhao), href=chapter, page=1, mark="小引", openedAt=now-600000),
+            dict(path=str(api.PRIDE), href="epub/text/chapter-1.xhtml", page=1,
+                 mark="Chapter I", openedAt=now-86400000),
+            dict(path=str(api.GPT3), page=2, openedAt=now-172800000),
+        ]
+        # A supplied printed line identifies the PDF without using any user data.
+        lines = [passage, english, "Language Models are Few-Shot Learners"]
+        excerpts = [dict(row, offset=0, href=row.get("href", ""), text=line)
+                    for row, line in zip(history, lines)]
+        for name, saved, ready in [
+            ("empty", {}, "打开一本书"),
+            ("books", {"history": history}, "打开其他书籍"),
+            ("resume", {"history": history, "passages": excerpts}, "继续阅读"),
+        ]:
+            support = base / name
+            support.mkdir()
+            (support / "settings.json").write_text(json.dumps(saved))
+            env = api.child_env({
+                "SUPERREADER_SUPPORT_DIR": str(support),
+                "SUPERREADER_LIBRARY": str(source),
+                "SLOWPAGE_IPC_DIR": str(support / "ipc"),
+                "SPIKE_WINDOW": "1200x800",
+            })
+            (support / "ipc").mkdir()
+            state = api.launch(out, "home-" + name, env, lambda names: ready in names, 45)
+            try:
+                time.sleep(0.6)
+                names, dump = api.ax_names(state["pid"])
+                (out / f"home-{name}-ax.txt").write_text(dump)
+                path = out / f"home-{name}.png"
+                api.capture(api.window_id(tool, state["pid"]), path)
+                ok = ready in names and "书库" in names and not (
+                    {"全部书籍", "你的阅读助手", "高亮与笔记"} & set(names))
+                if name == "resume":
+                    ok = ok and passage in dump and english not in dump
+                results.append(api.check("home-" + name, "shell", "window",
+                                         "pass" if ok else "fail", ready, [path.name]))
+            finally:
+                api.finish_launch(state)
+    return results

@@ -990,8 +990,12 @@ macro_rules! line {
     };
 }
 
+pub(crate) mod home;
 mod library;
+pub(crate) mod next;
+mod notebook;
 pub(crate) mod quiet;
+pub(crate) mod talk;
 pub(crate) use library::SEARCH_PLACEHOLDER;
 use library::{
     cover_art, coverless, painted_plate_color, plate_line_box, plate_type_size, search_field,
@@ -1028,12 +1032,34 @@ pub fn mount(
     let stage_b = stage;
     let on_peer_b = on_peer;
     let on_open_b = on_open;
+    let home = use_context::<home::Home>();
+    let next = use_context::<next::Next>();
+    let saved = crate::settings::resume::load(&crate::settings::path());
     dynamic(move || {
         let _tick = ease_b.get();
         let current = form_b.get();
         let query = query.clone();
         let library = library_b.get();
         let window = window_b.get();
+        if matches!(current, Form::Full { .. }) {
+            if let Some(nav) = next.filter(|n| n.active.get()) {
+                return next::screen(nav, window, &library, on_open_b.clone());
+            }
+        }
+        if matches!(current, Form::Full { .. }) && query.get_untracked().is_empty() {
+            if let Some(page) = home.and_then(|nav| {
+                home::screen(
+                    window,
+                    &library,
+                    &saved,
+                    nav,
+                    on_open_b.clone(),
+                    on_peer_b.clone(),
+                )
+            }) {
+                return page;
+            }
+        }
         let placed = place(
             &PlaceIn {
                 form: current,
@@ -1130,6 +1156,8 @@ pub fn shelf_scroll() -> f32 {
 /// so the path alone cannot tell the two tiles apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CoverFrom {
+    Note(i64),
+    Home,
     Shelf,
     Continue,
 }
@@ -1213,6 +1241,7 @@ pub(crate) fn cover_slot(
     let scroll = f64::from(shelf_scroll());
     let content = content_origin(rect, placed.chrome);
     let mut hit = match from {
+        CoverFrom::Home | CoverFrom::Note(_) => return None,
         CoverFrom::Shelf => {
             let index = library
                 .covers
@@ -3605,177 +3634,8 @@ fn mark_list(
     list.into_element()
 }
 
-fn find_list(
-    column: Signal<spike_library::column::Column>,
-    live: Signal<spike_library::margin::LivePage>,
-    stage: ElementRef,
-) -> AnyElement {
-    let current = column.get();
-    let focus = current.find.focus;
-    let list = view().w_full().flex().flex_col().gap(px(8.0)).child(
-        nsh_core::element::input()
-            .key(format!("book-find-{focus}"))
-            .auto_focus(current.mode == spike_library::column::Mode::Find)
-            .w_full()
-            .h(px(28.0))
-            .font_family(SharedString::from(crate::tokens::FONT_STACK))
-            .text_size(px(crate::tokens::BODY_SIZE))
-            .font_weight(crate::tokens::BODY_WEIGHT)
-            .text_color(ink())
-            .placeholder_color(quiet())
-            .placeholder("查找正文")
-            .auto_correct(false)
-            .bg(transparent_black())
-            .submit_behavior(SubmitBehavior::Submit)
-            .value({
-                let column = column.clone();
-                move || column.get().find.draft.clone()
-            })
-            .on_change({
-                let column = column.clone();
-                let stage = stage.clone();
-                move |text: &str| {
-                    let before = column.get();
-                    let next = spike_library::column::type_find(&before, text);
-                    if next.find.generation != before.find.generation {
-                        send_find(&stage, &next);
-                    }
-                    column.set(next);
-                }
-            })
-            .on_composition_change({
-                let column = column.clone();
-                let stage = stage.clone();
-                move |event: &Composition| {
-                    let before = column.get();
-                    let next = spike_library::column::compose_find(&before, event.composing);
-                    if next.find.generation != before.find.generation {
-                        send_find(&stage, &next);
-                    }
-                    column.set(next);
-                }
-            })
-            .on_submit({
-                let column = column.clone();
-                let live = live.clone();
-                let stage = stage.clone();
-                move |text: &str| {
-                    let mut current = column.get();
-                    if current.find.draft != text && !current.find.composing {
-                        current = spike_library::column::type_find(&current, text);
-                    }
-                    let place = reading_place(&live.get());
-                    let generation = current.find.generation;
-                    let pending = current.find.pending;
-                    let (next, hit) = spike_library::column::find_return(&current, &place);
-                    if next.find.generation != generation || next.find.pending && !pending {
-                        send_find(&stage, &next);
-                    }
-                    if let Some(hit) = hit {
-                        send_jump(&stage, &hit);
-                    }
-                    commit_column(&column, next);
-                }
-            }),
-    );
-    list.child(dynamic(move || find_results(column, live, stage.clone())))
-        .into_element()
-}
-fn find_results(
-    column: Signal<spike_library::column::Column>,
-    live: Signal<spike_library::margin::LivePage>,
-    stage: ElementRef,
-) -> AnyElement {
-    let current = column.get();
-    let line = spike_library::column::find_line(&current);
-    let mut list = view().w_full().flex().flex_col().gap(px(8.0));
-    if !line.text.is_empty() {
-        list = list.child(
-            line!(
-                line.text.clone(),
-                crate::tokens::LABEL_SIZE,
-                crate::tokens::BODY_WEIGHT,
-                quiet(),
-                0.0_f32
-            )
-            .line_height(px(16.0)),
-        );
-    }
-    if line.retry {
-        list = list.child(
-            view()
-                .on_press({
-                    let column = column.clone();
-                    let stage = stage.clone();
-                    move || {
-                        let next = spike_library::column::retry_find(&column.get());
-                        send_find(&stage, &next);
-                        column.set(next);
-                    }
-                })
-                .child(
-                    line!(
-                        "重试",
-                        crate::tokens::BODY_SIZE,
-                        crate::tokens::NAME_WEIGHT,
-                        ink(),
-                        0.0_f32
-                    )
-                    .line_height(px(18.0)),
-                ),
-        );
-    }
-    for (index, hit) in current.find.hits.iter().enumerate() {
-        let hit = hit.clone();
-        let chosen = current.find.index == Some(index);
-        list = list.child(
-            view()
-                .on_press({
-                    let column = column.clone();
-                    let live = live.clone();
-                    let stage = stage.clone();
-                    move || {
-                        let place = reading_place(&live.get());
-                        let (next, hit) =
-                            spike_library::column::choose(&column.get(), index, &place);
-                        if let Some(hit) = hit {
-                            send_jump(&stage, &hit);
-                        }
-                        commit_column(&column, next);
-                    }
-                })
-                .child(
-                    line!(
-                        hit.snippet.clone(),
-                        crate::tokens::BODY_SIZE,
-                        if chosen {
-                            crate::tokens::NAME_WEIGHT
-                        } else {
-                            crate::tokens::BODY_WEIGHT
-                        },
-                        ink(),
-                        0.0_f32
-                    )
-                    .line_height(px(18.0)),
-                ),
-        );
-    }
-    if current.find.composing {
-        list.into_element()
-    } else {
-        FIND_STEP.with(|slot| {
-            slot.replace(Some((column, live, stage)));
-        });
-        view()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(find_navigation_keys())
-            .child(list)
-            .into_element()
-    }
-}
-
+mod find;
+use find::find_list;
 pub(crate) struct MarginView {
     pub hold: spike_library::margin::Hold,
     pub fit: spike_library::margin::Fit,
@@ -4918,8 +4778,8 @@ fn chat_pane(
             .h(px(rect.h as f32));
     }
     pane.child(chat_head(form, stage))
-        .child(chat_thread(library))
-        .child(composer(&chip))
+        .child(talk::thread(library))
+        .child(talk::composer(&chip))
         .into_element()
 }
 
@@ -4983,9 +4843,8 @@ fn icon_button(name: &str, label: &str, size: f32) -> AnyElement {
         .justify_center()
         .accessible(true)
         .label(label.to_string())
-        .accessibility_state(library::inactive())
-        .opacity(0.5)
-        .tooltip(text("阅读助手尚未连接"));
+        .on_press(talk::clear)
+        .tooltip(text("新对话"));
     if let Some(path) = crate::icons::glyph_ink(name, "6E6E73") {
         button = button.child(image(path).size(px(size)));
     }
@@ -5010,30 +4869,6 @@ fn avatar() -> AnyElement {
             0.0
         ))
         .into_element()
-}
-
-fn chat_thread(library: &LibraryIn) -> AnyElement {
-    let mut column = view()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .px(px(crate::tokens::CHAT_PAD_X))
-        .pt(px(crate::tokens::CONV_PT))
-        .pb(px(crate::tokens::COMPOSER_CLEAR))
-        .gap(px(crate::tokens::CONV_GAP));
-    if library.chat.is_empty() {
-        column = column.child(fit_text(
-            "阅读助手尚未连接".into(),
-            crate::tokens::BODY_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            icon_ink(),
-            crate::tokens::BODY_TRACK_EM,
-        ));
-    }
-    for line in &library.chat {
-        column = column.child(chat_line(line));
-    }
-    column.into_element()
 }
 
 fn chat_line(line: &ChatLine) -> AnyElement {
@@ -5107,68 +4942,6 @@ fn chat_line(line: &ChatLine) -> AnyElement {
     }
 }
 
-fn composer(book: &str) -> AnyElement {
-    let mut tools = view()
-        .mt(px(crate::tokens::COMPOSER_ROW_MT))
-        .h(px(crate::tokens::COMPOSER_CONTROL))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(crate::tokens::COMPOSER_ROW_GAP))
-        .child(attach_button());
-    if !book.is_empty() {
-        tools = tools.child(scope_chip(book));
-    }
-    tools = tools.child(view().flex_1().min_w(px(0.0)));
-    tools = tools.child(send_button());
-    view()
-        .absolute()
-        .left(px(crate::tokens::COMPOSER_INSET))
-        .right(px(crate::tokens::COMPOSER_INSET))
-        .bottom(px(crate::tokens::COMPOSER_INSET))
-        .rounded(px(crate::tokens::COMPOSER_RADIUS))
-        .p(px(crate::tokens::COMPOSER_PAD))
-        .bg(rgb(crate::tokens::CARD).to_hsla())
-        .shadow(crate::tokens::composer_shadows())
-        .accessible(true)
-        .label("问问 Slowpage…")
-        .accessibility_state(library::inactive())
-        .tooltip(text("阅读助手尚未连接"))
-        .child({
-            remember_font(
-                "问问 Slowpage…",
-                crate::tokens::BODY_SIZE,
-                crate::tokens::BODY_WEIGHT,
-            );
-            view().min_w(px(0.0)).child(fit_text(
-                "问问 Slowpage…".to_string(),
-                crate::tokens::BODY_SIZE,
-                crate::tokens::BODY_WEIGHT,
-                faint(),
-                crate::tokens::BODY_TRACK_EM,
-            ))
-        })
-        .child(tools)
-        .into_element()
-}
-
-fn attach_button() -> AnyElement {
-    let mut button = view()
-        .w(px(crate::tokens::ATTACH_ICON))
-        .h(px(crate::tokens::COMPOSER_CONTROL))
-        .flex()
-        .items_center()
-        .justify_center()
-        .accessible(true)
-        .label("附件")
-        .accessibility_state(library::inactive())
-        .tooltip(text("阅读助手尚未连接"));
-    if let Some(path) = crate::icons::glyph_ink("paperclip", "6E6E73") {
-        button = button.child(image(path).size(px(crate::tokens::ATTACH_ICON)));
-    }
-    button.into_element()
-}
-
 fn scope_chip(book: &str) -> AnyElement {
     let natural = scope_chip_width(book);
     let width = natural.min(chip_limit(CHAT_W as f32));
@@ -5199,24 +4972,6 @@ fn scope_chip(book: &str) -> AnyElement {
         .into_element()
 }
 
-fn send_button() -> AnyElement {
-    let mut button = view()
-        .size(px(crate::tokens::SEND))
-        .rounded(px(crate::tokens::SEND / 2.0))
-        .bg(rgb(crate::tokens::SEND_BG).to_hsla())
-        .flex()
-        .items_center()
-        .justify_center()
-        .accessible(true)
-        .label("发送")
-        .accessibility_state(library::inactive())
-        .tooltip(text("阅读助手尚未连接"));
-    if let Some(path) = crate::icons::glyph_ink("arrow-up", "FFFFFF") {
-        button = button.child(image(path).size(px(crate::tokens::SEND_ICON)));
-    }
-    button.into_element()
-}
-
 fn card_face(
     placed: &Placement,
     library: &LibraryIn,
@@ -5242,7 +4997,12 @@ fn card_face(
         .h(px(rect.h as f32));
     let filtering = !query.get().trim().is_empty();
     if !matches!(face, CardFace::Page) {
-        body = body.child(library::card_toolbar(placed, query, filtering));
+        body = body.child(library::card_toolbar(
+            placed,
+            query.clone(),
+            filtering,
+            library,
+        ));
     }
     let mut column = view()
         .flex_1()
@@ -5271,6 +5031,9 @@ fn card_face(
     }
     column = match face {
         CardFace::EmptyPeers => column.child(empty_peers(on_peer)),
+        CardFace::Grid if library.selected == SelectId::Notes => {
+            column.child(notebook::list(library, &query.get(), on_open))
+        }
         CardFace::Grid if library.covers.is_empty() => {
             column.child(library::empty_message(&library.selected, filtering))
         }

@@ -911,25 +911,6 @@ impl Notes {
         Ok(self.conn.last_insert_rowid())
     }
 
-    pub fn list_spine(&self, book: &str, spine: &str) -> Result<Vec<StoredNote>, String> {
-        if book.is_empty() || spine.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.collect(
-            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right
-             FROM notes WHERE book = ?1 AND spine = ?2 ORDER BY id",
-            (book, spine),
-        )
-    }
-
-    pub fn list(&self, book: &str, page: u32, spine: &str) -> Result<Vec<StoredNote>, String> {
-        self.collect(
-            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right
-             FROM notes WHERE book = ?1 AND page = ?2 AND spine = ?3 ORDER BY id",
-            (book, page, spine),
-        )
-    }
-
     fn collect<P: rusqlite::Params>(
         &self,
         sql: &str,
@@ -1287,6 +1268,7 @@ pub struct MarginInk {
 }
 
 mod drafts;
+pub mod overview;
 
 impl MarginInk {
     pub fn notice_line(&self) -> String {

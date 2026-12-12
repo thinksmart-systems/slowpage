@@ -780,6 +780,81 @@ mod tests {
     }
 
     #[test]
+    fn a_line_at_the_cap_does_not_block_a_later_overfull_fallback() {
+        let items = [
+            Item::box_(7.0),
+            Item::glue(2.0, 4.0, 4.0),
+            Item::box_(2.0),
+            Item::glue(2.0, 2.0, 3.0),
+            Item::box_(12.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [14.0, 8.0, 9.0, 9.0];
+        let opts = BreakOpts::product();
+        let expected = vec![0, 3, 5, 6];
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected)[0], 0.75);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn fallback_advances_to_the_next_line_width() {
+        let items = [
+            Item::box_(12.0),
+            Item::glue(2.0, 1.0, 3.0),
+            Item::box_(3.0),
+            Item::glue(3.0, 2.0, 5.0),
+            Item::box_(12.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [10.0, 14.0, 20.0, 20.0];
+        let opts = BreakOpts {
+            max_adjustment_ratio: None,
+            ..BreakOpts::product()
+        };
+        let expected = vec![0, 1, 6];
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(
+            adjustment_ratios(&items, &widths, &expected),
+            [f64::NEG_INFINITY, -0.8]
+        );
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn retry_from_the_smallest_excess_ratio_keeps_tighter_candidate_lines() {
+        let items = [
+            Item::box_(4.0),
+            Item::glue(0.0, 5.0, 4.0),
+            Item::box_(6.0),
+            Item::penalty(3.0, -20.0, true),
+            Item::box_(6.0),
+            Item::penalty(0.0, 30.0, false),
+            Item::box_(9.0),
+            Item::glue(3.0, 4.0, 1.0),
+            Item::box_(2.0),
+            Item::penalty(0.0, 30.0, true),
+            Item::box_(12.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [19.0; 14];
+        let opts = BreakOpts {
+            max_adjustment_ratio: None,
+            ..BreakOpts::product()
+        };
+        let expected = vec![0, 3, 9, 12];
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(
+            adjustment_ratios(&items, &widths, &expected),
+            [1.2, -1.0, 0.007]
+        );
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
     fn equal_demerits_keep_the_first_candidate_for_a_state() {
         let space = Item::glue(2.0, 4.0, 2.0);
         let items = [

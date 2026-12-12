@@ -118,6 +118,29 @@ struct Node {
     prev: Option<usize>,
 }
 
+impl Node {
+    fn after(
+        nodes: &[Self],
+        prev: usize,
+        index: usize,
+        fitness: u8,
+        demerits: f64,
+        fallback: bool,
+    ) -> Self {
+        let parent = &nodes[prev];
+        let total = parent.total + demerits;
+        debug_assert!(total.is_finite(), "kp node total must be finite");
+        Self {
+            index: index as isize,
+            line: parent.line + 1,
+            fitness,
+            fallback,
+            total,
+            prev: Some(prev),
+        }
+    }
+}
+
 struct LineMetrics {
     actual: f64,
     stretch: f64,
@@ -187,7 +210,8 @@ fn break_lines_with(
                 min_above = min_above.min(ratio);
             }
             let forced = item.kind == Kind::Penalty && item.cost <= MIN_COST;
-            let prune = ratio < MIN_ADJUSTMENT_RATIO
+            let too_tight = ratio < MIN_ADJUSTMENT_RATIO;
+            let prune = too_tight
                 && !(a.fallback && negative_widths)
                 && suffix
                     .as_ref()
@@ -196,20 +220,13 @@ fn break_lines_with(
                 active.retain(|&id| id != a_id);
                 last_active = Some(a_id);
             }
-            if ratio >= MIN_ADJUSTMENT_RATIO && ratio <= current_max {
-                let badness = 100.0 * ratio.abs().powi(3);
+            if !too_tight && ratio <= current_max {
                 let penalty = if item.kind == Kind::Penalty {
                     item.cost
                 } else {
                     0.0
                 };
-                let mut demerits = if penalty >= 0.0 {
-                    (1.0 + badness + penalty).powi(2)
-                } else if penalty > MIN_COST {
-                    (1.0 + badness).powi(2) - penalty.powi(2)
-                } else {
-                    (1.0 + badness).powi(2)
-                };
+                let mut demerits = line_demerits(ratio, penalty);
                 let prev_item = if a.index == PARAGRAPH_START {
                     None
                 } else {
@@ -222,28 +239,12 @@ fn break_lines_with(
                         }
                     }
                 }
-                let fitness = if ratio < -0.5 {
-                    0
-                } else if ratio < 0.5 {
-                    1
-                } else if ratio < 1.0 {
-                    2
-                } else {
-                    3
-                };
+                let fitness = fitness_class(ratio);
                 if a.index != PARAGRAPH_START && (fitness as i32 - a.fitness as i32).abs() > 1 {
                     demerits += opts.adjacent_loose_tight_penalty;
                 }
                 debug_assert!(demerits.is_finite(), "kp demerits must be finite");
-                let node = Node {
-                    index: b as isize,
-                    line: a.line + 1,
-                    fitness,
-                    fallback: false,
-                    total: a.total + demerits,
-                    prev: Some(a_id),
-                };
-                debug_assert!(node.total.is_finite(), "kp node total must be finite");
+                let node = Node::after(&nodes, a_id, b, fitness, demerits, false);
                 let state = (node.line, node.fitness);
                 let id = nodes.len();
                 nodes.push(node);
@@ -282,39 +283,23 @@ fn break_lines_with(
             }
             let last = last_active.expect("fallback needs the last active node");
             let id = nodes.len();
-            nodes.push(Node {
-                index: b as isize,
-                line: nodes[last].line + 1,
-                fitness: 1,
-                fallback: true,
-                total: nodes[last].total + 1000.0,
-                prev: Some(last),
-            });
+            nodes.push(Node::after(&nodes, last, b, 1, 1000.0, true));
             active.push(id);
         }
     }
 
-    let mut best: Option<usize> = None;
-    for id in &active {
-        if best.is_none_or(|b| nodes[*id].total < nodes[b].total) {
-            best = Some(*id);
-        }
-    }
+    // min_by keeps the first equal score, both overall and at the requested line count.
+    let by_score = |&a: &usize, &b: &usize| nodes[a].total.total_cmp(&nodes[b].total);
+    let mut best = active.iter().copied().min_by(by_score);
     if opts.looseness != 0 {
         if let Some(id) = best {
-            let want = nodes[id].line as i32 + opts.looseness;
-            let mut alt: Option<usize> = None;
-            for cand in &active {
-                if nodes[*cand].fallback || nodes[*cand].line as i32 != want {
-                    continue;
-                }
-                if alt.is_none_or(|a| nodes[*cand].total < nodes[a].total) {
-                    alt = Some(*cand);
-                }
-            }
-            if let Some(alt) = alt {
-                best = Some(alt);
-            }
+            let want = nodes[id].line.checked_add_signed(opts.looseness as isize);
+            best = active
+                .iter()
+                .copied()
+                .filter(|&i| !nodes[i].fallback && Some(nodes[i].line) == want)
+                .min_by(by_score)
+                .or(best);
         }
     }
     let mut output = Vec::new();
@@ -348,6 +333,29 @@ fn break_lines_with(
         "kp break indices must be monotonic"
     );
     Ok(output)
+}
+
+fn line_demerits(ratio: f64, penalty: f64) -> f64 {
+    let badness = 100.0 * ratio.abs().powi(3);
+    if penalty >= 0.0 {
+        (1.0 + badness + penalty).powi(2)
+    } else if penalty > MIN_COST {
+        (1.0 + badness).powi(2) - penalty.powi(2)
+    } else {
+        (1.0 + badness).powi(2)
+    }
+}
+
+fn fitness_class(ratio: f64) -> u8 {
+    if ratio < -0.5 {
+        0
+    } else if ratio < 0.5 {
+        1
+    } else if ratio < 1.0 {
+        2
+    } else {
+        3
+    }
 }
 
 pub(crate) fn adjustment_ratios(
@@ -576,7 +584,7 @@ fn line_metrics(
 ) -> LineMetrics {
     // A feasible previous break is not content, so the lookup already skips it.
     let start = next_content[usize::try_from(start_break).unwrap_or_default()];
-    if start > end_break {
+    if (start..end_break).is_empty() {
         return LineMetrics {
             actual: 0.0,
             stretch: 0.0,
@@ -621,6 +629,8 @@ pub(crate) fn line_content_start(items: &[Item], start_break: isize, end_break: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod scoring;
 
     fn assert_same(items: &[Item], lengths: &[f64], opts: BreakOpts) {
         assert_eq!(
@@ -955,17 +965,12 @@ mod tests {
             ),
             Ok(vec![0, 3, 7, 10])
         );
-        assert_eq!(
-            break_lines(
-                &items,
-                &[34.0],
-                BreakOpts {
-                    looseness: -1,
-                    ..opts
-                }
-            ),
-            ordinary
-        );
+        for looseness in [-1, i32::MIN, i32::MAX] {
+            assert_eq!(
+                break_lines(&items, &[34.0], BreakOpts { looseness, ..opts }),
+                ordinary
+            );
+        }
     }
 
     #[test]

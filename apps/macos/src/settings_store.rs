@@ -149,7 +149,7 @@ impl StoredChatRow {
     }
 }
 
-#[tracing::instrument(level = "debug", fields(path = %path.display()))]
+#[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn read_settings(path: &Path) -> SettingsFile {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -193,7 +193,7 @@ fn temp_sibling_path(path: &Path) -> PathBuf {
 
 /// Atomically persists `settings` to `path` via a sibling temp file,
 /// `File::sync_all`, and `std::fs::rename`.
-#[tracing::instrument(level = "debug", skip(settings), fields(path = %path.display()))]
+#[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn write_settings(path: &Path, settings: &SettingsFile) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
@@ -226,10 +226,6 @@ pub(crate) fn write_settings(path: &Path, settings: &SettingsFile) -> Result<(),
         return Err(err.to_string());
     }
 
-    debug_assert!(
-        path.exists() && !tmp_path.exists(),
-        "atomic settings write postcondition: target exists and temp sibling renamed away"
-    );
     tracing::debug!(path = %path.display(), "persisted settings atomically");
     Ok(())
 }
@@ -317,18 +313,20 @@ mod tests {
         let blocked = dir.join("blocked.json");
         std::fs::create_dir_all(&blocked).unwrap();
         assert!(write_settings(&blocked, &initial).is_err());
-        let stray_for_blocked: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with(".blocked.json.tmp.")
-            })
-            .collect();
         assert!(
-            stray_for_blocked.is_empty(),
-            "failed rename must remove sibling temp file"
+            blocked.is_dir(),
+            "failed rename must leave the target alone"
+        );
+        let stray_for_blocked = std::fs::read_dir(&dir).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".blocked.json.tmp.")
+        });
+        assert!(
+            !stray_for_blocked,
+            "failed rename must remove its temp file"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -79,6 +79,21 @@ fn render(index: usize) -> Option<ImageSrc> {
     Some(ImageSrc::rgba(360, 288, p.take()))
 }
 
+// Budget space for the longest unbreakable word as well as total length.
+// Leave CJK line breaking to the native text engine.
+fn title_style(title: &str, width: f32) -> (f32, u32) {
+    let longest = title
+        .split_whitespace()
+        .filter(|w| w.is_ascii())
+        .map(|w| text_width(w, 1.))
+        .fold(1_f32, f32::max);
+    let total = text_width(title, 1.);
+    let lines = if total > 18. { 3 } else { 2 };
+    let measure = (total / lines as f32).max(longest);
+    let cap = if lines == 3 { 0.079 } else { 0.125 };
+    (width * (0.82 / measure).clamp(0.071, cap), lines)
+}
+
 pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
     let design = edition(&card.title, &card.author);
     let text_ink = rgb(if design.print / FAMILIES == 3 {
@@ -87,8 +102,7 @@ pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
         0x151514
     })
     .to_hsla();
-    let title_size =
-        (w * 0.125).min((w * 1.72 / text_width(&card.title, 1.).max(1.)).max(w * 0.071));
+    let (title_size, lines) = title_style(&card.title, w);
     let mut field = view()
         .w(px(w))
         .h(px(h))
@@ -122,7 +136,7 @@ pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
                         .line_height(px(title_size * 1.12))
                         .font_weight(FontWeight::BOLD)
                         .text_color(text_ink)
-                        .number_of_lines(2),
+                        .number_of_lines(lines),
                 ),
         )
         .child(
@@ -178,4 +192,14 @@ fn series_with_related_titles_have_varied_reproducible_jackets() {
     for (title, expected) in titles.iter().rev().zip(designs) {
         assert_eq!(edition(title, "A. Bell"), expected);
     }
+}
+
+#[test]
+fn keep_a_long_word_intact_and_use_a_third_line_for_subtitles() {
+    let w = 160.;
+    let word = "Metamorphosis";
+    assert!(text_width(word, title_style(word, w).0) < w * 0.86);
+    let (size, lines) = title_style("Walden, and On The Duty Of Civil Disobedience", w);
+    assert_eq!(lines, 3);
+    assert!(size * 1.12 * (lines as f32) < 0.29 * w);
 }

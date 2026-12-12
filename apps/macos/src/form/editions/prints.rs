@@ -94,7 +94,7 @@ pub(super) fn artwork(family: usize) -> String {
         10 => {
             for i in 0..28 {
                 body += &format!(
-                    r#"<path transform="rotate({} 150 120)" d="M145 83L138 8h24L155 83Z"/>"#,
+                    r#"<path transform="rotate({} 150 120)" d="M147 83L143 8h14L153 83Z"/>"#,
                     i as f32 * 360. / 28.
                 );
             }

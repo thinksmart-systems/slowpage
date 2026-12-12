@@ -12,9 +12,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
 jobs:
   changes:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       formal: ${{ steps.filter.outputs.formal }}
@@ -41,10 +46,10 @@ jobs:
             fi
           }
           {
-            echo "rust=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
-            echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml$)')"
-            echo "nsh=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|spikes/library/|spikes/epub/|spikes/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
-            echo "typeset=$(match '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/superreader-typeset/|spikes/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
+            echo "rust=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
+            echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml)')"
+            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|spikes/report/|spikes/bold-word-starts/|spikes/library/|spikes/epub/|spikes/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
+            echo "typeset=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/superreader-typeset/|spikes/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
           } >> "$GITHUB_OUTPUT"
 
   fmt:
@@ -78,6 +83,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             crates/superreader-typeset
@@ -97,6 +103,7 @@ jobs:
         run: echo "No Rust/script changes; skipping clippy."
 
   test:
+    timeout-minutes: 60
     needs: [changes]
     runs-on: ${{ needs.changes.outputs.rust == 'true' && 'macos-latest' || 'ubuntu-latest' }}
     steps:
@@ -114,6 +121,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             crates/superreader-typeset
@@ -139,7 +147,7 @@ jobs:
             *) echo "no pdfium build for $arch" >&2; exit 1 ;;
           esac
           mkdir -p /tmp/pdfium
-          curl -fsSL -L -o "/tmp/pdfium/$name" \
+          curl -fsSL --retry 3 -o "/tmp/pdfium/$name" \
             "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
           tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
           test -f /tmp/pdfium/lib/libpdfium.dylib
@@ -190,6 +198,47 @@ jobs:
       - if: needs.changes.outputs.rust != 'true'
         run: echo "No Rust/script changes; skipping test suite."
 
+      - if: needs.changes.outputs.nsh == 'true'
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: "0.8.0"
+          cache: "true"
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Verify NSH CLI version
+        run: |
+          nsh --version
+          # Keep the generated runner's dependency profile aligned with the shell tests.
+          mkdir -p apps/macos/.cargo
+          test ! -e apps/macos/.cargo/config.toml
+          printf '[profile.dev.package."*"]\nopt-level = 0\ndebug = 0\n' > apps/macos/.cargo/config.toml
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Headless UI tree tests (shell.test.tsx)
+        working-directory: apps/macos
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
+          SUPERREADER_LIBRARY: ${{ github.workspace }}/spikes/library/fixtures/apple
+          SUPERREADER_CALIBRE: ${{ github.workspace }}/spikes/library/fixtures/calibre
+        run: |
+          set -euo pipefail
+          support_dir="$(mktemp -d)"
+          trap 'rm -rf "$support_dir"' EXIT
+          SUPERREADER_SUPPORT_DIR="$support_dir" nsh test shell.test.tsx
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Headless access-denied UI tree test (shell.access.test.tsx)
+        working-directory: apps/macos
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
+        run: |
+          set -euo pipefail
+          deny_dir="$(mktemp -d)"
+          trap 'chmod 755 "$deny_dir" 2>/dev/null || true; rm -rf "$deny_dir"' EXIT
+          chmod 000 "$deny_dir"
+          SUPERREADER_LIBRARY="$deny_dir" nsh test shell.access.test.tsx
+
   doc:
     needs: [changes]
     runs-on: ubuntu-latest
@@ -201,6 +250,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             crates/superreader-typeset
@@ -272,6 +322,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: .
       - run: sh scripts/lint-bold-word-starts.sh
 
@@ -286,9 +337,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             crates/superreader-typeset
+            fuzz
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-machete
@@ -326,61 +379,6 @@ jobs:
       - name: Typecheck, replay, and simulate formal specs
         run: just formal-check
 
-  nsh-test:
-    needs: [changes]
-    if: needs.changes.outputs.nsh == 'true'
-    runs-on: macos-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: .
-      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
-        with:
-          version: "0.9.0"
-          cache: "true"
-      - name: Verify NSH CLI version
-        run: nsh --version
-      - name: Fetch pdfium
-        run: |
-          set -euo pipefail
-          arch="$(uname -m)"
-          case "$arch" in
-            arm64) name=pdfium-mac-arm64.tgz ;;
-            x86_64) name=pdfium-mac-x64.tgz ;;
-            *) echo "no pdfium build for $arch" >&2; exit 1 ;;
-          esac
-          mkdir -p /tmp/pdfium
-          curl -fsSL -L -o "/tmp/pdfium/$name" \
-            "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
-          tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
-          test -f /tmp/pdfium/lib/libpdfium.dylib
-      - name: Headless UI tree tests (shell.test.tsx)
-        working-directory: apps/macos
-        env:
-          SPIKE_LANG: en
-          SPIKE_REDUCE_MOTION: "1"
-          SUPERREADER_LIBRARY: ${{ github.workspace }}/spikes/library/fixtures/apple
-          SUPERREADER_CALIBRE: ${{ github.workspace }}/spikes/library/fixtures/calibre
-        run: |
-          set -euo pipefail
-          support_dir="$(mktemp -d)"
-          trap 'rm -rf "$support_dir"' EXIT
-          SUPERREADER_SUPPORT_DIR="$support_dir" nsh test shell.test.tsx
-      - name: Headless access-denied UI tree test (shell.access.test.tsx)
-        working-directory: apps/macos
-        env:
-          SPIKE_LANG: en
-          SPIKE_REDUCE_MOTION: "1"
-        run: |
-          set -euo pipefail
-          deny_dir="$(mktemp -d)"
-          trap 'chmod 755 "$deny_dir" 2>/dev/null || true; rm -rf "$deny_dir"' EXIT
-          chmod 000 "$deny_dir"
-          SUPERREADER_LIBRARY="$deny_dir" nsh test shell.access.test.tsx
-
   macos:
     needs: [changes]
     if: needs.changes.outputs.typeset == 'true'
@@ -391,6 +389,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@7b25afce168f9439cf99dd4cfba0408820bf4d63 # 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             crates/superreader-typeset

@@ -58,10 +58,11 @@ GitHub Actions (`.github/workflows/ci.yml`) runs from the repository root (and `
 |-----|-------|
 | `fmt` | All workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
 | `clippy` | `-D warnings` across all workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
-| `test` | Shell/JS tests, `scripts/test-governance-scripts.sh`, headless workspace crates, `spike-pdf --lib` (with fetched pdfium), `spike-shell` unit/settings/material_host tests, admitted EPUB chapter check, and `crates/superreader-typeset` |
+| `test` | Shell/JS tests, `scripts/test-governance-scripts.sh`, headless workspace crates, `spike-pdf --lib` (with fetched pdfium), `spike-shell` unit/settings/material_host tests, admitted EPUB chapter check, `crates/superreader-typeset`, and both NSH tree suites when shell inputs change |
 | `doc` | `RUSTDOCFLAGS=-D warnings` on `spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`, and `crates/superreader-typeset` |
 | `deny` | Root `Cargo.lock` and `crates/superreader-typeset` (licenses, advisories, bans, sources) |
 | `no-fast-models` | `scripts/lint-no-fast-models.sh`, `scripts/harness-check`, and `scripts/verify --prebuilt-self-test` |
 | `bold-word-starts-ip` | `scripts/lint-bold-word-starts.sh` |
 | `governance` | `scripts/check-rust-source-size.sh` and `scripts/check-rust-architecture.sh` |
+| `formal-check` | Typecheck, replay tests and simulate the settings persistence model using the TypeScript backend bundled with Quint |
 | `macos` | Typography census: release `spike-shell` WKWebView reader and `typeset-gate` via `scripts/typeset-census.sh` |

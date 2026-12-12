@@ -130,6 +130,16 @@ fn accented_latin_words_keep_one_run() {
 }
 
 #[test]
+fn cursor_advances_by_bytes_across_utf8_gaps() {
+    let mut runs = words("Élan — y on");
+    for (offset, text) in [(0, "Élan"), (10, "y"), (12, "on")] {
+        let run = runs.next().expect("next word");
+        assert_eq!((run.at(), run.run().as_str()), (offset, text));
+    }
+    assert!(runs.next().is_none());
+}
+
+#[test]
 fn label_is_the_product_name() {
     assert_eq!(BOLD_WORD_STARTS_LABEL, ("Bold Word Starts", "词首加粗"));
 }

@@ -8,7 +8,15 @@ use nsh_core::prelude::*;
 const SIDEBAR_W: f64 = 220.0;
 const CHAT_W: f64 = 320.0;
 const INSET: f64 = 6.0;
-const RADIUS: f64 = 12.0;
+const R_SM: f32 = 6.0;
+const R_MD: f32 = 12.0;
+const R_LG: f32 = 18.0;
+const RADIUS: f64 = R_MD as f64;
+
+const TEXT_XS: f32 = 11.0;
+const TEXT_SM: f32 = 13.0;
+const TEXT_MD: f32 = 15.0;
+const TEXT_LG: f32 = 22.0;
 
 pub const FIELD_HEX: u32 = 0x00EB_EBEE;
 
@@ -641,7 +649,7 @@ fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> 
         .left(px(16.0))
         .bottom(px(52.0))
         .w(px(188.0))
-        .rounded(px(12.0))
+        .rounded(px(R_MD))
         .bg(rgb(0x00FF_FFFF).to_hsla())
         .shadow_lg()
         .p(px(6.0))
@@ -653,7 +661,7 @@ fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> 
         list = list.child(
             view()
                 .h(px(32.0))
-                .rounded(px(8.0))
+                .rounded(px(R_SM))
                 .px(px(8.0))
                 .flex()
                 .items_center()
@@ -665,7 +673,7 @@ fn source_menu(menu: Signal<bool>, on_peer: impl Fn(Peer) + Clone + 'static) -> 
                 })
                 .child(
                     text(label.to_string())
-                        .text_size(px(13.0))
+                        .text_size(px(TEXT_SM))
                         .text_color(ink()),
                 ),
         );
@@ -689,7 +697,7 @@ fn sidebar_toggle_button(traffic: f64, form: Signal<Form>) -> AnyElement {
     let mut button = view()
         .w(px(28.0))
         .h(px(28.0))
-        .rounded(px(6.0))
+        .rounded(px(R_SM))
         .flex()
         .items_center()
         .justify_center()
@@ -712,7 +720,7 @@ fn panel_toggle_button(form: Signal<Form>, floating: bool) -> AnyElement {
     let mut button = view()
         .w(px(28.0))
         .h(px(28.0))
-        .rounded(px(6.0))
+        .rounded(px(R_SM))
         .flex()
         .items_center()
         .justify_center()
@@ -735,7 +743,7 @@ fn search_field() -> AnyElement {
         .mx(px(12.0))
         .mb(px(6.0))
         .h(px(32.0))
-        .rounded(px(8.0))
+        .rounded(px(R_SM))
         .bg(rgb(0x00E3_E3E8).to_hsla())
         .px(px(8.0))
         .flex()
@@ -745,7 +753,7 @@ fn search_field() -> AnyElement {
         .child(glyph_box("search", false))
         .child(
             text("搜索书名、作者、笔记")
-                .text_size(px(13.0))
+                .text_size(px(TEXT_SM))
                 .text_color(quiet()),
         )
         .into_element()
@@ -758,7 +766,7 @@ fn group_label(label: &str) -> AnyElement {
         .px(px(8.0))
         .child(
             text(label.to_string())
-                .text_size(px(11.0))
+                .text_size(px(TEXT_XS))
                 .text_color(quiet()),
         )
         .into_element()
@@ -768,7 +776,7 @@ fn side_row(row: SideRow, selected: Signal<SelectId>, menu: Signal<bool>) -> Any
     let id = row.id.clone();
     let mut line = view()
         .h(px(32.0))
-        .rounded(px(8.0))
+        .rounded(px(R_SM))
         .px(px(8.0))
         .flex()
         .flex_row()
@@ -790,14 +798,14 @@ fn side_row(row: SideRow, selected: Signal<SelectId>, menu: Signal<bool>) -> Any
     line = line.child(glyph_box(row.icon, row.selected));
     line = line.child(
         text(row.label.clone())
-            .text_size(px(13.0))
+            .text_size(px(TEXT_SM))
             .text_color(ink())
             .flex_1(),
     );
     if let Some(count) = row.count {
         line = line.child(
             text(count.to_string())
-                .text_size(px(12.0))
+                .text_size(px(TEXT_XS))
                 .text_color(quiet()),
         );
     }
@@ -845,19 +853,24 @@ fn chat_pane(rect: Rect, form: Signal<Form>) -> AnyElement {
                         .flex_col()
                         .child(
                             text("Slowpage")
-                                .text_size(px(15.0))
+                                .text_size(px(TEXT_MD))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(ink()),
                         )
-                        .child(text("你的阅读助手").text_size(px(12.0)).text_color(quiet())),
+                        .child(
+                            text("你的阅读助手")
+                                .text_size(px(TEXT_XS))
+                                .text_color(quiet()),
+                        ),
                 )
                 .child(panel_toggle_button(form, false)),
         )
         .child(
-            view()
-                .flex_1()
-                .pt(px(36.0))
-                .child(text("还没有对话").text_size(px(13.0)).text_color(quiet())),
+            view().flex_1().pt(px(36.0)).child(
+                text("还没有对话")
+                    .text_size(px(TEXT_SM))
+                    .text_color(quiet()),
+            ),
         )
         .child(chat_field())
         .into_element()
@@ -866,14 +879,14 @@ fn chat_pane(rect: Rect, form: Signal<Form>) -> AnyElement {
 fn avatar() -> AnyElement {
     view()
         .size(px(36.0))
-        .rounded(px(18.0))
+        .rounded(px(R_LG))
         .bg(rgb(0x00E3_6A4A).to_hsla())
         .flex()
         .items_center()
         .justify_center()
         .child(
             text("阅")
-                .text_size(px(14.0))
+                .text_size(px(TEXT_MD))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(hsla(0.0, 0.0, 1.0, 1.0)),
         )
@@ -883,7 +896,7 @@ fn avatar() -> AnyElement {
 fn chat_field() -> AnyElement {
     view()
         .h(px(44.0))
-        .rounded(px(22.0))
+        .rounded(px(R_LG))
         .bg(rgb(0x00FF_FFFF).to_hsla())
         .px(px(16.0))
         .flex()
@@ -893,7 +906,7 @@ fn chat_field() -> AnyElement {
         .label("问问 Slowpage…")
         .child(
             text("问问 Slowpage…")
-                .text_size(px(14.0))
+                .text_size(px(TEXT_SM))
                 .text_color(quiet()),
         )
         .into_element()
@@ -931,7 +944,7 @@ fn card_face(
     if let Some(notice) = &library.notice {
         body = body.child(
             text(notice.clone())
-                .text_size(px(14.0))
+                .text_size(px(TEXT_SM))
                 .text_color(quiet())
                 .accessible(true)
                 .label(notice.clone()),
@@ -957,7 +970,7 @@ fn card_header(title: &str, count: u32) -> AnyElement {
         .gap(px(4.0))
         .child(
             text(title.to_string())
-                .text_size(px(22.0))
+                .text_size(px(TEXT_LG))
                 .text_color(ink()),
         )
         .child(
@@ -967,11 +980,11 @@ fn card_header(title: &str, count: u32) -> AnyElement {
                 .items_center()
                 .child(
                     text(format!("{count} 本"))
-                        .text_size(px(13.0))
+                        .text_size(px(TEXT_SM))
                         .text_color(quiet()),
                 )
                 .child(view().flex_1())
-                .child(text("最近阅读").text_size(px(13.0)).text_color(quiet())),
+                .child(text("最近阅读").text_size(px(TEXT_SM)).text_color(quiet())),
         )
         .into_element()
 }
@@ -1010,7 +1023,7 @@ fn book_grid(
 
 fn section_label(label: &str) -> AnyElement {
     text(label.to_string())
-        .text_size(px(13.0))
+        .text_size(px(TEXT_SM))
         .text_color(quiet())
         .into_element()
 }
@@ -1027,7 +1040,7 @@ fn continue_card(card: &CoverCard, on_open: impl Fn(String) + 'static) -> AnyEle
     let mut tile = view()
         .w(px(220.0))
         .h(px(72.0))
-        .rounded(px(12.0))
+        .rounded(px(R_MD))
         .bg(rgb(0x00F6_F6F8).to_hsla())
         .px(px(10.0))
         .flex()
@@ -1047,10 +1060,10 @@ fn continue_card(card: &CoverCard, on_open: impl Fn(String) + 'static) -> AnyEle
                 .gap(px(4.0))
                 .child(
                     text(card.title.clone())
-                        .text_size(px(13.0))
+                        .text_size(px(TEXT_SM))
                         .text_color(ink()),
                 )
-                .child(text(progress).text_size(px(12.0)).text_color(quiet())),
+                .child(text(progress).text_size(px(TEXT_XS)).text_color(quiet())),
         )
         .into_element()
 }
@@ -1071,7 +1084,7 @@ fn cover_tile(card: &CoverCard, on_open: impl Fn(String) + 'static) -> AnyElemen
         .child(cover_art(card, 112.0, 168.0))
         .child(
             text(card.title.clone())
-                .text_size(px(12.0))
+                .text_size(px(TEXT_SM))
                 .text_color(quiet()),
         )
         .child(
@@ -1080,11 +1093,15 @@ fn cover_tile(card: &CoverCard, on_open: impl Fn(String) + 'static) -> AnyElemen
             } else {
                 card.author.clone()
             })
-            .text_size(px(12.0))
+            .text_size(px(TEXT_XS))
             .text_color(quiet()),
         );
     if let Some(label) = &card.unavailable {
-        tile = tile.child(text(label.clone()).text_size(px(12.0)).text_color(quiet()));
+        tile = tile.child(
+            text(label.clone())
+                .text_size(px(TEXT_XS))
+                .text_color(quiet()),
+        );
     }
     tile.into_element()
 }
@@ -1093,7 +1110,7 @@ fn cover_art(card: &CoverCard, width: f32, height: f32) -> AnyElement {
     let mut art = view()
         .w(px(width))
         .h(px(height))
-        .rounded(px(4.0))
+        .rounded(px(R_SM))
         .overflow_hidden()
         .bg(rgb(fallback_color(&card.title)).to_hsla());
     if let Some(path) = &card.cover {
@@ -1112,7 +1129,7 @@ fn cover_art(card: &CoverCard, width: f32, height: f32) -> AnyElement {
                 .px(px(8.0))
                 .child(
                     text(card.title.clone())
-                        .text_size(px(12.0))
+                        .text_size(px(TEXT_XS))
                         .text_color(rgb(0x00FF_FFFF).to_hsla()),
                 ),
         );
@@ -1123,10 +1140,10 @@ fn cover_art(card: &CoverCard, width: f32, height: f32) -> AnyElement {
                 .absolute()
                 .right(px(6.0))
                 .bottom(px(6.0))
-                .rounded(px(4.0))
+                .rounded(px(R_SM))
                 .px(px(4.0))
                 .bg(rgb(0x00FF_FFFF).to_hsla())
-                .child(text("PDF").text_size(px(10.0)).text_color(ink())),
+                .child(text("PDF").text_size(px(TEXT_XS)).text_color(ink())),
         );
     }
     art.into_element()
@@ -1157,7 +1174,7 @@ fn empty_peers(on_peer: impl Fn(Peer) + Clone + 'static) -> AnyElement {
         .gap(px(22.0))
         .child(
             text("从这些来源加入书籍")
-                .text_size(px(13.0))
+                .text_size(px(TEXT_SM))
                 .text_color(quiet()),
         )
         .child(
@@ -1186,7 +1203,7 @@ fn peer_tile(label: &str, icon: &str, peer: Peer, on_peer: impl Fn(Peer) + 'stat
     view()
         .w(px(148.0))
         .h(px(112.0))
-        .rounded(px(12.0))
+        .rounded(px(R_MD))
         .bg(rgb(0x00F6_F6F8).to_hsla())
         .flex()
         .flex_col()
@@ -1199,7 +1216,7 @@ fn peer_tile(label: &str, icon: &str, peer: Peer, on_peer: impl Fn(Peer) + 'stat
         .child(glyph_box(icon, false))
         .child(
             text(label.to_string())
-                .text_size(px(13.0))
+                .text_size(px(TEXT_SM))
                 .text_color(ink()),
         )
         .into_element()

@@ -1044,16 +1044,8 @@ mod tests {
         assert!((flown.rect.w - origin.w).abs() < 0.01, "{}", flown.rect.w);
         assert!((flown.rect.h - origin.h).abs() < 0.01, "{}", flown.rect.h);
         assert!((flown.alpha - 1.0).abs() < 0.001);
-        let continued =
-            crate::form::drawn_cover(form, window, chrome, &library, "continue.0.cover")
-                .expect("continue cover");
-        intend_reading("guide.epub", Some(crate::form::CoverFrom::Continue));
-        let row = flight(window, chrome, &library, card).expect("continue frame");
-        assert!((row.rect.x - continued.x).abs() < 0.01, "{}", row.rect.x);
-        assert!((row.rect.y - continued.y).abs() < 0.01, "{}", row.rect.y);
-        assert!((row.rect.w - continued.w).abs() < 0.01);
-        assert!((row.rect.h - continued.h).abs() < 0.01);
-        assert!((row.alpha - 1.0).abs() < 0.001);
-        assert!((continued.y - origin.y).abs() > 1.0 || (continued.w - origin.w).abs() > 1.0);
+        assert!(
+            crate::form::drawn_cover(form, window, chrome, &library, "continue.0.cover").is_none()
+        );
     }
 }

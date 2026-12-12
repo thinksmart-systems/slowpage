@@ -990,6 +990,8 @@ macro_rules! line {
     };
 }
 
+pub(crate) mod gallery;
+use gallery::cover_tile;
 pub(crate) mod home;
 mod library;
 pub(crate) mod next;
@@ -1152,14 +1154,12 @@ pub fn shelf_scroll() -> f32 {
     SHELF_OFFSET.with(|stored| stored.get())
 }
 
-/// Which cover the reader pressed. A book in 继续阅读 is also on the shelf,
-/// so the path alone cannot tell the two tiles apart.
+/// Opening a book from the shelf, Home or an annotation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CoverFrom {
     Note(i64),
     Home,
     Shelf,
-    Continue,
 }
 
 /// Cover rectangles in window points, before the shelf scrolls.
@@ -1168,32 +1168,15 @@ fn painted_covers(
     rect: Rect,
     chrome: crate::tokens::ChromeIn,
     library: &LibraryIn,
-) -> (Vec<Rect>, Vec<Rect>, (f64, f64)) {
+) -> (Vec<Rect>, (f64, f64)) {
     let content_w = crate::tokens::card_content_width(rect.w as f32);
     let origin_x = rect.x as f32 + crate::tokens::CARD_PAD_X;
     let row = crate::tokens::chrome_row(chrome);
-    let mut y =
-        rect.y as f32 + row.toolbar_h + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H;
-    let continued =
-        crate::tokens::continue_layout(content_w, library.continue_reading.len() as u32);
-    let mut continue_covers = Vec::new();
-    if continued.cards > 0 {
-        y += crate::tokens::section_block();
-        let shown = continued.cards.min(library.continue_reading.len() as u32);
-        for index in 0..shown {
-            let x = origin_x
-                + index as f32 * (continued.card_w + continued.gap)
-                + crate::tokens::CONTINUE_PAD;
-            continue_covers.push(Rect {
-                x: f64::from(x),
-                y: f64::from(y + crate::tokens::CONTINUE_PAD),
-                w: f64::from(continued.cover_w),
-                h: f64::from(continued.cover_h),
-            });
-        }
-        y += crate::tokens::continue_card_h();
-    }
-    y += crate::tokens::section_block();
+    let y = rect.y as f32
+        + row.toolbar_h
+        + crate::tokens::CARD_PAD_TOP
+        + crate::tokens::TITLE_ROW_H
+        + crate::tokens::SHELF_TOP;
     let grid = spike_library::shelf_grid(content_w);
     let columns = grid.columns.max(1);
     let row_h = grid.cover_h + grid.caption_h;
@@ -1211,7 +1194,7 @@ fn painted_covers(
             h: f64::from(grid.cover_h),
         });
     }
-    (continue_covers, grid_covers, grid_origin)
+    (grid_covers, grid_origin)
 }
 
 /// The cover the reader clicked, in window points, after the shelf has scrolled.
@@ -1237,7 +1220,7 @@ pub(crate) fn cover_slot(
     let CardBox::Placed { rect, .. } = placed.card else {
         return None;
     };
-    let (continue_covers, grid_covers, _) = painted_covers(rect, placed.chrome, library);
+    let (grid_covers, _) = painted_covers(rect, placed.chrome, library);
     let scroll = f64::from(shelf_scroll());
     let content = content_origin(rect, placed.chrome);
     let mut hit = match from {
@@ -1253,13 +1236,6 @@ pub(crate) fn cover_slot(
                 hit.y = content.1 + frame.y;
             }
             hit
-        }
-        CoverFrom::Continue => {
-            let index = library
-                .continue_reading
-                .iter()
-                .position(|card| card.open_path.as_deref() == Some(path))?;
-            *continue_covers.get(index)?
         }
     };
     hit.y -= scroll;
@@ -1358,7 +1334,7 @@ fn fit_text(
         .into_element()
 }
 
-fn write_layout(placed: &Placement, library: &LibraryIn) {
+fn write_layout(placed: &Placement, library: &LibraryIn, list: bool) {
     let CardBox::Placed { rect, .. } = placed.card;
     let card = serde_json::json!([rect.x, rect.y, rect.w, rect.h]);
     let sidebar = placed.sidebar.map(|rect| rect.w).unwrap_or(0.0);
@@ -1374,7 +1350,7 @@ fn write_layout(placed: &Placement, library: &LibraryIn) {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = std::fs::write(&path, body.to_string());
-    write_frames(placed, library);
+    write_frames(placed, library, list);
 }
 
 fn text_width(label: &str, size: f32) -> f32 {
@@ -1549,7 +1525,7 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
     let grid = spike_library::shelf_grid(content_w);
     let row_w = spike_library::row_width(grid);
     let header_y = rect.y as f32 + chrome.toolbar_h;
-    let mut y = header_y + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H;
+    let y = header_y + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H;
     let scroll_top = y;
     let scroll_bottom = rect.y as f32 + rect.h as f32 - crate::tokens::CARD_RADIUS as f32;
     if scroll_bottom > scroll_top && !library.covers.is_empty() {
@@ -1557,73 +1533,7 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
     } else {
         note_shelf_hit([0.0; 4]);
     }
-    let continued =
-        crate::tokens::continue_layout(content_w, library.continue_reading.len() as u32);
-    let (continue_covers, grid_covers, _) = painted_covers(rect, placed.chrome, library);
-    let continue_section_y = y;
-    if continued.cards > 0 {
-        y += crate::tokens::section_block();
-        let card_h = crate::tokens::continue_card_h();
-        for index in 0..continued.cards.min(library.continue_reading.len() as u32) {
-            let painted = continue_covers[index as usize];
-            let x = painted.x as f32 - crate::tokens::CONTINUE_PAD;
-            let y = painted.y as f32 - crate::tokens::CONTINUE_PAD;
-            let frame = [x, y, continued.card_w, card_h];
-            let title = library
-                .continue_reading
-                .get(index as usize)
-                .map(|card| card.title.as_str())
-                .unwrap_or("");
-            nodes.push(layout_node(
-                &format!("continue.{index}"),
-                "button",
-                frame,
-                [continued.card_w, card_h],
-                content,
-                false,
-                title,
-                false,
-            ));
-            nodes.push(layout_node(
-                &format!("continue.{index}.cover"),
-                "cover",
-                [
-                    painted.x as f32,
-                    painted.y as f32,
-                    painted.w as f32,
-                    painted.h as f32,
-                ],
-                [painted.w as f32, painted.h as f32],
-                frame,
-                false,
-                title,
-                false,
-            ));
-            nodes.push(layout_node(
-                &format!("continue.{index}.title"),
-                "text",
-                [
-                    x + crate::tokens::CONTINUE_PAD
-                        + continued.cover_w
-                        + crate::tokens::CONTINUE_INNER_GAP,
-                    y + crate::tokens::CONTINUE_PAD + crate::tokens::CONTINUE_TEXT_PT,
-                    continued.text_width(),
-                    crate::tokens::CONTINUE_TITLE_SIZE * 1.2,
-                ],
-                [
-                    text_width(title, crate::tokens::CONTINUE_TITLE_SIZE),
-                    crate::tokens::CONTINUE_TITLE_SIZE,
-                ],
-                frame,
-                true,
-                title,
-                false,
-            ));
-        }
-        y += card_h;
-    }
-    let shelf_section_y = y;
-    y += crate::tokens::section_block();
+    let (grid_covers, _) = painted_covers(rect, placed.chrome, library);
     let row_h = grid.cover_h + grid.caption_h;
     let row_top = grid_covers.first().map(|cover| cover.y as f32).unwrap_or(y);
     nodes.push(layout_node(
@@ -1718,12 +1628,6 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
         origin_x,
         content_w,
         header_y,
-        if continued.cards > 0 {
-            Some(continue_section_y)
-        } else {
-            None
-        },
-        shelf_section_y,
         library.book_count,
     );
     nodes
@@ -1999,8 +1903,6 @@ fn push_chrome_boxes(
     origin_x: f32,
     content_w: f32,
     header_y: f32,
-    continue_section_y: Option<f32>,
-    shelf_section_y: f32,
     book_count: u32,
 ) {
     let card = [rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32];
@@ -2046,12 +1948,7 @@ fn push_chrome_boxes(
         "",
         false,
     ));
-    let sort_w = crate::tokens::TOOL_PX * 2.0
-        + crate::tokens::SORT_ICON
-        + crate::tokens::TOOL_GAP
-        + text_width("最近阅读", crate::tokens::TOOL_SIZE)
-        + crate::tokens::TOOL_GAP
-        + crate::tokens::CHEVRON_ICON;
+    let sort_w = gallery::ORDER_W;
     let view_w = crate::tokens::SEG_PAD * 2.0 + crate::tokens::SEG_BTN_W * 2.0;
     let view_h = crate::tokens::SEG_BTN_H + crate::tokens::SEG_PAD * 2.0;
     let view_x = rect.x as f32 + rect.w as f32 - library::toolbar_right(placed) - view_w;
@@ -2141,48 +2038,6 @@ fn push_chrome_boxes(
         &count,
         false,
     ));
-    if let Some(section_y) = continue_section_y {
-        push_section(
-            nodes,
-            "continue.section",
-            "继续阅读",
-            origin_x,
-            content_w,
-            section_y,
-            content,
-        );
-    }
-    push_section(
-        nodes,
-        "shelf.section",
-        "书架",
-        origin_x,
-        content_w,
-        shelf_section_y,
-        content,
-    );
-}
-
-fn push_section(
-    nodes: &mut Vec<serde_json::Value>,
-    id: &str,
-    label: &str,
-    x: f32,
-    width: f32,
-    y: f32,
-    content: [f32; 4],
-) {
-    let line = crate::tokens::SECTION_SIZE * 1.2;
-    nodes.push(layout_node(
-        id,
-        "text",
-        [x, y + crate::tokens::SECTION_MT, width, line],
-        [text_width(label, crate::tokens::SECTION_SIZE), line],
-        content,
-        true,
-        label,
-        false,
-    ));
 }
 
 fn traffic_nodes(window_w: f32, window_h: f32) -> Vec<serde_json::Value> {
@@ -2268,7 +2123,7 @@ fn clip_frame(frame: [f32; 4], view: [f32; 4]) -> Option<[f32; 4]> {
     }
 }
 
-fn write_frames(placed: &Placement, library: &LibraryIn) {
+fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
     let CardBox::Placed { rect, .. } = placed.card else {
         return;
     };
@@ -2279,6 +2134,33 @@ fn write_frames(placed: &Placement, library: &LibraryIn) {
     };
     let window_h = rect.y + rect.h + INSET;
     let mut nodes = layout_nodes(placed, library);
+    if list {
+        nodes.retain(|node| {
+            !node["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("cover.") || id == "shelf.row")
+        });
+        let (x, y) = content_origin(rect, placed.chrome);
+        let width = crate::tokens::card_content_width(rect.w as f32);
+        for (i, card) in library.covers.iter().enumerate() {
+            let frame = [
+                x as f32,
+                y as f32 + crate::tokens::SHELF_TOP + i as f32 * gallery::ROW_H,
+                width,
+                gallery::ROW_H,
+            ];
+            nodes.push(layout_node(
+                &format!("list.{i}"),
+                "book",
+                frame,
+                [width, gallery::ROW_H],
+                frame,
+                true,
+                &card.title,
+                false,
+            ));
+        }
+    }
     nodes.extend(traffic_nodes(window_w as f32, window_h as f32));
     let body = serde_json::json!({
         "window": [window_w, window_h],
@@ -2379,14 +2261,18 @@ fn paint(
         let placed = placed.clone();
         let stage = stage.clone();
         move || {
-            let library = crate::shelf::searched(library.clone(), &query.get());
-            write_layout(&placed, &library);
+            let mut library = crate::shelf::searched(library.clone(), &query.get());
+            let list = gallery::arrange(&mut library);
+            write_layout(&placed, &library, list);
             let mut root = view()
                 .absolute()
                 .inset(px(0.0))
                 .pointer_events(PointerEvents::BoxNone);
             if let CardBox::Placed { rect, .. } = placed.card {
-                if matches!(placed.face, CardFace::Grid) {
+                if !list
+                    && library.selected != SelectId::Notes
+                    && matches!(placed.face, CardFace::Grid)
+                {
                     let (seats, origin) = shelf_seats(rect, placed.chrome, &library);
                     remember_grid_origin(origin);
                     if crate::cover_move::note(&seats, crate::material::reduce_motion()) {
@@ -2400,7 +2286,14 @@ fn paint(
                 }
                 root = root.child(fade_layer(
                     grid,
-                    card_face(&placed, &library, query, on_peer.clone(), on_open.clone()),
+                    card_face(
+                        &placed,
+                        &library,
+                        query,
+                        list,
+                        on_peer.clone(),
+                        on_open.clone(),
+                    ),
                 ));
                 if let Some(flight) =
                     crate::shelf_pass::flight(window, placed.chrome, &library, rect)
@@ -4626,7 +4519,7 @@ fn side_row(
         let id_tab = id.clone();
         let stage_tab = stage.clone();
         line = tabs
-            .bind_trigger(line, key.clone(), row.label.clone())
+            .bind_trigger_with_test_id(line, key.clone(), row.label.clone())
             .on_press(move || {
                 aim_source_menu(&menu, false, &stage_tab);
                 let _ = tabs_press.select(&key);
@@ -4976,6 +4869,7 @@ fn card_face(
     placed: &Placement,
     library: &LibraryIn,
     query: Signal<String>,
+    list: bool,
     on_peer: impl Fn(Peer) + Clone + 'static,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
@@ -5054,85 +4948,17 @@ fn card_face(
                     .scrollable(true)
                     .content_offset(point(px(0.0), px(saved)))
                     .on_scroll(|scroll: &ScrollEvent| note_shelf_offset(scroll.offset.y.0))
-                    .child(book_grid(library, content_w, on_open)),
+                    .child(if list {
+                        gallery::list(library, content_w, on_open)
+                    } else {
+                        book_grid(library, content_w, on_open)
+                    }),
             )
         }
         CardFace::Placeholder => column.child(library::empty_message(&library.selected, false)),
         CardFace::Page => column,
     };
     body.child(column).into_element()
-}
-
-fn sort_control() -> AnyElement {
-    let mut control = view()
-        .h(px(crate::tokens::TOOL_H))
-        .px(px(crate::tokens::TOOL_PX))
-        .gap(px(crate::tokens::TOOL_GAP))
-        .rounded(px(crate::tokens::TOOL_RADIUS))
-        .flex()
-        .flex_shrink(1.0)
-        .min_w(px(0.0))
-        .flex_row()
-        .items_center()
-        .accessible(true)
-        .label("最近阅读")
-        .accessibility_state(library::inactive())
-        .tooltip(text("当前按最近阅读排序"));
-    if let Some(path) = crate::icons::glyph_ink("sort-desc", "6E6E73") {
-        control = control.child(image(path).size(px(crate::tokens::SORT_ICON)));
-    }
-    control = control.child(view().flex_1().min_w(px(0.0)).child(fit_text(
-        "最近阅读".to_string(),
-        crate::tokens::TOOL_SIZE,
-        crate::tokens::BODY_WEIGHT,
-        icon_ink(),
-        crate::tokens::BODY_TRACK_EM,
-    )));
-    if let Some(path) = crate::icons::glyph_ink("chevron-down", "6E6E73") {
-        control = control.child(image(path).size(px(crate::tokens::CHEVRON_ICON)));
-    }
-    control.into_element()
-}
-
-fn view_toggle() -> AnyElement {
-    view()
-        .p(px(crate::tokens::SEG_PAD))
-        .rounded(px(crate::tokens::SEG_RADIUS))
-        .bg(wash(crate::tokens::SEG_ALPHA))
-        .flex()
-        .flex_row()
-        .child(view_button("grid", "网格", true))
-        .child(view_button("list", "列表", false))
-        .into_element()
-}
-
-fn view_button(name: &str, label: &str, on: bool) -> AnyElement {
-    let mut button = view()
-        .w(px(crate::tokens::SEG_BTN_W))
-        .h(px(crate::tokens::SEG_BTN_H))
-        .rounded(px(crate::tokens::SEG_BTN_RADIUS))
-        .flex()
-        .items_center()
-        .justify_center()
-        .accessible(true)
-        .label(label.to_string())
-        .accessibility_state(AccessibilityState {
-            selected: on,
-            ..library::inactive()
-        });
-    if !on {
-        button = button.opacity(0.5).tooltip(text("暂不支持列表视图"));
-    }
-    if on {
-        button = button
-            .bg(rgb(crate::tokens::CARD).to_hsla())
-            .shadow(crate::tokens::seg_shadows());
-    }
-    let hex = if on { "1D1D1F" } else { "6E6E73" };
-    if let Some(path) = crate::icons::glyph_ink(name, hex) {
-        button = button.child(image(path).size(px(crate::tokens::VIEW_ICON)));
-    }
-    button.into_element()
 }
 
 fn cover_id(card: &CoverCard) -> String {
@@ -5158,7 +4984,7 @@ fn shelf_seats(
     library: &LibraryIn,
 ) -> (Vec<crate::cover_move::CoverSeat>, (f64, f64)) {
     let content = content_origin(rect, chrome);
-    let (_, grid, origin) = painted_covers(rect, chrome, library);
+    let (grid, origin) = painted_covers(rect, chrome, library);
     let seats = library
         .covers
         .iter()
@@ -5271,18 +5097,11 @@ fn book_grid(
     width: f32,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
-    let mut column = view().flex().flex_col().w_full();
-    if !library.continue_reading.is_empty() {
-        column = column
-            .child(section_label("继续阅读", None))
-            .child(continue_row(library, width, on_open.clone()));
-    }
-    let note = if matches!(library.selected, SelectId::AllBooks) {
-        Some("按最近阅读")
-    } else {
-        None
-    };
-    column = column.child(section_label("书架", note));
+    let mut column = view()
+        .flex()
+        .flex_col()
+        .w_full()
+        .pt(px(crate::tokens::SHELF_TOP));
     let grid = spike_library::shelf_grid(width);
     write_geometry(
         &grid,
@@ -5321,290 +5140,6 @@ fn book_grid(
         }
     }
     column.into_element()
-}
-
-fn continue_row(
-    library: &LibraryIn,
-    width: f32,
-    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
-) -> AnyElement {
-    let layout = crate::tokens::continue_layout(width, library.continue_reading.len() as u32);
-    let mut row = view().w(px(width)).flex().flex_row().gap(px(layout.gap));
-    for card in library.continue_reading.iter().take(layout.cards as usize) {
-        row = row.child(continue_card(card, layout, on_open.clone()));
-    }
-    row.into_element()
-}
-
-fn section_label(label: &str, note: Option<&str>) -> AnyElement {
-    let mut row = view()
-        .mt(px(crate::tokens::SECTION_MT))
-        .mb(px(crate::tokens::SECTION_MB))
-        .gap(px(crate::tokens::SECTION_GAP))
-        .flex()
-        .flex_row()
-        .items_baseline()
-        .child({
-            remember_font(
-                label,
-                crate::tokens::SECTION_SIZE,
-                crate::tokens::SECTION_WEIGHT,
-            );
-            line!(
-                label.to_string(),
-                crate::tokens::SECTION_SIZE,
-                crate::tokens::SECTION_WEIGHT,
-                ink(),
-                crate::tokens::BODY_TRACK_EM
-            )
-        });
-    if let Some(note) = note {
-        row = row.child(line!(
-            note.to_string(),
-            crate::tokens::SECTION_NOTE_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            quiet(),
-            0.0
-        ));
-    }
-    row.into_element()
-}
-
-fn continue_card(
-    card: &CoverCard,
-    layout: crate::tokens::ContinueLayout,
-    on_open: impl Fn(String, CoverFrom) + 'static,
-) -> AnyElement {
-    let path = card.open_path.clone();
-    let mut tile = view()
-        .w(px(layout.card_w))
-        .flex_shrink(0.0)
-        .rounded(px(crate::tokens::CONTINUE_RADIUS))
-        .p(px(crate::tokens::CONTINUE_PAD))
-        .gap(px(crate::tokens::CONTINUE_INNER_GAP))
-        .bg(rgb(crate::tokens::CONTINUE_BG).to_hsla())
-        .flex()
-        .flex_row()
-        .accessible(true)
-        .role(AccessibilityRole::Button)
-        .label(format!(
-            "继续阅读 {} {} {}",
-            card.title, card.position, card.opened
-        ));
-    if let Some(path) = path {
-        tile = tile.on_press(move || on_open(path.clone(), CoverFrom::Continue));
-    }
-    tile.child(cover_art(card, layout.cover_w, layout.cover_h))
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .pt(px(crate::tokens::CONTINUE_TEXT_PT))
-                .child(fit_text(
-                    card.title.clone(),
-                    crate::tokens::CONTINUE_TITLE_SIZE,
-                    crate::tokens::CONTINUE_TITLE_WEIGHT,
-                    ink(),
-                    crate::tokens::BODY_TRACK_EM,
-                ))
-                .child(meta_line(card, layout.compact()))
-                .child(view().flex_1())
-                .child(progress_line(card, layout.compact()))
-                .child(library::continuation_text(
-                    &card.opened,
-                    layout
-                        .compact()
-                        .then(|| card.opened.split_once(' ').map(|(day, _)| day.to_owned()))
-                        .flatten(),
-                    crate::tokens::TIME_SIZE,
-                )),
-        )
-        .into_element()
-}
-
-fn progress_line(card: &CoverCard, compact: bool) -> AnyElement {
-    let Some(percent) = card.percent else {
-        return view().into_element();
-    };
-    let label = line!(
-        format!("{percent}%"),
-        crate::tokens::PROGRESS_SIZE,
-        crate::tokens::BODY_WEIGHT,
-        icon_ink(),
-        crate::tokens::BODY_TRACK_EM
-    );
-    if compact {
-        return label.into_element();
-    }
-    let mut bar = view()
-        .flex_1()
-        .h(px(crate::tokens::BAR_H))
-        .rounded(px(crate::tokens::BAR_RADIUS))
-        .overflow_hidden()
-        .bg(wash(crate::tokens::BAR_TRACK_ALPHA))
-        .flex()
-        .flex_row();
-    if percent > 0 {
-        bar = bar.child(
-            view()
-                .h(px(crate::tokens::BAR_H))
-                .flex_grow(f32::from(percent))
-                .bg(ink()),
-        );
-        bar = bar.child(view().flex_grow(f32::from(100 - percent)));
-    }
-    view()
-        .gap(px(crate::tokens::BAR_GAP))
-        .flex()
-        .flex_row()
-        .items_center()
-        .child(bar)
-        .child(label)
-        .into_element()
-}
-
-fn cover_tile(
-    card: &CoverCard,
-    on_open: impl Fn(String, CoverFrom) + 'static,
-    grid: spike_library::ShelfGrid,
-) -> AnyElement {
-    let path = card.open_path.clone();
-    let mut tile = view()
-        .w(px(grid.cover_w))
-        .flex_shrink(0.0)
-        .flex()
-        .flex_col()
-        .accessible(true)
-        .label(card.title.clone());
-    if let Some(path) = path {
-        tile = tile.on_press(move || on_open(path.clone(), CoverFrom::Shelf));
-    }
-    tile = tile
-        .child(cover_art(card, grid.cover_w, grid.cover_h))
-        .child(
-            view()
-                .h(px(grid.caption_h))
-                .w(px(grid.cover_w))
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    view().mt(px(crate::tokens::SHELF_TITLE_MT)).child(
-                        line!(
-                            card.title.clone(),
-                            crate::tokens::SHELF_TITLE_SIZE,
-                            crate::tokens::SHELF_TITLE_WEIGHT,
-                            ink(),
-                            crate::tokens::BODY_TRACK_EM
-                        )
-                        .line_height(px(crate::tokens::SHELF_TITLE_SIZE))
-                        .truncate()
-                        .accessible(true)
-                        .label(card.title.clone())
-                        .tooltip(
-                            text(card.title.clone())
-                                .text_size(px(crate::tokens::SHELF_TITLE_SIZE))
-                                .text_color(ink()),
-                        ),
-                    ),
-                )
-                .child(author_line(card)),
-        );
-    if let Some(label) = &card.unavailable {
-        tile = tile.child(line!(
-            label.clone(),
-            crate::tokens::SHELF_META_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            icon_ink(),
-            crate::tokens::BODY_TRACK_EM
-        ));
-    }
-    tile.into_element()
-}
-
-fn author_line(card: &CoverCard) -> AnyElement {
-    let mut row = view()
-        .mt(px(crate::tokens::SHELF_META_MT))
-        .gap(px(crate::tokens::SHELF_META_GAP))
-        .flex()
-        .flex_row()
-        .items_center()
-        .child(view().flex_1().min_w(px(0.0)).child(fit_text(
-            if card.author.is_empty() {
-                " ".to_string()
-            } else {
-                card.author.clone()
-            },
-            crate::tokens::SHELF_META_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            icon_ink(),
-            crate::tokens::BODY_TRACK_EM,
-        )));
-    if card.pdf {
-        row = row.child(pdf_tag(false));
-    }
-    if let Some(percent) = card.percent {
-        row = row.child(line!(
-            format!("{percent}%"),
-            crate::tokens::PROGRESS_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            icon_ink(),
-            crate::tokens::BODY_TRACK_EM
-        ));
-    }
-    row.into_element()
-}
-
-fn meta_line(card: &CoverCard, compact: bool) -> AnyElement {
-    let mut row = view()
-        .mt(px(crate::tokens::CONTINUE_META_MT))
-        .gap(px(crate::tokens::SHELF_META_GAP))
-        .flex()
-        .flex_row()
-        .items_center()
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .child(library::continuation_text(
-                    &card.position,
-                    card.page.filter(|_| compact).map(|p| {
-                        if p < 1000 {
-                            format!("{p}页")
-                        } else {
-                            p.to_string()
-                        }
-                    }),
-                    crate::tokens::CONTINUE_META_SIZE,
-                )),
-        );
-    if card.pdf && !compact {
-        row = row.child(pdf_tag(true));
-    }
-    row.into_element()
-}
-
-fn pdf_tag(small: bool) -> AnyElement {
-    let size = if small {
-        crate::tokens::TAG_SM_SIZE
-    } else {
-        crate::tokens::TAG_SIZE
-    };
-    view()
-        .rounded(px(crate::tokens::TAG_RADIUS))
-        .px(px(crate::tokens::TAG_PX))
-        .border(px(crate::tokens::TAG_BORDER))
-        .border_color(wash(crate::tokens::TAG_BORDER_ALPHA))
-        .child(line!(
-            "PDF",
-            size,
-            crate::tokens::TAG_WEIGHT,
-            icon_ink(),
-            crate::tokens::TAG_TRACK_EM
-        ))
-        .into_element()
 }
 
 fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, content_w: f32) {
@@ -6011,7 +5546,7 @@ mod tests {
         assert!((grid.cover_w - 112.0).abs() < 0.5);
         let nodes = layout_nodes(&placed, &library);
         assert!(nodes.iter().any(|node| node["id"] == "shelf.row"));
-        for id in ["cover.0", "cover.1", "continue.0.title", "continue.1.title"] {
+        for id in ["cover.0", "cover.1", "cover.0.title", "cover.1.title"] {
             assert!(nodes.iter().any(|node| node["id"] == id), "{id}");
         }
         for node in &nodes {
@@ -6041,7 +5576,7 @@ mod tests {
             ),
             "正在读 overlaps 设置"
         );
-        assert!((rect.h - crate::tokens::library_stack() as f64).abs() < 0.5);
+        assert!((rect.h - (crate::tokens::library_min_height() - 2.0 * INSET)).abs() < 0.5);
     }
 
     fn frames_overlap(a: &[serde_json::Value], b: &[serde_json::Value]) -> bool {
@@ -6343,7 +5878,7 @@ mod tests {
     }
 
     #[test]
-    fn a_continue_click_uses_that_card_and_a_shelf_click_uses_the_grid() {
+    fn a_recent_book_has_one_open_target_and_no_duplicate_cover() {
         restore_shelf_scroll(0.0);
         let book = CoverCard {
             title: "Field Guide".into(),
@@ -6387,26 +5922,15 @@ mod tests {
             CoverFrom::Shelf,
         )
         .expect("shelf tile");
-        let continued = cover_slot(
-            window(),
-            chrome,
-            &library,
-            launch(),
-            "guide.epub",
-            CoverFrom::Continue,
-        )
-        .expect("continue tile");
+        assert!(!nodes
+            .iter()
+            .any(|n| n["id"].as_str().unwrap_or("").starts_with("continue.")));
         let grid = frame_of(&nodes, "cover.0");
-        let row = frame_of(&nodes, "continue.0.cover");
+
         near(shelf.x, f64::from(grid[0]));
         near(shelf.y, f64::from(grid[1]));
         near(shelf.w, f64::from(grid[2]));
         near(shelf.h, f64::from(grid[3]));
-        near(continued.x, f64::from(row[0]));
-        near(continued.y, f64::from(row[1]));
-        near(continued.w, f64::from(row[2]));
-        near(continued.h, f64::from(row[3]));
-        assert!(continued.y < shelf.y);
         assert!(cover_slot(
             window(),
             chrome,
@@ -6421,8 +5945,8 @@ mod tests {
             chrome,
             &library,
             launch(),
-            "missing.epub",
-            CoverFrom::Continue,
+            "guide.epub",
+            CoverFrom::Home,
         )
         .is_none());
     }
@@ -6566,13 +6090,7 @@ mod tests {
             ),
         ] {
             assert_cover_matches_the_painted_frame(form, size, 0.0, CoverFrom::Shelf, "cover.0");
-            assert_cover_matches_the_painted_frame(
-                form,
-                size,
-                0.0,
-                CoverFrom::Continue,
-                "continue.0.cover",
-            );
+            assert!(drawn_cover(form, size, chrome, &library, "continue.0.cover").is_none());
         }
         let unmoved = cover_slot(
             wide,
@@ -6650,10 +6168,8 @@ mod tests {
             &painted,
         );
         let nodes = layout_nodes(&placed, &painted);
-        for (from, node) in [
-            (CoverFrom::Shelf, "cover.0"),
-            (CoverFrom::Continue, "continue.0.cover"),
-        ] {
+        {
+            let (from, node) = (CoverFrom::Shelf, "cover.0");
             let slot =
                 cover_slot(window(), chrome, &painted, launch(), "guide.epub", from).expect(node);
             let frame = frame_of(&nodes, node);
@@ -6737,13 +6253,7 @@ mod tests {
         let atlas = drawn_cover(hidden, wide, chrome, &painted, "cover.1").expect("second cover");
         assert!((atlas.x - guide.x).abs() > 50.0);
         assert_flight(atlas, wide, chrome, &painted);
-        let continued =
-            drawn_cover(hidden, wide, chrome, &painted, "continue.0.cover").expect("continue");
-        crate::shelf_pass::intend_reading("guide.epub", Some(CoverFrom::Continue));
-        assert_flight(continued, wide, chrome, &painted);
-        let full_continue =
-            drawn_cover(hidden, wide, chrome, &library, "continue.2.cover").expect("full row");
-        assert!((continued.x - full_continue.x).abs() > 50.0);
+        assert!(drawn_cover(hidden, wide, chrome, &painted, "continue.0.cover").is_none());
         crate::shelf_pass::intend_reading("guide.epub", Some(CoverFrom::Shelf));
         assert_flight(guide, wide, chrome, &painted);
         crate::shelf_pass::advance(40);
@@ -6943,8 +6453,11 @@ mod tests {
         let count = frame_of(&nodes, "shelf.header.count");
         assert!((title[1] + title[3] - (count[1] + count[3])).abs() < 0.01);
         let header = frame_of(&nodes, "shelf.header");
-        let section = frame_of(&nodes, "shelf.section");
-        assert!((header[0] - section[0]).abs() < 0.01);
+        let row = frame_of(&nodes, "shelf.row");
+        assert!((header[0] - row[0]).abs() < 0.01);
+        assert!(nodes
+            .iter()
+            .all(|n| n["id"] != "continue.section" && n["id"] != "shelf.section"));
         let card = frame_of(&nodes, "card");
         assert!((header[0] - (card[0] + crate::tokens::CARD_PAD_X)).abs() < 0.01);
     }

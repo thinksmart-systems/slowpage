@@ -179,63 +179,50 @@ pub(super) fn card_toolbar(
     } else {
         t::TOOLBAR_PX
     };
-    let bar = view()
+    let mut bar = view()
         .h(px(t::TOOLBAR_H))
         .pl(px(leading))
         .pr(px(toolbar_right(placed)))
         .gap(px(t::TOOLBAR_GAP))
         .flex()
         .flex_row()
-        .items_center()
-        .child(view().flex_1().min_w(px(0.0)));
-    if filtering {
-        return bar.child(filter_bar(query)).into_element();
-    }
-    let bar = if library.selected == SelectId::AllBooks {
-        if let Some(home) = use_context::<home::Home>() {
-            bar.child(home::button("首页", false, move || home.shown.set(true)))
-        } else {
-            bar
-        }
-    } else {
-        bar
+        .items_center();
+    let Some(browse) = use_context::<gallery::Browse>() else {
+        return bar.into_element();
     };
-    let bar = if library.selected == SelectId::AllBooks && !library.covers.is_empty() {
-        bar.child(next::entry(
+    if let Some(home) = use_context::<home::Home>() {
+        bar = bar.child(home::button("首页", false, move || {
+            query.set(String::new());
+            browse.selected.set(SelectId::AllBooks);
+            home.shown.set(true);
+        }));
+    }
+    if filtering {
+        return bar
+            .child(view().flex_1().min_w(px(0.0)))
+            .child(filter_bar(query))
+            .into_element();
+    }
+    let CardBox::Placed { rect, .. } = placed.card;
+    if rect.w >= 500.0 && library.selected == SelectId::AllBooks && !library.covers.is_empty() {
+        bar = bar.child(next::entry(
             library
                 .continue_reading
                 .first()
                 .and_then(|b| b.open_path.clone())
                 .unwrap_or_default(),
-        ))
-    } else {
-        bar
-    };
-    bar.child(sort_control())
-        .child(view_toggle())
-        .into_element()
-}
-
-pub(super) fn continuation_text(full: &str, short: Option<String>, size: f32) -> AnyElement {
-    let Some(short) = short else {
-        return fit_text(
-            full.into(),
-            size,
-            t::BODY_WEIGHT,
-            icon_ink(),
-            t::BODY_TRACK_EM,
-        );
-    };
-    view()
-        .min_w(px(0.0))
-        .tooltip(text(full.to_string()).text_size(px(size)).text_color(ink()))
-        .child(
-            line!(short, size, t::BODY_WEIGHT, icon_ink(), t::BODY_TRACK_EM)
-                .truncate()
-                .accessible(true)
-                .label(full.to_string()),
-        )
-        .into_element()
+        ));
+    }
+    bar = bar.child(view().flex_1().min_w(px(0.0)));
+    if placed.face == CardFace::Grid
+        && !library.covers.is_empty()
+        && library.selected != SelectId::Notes
+    {
+        bar = bar
+            .child(gallery::controls(browse, false))
+            .child(gallery::controls(browse, true));
+    }
+    bar.into_element()
 }
 
 pub(super) fn coverless(card: &CoverCard) -> bool {

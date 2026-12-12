@@ -78,7 +78,8 @@ test("an imported source appears under 来源", async () => {
   await app.waitFor("text:Field Guide");
   const after = `\n${app.texts().join("\n")}\n`;
   expect(between(after)).toContain("Apple Books");
-  expect(after).toContain("书架");
+  expect(after).not.toContain("继续阅读");
+  expect(after).not.toContain("书架");
   expect(after).toContain("Plain Essay");
   expect(after).toContain("Field Guide");
   expect(after).toContain("Folder Book");
@@ -89,7 +90,7 @@ test("添加来源 adds a second source and PDF filters the grid", async () => {
   await app.press("书库");
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
-  await app.press("PDF");
+  await app.press("id:library-section.pdf");
   const pdf = `\n${app.texts().join("\n")}\n`;
   expect(pdf).toContain("Field Guide");
   expect(pdf).not.toContain("Plain Essay");
@@ -107,7 +108,13 @@ test("添加来源 adds a second source and PDF filters the grid", async () => {
   expect(both).toContain("Plain Essay");
 });
 
-test("继续阅读 lists opened books with the latest first", async () => {
+// A missing cover has the book title and author painted on its plate too.
+// Read the caption following that plate, preserving any duplicate shelf rows.
+function captions(texts: string[]) {
+  return texts.filter((title, i) => title !== "Field Guide" || texts[i + 2] !== title);
+}
+
+test("one shelf shows each opened book once with the latest first", async () => {
   const app = await open(".", { platform: "macos", width: 1280, height: 800, clock: {} });
   await app.press("书库");
   await app.press("Apple Books");
@@ -130,14 +137,10 @@ test("继续阅读 lists opened books with the latest first", async () => {
   await app.keyboard.press("mod+[");
   blob = `\n${app.texts().join("\n")}\n`;
   expect(blob).toContain("\n书库\n");
-  const start = blob.indexOf("\n继续阅读\n");
-  const end = blob.indexOf("\n书架\n");
-  const row = blob.slice(start, end);
-  const guide = row.indexOf("Field Guide");
-  const essay = row.indexOf("Plain Essay");
-  expect(start).toBeGreaterThanOrEqual(0);
-  expect(guide).toBeGreaterThanOrEqual(0);
-  expect(essay).toBeGreaterThan(guide);
+  expect(blob).not.toContain("\n继续阅读\n");
+  const titles = captions(app.texts()).filter(t => t === "Plain Essay" || t === "Field Guide");
+  expect(titles.join("|")).toBe("Field Guide|Plain Essay");
+  expect(blob).toContain("第 1 页");
 });
 
 test("sidebar toggle hides and shows the sidebar", async () => {
@@ -155,7 +158,7 @@ test("clear an empty search with the sidebar folded at minimum width", async () 
   await app.press("书库");
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
-  await app.press("PDF");
+  await app.press("id:library-section.pdf");
   await app.type("text:搜索书名、作者", "nomatch");
   const results = app.texts().join("\n");
   expect(results).toContain("搜索「nomatch」");

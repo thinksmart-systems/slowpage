@@ -185,11 +185,11 @@ Icons on the rows come from IconMCP. The parameters are outline, stroke 1.25, an
 
 ## Library card
 
-The card header shows the selected sidebar title, the count of books in that selection, a sort control, and a view control. The default sort is **最近阅读**. The view S2 ships is the cover grid. No other view is specified.
+Home owns the resume passage and the two other books. The library shows each file once. The earlier reference image with a separate **继续阅读** strip is historical. The library opens with chat closed. **首页** returns to the passage without changing the last reading location.
 
-**继续阅读** sits under the header and above the grid. Each item shows the cover, the title, and the position the reader has already stored for that book. The row excludes completed PDFs. EPUB page counts describe only the current chapter. They cannot establish completion or whole-book percentage. A book with no stored position does not get a fabricated percent.
+The header gives the selection and book count. **最近**, **书名**, and **作者** order the filtered shelf. **网格** and **列表** share this order for the lifetime of the window. Filtering, sorting, or changing the view returns to the top. An ordinary trip into a book and back keeps the filter and view. Sorting never rearranges Home.
 
-The grid uses a 2 by 3 box. An embedded image or PDF preview fits inside without cropping or a second layer of type. Under each cover, the title and the author are small and gray. A PDF cover shows a PDF mark, as in the approved picture. The books are the ready rows of `Catalog` in `spikes/library`. S2 reads `Book::title`, `Book::author`, and `Book::cover`. S2 does not add calibre write support.
+The grid fits each embedded image or PDF preview inside a 2 by 3 box without cropping or overprinting it. Aim for 128 to 168 points per cover, allowing two 112-point covers in the narrowest window. Allow two lines for the title followed by the author and stored position when available. The list uses small covers and aligns positions and recent dates on wide windows. An EPUB page count belongs to a chapter. It cannot establish whole-book completion or percentage. No calibre writes.
 
 An empty `Catalog` still uses this card. The card offers Apple Books, calibre, and adding a folder as peers. None is a primary button. That empty state replaces the centered shelf buttons.
 

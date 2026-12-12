@@ -1,6 +1,6 @@
 //! Cover grid the shell paints.
 //!
-//! Columns are `floor((available + gap) / (min cover + gap))`.
+//! Prefer 128-point covers. Two columns can compress to 112 at minimum width.
 //! The cover stretches from 112 to 168 points to fill the row, at 2:3.
 //! The gaps stay fixed. At a content width of 808 the row is five 128 by 192 covers.
 
@@ -18,8 +18,8 @@ pub struct ShelfGrid {
 pub const COVER_MIN_W: f32 = 112.0;
 pub const COVER_MAX_W: f32 = 168.0;
 pub const COLUMN_GAP: f32 = 42.0;
-pub const ROW_GAP: f32 = 28.0;
-pub const CAPTION_H: f32 = 42.0;
+pub const ROW_GAP: f32 = 22.0;
+pub const CAPTION_H: f32 = 84.0;
 
 /// Columns, gaps, and cover size for a card content width in points.
 pub fn shelf_grid(content_w: f32) -> ShelfGrid {
@@ -28,7 +28,12 @@ pub fn shelf_grid(content_w: f32) -> ShelfGrid {
     } else {
         0.0
     };
-    let columns = ((usable + COLUMN_GAP) / (COVER_MIN_W + COLUMN_GAP)).floor();
+    let preferred = if usable < 2.0 * 128.0 + COLUMN_GAP {
+        COVER_MIN_W
+    } else {
+        128.0
+    };
+    let columns = ((usable + COLUMN_GAP) / (preferred + COLUMN_GAP)).floor();
     let columns = if columns >= 1.0 { columns as u32 } else { 1 };
     let raw = (usable - (columns - 1) as f32 * COLUMN_GAP) / columns as f32;
     let cover_w = if usable < COVER_MIN_W {
@@ -61,16 +66,23 @@ mod tests {
     }
 
     #[test]
-    fn the_mockup_grid_matches_the_measured_cover() {
+    fn five_covers_fit_with_room_for_two_title_lines() {
         let grid = shelf_grid(808.0);
         assert_eq!(grid.columns, 5);
         near(grid.cover_w, 128.0);
         near(grid.cover_h, 192.0);
         near(grid.column_gap, 42.0);
-        near(grid.row_gap, 28.0);
-        near(grid.caption_h, 42.0);
+        near(grid.row_gap, 22.0);
+        near(grid.caption_h, 84.0);
         assert!(grid.scrolls);
         near(row_width(grid), 808.0);
+    }
+
+    #[test]
+    fn a_wide_shelf_preserves_the_cover_size() {
+        let grid = shelf_grid(888.0);
+        assert_eq!(grid.columns, 5);
+        near(grid.cover_w, 144.0);
     }
 
     #[test]

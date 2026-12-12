@@ -1,12 +1,13 @@
 """Isolated launch verification for the three product home states."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
 from zipfile import ZipFile
 
 
-def library_journey(api, out, pid, metrics):
+def library_journey(api, out, pid, metrics, ipc):
     """Check settled native surfaces with motion, without sending a chat."""
     window = metrics["id"]
     results = []
@@ -27,25 +28,40 @@ def library_journey(api, out, pid, metrics):
                                  f"pressed={clicked}, reached requested state={ok}", [f"{label}.png"]))
         return names if ok else []
 
-    def has_book(names, title):
-        return any(n == title or n.startswith("继续阅读 " + title + " ") for n in names)
+    titles = ["朝花夕拾", "Pride and Prejudice", "gpt3"]
 
     def library(names):
-        return ("书架" in names and "你的阅读助手" not in names
-                and has_book(names, "朝花夕拾") and has_book(names, "gpt3"))
+        return ("全部书籍" in names and "首页" in names
+                and not {"书架", "继续阅读", "你的阅读助手"}.intersection(names)
+                and all(names.count(title) == 1 for title in titles))
 
-    if not step("library-quiet", "书库", library):
+    def ordered(names, expected, first):
+        if not library(names) or [n for n in names if n in titles] != expected:
+            return False
+        try:
+            layout = json.loads((ipc / "layout.json").read_text())
+        except (OSError, ValueError):
+            return False
+        ids = {node["id"] for node in layout["nodes"]}
+        return first in ids and not {"cover.0", "list.0"}.issubset(ids)
+
+    if not step("library-quiet", "书库", lambda n: ordered(n, titles, "cover.0")):
+        return results
+    if not step("library-list", "列表", lambda n: ordered(n, titles, "list.0")):
+        return results
+    if not step("library-title", "书名", lambda n: ordered(n, titles[::-1], "list.0")):
+        return results
+    if not step("library-grid", "网格", lambda n: ordered(n, titles[::-1], "cover.0")):
         return results
     if not step("library-talk", "对话", lambda names: "你的阅读助手" in names):
         return results
     if not step("library-collapse", "对话", library):
         return results
-    filtered = step("library-pdf", "PDF", lambda names: has_book(names, "gpt3")
-                    and not has_book(names, "朝花夕拾") and not has_book(names, "Pride and Prejudice"))
+    filtered = step("library-pdf", "PDF", lambda names: names.count("gpt3") == 1
+                    and "朝花夕拾" not in names and "Pride and Prejudice" not in names)
     if not filtered:
         return results
-    action = next(n for n in filtered if has_book([n], "gpt3"))
-    if step("library-read", action, lambda names: "返回" in names and "书架" not in names
+    if step("library-read", "gpt3", lambda names: "返回" in names and "首页" not in names
             and "Language Models are Few-Shot Learners" in names
             and "2/75" in api.page_numbers(names)):
         # The reader intentionally ignores pointer events on invisible controls.
@@ -53,7 +69,8 @@ def library_journey(api, out, pid, metrics):
         api.reveal_lights(mouse, metrics)
         time.sleep(0.8)
         api.capture(window, out / "library-reader-hover.png")
-        step("library-back", "返回", lambda names: "书架" in names and has_book(names, "gpt3")
+        step("library-back", "返回", lambda names: "首页" in names and "PDF" in names
+             and names.count("gpt3") == 1 and "朝花夕拾" not in names
              and "你的阅读助手" not in names)
         api.park_mouse(mouse, metrics["screen_h"])
     return results
@@ -142,9 +159,14 @@ def run(api, out):
         lines = [passage, english, "Language Models are Few-Shot Learners"]
         excerpts = [dict(row, offset=0, href=row.get("href", ""), text=line)
                     for row, line in zip(history, lines)]
+        # Optional local fixtures stress long titles without changing the saved passage.
+        books = list(history)
+        for path in filter(None, os.environ.get("SPIKE_GALLERY_EPUBS", "").split(os.pathsep)):
+            books.append(dict(path=str(Path(path).resolve(strict=True)), page=1,
+                              openedAt=now-len(books)*86400000))
         for name, saved, ready in [
             ("empty", {}, "打开一本书"),
-            ("books", {"history": history}, "打开其他书籍"),
+            ("books", {"history": books}, "打开其他书籍"),
             ("resume", {"history": history, "passages": excerpts}, "继续阅读"),
         ]:
             turned = None
@@ -180,7 +202,7 @@ def run(api, out):
                 results.append(api.check("home-" + name, "shell", "window",
                                          "pass" if ok else "fail", ready, [path.name]))
                 if name == "books" and ok:
-                    results.extend(library_journey(api, out, state["pid"], metrics))
+                    results.extend(library_journey(api, out, state["pid"], metrics, support / "ipc"))
                 if name == "resume" and ok:
                     clicked = api.click_named(state["pid"], "继续阅读")
                     deadline = time.monotonic() + 12

@@ -69,7 +69,7 @@ NSH_CASES = {
     "an imported source appears under 来源": ("shell-source-imported", "shell"),
     "clear an empty search with the sidebar folded at minimum width": ("shell-clear-search", "shell"),
     "notes and reading settings explain where the actions live": ("shell-empty-sections", "shell"),
-    "继续阅读 lists opened books with the latest first": ("shell-resume", "shell"),
+    "one shelf shows each opened book once with the latest first": ("shell-resume", "shell"),
     "sidebar toggle hides and shows the sidebar": ("shell-sidebar-toggle", "shell"),
     "the shell does not offer the bare shelf picker": ("shell-no-shelf", "shell"),
 }
@@ -363,9 +363,9 @@ MOCK_GRID = {
     "cover_w": 128.0,
     "cover_h": 192.0,
     "column_gap": 42.0,
-    "row_gap": 28.0,
+    "row_gap": 22.0,
     "columns": 5,
-    "caption_h": 42.0,
+    "caption_h": 84.0,
 }
 SHELL_CLICK_GAP = (
     "A cover click leaves the library and shows the existing reader chrome. "
@@ -617,14 +617,15 @@ GEOM_TOL = 1.0
 
 
 def grid_rule(content_w):
-    """The shelf rule. Columns fill from a 112-point cover; width stretches to 168."""
+    """The shelf rule. Prefer 128 points, allowing two covers at minimum width."""
     try:
         usable = float(content_w)
     except (TypeError, ValueError):
         usable = 0.0
     if usable != usable or usable < 0.0:
         usable = 0.0
-    columns = int((usable + COLUMN_GAP) // (COVER_MIN_W + COLUMN_GAP))
+    preferred = COVER_MIN_W if usable < 2 * 128.0 + COLUMN_GAP else 128.0
+    columns = int((usable + COLUMN_GAP) // (preferred + COLUMN_GAP))
     if columns < 1:
         columns = 1
     raw = (usable - (columns - 1) * COLUMN_GAP) / columns
@@ -636,8 +637,8 @@ def grid_rule(content_w):
         "cover_w": cover_w,
         "cover_h": cover_w * 3.0 / 2.0,
         "column_gap": 0.0 if columns <= 1 else COLUMN_GAP,
-        "row_gap": 28.0,
-        "caption_h": 42.0,
+        "row_gap": 22.0,
+        "caption_h": 84.0,
     }
 
 
@@ -1917,7 +1918,7 @@ def form_diff_self_check():
         measured["columns"] = columns
         wrong, _detail = geometry_detail(measured)
         assert not wrong, columns
-    for content, columns, cover in ((266.0, 2, 112.0), (648.0, 4, 130.5), (808.0, 5, 128.0)):
+    for content, columns, cover in ((266.0, 2, 112.0), (648.0, 4, 130.5), (808.0, 5, 128.0), (888.0, 5, 144.0)):
         rule = grid_rule(content)
         assert rule["columns"] == columns, (content, rule)
         assert abs(rule["cover_w"] - cover) < 0.1, (content, rule)
@@ -2479,15 +2480,10 @@ def run_form_fixture(out, window_tool):
             "人间词话",
         ]
         missing = [title for title in titles if title not in names]
-        blob = "\n" + "\n".join(names) + "\n"
-        continue_at = blob.find("\n继续阅读\n")
-        shelf_at = blob.find("\n书架\n")
-        row = blob[continue_at:shelf_at] if continue_at >= 0 and shelf_at > continue_at else ""
-        order_ok = (
-            row.find("Pride and Prejudice") >= 0
-            and row.find("三体") > row.find("Pride and Prejudice")
-            and row.find("The Art of Computer Programming") > row.find("三体")
-        )
+        buttons = [line.split("\t")[1] for line in state["dump"].splitlines()
+                   if line.startswith("AXButton\t") and line.split("\t")[1] in titles]
+        order_ok = (buttons[:3] == titles[:3] and len(buttons) == len(set(buttons))
+                    and "继续阅读" not in names)
         window = window_id(window_tool, state["pid"]) if state["alive"] else None
         shot = out / "form-fixture.png"
         parity_detail = "window id missing"
@@ -9699,17 +9695,14 @@ def run_reading_chrome(out, session_id):
                     "SUPERREADER_VERIFY_SESSION": session_id,
                 }
             ),
-            lambda names: any(n.startswith("继续阅读 Pride and Prejudice ") for n in names)
+            lambda names: "Pride and Prejudice" in names
             and "人间词话" in names,
             45,
         )
         if not state["alive"]:
             return reading_chrome_blocked("spike-shell exited before the library was up")
         # The conversation scope also contains a static label with this title.
-        # Press the complete, uniquely named resume button for the same book.
-        action = next((name for name in state["names"]
-                       if name.startswith("继续阅读 Pride and Prejudice ")), None)
-        if not action or not click_named(state["pid"], action):
+        if not click_named(state["pid"], "Pride and Prejudice", button_only=True):
             return reading_chrome_blocked("System Events did not press Pride and Prejudice")
         absorb_chrome(samples, "entry", 1.0)
         if not any(sample.get("reading") is True for sample in samples):
@@ -11209,7 +11202,8 @@ def reader_body(started):
         return None
 
 
-def click_named(pid, name):
+def click_named(pid, name, button_only=False):
+    role_test = ' and (role of e is "AXButton")' if button_only else ""
     safe = name.replace("\\", "\\\\").replace('"', '\\"')
     script = f'''
 tell application "System Events"
@@ -11223,7 +11217,7 @@ tell application "System Events"
           if n is "missing value" or n is "" then
             set n to description of e as text
           end if
-          if n is "{safe}" then
+          if n is "{safe}"{role_test} then
             click e
             return "clicked"
           end if

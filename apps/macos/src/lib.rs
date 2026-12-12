@@ -370,6 +370,7 @@ fn ShellRoot() -> impl IntoElement {
     let shell_chrome = signal(form::chrome_off());
     let bars_row = signal(shell_on);
     let search_query = signal(String::new());
+    form::gallery::install(shell_selected, search_query);
     let zoom_scale = signal("retina-1x".to_string());
     let dropped = stage.clone();
     on_key("1", {
@@ -655,8 +656,6 @@ fn ShellRoot() -> impl IntoElement {
     listen_for_opens(arrival);
     effect({
         let catalog = catalog.clone();
-        let shell_selected = shell_selected.clone();
-        let shell_library = shell_library.clone();
         let history = history.clone();
         move || {
             let _tick = history.get();

@@ -43,3 +43,30 @@ test("notes are private until requested, searchable, and reopen their own book",
   expect(app.texts().join("\n")).not.toContain("全部书籍");
   expect(app.texts().join("\n")).toContain("Field Guide");
 }, 30000);
+
+test("library sort survives filters and leaves the Home passage alone", async () => {
+  const app = await open(".", { platform: "macos", width: 578, height: 528 });
+  await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.press("书库");
+  await app.waitFor("text:3 本");
+  const titles = () => app.texts().filter((t, i, all) =>
+    ["Field Guide", "Folder Book", "Plain Essay"].includes(t) && all[i + 2] !== t
+  ).join("|");
+  await app.press("id:shelf-order.title");
+  expect(titles()).toBe("Field Guide|Folder Book|Plain Essay");
+  await app.press("id:shelf-view.list");
+  await app.press("id:shelf-order.author");
+  expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
+  await app.type("text:搜索书名、作者", "Field");
+  expect(titles()).toBe("Field Guide");
+  await app.press("清除搜索");
+  expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
+  await app.press("id:library-section.pdf");
+  expect(titles()).toBe("Field Guide");
+  await app.press("首页");
+  await app.waitFor("text:The first saved line.");
+  await app.press("书库");
+  expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
+  await app.press("id:shelf-view.grid");
+  expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
+}, 30000);

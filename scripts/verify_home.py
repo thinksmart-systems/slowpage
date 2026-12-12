@@ -6,8 +6,9 @@ import time
 from zipfile import ZipFile
 
 
-def library_journey(api, out, pid, window):
+def library_journey(api, out, pid, metrics):
     """Check settled native surfaces with motion, without sending a chat."""
+    window = metrics["id"]
     results = []
 
     def step(label, action, ready):
@@ -47,8 +48,14 @@ def library_journey(api, out, pid, window):
     if step("library-read", action, lambda names: "返回" in names and "书架" not in names
             and "Language Models are Few-Shot Learners" in names
             and "2/75" in api.page_numbers(names)):
+        # The reader intentionally ignores pointer events on invisible controls.
+        mouse = api.compile_mouse(out)
+        api.reveal_lights(mouse, metrics)
+        time.sleep(0.8)
+        api.capture(window, out / "library-reader-hover.png")
         step("library-back", "返回", lambda names: "书架" in names and has_book(names, "gpt3")
              and "你的阅读助手" not in names)
+        api.park_mouse(mouse, metrics["screen_h"])
     return results
 
 
@@ -173,7 +180,7 @@ def run(api, out):
                 results.append(api.check("home-" + name, "shell", "window",
                                          "pass" if ok else "fail", ready, [path.name]))
                 if name == "books" and ok:
-                    results.extend(library_journey(api, out, state["pid"], window))
+                    results.extend(library_journey(api, out, state["pid"], metrics))
                 if name == "resume" and ok:
                     clicked = api.click_named(state["pid"], "继续阅读")
                     deadline = time.monotonic() + 12

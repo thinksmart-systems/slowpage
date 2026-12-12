@@ -2,9 +2,12 @@ import { expect, open, test } from "nsh/test";
 
 const openDesktop = () => open(".", { platform: "macos", width: 1280, height: 800 });
 
-// A restored source opens directly in the gallery. A new installation
-// exposes source setup first. Both paths must lead to the same sidebar.
+// On a cold restore Home rebuilds its toolbar as the first books arrive.
+// Wait for that handoff before pressing the destination switcher.
 async function showSources(app: Awaited<ReturnType<typeof openDesktop>>) {
+  if (app.texts().includes("正在整理书籍…")) {
+    await app.waitFor("text:下一本");
+  }
   await app.press("书库");
   if (!app.texts().includes("设置")) await app.press("侧边栏");
   await app.waitFor("text:设置");

@@ -1,161 +1,216 @@
-// Formal state-machine specification of Slowpage's atomic settings persistence
-// (apps/macos/src/settings_store.rs: sibling temp file + write_all + sync_all + rename)
-// and crash-recovery consistency.
+// Formal state-machine specification of Slowpage's crash-safe atomic settings
+// persistence (`apps/macos/src/settings_store.rs`: unique sibling temp file
+// via `create_new(true)` + `write_all` + `sync_all` + atomic POSIX `rename`)
+// under concurrent writers and arbitrary power-loss crashes.
 //
 // Run with:
 //   just formal-check
 //   quint typecheck formal/settings_persistence.qnt
-//   quint run formal/settings_persistence.qnt --invariant=inv
+//   quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
 
 module settings_persistence {
-    // Version 0 represents the initial absent/default settings state.
-    // Positive integers represent monotonically issued serialized SettingsFile snapshots.
+    pure val WRITERS: Set[int] = Set(1, 2)
+
+    // Per-writer in-flight sibling temp file state.
+    // phase in { "idle", "writing", "synced" }
+    type WriterState = {
+        phase: str,
+        tmpId: int,
+        version: int,
+        synced: bool,
+    }
+
+    // Durable target (`settings.json`) and crash/sync history.
     var durableTarget: int
     var targetCorrupt: bool
-
-    // Sibling temp file state (.settings.json.tmp.<pid>.<seq>).
-    var tmpExists: bool
-    var tmpVersion: int
-    var tmpSynced: bool
-
-    // Writer process state.
-    // Phases: "idle" | "writing" | "synced"
-    var writerPhase: str
     var nextSeq: int
-    var inFlightVersion: int
-    var lastCommitted: int
+    var syncedVersions: Set[int]
+    var committedVersions: Set[int]
+    var orphanTmps: Set[int]
+    var writers: int -> WriterState
+
+    pure val IDLE_WRITER: WriterState = {
+        phase: "idle",
+        tmpId: 0,
+        version: 0,
+        synced: false,
+    }
 
     action init = all {
         durableTarget' = 0,
         targetCorrupt' = false,
-        tmpExists' = false,
-        tmpVersion' = 0,
-        tmpSynced' = false,
-        writerPhase' = "idle",
         nextSeq' = 0,
-        inFlightVersion' = 0,
-        lastCommitted' = 0,
+        syncedVersions' = Set(),
+        committedVersions' = Set(0),
+        orphanTmps' = Set(),
+        writers' = WRITERS.mapBy(_ => IDLE_WRITER),
     }
 
-    // OpenOptions::new().write(true).create_new(true).open(&tmp_path)
-    action beginWrite = all {
-        writerPhase == "idle",
-        nextSeq < 100,
-        nextSeq' = nextSeq + 1,
-        inFlightVersion' = nextSeq + 1,
-        tmpExists' = true,
-        tmpVersion' = nextSeq + 1,
-        tmpSynced' = false,
-        writerPhase' = "writing",
-        durableTarget' = durableTarget,
-        targetCorrupt' = targetCorrupt,
-        lastCommitted' = lastCommitted,
+    // OpenOptions::new().write(true).create_new(true).open(.settings.json.tmp.<pid>.<seq>)
+    // Monotonic nextSeq guarantees collision-free sibling temp files across writers.
+    action beginWrite(w: int): bool = all {
+        w.in(WRITERS),
+        writers.get(w).phase == "idle",
+        nextSeq < 60,
+        val seq = nextSeq + 1
+        all {
+            nextSeq' = seq,
+            writers' = writers.set(w, {
+                phase: "writing",
+                tmpId: seq,
+                version: seq,
+                synced: false,
+            }),
+            durableTarget' = durableTarget,
+            targetCorrupt' = targetCorrupt,
+            syncedVersions' = syncedVersions,
+            committedVersions' = committedVersions,
+            orphanTmps' = orphanTmps,
+        }
     }
 
     // file.write_all(body) + file.write_all(b"\n") + file.sync_all()
-    action writeAndSync = all {
-        writerPhase == "writing",
-        tmpExists,
-        tmpSynced' = true,
-        writerPhase' = "synced",
-        durableTarget' = durableTarget,
-        targetCorrupt' = targetCorrupt,
-        tmpExists' = tmpExists,
-        tmpVersion' = tmpVersion,
-        nextSeq' = nextSeq,
-        inFlightVersion' = inFlightVersion,
-        lastCommitted' = lastCommitted,
+    action writeAndSync(w: int): bool = all {
+        w.in(WRITERS),
+        writers.get(w).phase == "writing",
+        val st = writers.get(w)
+        all {
+            writers' = writers.set(w, {
+                phase: "synced",
+                tmpId: st.tmpId,
+                version: st.version,
+                synced: true,
+            }),
+            syncedVersions' = syncedVersions.union(Set(st.version)),
+            durableTarget' = durableTarget,
+            targetCorrupt' = targetCorrupt,
+            nextSeq' = nextSeq,
+            committedVersions' = committedVersions,
+            orphanTmps' = orphanTmps,
+        }
     }
 
-    // I/O failure during write_all or sync_all: remove temp file, leave target intact.
-    action writeFailCleanup = all {
-        writerPhase == "writing",
-        tmpExists' = false,
-        tmpVersion' = 0,
-        tmpSynced' = false,
-        writerPhase' = "idle",
-        inFlightVersion' = 0,
-        durableTarget' = durableTarget,
-        targetCorrupt' = targetCorrupt,
-        nextSeq' = nextSeq,
-        lastCommitted' = lastCommitted,
-    }
-
-    // Atomic POSIX rename(tmp_path, settings_path) after sync_all succeeds.
-    action atomicRenameCommit = all {
-        writerPhase == "synced",
-        tmpExists,
-        tmpSynced,
-        durableTarget' = tmpVersion,
-        targetCorrupt' = false,
-        lastCommitted' = tmpVersion,
-        tmpExists' = false,
-        tmpVersion' = 0,
-        tmpSynced' = false,
-        writerPhase' = "idle",
-        inFlightVersion' = 0,
-        nextSeq' = nextSeq,
-    }
-
-    // Rename error: remove temp file, leave previous durable target intact.
-    action renameFailCleanup = all {
-        writerPhase == "synced",
-        tmpExists' = false,
-        tmpVersion' = 0,
-        tmpSynced' = false,
-        writerPhase' = "idle",
-        inFlightVersion' = 0,
+    // I/O failure during write_all or sync_all: unlink temp file, target untouched.
+    action writeFailCleanup(w: int): bool = all {
+        w.in(WRITERS),
+        writers.get(w).phase == "writing",
+        writers' = writers.set(w, IDLE_WRITER),
         durableTarget' = durableTarget,
         targetCorrupt' = targetCorrupt,
         nextSeq' = nextSeq,
-        lastCommitted' = lastCommitted,
+        syncedVersions' = syncedVersions,
+        committedVersions' = committedVersions,
+        orphanTmps' = orphanTmps,
     }
 
-    // Crash / power loss at any point, followed by process restart.
-    // Because writes only target a sibling temp file and rename is atomic on a
-    // synced file, settings.json is either the previous committed snapshot or
-    // (if rename already completed) the newly committed snapshot — never torn.
-    action crashAndRecover = all {
+    // Atomic POSIX rename(tmp_path, settings_path).
+    // Fault model: renaming an unsynced temp file WOULD corrupt settings.json on
+    // power loss; enforcing `st.synced` is what preserves `noTornSettingsFile`.
+    action atomicRenameCommit(w: int): bool = all {
+        w.in(WRITERS),
+        writers.get(w).phase == "synced",
+        val st = writers.get(w)
+        all {
+            st.synced,
+            durableTarget' = st.version,
+            targetCorrupt' = (targetCorrupt or not(st.synced)),
+            committedVersions' = committedVersions.union(Set(st.version)),
+            writers' = writers.set(w, IDLE_WRITER),
+            nextSeq' = nextSeq,
+            syncedVersions' = syncedVersions,
+            orphanTmps' = orphanTmps,
+        }
+    }
+
+    // Rename failure: unlink temp file, previous durable target stays intact.
+    action renameFailCleanup(w: int): bool = all {
+        w.in(WRITERS),
+        writers.get(w).phase == "synced",
+        writers' = writers.set(w, IDLE_WRITER),
         durableTarget' = durableTarget,
         targetCorrupt' = targetCorrupt,
-        tmpExists' = false,
-        tmpVersion' = 0,
-        tmpSynced' = false,
-        writerPhase' = "idle",
-        inFlightVersion' = 0,
         nextSeq' = nextSeq,
-        lastCommitted' = lastCommitted,
+        syncedVersions' = syncedVersions,
+        committedVersions' = committedVersions,
+        orphanTmps' = orphanTmps,
+    }
+
+    // Power loss / crash at any point: in-flight temp files become orphans on disk,
+    // all writers reset to idle, and durableTarget remains at the last completed
+    // atomic rename without tearing.
+    action crashAndRecover = {
+        val activeTmps = WRITERS
+            .filter(w => writers.get(w).phase != "idle")
+            .map(w => writers.get(w).tmpId)
+        all {
+            orphanTmps' = orphanTmps.union(activeTmps),
+            writers' = WRITERS.mapBy(_ => IDLE_WRITER),
+            durableTarget' = durableTarget,
+            targetCorrupt' = targetCorrupt,
+            nextSeq' = nextSeq,
+            syncedVersions' = syncedVersions,
+            committedVersions' = committedVersions,
+        }
     }
 
     action step = any {
-        beginWrite,
-        writeAndSync,
-        writeFailCleanup,
-        atomicRenameCommit,
-        renameFailCleanup,
+        nondet w = WRITERS.oneOf()
+        beginWrite(w),
+
+        nondet w = WRITERS.oneOf()
+        writeAndSync(w),
+
+        nondet w = WRITERS.oneOf()
+        writeFailCleanup(w),
+
+        nondet w = WRITERS.oneOf()
+        atomicRenameCommit(w),
+
+        nondet w = WRITERS.oneOf()
+        renameFailCleanup(w),
+
         crashAndRecover,
     }
 
-    // Safety invariant 1: settings.json is never torn or partially written.
-    val noTornSettingsFile = not(targetCorrupt)
+    // 1. settings.json is never torn by an unsynced rename or mid-write crash.
+    val noTornSettingsFile: bool = not(targetCorrupt)
 
-    // Safety invariant 2: durable state never regresses behind the last acknowledged commit.
-    val durableMonotonic = durableTarget >= lastCommitted
+    // 2. Every non-initial durable snapshot came from a completed sync_all() and atomic rename.
+    val durableOnlyFromSyncedCommit: bool = all {
+        durableTarget.in(committedVersions),
+        durableTarget == 0 or durableTarget.in(syncedVersions),
+    }
 
-    // Safety invariant 3: a rename-ready writer always holds a synced temp file.
-    val renameOnlyAfterSync = (writerPhase == "synced") implies (tmpExists and tmpSynced)
+    // 3. Concurrent active writers never collide on sibling temp file IDs or orphan IDs.
+    val uniqueTempPaths: bool = all {
+        WRITERS.forall(w1 =>
+            WRITERS.forall(w2 =>
+                (w1 != w2
+                    and writers.get(w1).phase != "idle"
+                    and writers.get(w2).phase != "idle")
+                    implies (writers.get(w1).tmpId != writers.get(w2).tmpId)
+            )
+        ),
+        WRITERS.forall(w =>
+            (writers.get(w).phase != "idle") implies not(writers.get(w).tmpId.in(orphanTmps))
+        ),
+    }
 
-    // Safety invariant 4: durable target never contains an unissued version.
-    val targetNeverExceedsIssued = durableTarget <= nextSeq
+    // 4. Durable target never holds an unissued snapshot version.
+    val targetNeverExceedsIssued: bool = durableTarget <= nextSeq
 
-    // Safety invariant 5: after recovery or while idle, durableTarget matches lastCommitted.
-    val recoveryConsistency = (writerPhase == "idle") implies (durableTarget == lastCommitted)
+    // 5. Any rename-ready writer holds a synced temp file in syncedVersions.
+    val renameOnlyAfterSync: bool =
+        WRITERS.forall(w =>
+            (writers.get(w).phase == "synced") implies
+                (writers.get(w).synced and writers.get(w).version.in(syncedVersions))
+        )
 
-    val inv = all {
+    val inv: bool = all {
         noTornSettingsFile,
-        durableMonotonic,
-        renameOnlyAfterSync,
+        durableOnlyFromSyncedCommit,
+        uniqueTempPaths,
         targetNeverExceedsIssued,
-        recoveryConsistency,
+        renameOnlyAfterSync,
     }
 }

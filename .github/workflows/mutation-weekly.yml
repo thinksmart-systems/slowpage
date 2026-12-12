@@ -74,6 +74,13 @@ jobs:
             echo "::endgroup::"
             if [ "$rc" -ne 0 ]; then
               status="$rc"
+            # cargo-mutants exits successfully when a file filter selects no mutants.
+            elif ! jq -e --slurpfile mutants "$out_dir/mutants.out/mutants.json" '
+              .outcomes[0].scenario == "Baseline" and .outcomes[0].summary == "Success"
+              and .caught > 0 and .total_mutants == ($mutants[0] | length)
+            ' "$out_dir/mutants.out/outcomes.json" >/dev/null; then
+              echo "::error::No complete, nonempty mutation result for $workdir/$file"
+              status=1
             fi
           }
 

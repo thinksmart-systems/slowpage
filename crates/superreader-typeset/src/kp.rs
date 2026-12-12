@@ -5,6 +5,9 @@
 //! [`MaxAdjustmentExceeded`] instead of raising the cap. The caller runs
 //! TeX's three passes and does not multiply the limit.
 
+use std::collections::btree_map::Entry;
+use std::collections::BTreeMap;
+
 const MIN_COST: f64 = -1000.0;
 const MAX_COST: f64 = 1000.0;
 const MIN_ADJUSTMENT_RATIO: f64 = -1.0;
@@ -169,7 +172,7 @@ fn break_lines_with(
         }
         let item = items[b];
         let mut last_active: Option<usize> = None;
-        let mut best_keys: Vec<i64> = Vec::new();
+        let mut best_positions = BTreeMap::<_, usize>::new();
         let mut best_nodes: Vec<usize> = Vec::new();
         let snapshot = active.clone();
         for a_id in snapshot {
@@ -242,17 +245,21 @@ fn break_lines_with(
                     prev: Some(a_id),
                 };
                 debug_assert!(node.total.is_finite(), "kp node total must be finite");
-                let state_key = node.line as i64 * 4 + fitness as i64;
+                let state = (node.line, node.fitness);
                 let id = nodes.len();
                 nodes.push(node);
-                if let Some(pos) = best_keys.iter().position(|key| *key == state_key) {
-                    let old = best_nodes[pos];
-                    if nodes[id].total < nodes[old].total {
-                        best_nodes[pos] = id;
+                match best_positions.entry(state) {
+                    Entry::Occupied(entry) => {
+                        let best_id = &mut best_nodes[*entry.get()];
+                        if nodes[id].total < nodes[*best_id].total {
+                            *best_id = id;
+                        }
                     }
-                } else {
-                    best_keys.push(state_key);
-                    best_nodes.push(id);
+                    Entry::Vacant(entry) => {
+                        // Keep first-seen order, which breaks final demerit ties.
+                        entry.insert(best_nodes.len());
+                        best_nodes.push(id);
+                    }
                 }
             }
         }
@@ -769,6 +776,30 @@ mod tests {
                 f64::INFINITY,
                 f64::INFINITY
             ]
+        );
+    }
+
+    #[test]
+    fn equal_demerits_keep_the_first_candidate_for_a_state() {
+        let space = Item::glue(2.0, 4.0, 2.0);
+        let items = [
+            Item::box_(5.0),
+            space,
+            Item::box_(3.0),
+            space,
+            Item::box_(3.0),
+            space,
+            Item::box_(3.0),
+            space,
+            Item::box_(5.0),
+            space,
+            Item::box_(3.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        assert_eq!(
+            break_lines(&items, &[11.0], BreakOpts::product()),
+            Ok(vec![0, 3, 9, 12])
         );
     }
 

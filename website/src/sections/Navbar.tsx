@@ -52,7 +52,7 @@ export function Navbar() {
             onClick={() => setLocale(locale() === 'en' ? 'zh' : 'en')}
             lang={t.navOtherLocaleLang}
             aria-label={t.navOtherLocaleLabel}
-            class="cursor-pointer transition-colors duration-150 hover:text-[var(--sp-ink)]"
+            class="min-h-11 min-w-11 cursor-pointer transition-colors duration-150 hover:text-[var(--sp-ink)]"
           >
             {t.navOtherLocale}
           </button>

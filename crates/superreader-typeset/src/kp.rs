@@ -804,6 +804,92 @@ mod tests {
     }
 
     #[test]
+    fn finite_adjustment_at_the_cap_is_accepted_but_a_lower_cap_is_not() {
+        let items = [
+            Item::box_(10.0),
+            Item::glue(2.0, 8.0, 2.0),
+            Item::box_(10.0),
+            Item::forced(),
+        ];
+        let opts = BreakOpts {
+            initial_max_adjustment_ratio: 0.25,
+            max_adjustment_ratio: Some(0.50),
+            ..BreakOpts::product()
+        };
+        assert_eq!(break_lines(&items, &[26.0], opts), Ok(vec![0, 3]));
+        assert_eq!(adjustment_ratios(&items, &[26.0], &[0, 3]), [0.5]);
+        assert_eq!(
+            break_lines(
+                &items,
+                &[26.0],
+                BreakOpts {
+                    max_adjustment_ratio: Some(0.49),
+                    ..opts
+                }
+            ),
+            Err(MaxAdjustmentExceeded)
+        );
+    }
+
+    #[test]
+    fn looseness_selects_a_feasible_line_count_relative_to_the_optimum() {
+        let mut items = paragraph(&[10.0; 5], 2.0);
+        for space in [1, 3, 5, 7] {
+            items[space] = Item::glue(2.0, 24.0, 2.0);
+        }
+        let opts = BreakOpts::product();
+        let ordinary = break_lines(&items, &[34.0], opts);
+        assert_eq!(ordinary, Ok(vec![0, 5, 10]));
+        assert_eq!(
+            break_lines(
+                &items,
+                &[34.0],
+                BreakOpts {
+                    looseness: 1,
+                    ..opts
+                }
+            ),
+            Ok(vec![0, 3, 7, 10])
+        );
+        assert_eq!(
+            break_lines(
+                &items,
+                &[34.0],
+                BreakOpts {
+                    looseness: -1,
+                    ..opts
+                }
+            ),
+            ordinary
+        );
+    }
+
+    #[test]
+    fn forced_break_starts_a_new_line_even_when_the_words_fit_on_one() {
+        let items = [
+            Item::box_(10.0),
+            Item::glue(2.0, 20.0, 4.0),
+            Item::box_(10.0),
+            Item::forced(),
+            Item::box_(10.0),
+            Item::forced(),
+        ];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &[32.0, 10.0], opts), Ok(vec![0, 3, 5]));
+        assert_same(&items, &[32.0, 10.0], opts);
+    }
+
+    #[test]
+    #[should_panic(expected = "paragraph items must end with a forced break")]
+    fn rejects_an_optional_final_penalty() {
+        let _ = break_lines(
+            &[Item::box_(10.0), Item::penalty(0.0, -999.0, false)],
+            &[10.0],
+            BreakOpts::product(),
+        );
+    }
+
+    #[test]
     fn product_options_match_the_javascript_breaker() {
         let items = paragraph(&[40.0, 50.0, 30.0, 60.0, 45.0, 35.0, 55.0, 25.0], 10.0);
         assert_same(

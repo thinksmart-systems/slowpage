@@ -42,5 +42,5 @@ Preconditions:
 - The later-page max is often far above 16.7 ms. The floor is the median.
 - `nsh test` passing the chrome does not prove the footer numbers. Those are window checks.
 - `pdf-highlight-ink-zoom` is the `SPIKE_DRAG=1` band. It is not a fitted-page selection, and it is not a note saved by Return.
-- `nsh-core` 0.5.0 compiles when a build also turns on taffy's `calc` feature. The script still builds `spike-shell` and `spike-measure` in separate `cargo` commands.
+- The verify script uses the separate package builds described in [Tooling](../../../../docs/tooling.md).
 - `library-search-tantivy` stays pending until an index exists.

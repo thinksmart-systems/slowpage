@@ -29,7 +29,7 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 - **Two-page spreads** — Never add a two-page spread mode or toggle; reading is single-page only.
 - **Detached chat in Reading Form** — Reading-view agent replies belong in the passage-aligned Annotation Margin, not a standalone IM sidebar.
 - **Clipped or fixed-width layouts** — Every view must adapt from minimum window size to fullscreen; text truncates with an ellipsis while preserving the full string in tooltips and accessibility labels.
-- **Unifying `spike-shell` and `spike-measure` in one Cargo invocation** — Keep them separate because of the `taffy` `calc` feature conflict.
+- **Shell and measurement builds** — Use the separate package commands in [Tooling](docs/tooling.md).
 - **UI/AppKit dependencies in headless crates** — `superreader-typeset`, `spike-bold-word-starts`, `spike-library`, `spike-report`, `spike-epub`, `spike-pdf`, and `spike-icon` must never depend on `nsh-*`, AppKit, or Cocoa (`just arch`).
 - **Copyleft reader dependencies** — Do not introduce AGPL or GPL dependencies (such as MuPDF or the GPL `epub` crate); EPUB uses `rbook` and PDF uses `pdfium-render` / `hayro`.
 - **Direct `scripts/verify` invocations** — Always run macOS UI verification through `just verify` (`scripts/verify-lock.sh`) so lock and load-average gates hold.

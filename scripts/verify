@@ -5407,7 +5407,7 @@ def build(log_path):
             "open-a-pdf",
             "doctor",
             "pass",
-            "release spike-shell and spike-measure, built separately so taffy's calc feature stays off the shell",
+            "release spike-shell and spike-measure, built with separate package commands",
         )
     logs = [f"script_head {git_head()}\n"]
     packages = []

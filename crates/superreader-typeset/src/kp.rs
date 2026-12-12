@@ -198,19 +198,12 @@ fn break_lines_with(
                 last_active = Some(a_id);
             }
             if ratio >= MIN_ADJUSTMENT_RATIO && ratio <= current_max {
-                let badness = 100.0 * ratio.abs().powi(3);
                 let penalty = if item.kind == Kind::Penalty {
                     item.cost
                 } else {
                     0.0
                 };
-                let mut demerits = if penalty >= 0.0 {
-                    (1.0 + badness + penalty).powi(2)
-                } else if penalty > MIN_COST {
-                    (1.0 + badness).powi(2) - penalty.powi(2)
-                } else {
-                    (1.0 + badness).powi(2)
-                };
+                let mut demerits = line_demerits(ratio, penalty);
                 let prev_item = if a.index == PARAGRAPH_START {
                     None
                 } else {
@@ -223,15 +216,7 @@ fn break_lines_with(
                         }
                     }
                 }
-                let fitness = if ratio < -0.5 {
-                    0
-                } else if ratio < 0.5 {
-                    1
-                } else if ratio < 1.0 {
-                    2
-                } else {
-                    3
-                };
+                let fitness = fitness_class(ratio);
                 if a.index != PARAGRAPH_START && (fitness as i32 - a.fitness as i32).abs() > 1 {
                     demerits += opts.adjacent_loose_tight_penalty;
                 }
@@ -349,6 +334,29 @@ fn break_lines_with(
         "kp break indices must be monotonic"
     );
     Ok(output)
+}
+
+fn line_demerits(ratio: f64, penalty: f64) -> f64 {
+    let badness = 100.0 * ratio.abs().powi(3);
+    if penalty >= 0.0 {
+        (1.0 + badness + penalty).powi(2)
+    } else if penalty > MIN_COST {
+        (1.0 + badness).powi(2) - penalty.powi(2)
+    } else {
+        (1.0 + badness).powi(2)
+    }
+}
+
+fn fitness_class(ratio: f64) -> u8 {
+    if ratio < -0.5 {
+        0
+    } else if ratio < 0.5 {
+        1
+    } else if ratio < 1.0 {
+        2
+    } else {
+        3
+    }
 }
 
 pub(crate) fn adjustment_ratios(
@@ -777,6 +785,72 @@ mod tests {
                 f64::INFINITY
             ]
         );
+    }
+
+    #[test]
+    fn break_cost_distinguishes_penalties_rewards_and_forced_breaks() {
+        // Half a unit of adjustment has TeX badness 12.5 in either direction.
+        for ratio in [-0.5, 0.5] {
+            assert_eq!(line_demerits(ratio, 0.0), 182.25);
+            assert_eq!(line_demerits(ratio, 3.0), 272.25);
+            assert_eq!(line_demerits(ratio, -3.0), 173.25);
+            assert_eq!(line_demerits(ratio, MIN_COST), 182.25);
+        }
+    }
+
+    #[test]
+    fn fitness_boundaries_belong_to_the_less_tight_class() {
+        for (ratio, class) in [
+            (-0.75, 0),
+            (-0.5, 1),
+            (0.0, 1),
+            (0.5, 2),
+            (0.75, 2),
+            (1.0, 3),
+        ] {
+            assert_eq!(fitness_class(ratio), class, "ratio {ratio}");
+        }
+    }
+
+    #[test]
+    fn double_hyphen_surcharge_is_added_to_the_second_line_score() {
+        let items = [
+            Item::box_(12.0),
+            Item::penalty(2.0, -30.0, true),
+            Item::box_(6.0),
+            Item::glue(1.0, 4.0, 3.0),
+            Item::box_(12.0),
+            Item::penalty(2.0, 0.0, true),
+            Item::box_(4.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [12.0, 20.0, 19.0, 19.0];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &widths, opts), Ok(vec![0, 1, 5, 8]));
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn adjacent_fitness_surcharge_is_added_to_the_line_demerits() {
+        let items = [
+            Item::box_(2.0),
+            Item::glue(3.0, 2.0, 2.0),
+            Item::box_(3.0),
+            Item::penalty(3.0, -30.0, true),
+            Item::box_(3.0),
+            Item::glue(1.0, 4.0, 3.0),
+            Item::box_(12.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [15.0; 10];
+        let opts = BreakOpts {
+            max_adjustment_ratio: Some(12.0),
+            ..BreakOpts::product()
+        };
+        assert_eq!(break_lines(&items, &widths, opts), Ok(vec![0, 3, 8]));
+        assert_same(&items, &widths, opts);
     }
 
     #[test]

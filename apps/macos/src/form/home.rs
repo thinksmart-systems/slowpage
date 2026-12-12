@@ -692,6 +692,11 @@ pub(super) fn screen(
             }
             let alternative = view()
                 .w(px(measure * 0.5))
+                .tooltip(
+                    text(other.title.clone())
+                        .text_size(px(13.))
+                        .text_color(ink()),
+                )
                 .h(px(cover * 1.5 + 6.))
                 .pr(px(14.))
                 .flex()
@@ -702,11 +707,15 @@ pub(super) fn screen(
                 .child(label(format!("{:02}", i + 1), 12., false))
                 .child(cover_art(other, cover, cover * 1.5))
                 .child(meta);
-            rail = rail.child(parts.bind_option_with_test_id(
-                alternative,
-                format!("book-{i}"),
-                format!("切换到{}", other.title),
-            ));
+            rail = rail.child(
+                parts
+                    .bind_option_with_test_id(
+                        alternative,
+                        format!("book-{i}"),
+                        format!("切换到{}", other.title),
+                    )
+                    .role(AccessibilityRole::Button),
+            );
         }
         root = root.child(
             view()

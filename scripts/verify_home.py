@@ -221,6 +221,27 @@ def run(api, out):
                     ok = ok and english in dump and passage not in dump
                 results.append(api.check("home-" + name, "shell", "window",
                                          "pass" if ok else "fail", ready, [path.name]))
+                if name == "compact" and ok:
+                    # Both options change the excerpt in place, even at minimum width.
+                    for key, title, expected in [("english", "Pride and Prejudice", english),
+                                                 ("pdf", "gpt3", lines[2]),
+                                                 ("back", "朝花夕拾", passage)]:
+                        clicked = api.click_named(state["pid"], "切换到" + title)
+                        deadline = time.monotonic() + 6
+                        while clicked and time.monotonic() < deadline:
+                            time.sleep(0.25)
+                            names, dump = api.ax_names(state["pid"])
+                            if expected in names and "继续阅读" in names:
+                                break
+                        changed = clicked and expected in names and "继续阅读" in names
+                        step = "home-switch-" + key
+                        (out / f"{step}-ax.txt").write_text(dump)
+                        api.capture(window, out / f"{step}.png")
+                        results.append(api.check(step, "shell", "window",
+                                                 "pass" if changed else "fail",
+                                                 title, [f"{step}.png"]))
+                        if not changed:
+                            break
                 if name == "books" and ok:
                     results.extend(library_journey(api, out, state["pid"], metrics, support / "ipc"))
                 if name == "resume" and ok:

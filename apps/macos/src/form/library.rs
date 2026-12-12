@@ -144,6 +144,14 @@ pub(super) fn inactive() -> AccessibilityState {
 
 pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement {
     let reserve = gallery::search_width(placed);
+    let collection = gallery::standalone(placed)
+        && library.selected == SelectId::AllBooks
+        && !library.covers.is_empty();
+    let title = if collection {
+        "书库".into()
+    } else {
+        selected_title(&library.selected)
+    };
     let mut row = view()
         .flex()
         .flex_row()
@@ -152,7 +160,7 @@ pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement
         .pr(px(if reserve > 0.0 { reserve + 14.0 } else { 0.0 }))
         .child(
             view().min_w(px(0.)).flex_shrink(1.).child(
-                text(selected_title(&library.selected))
+                text(title)
                     .accessible(true)
                     .label(selected_title(&library.selected))
                     .text_size(px(t::H1_SIZE))
@@ -168,13 +176,18 @@ pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement
     ) {
         let label = format!("{} 本", library.book_count);
         remember_font(&label, t::COUNT_SIZE, t::COUNT_WEIGHT);
-        row = row.child(view().pt(px(8.0)).flex_shrink(0.0).child(line!(
-            label,
-            t::COUNT_SIZE,
-            t::COUNT_WEIGHT,
-            icon_ink(),
-            0.0
-        )));
+        row = row.child(
+            view()
+                .pb(px(if collection { 19. } else { 0. }))
+                .flex_shrink(0.0)
+                .child(line!(
+                    label,
+                    t::COUNT_SIZE,
+                    t::COUNT_WEIGHT,
+                    icon_ink(),
+                    0.0
+                )),
+        );
     }
     view()
         .w_full()
@@ -184,7 +197,7 @@ pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement
         .flex_col()
         .child(row)
         .child(view().flex_1())
-        .child(view().w_full().h(px(1.0)).bg(wash(0.09)))
+        .child(view().w_full().h(px(1.0)).bg(wash(0.23)))
         .into_element()
 }
 
@@ -420,6 +433,21 @@ fn plate_line(
                 .label(label),
         )
         .into_element()
+}
+
+pub(super) fn fallback_color(title: &str) -> u32 {
+    let mut hash = 0u32;
+    for byte in title.as_bytes() {
+        hash = hash.wrapping_mul(31).wrapping_add(u32::from(*byte));
+    }
+    const COLORS: [u32; 5] = [
+        0x002F_4F3E,
+        0x008B_3A3A,
+        0x001E_3A5F,
+        0x008A_5A2B,
+        0x003D_4C5A,
+    ];
+    COLORS[(hash as usize) % COLORS.len()]
 }
 
 pub(super) fn painted_plate_color(card: &CoverCard) -> u32 {

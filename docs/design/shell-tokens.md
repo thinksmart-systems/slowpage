@@ -47,14 +47,15 @@ An empty **书单** group still shows its label. The headless check `shell-sideb
 
 | CSS | Value | Rust |
 | --- | --- | --- |
+| Window navigation | 132 by 32, active segment 63 by 26, wordmark 19, orange `#FF4D00` | `form/masthead.rs` |
 | `.card-tb` | height 40 in the stylesheet, pad 12, gap 6 | `TOOLBAR_H` is `CHROME_H - 2 * INSET` (36), `TOOLBAR_PX`, `TOOLBAR_GAP` |
 | `.ctl` | height 28, pad 8, gap 5, 12.5px `#6E6E73` | `TOOL_H`, `TOOL_PX`, `TOOL_GAP`, `TOOL_SIZE`, `ICON` |
 | sort / chevron | 15px, 11px | `SORT_ICON`, `CHEVRON_ICON` |
-| `.vseg` | pad 2, radius 8, button 28 by 22, radius 6 | `SEG_PAD`, `SEG_RADIUS`, `SEG_BTN_W`, `SEG_BTN_H`, `SEG_BTN_RADIUS` |
+| `.vseg` | pad 2, radius 14, button 28 by 22, radius 11 | `SEG_PAD`, `SEG_RADIUS`, `SEG_BTN_W`, `SEG_BTN_H`, `SEG_BTN_RADIUS` |
 | `.vseg` track | `rgba(0,0,0,.05)` | `SEG_ALPHA` |
 | `.vseg .on` shadow | 0.5px ring and 1px/2px | `seg_shadows` |
 | Body | Top 32, sides 40–120 | shelf_pad, CARD_PAD_TOP |
-| Collection heading | 32-point type, row 62 | H1_SIZE, TITLE_ROW_H |
+| Collection heading | 39-point type, row 62 | H1_SIZE, TITLE_ROW_H |
 | Count | 13 points, regular | COUNT_SIZE, COUNT_WEIGHT |
 | Books | Top 36, column gap 42, caption 96, row gap 22 | SHELF_TOP, shelf_grid |
 | Cover | Original proportions within a 2:3 box, corner radius 2 | SHELF_RADIUS |

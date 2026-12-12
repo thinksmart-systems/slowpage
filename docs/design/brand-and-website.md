@@ -16,7 +16,8 @@ Slowpage's visual identity is built on the contrast between **still, opaque read
 
 ## Tokens & assets
 
-- **Brand mark**: Sculptural Liquid Glass "S"-Wave turning-page mark inside a cool alabaster macOS squircle (`assets/icon/Slowpage.png`, `1024×1024` transparent macOS HIG squircle from Concept C: matte white curled page paired with a frosted warm-amber glass ribbon `#FACE9A -> #EC7922 -> #B93E07`; tight web squircle cutout at `website/public/slowpage-icon.png` plus `website/public/favicon-32.png` and `website/public/apple-touch-icon.png`).
+- **macOS** uses the geometric S in `assets/icon/mark.svg`. The window pairs the orange mark with the lowercase wordmark. The app icon uses a black S on orange (`assets/icon/Slowpage.svg` and `Slowpage.png`).
+- **Website** retains the previous alabaster and amber icon in `website/public/slowpage-icon.png`, `favicon-32.png` and `apple-touch-icon.png`.
 - **Light-only palette**:
   - Window field base: `#EEEEF0 -> #E9E9EC`
   - Paper & floating cards: `#FFFFFF` with crisp `0.5px` ring (`rgba(0,0,0,0.07)`) and subtle elevation (`0 6px 20px rgba(0,0,0,0.045)`)

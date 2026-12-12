@@ -17,19 +17,13 @@ fn edition(card: &CoverCard) -> (usize, usize) {
         .fold(2166136261u32, |h, b| {
             (h ^ u32::from(b)).wrapping_mul(16777619)
         });
-    (
-        (hash as usize) % PAPER.len(),
-        if card.pdf {
-            2
-        } else {
-            [0, 1, 3, 4][(hash as usize >> 8) % 4]
-        },
-    )
+    // Use independent bits for the paper and print, including for PDFs.
+    ((hash as usize) % PAPER.len(), (hash >> 29) as usize)
 }
 
 fn motif(index: usize) -> Option<ImageSrc> {
-    // Five bounded, reusable raster keys for the whole collection.
-    thread_local! {static ART:[Option<ImageSrc>;5]=std::array::from_fn(render);}
+    // Eight bounded, reusable raster keys for the whole collection.
+    thread_local! {static ART:[Option<ImageSrc>;8]=std::array::from_fn(render);}
     ART.with(|art| art.get(index).cloned().flatten())
 }
 
@@ -55,7 +49,7 @@ fn render(index: usize) -> Option<ImageSrc> {
         1 => {
             body += r##"<circle cx="100" cy="112" r="89"/><circle cx="200" cy="112" r="89" fill="#eb4d21"/><path fill="#fffbf1" d="M150 38a89 89 0 0 1 0 148 89 89 0 0 1 0-148"/>"##
         }
-        2 => {
+        4 => {
             for i in 0..9 {
                 for j in 0..8 {
                     body += &format!(
@@ -72,6 +66,35 @@ fn render(index: usize) -> Option<ImageSrc> {
                 body += &format!(
                     r#"<path fill="none" stroke="black" stroke-width="8" d="M-8 {}l90 -80 75 45 69 -45 85 80"/>"#,
                     90 + 12 * i
+                );
+            }
+        }
+        2 => {
+            for i in 0..7 {
+                let x = i * 45 - 16;
+                body += &format!(
+                    r##"<path fill="{}" d="M{x} 220v-140l40 -60v140Z"/>"##,
+                    if i == 4 { "#ff4d00" } else { "#141413" }
+                );
+            }
+        }
+        6 => {
+            body += sun;
+            for i in 0..19 {
+                body += &format!(
+                    r#"<path fill="none" stroke="black" stroke-width="6" d="M{} 240 Q120 0 322 {}"/>"#,
+                    12 * i - 64,
+                    8 * i + 24
+                );
+            }
+        }
+        7 => {
+            for i in 0..8 {
+                body += &format!(
+                    r##"<circle cx="{}" cy="120" r="{}" fill="none" stroke="{}" stroke-width="10"/>"##,
+                    114 + i * 6,
+                    16 + i * 17,
+                    if i == 2 { "#ff4d00" } else { "#141413" }
                 );
             }
         }
@@ -161,7 +184,7 @@ pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
 
 #[test]
 fn all_jacket_prints_render() {
-    for i in 0..5 {
+    for i in 0..8 {
         assert!(motif(i).is_some());
     }
 }

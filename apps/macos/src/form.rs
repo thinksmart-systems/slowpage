@@ -1002,7 +1002,8 @@ pub(crate) mod quiet;
 pub(crate) mod talk;
 pub(crate) use library::SEARCH_PLACEHOLDER;
 use library::{
-    cover_art, coverless, painted_plate_color, plate_line_box, plate_type_size, search_field,
+    cover_art, coverless, fallback_color, painted_plate_color, plate_line_box, plate_type_size,
+    search_field,
 };
 
 pub fn chrome_off() -> crate::tokens::ChromeIn {
@@ -5088,21 +5089,6 @@ fn moving_covers(
         stage = stage.child(tile.child(cover_tile(&card, on_open.clone(), grid)));
     }
     stage.into_element()
-}
-
-fn fallback_color(title: &str) -> u32 {
-    let mut hash = 0u32;
-    for byte in title.as_bytes() {
-        hash = hash.wrapping_mul(31).wrapping_add(u32::from(*byte));
-    }
-    const COLORS: [u32; 5] = [
-        0x002F_4F3E,
-        0x008B_3A3A,
-        0x001E_3A5F,
-        0x008A_5A2B,
-        0x003D_4C5A,
-    ];
-    COLORS[(hash as usize) % COLORS.len()]
 }
 
 #[derive(Clone, Copy)]

@@ -59,6 +59,8 @@ jobs:
               cd "$workdir"
               if [ -n "$package_flag" ]; then
                 cargo mutants --in-place -p "$package_flag" --file "$file" --output "$out_dir" --no-shuffle --timeout 30 -- --locked
+              elif [ "$workdir" = "crates/superreader-typeset" ]; then
+                cargo mutants --in-place --file "$file" --output "$out_dir" --no-shuffle --timeout 30 -- --lib kp:: --test kp_proptest --locked
               else
                 cargo mutants --in-place --file "$file" --output "$out_dir" --no-shuffle --timeout 30 -- --locked
               fi

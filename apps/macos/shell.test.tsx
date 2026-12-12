@@ -16,7 +16,7 @@ test("first launch is a quiet page and the library is opt-in", async () => {
   expect(text()).toContain("打开一本书");
   expect(text()).toContain("从 Apple Books 导入");
   expect(text()).not.toContain("全部书籍");
-  expect(text()).not.toContain("你的阅读助手");
+  expect(text()).not.toContain("阅读对话");
   await app.press("书库");
   expect(text()).toContain("全部书籍");
   await app.press("首页");
@@ -65,11 +65,11 @@ test("library shows sidebar groups with chat closed", async () => {
   expect(settings).toBeGreaterThan(sources);
   expect(blob).not.toContain("Drop a book to open it");
   expect(blob).not.toContain("Import from Apple Books");
-  expect(blob).not.toContain("你的阅读助手");
+  expect(blob).not.toContain("阅读对话");
   await app.press("对话");
-  expect(app.texts().join("\n")).toContain("你的阅读助手");
+  expect(app.texts().join("\n")).toContain("阅读对话");
   await app.press("对话");
-  expect(app.texts().join("\n")).not.toContain("你的阅读助手");
+  expect(app.texts().join("\n")).not.toContain("阅读对话");
 });
 
 test("an imported source appears under 来源", async () => {

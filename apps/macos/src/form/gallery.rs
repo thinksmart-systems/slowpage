@@ -2,13 +2,16 @@
 //! local to this window and never reorder the most-recent history on Home.
 use super::*;
 use crate::tokens as t;
-use nsh_ui_sdk::{use_tabs_parts, AgentItem, TabsPartsConfig};
+use nsh_ui_sdk::{
+    use_disclosure_parts, use_tabs_parts, AgentItem, DisclosurePartsConfig, TabsPartsConfig,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct Browse {
     pub selected: Signal<SelectId>,
     order: Signal<String>,
     mode: Signal<String>,
+    pub(super) sorting: Signal<bool>,
 }
 
 pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
@@ -16,6 +19,7 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
         selected,
         order: signal("recent".into()),
         mode: signal("grid".into()),
+        sorting: signal(false),
     };
     provide_context(browse);
     let previous = RefCell::new(None);
@@ -30,6 +34,7 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
             return;
         }
         if previous.replace(Some(next)).is_some() {
+            browse.sorting.set(false);
             restore_shelf_scroll(0.0);
             SHELF_SCROLL.with(|slot| {
                 if let Some(shelf) = slot.borrow().as_ref() {
@@ -80,7 +85,43 @@ pub(super) fn header_search(placed: &Placement, query: Signal<String>) -> Option
 const ORDER: &[(&str, &str)] = &[("recent", "最近"), ("title", "书名"), ("author", "作者")];
 const MODE: &[(&str, &str)] = &[("grid", "网格"), ("editions", "书衣"), ("list", "列表")];
 pub(super) const MODE_COUNT: f32 = MODE.len() as f32;
-pub(super) const ORDER_W: f32 = 126.0;
+const ORDER_ITEM: f32 = 34.;
+const ORDER_W: f32 = 74.;
+pub(super) const OPEN_W: f32 = 28. + ORDER_ITEM * ORDER.len() as f32;
+
+fn sort_trigger(browse: Browse, current: &str) -> AnyElement {
+    let parts = use_disclosure_parts(
+        DisclosurePartsConfig::from_signal("shelf-sort", "排序方式", browse.sorting)
+            .section("Library"),
+    );
+    let expanded = browse.sorting.get();
+    let mut button = view()
+        .w(px(if expanded { 28. } else { ORDER_W }))
+        .h(px(t::TOOL_H))
+        .flex_shrink(0.)
+        .rounded(px(t::TOOL_RADIUS))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(t::TOOL_GAP))
+        .hover(|s| s.bg(wash(0.055)))
+        .active(|s| s.opacity(0.6))
+        .child(glyph_box("sort-desc", false, t::SORT_ICON, Some("565655")));
+    let name = ORDER
+        .iter()
+        .find(|(key, _)| *key == current)
+        .map_or("最近", |item| item.1);
+    if !expanded {
+        button = button.child(text(name).text_size(px(t::TOOL_SIZE)).text_color(ink()));
+    }
+    parts
+        .bind_trigger_with_test_id(
+            button.tooltip(text(format!("排序方式 · {name}"))),
+            "排序方式",
+        )
+        .into_element()
+}
 
 pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
     let (id, label, options, value) = if mode {
@@ -101,6 +142,7 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
                 if !options.iter().any(|&(k, _)| k == key) {
                     return Err("Unknown shelf option".into());
                 }
+                browse.sorting.try_set(false);
                 value
                     .try_set(key.to_owned())
                     .then_some(())
@@ -117,11 +159,26 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
             .bg(wash(t::SEG_ALPHA));
     }
     let current = value.get();
+    let trigger = if mode {
+        None
+    } else {
+        let button = sort_trigger(browse, &current);
+        if !browse.sorting.get() {
+            return view()
+                .w(px(OPEN_W))
+                .flex()
+                .flex_row()
+                .justify_end()
+                .child(button)
+                .into_element();
+        }
+        Some(button)
+    };
     for &(key, name) in options {
         let active = key == current;
         let mut item = view()
             .h(px(if mode { t::SEG_BTN_H } else { t::TOOL_H }))
-            .w(px(if mode { t::SEG_BTN_W } else { ORDER_W / 3.0 }))
+            .w(px(if mode { t::SEG_BTN_W } else { ORDER_ITEM }))
             .flex()
             .items_center()
             .justify_center()
@@ -169,7 +226,18 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
         }
         group = group.child(parts.bind_trigger_with_test_id(item, key, name));
     }
-    parts.bind_list_with_test_id(group).into_element()
+    let options = parts.bind_list_with_test_id(group);
+    if let Some(trigger) = trigger {
+        view()
+            .flex()
+            .flex_row()
+            .items_center()
+            .child(trigger)
+            .child(options)
+            .into_element()
+    } else {
+        options.into_element()
+    }
 }
 
 pub(super) fn arrange(library: &mut LibraryIn) -> bool {

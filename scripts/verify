@@ -520,9 +520,9 @@ def read_font_notes():
         "12 本": (13, 400),
         "继续阅读": (15, 600),
         "书架": (15, 600),
-        "Slowpage": (13, 600),
-        "你的阅读助手": (11.5, 400),
-        "问问 Slowpage…": (13, 400),
+        "Alan": (16, 600),
+        "阅读对话": (11.5, 400),
+        "问问 Alan…": (13, 400),
         "最近阅读": (12.5, 400),
     }
     found = {}
@@ -1869,7 +1869,7 @@ def clear_layout_files():
 
 
 def placeholder_seen(names):
-    if "问问 Slowpage…" in names:
+    if "问问 Alan…" in names:
         return True
     path = Path("/tmp/superreader-spike/fonts.json")
     if not path.is_file():
@@ -1879,7 +1879,7 @@ def placeholder_seen(names):
     except json.JSONDecodeError:
         return False
     return any(
-        isinstance(note, dict) and note.get("label") == "问问 Slowpage…" for note in notes
+        isinstance(note, dict) and note.get("label") == "问问 Alan…" for note in notes
     )
 
 
@@ -9715,7 +9715,7 @@ def run_reading_chrome(out, session_id):
         )
         names, dump = ax_names(state["pid"])
         (out / "reading-entry-ax.txt").write_text(dump)
-        if "全部书籍" in names or "你的阅读助手" in names or "返回" not in names:
+        if "全部书籍" in names or "阅读对话" in names or "返回" not in names:
             return [check("reading-chrome-surface", "window-chrome", "window", "fail",
                           "The reader did not replace the library. See reading-entry-ax.txt.")]
         metrics = window_metrics(window_tool, state["pid"])

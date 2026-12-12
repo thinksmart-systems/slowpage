@@ -164,7 +164,7 @@ fn header(
             .child(next::entry(path));
     }
     bar.child(masthead::switcher(
-        w,
+        w * 0.5,
         layout.toggle_y - 2.,
         true,
         move || home.browse(stocked, false),

@@ -68,9 +68,9 @@ Immersive reading hides the sidebar, the chat panel, and the annotation margin. 
 
 The chat panel exists only in Full. It is 320 points wide and sits on the gray base, outside the card. It is closed at launch.
 
-The header shows an avatar, the name **Slowpage**, and the subtitle **你的阅读助手**. The body is the conversation. The bottom is a rounded field. The placeholder is **问问 Slowpage…**.
+The header pairs the orange page mark with **Alan** and **阅读对话**. Before a message is sent the panel shows the scoped book and describes what will be shared. When there is no scoped book, only conversation context is offered. **下一本** opens the choice of preferences and does not send anything. The composer says **问问 Alan…**.
 
-Shell slices build this frame and the empty state. They do not embed alan. The 2026-11-17 embed decision is in `docs/design/north-star.md`. Integration starts after S3 and S4.
+Closing the panel keeps the current conversation in memory. It stays separate from passage annotations.
 
 Hiding the chat panel widens the card. The card stays inset 6 points from the base. Hiding the chat panel does not enter immersive reading.
 
@@ -179,21 +179,21 @@ Then these groups, in this order. Each group label is small and gray.
 
 **设置** is pinned to the bottom of the sidebar, under the groups.
 
-The selected row has a soft gray rounded highlight. Counts are right-aligned. **+ 添加来源** and **设置** have no count. These counts are the shell's row counts. They are separate from the calibre facet counts in the Library section of `docs/roadmap.md`.
+The selected row has a soft gray rounded highlight and a short orange rule at its leading edge. Counts are right-aligned. **+ 添加来源** and **设置** have no count. These counts are the shell's row counts. They are separate from the calibre facet counts in the Library section of `docs/roadmap.md`.
 
 Icons on the rows come from IconMCP. The parameters are outline, stroke 1.25, and radius 2. A selected row uses the solid variant. The colored dots on **书单** are dots, not icons.
 
 ## Library card
 
-The window buttons, orange page mark, lowercase slowpage wordmark and navigation occupy one horizontal band. **续读** and **书库** share the center of the window. Leave room to drag between groups. When space is tight, hide the mark before it can collide with navigation. The library uses a single Home action when space is limited, a side panel is open or a search is active. The reader has no masthead.
+The window buttons, orange page mark, lowercase slowpage wordmark and navigation occupy one horizontal band. **续读** and **书库** share the center of the window. Leave room to drag between groups. When space is tight, hide the mark before it can collide with navigation. The library keeps navigation on the window centerline where it fits, then moves it away from adjacent controls. A smaller Home action takes its place in restricted space and during search. The wordmark moves into the sidebar when it opens. The reader has no masthead.
 
 Home opens with a passage from a saved position. A leading folio and book details occupy roughly 27% of the text area. Below 850 points they move above the passage. A rule separates up to two other books from the main text. Selecting a book changes the excerpt in place. **继续阅读** opens it. The short display copy preserves the original wording. The complete saved passage remains available to assistive technology. A collection without saved passages offers books directly. An empty collection offers import.
 
 The library opens with chat closed and shows each file once. The earlier reference image with a separate **继续阅读** strip is historical. Returning to Home keeps the chosen passage. **下一本** is an explicit action. A page boundary never starts a recommendation.
 
-With both panels closed the inset and the main surface are the same white. The header gives the selection and book count. Search sits opposite the title when the sidebar is folded and the card has at least 530 points. Otherwise, the sidebar holds the field. **最近**, **书名**, and **作者** order the filtered shelf. **网格**, **书衣** and **列表** share this order for the lifetime of the window. Filtering, sorting, or changing the view returns to the top. An ordinary trip into a book and back keeps the filter and view. Sorting never rearranges Home.
+With both panels closed the inset and the main surface are the same white. The header gives the selection and book count. Search sits opposite the title when the sidebar is folded and the card has at least 530 points. Otherwise, the sidebar holds the field. The sort button shows the current order. Activating it reveals **最近**, **书名** and **作者** in place. Selecting an order folds it back without moving navigation. **网格**, **书衣** and **列表** share this order for the lifetime of the window. Filtering, sorting, or changing the view returns to the top. An ordinary trip into a book and back keeps the filter and view. Sorting never rearranges Home.
 
-The grid fits each embedded image or PDF preview inside a 2 by 3 box without cropping or overprinting it. Aim for 142 to 168 points per cover on a wide shelf and 128 to 168 on a smaller shelf, allowing two 112-point covers in the narrowest window. Allow two lines for the title followed by the author and stored position when available. The optional jacket view pairs eight original prints with eight paper colors using the title and author. It leaves the source file, metadata and cover cache intact. The text index uses row numbers and aligns positions and recent dates on wide windows. An EPUB page count belongs to a chapter. It cannot establish whole-book completion or percentage. No calibre writes.
+The grid fits each embedded image or PDF preview inside a 2 by 3 box without cropping or overprinting it. Aim for 142 to 168 points per cover on a wide shelf and 128 to 168 on a smaller shelf, allowing two 112-point covers in the narrowest window. Allow two lines for the title followed by the author and stored position when available. The optional jacket view uses sixteen original motifs, four ink combinations, twelve light and six dark paper colors, and two positions for the title. Title and author determine the design, independent of sort, filter or path. The image cache is shared across books and allocated lazily. It leaves the source file, metadata and cover cache intact. The text index uses row numbers and aligns positions and recent dates on wide windows. An EPUB page count belongs to a chapter. It cannot establish whole-book completion or percentage. No calibre writes.
 
 An empty `Catalog` still uses this card. The card offers Apple Books, calibre, and adding a folder as peers. None is a primary button. That empty state replaces the centered shelf buttons.
 

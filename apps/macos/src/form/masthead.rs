@@ -24,10 +24,15 @@ pub(super) fn brand(size: f32) -> AnyElement {
         .into_element()
 }
 
-pub(super) fn switcher(width: f32, top: f32, on_home: bool, go: impl Fn() + 'static) -> AnyElement {
+pub(super) fn switcher(
+    center_x: f32,
+    top: f32,
+    on_home: bool,
+    go: impl Fn() + 'static,
+) -> AnyElement {
     let mut row = view()
         .absolute()
-        .left(px((width - WIDTH) * 0.5))
+        .left(px(center_x - WIDTH * 0.5))
         .top(px(top))
         .test_id("slowpage.anchor.switcher")
         .w(px(WIDTH))

@@ -1725,10 +1725,10 @@ fn push_chat_boxes(nodes: &mut Vec<serde_json::Value>, chat: Rect, library: &Lib
         [avatar, avatar],
         head,
         false,
-        "慢",
+        "slowpage",
         false,
     ));
-    let name_line = crate::tokens::NAME_SIZE * 1.2;
+    let name_line = crate::tokens::ALAN_SIZE * 1.2;
     let name_y = row_top + crate::tokens::chrome_top(name_line);
     let name_x = chat.x as f32 + crate::tokens::CHAT_PAD_X + avatar + crate::tokens::CHAT_HEAD_GAP;
     nodes.push(layout_node(
@@ -1737,13 +1737,13 @@ fn push_chat_boxes(nodes: &mut Vec<serde_json::Value>, chat: Rect, library: &Lib
         [
             name_x,
             name_y,
-            text_width("Slowpage", crate::tokens::NAME_SIZE),
+            text_width("Alan", crate::tokens::ALAN_SIZE),
             name_line,
         ],
-        [text_width("Slowpage", crate::tokens::NAME_SIZE), name_line],
+        [text_width("Alan", crate::tokens::ALAN_SIZE), name_line],
         head,
         true,
-        "Slowpage",
+        "Alan",
         false,
     ));
     let sub_line = crate::tokens::SUB_SIZE * 1.2;
@@ -1751,18 +1751,15 @@ fn push_chat_boxes(nodes: &mut Vec<serde_json::Value>, chat: Rect, library: &Lib
         "chat.sub",
         "text",
         [
-            name_x + text_width("Slowpage", crate::tokens::NAME_SIZE) + crate::tokens::NAME_GAP,
+            name_x + text_width("Alan", crate::tokens::ALAN_SIZE) + crate::tokens::NAME_GAP,
             name_y + name_line - sub_line,
-            text_width("你的阅读助手", crate::tokens::SUB_SIZE),
+            text_width("阅读对话", crate::tokens::SUB_SIZE),
             sub_line,
         ],
-        [
-            text_width("你的阅读助手", crate::tokens::SUB_SIZE),
-            sub_line,
-        ],
+        [text_width("阅读对话", crate::tokens::SUB_SIZE), sub_line],
         head,
         true,
-        "你的阅读助手",
+        "阅读对话",
         false,
     ));
     let button = crate::tokens::TOGGLE_SIZE;
@@ -1832,10 +1829,10 @@ fn push_composer(nodes: &mut Vec<serde_json::Value>, chat: Rect, library: &Libra
         [composer_w, composer_h],
         chat_box,
         false,
-        "问问 Slowpage…",
+        "问问 Alan…",
         false,
     ));
-    let placeholder = "问问 Slowpage…";
+    let placeholder = "问问 Alan…";
     nodes.push(layout_node(
         "composer.placeholder",
         "text",
@@ -1952,7 +1949,7 @@ fn push_chrome_boxes(
         "",
         false,
     ));
-    let sort_w = gallery::ORDER_W;
+    let sort_w = gallery::OPEN_W;
     let view_w = crate::tokens::SEG_PAD * 2.0 + crate::tokens::SEG_BTN_W * gallery::MODE_COUNT;
     let view_h = crate::tokens::SEG_BTN_H + crate::tokens::SEG_PAD * 2.0;
     let view_x = rect.x as f32 + rect.w as f32 - library::toolbar_right(placed) - view_w;
@@ -2260,7 +2257,7 @@ fn paint(
     if let Some(rect) = placed.chat {
         root = root.child(fade_layer(
             grid,
-            chat_pane(Some(rect), form, &library, stage.clone()),
+            talk::pane(Some(rect), form, &library, stage.clone()),
         ));
     }
     // A keystroke invalidates the results, never the active native text input.
@@ -2571,11 +2568,24 @@ fn sidebar_top(
     stage: Option<ElementRef>,
     toggle_x: Option<f64>,
 ) -> AnyElement {
-    view()
+    let mut top = view()
         .h(px(row.height))
         .w_full()
-        .child(sidebar_toggle_button(row, form, stage, toggle_x))
-        .into_element()
+        .child(sidebar_toggle_button(row, form, stage, toggle_x));
+    let x = row.toggle_x + crate::tokens::TOGGLE_SIZE + 10.;
+    if matches!(form.get(), Form::Full { .. }) && x + 96. <= SIDEBAR_W as f32 {
+        top = top.child(
+            view()
+                .absolute()
+                .left(px(x))
+                .top(px(row.toggle_y))
+                .h(px(crate::tokens::TOGGLE_SIZE))
+                .flex()
+                .justify_center()
+                .child(masthead::brand(15.)),
+        );
+    }
+    top.into_element()
 }
 
 fn sidebar_toggle_button(
@@ -2596,6 +2606,10 @@ fn sidebar_toggle_button(
         .justify_center()
         .accessible(true)
         .label("侧边栏")
+        .role(AccessibilityRole::Button)
+        .tooltip(text("侧边栏"))
+        .hover(|s| s.bg(wash(0.06)))
+        .active(|s| s.opacity(0.6))
         .on_press(move || {
             let next = commit_sidebar(form.get());
             form.set(next);
@@ -4462,7 +4476,12 @@ fn panel_toggle_button(
                 stage.command("chat", serde_json::json!(null));
             }
         });
-    if !fits {
+    if fits {
+        button = button
+            .tooltip(text("与 Alan 对话"))
+            .hover(|s| s.bg(wash(0.06)))
+            .active(|s| s.opacity(0.6));
+    } else {
         button = button.opacity(0.5).tooltip(text("放宽窗口以显示对话"));
     }
     if floating {
@@ -4481,6 +4500,7 @@ fn group_label(label: &str) -> AnyElement {
     view()
         .w_full()
         .min_w(px(0.0))
+        .pl(px(crate::tokens::LABEL_PX))
         .pt(px(crate::tokens::LABEL_MT))
         .pb(px(crate::tokens::LABEL_MB))
         .child(fit_text(
@@ -4508,7 +4528,7 @@ fn side_row(
     } else {
         crate::tokens::BODY_WEIGHT
     };
-    let color = if add { quiet() } else { ink() };
+    let color = if add { icon_ink() } else { ink() };
     let mut line = view()
         .h(px(crate::tokens::ROW_H))
         .rounded(px(crate::tokens::ROW_RADIUS))
@@ -4558,7 +4578,17 @@ fn side_row(
             });
     }
     if row.selected {
-        line = line.bg(wash(crate::tokens::ROW_ON_ALPHA));
+        line = line.bg(wash(crate::tokens::ROW_ON_ALPHA)).child(
+            view()
+                .absolute()
+                .left(px(0.))
+                .top(px(7.))
+                .w(px(2.))
+                .h(px(crate::tokens::ROW_H - 14.))
+                .bg(rgb(masthead::ORANGE).to_hsla()),
+        );
+    } else if !dotted {
+        line = line.hover(|s| s.bg(wash(0.04))).active(|s| s.opacity(0.65));
     }
     line = line.child(row_mark(&row));
     line = line.child(view().flex_1().min_w(px(0.0)).child(fit_text(
@@ -4658,221 +4688,6 @@ fn glyph_box(name: &str, solid: bool, size: f32, hex: Option<&str>) -> AnyElemen
         Some(path) => image(path).size(px(size)).into_element(),
         None => view().size(px(size)).into_element(),
     }
-}
-
-fn chat_pane(
-    rect: Option<Rect>,
-    form: Signal<Form>,
-    library: &LibraryIn,
-    stage: Option<ElementRef>,
-) -> AnyElement {
-    let chip = library
-        .continue_reading
-        .first()
-        .map(|card| card.title.clone())
-        .unwrap_or_default();
-    let mut pane = view().w(px(CHAT_W as f32)).h_full().flex().flex_col();
-    if let Some(rect) = rect {
-        pane = pane
-            .absolute()
-            .left(px(rect.x as f32))
-            .top(px(rect.y as f32))
-            .w(px(rect.w as f32))
-            .h(px(rect.h as f32));
-    }
-    pane.child(chat_head(form, stage))
-        .child(talk::thread(library))
-        .child(talk::composer(&chip))
-        .into_element()
-}
-
-fn chat_head(form: Signal<Form>, stage: Option<ElementRef>) -> AnyElement {
-    view()
-        .h(px(crate::tokens::CHAT_HEAD_H))
-        .px(px(crate::tokens::CHAT_PAD_X))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(crate::tokens::CHAT_HEAD_GAP))
-        .child(avatar())
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .gap(px(crate::tokens::NAME_GAP))
-                .child(view().flex_shrink(1.0).min_w(px(0.0)).child(fit_text(
-                    "Slowpage".to_string(),
-                    crate::tokens::NAME_SIZE,
-                    crate::tokens::NAME_WEIGHT,
-                    ink(),
-                    crate::tokens::BODY_TRACK_EM,
-                )))
-                .child(view().flex_1().min_w(px(0.0)).child(fit_text(
-                    "你的阅读助手".to_string(),
-                    crate::tokens::SUB_SIZE,
-                    crate::tokens::BODY_WEIGHT,
-                    quiet(),
-                    crate::tokens::BODY_TRACK_EM,
-                ))),
-        )
-        .child(
-            view()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(crate::tokens::TOOL_CLUSTER_GAP))
-                .child(icon_button("edit", "新对话", crate::tokens::PANEL_ICON))
-                .child(panel_toggle_button(
-                    form,
-                    false,
-                    true,
-                    stage,
-                    crate::tokens::chrome_row(chrome_off()),
-                )),
-        )
-        .into_element()
-}
-
-fn icon_button(name: &str, label: &str, size: f32) -> AnyElement {
-    let mut button = view()
-        .w(px(crate::tokens::TOGGLE_SIZE))
-        .h(px(crate::tokens::TOGGLE_SIZE))
-        .rounded(px(crate::tokens::TOGGLE_RADIUS))
-        .flex()
-        .items_center()
-        .justify_center()
-        .accessible(true)
-        .label(label.to_string())
-        .on_press(talk::clear)
-        .tooltip(text("新对话"));
-    if let Some(path) = crate::icons::glyph_ink(name, "6E6E73") {
-        button = button.child(image(path).size(px(size)));
-    }
-    button.into_element()
-}
-
-fn avatar() -> AnyElement {
-    view()
-        .size(px(crate::tokens::AVATAR))
-        .rounded(px(crate::tokens::AVATAR / 2.0))
-        .bg_linear_to_br()
-        .gradient_from(rgb(crate::tokens::AVATAR_FROM).to_hsla())
-        .gradient_to(rgb(crate::tokens::AVATAR_TO).to_hsla())
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(line!(
-            "慢",
-            crate::tokens::AVATAR_MARK_SIZE,
-            crate::tokens::AVATAR_MARK_WEIGHT,
-            rgb(crate::tokens::CARD).to_hsla(),
-            0.0
-        ))
-        .into_element()
-}
-
-fn chat_line(line: &ChatLine) -> AnyElement {
-    match line.kind.as_str() {
-        "time" => view()
-            .flex()
-            .justify_center()
-            .child(line!(
-                line.text.clone(),
-                crate::tokens::TIME_RULE_SIZE,
-                crate::tokens::BODY_WEIGHT,
-                faint(),
-                crate::tokens::BODY_TRACK_EM
-            ))
-            .into_element(),
-        "user" => view()
-            .flex()
-            .flex_row()
-            .justify_end()
-            .child(
-                view()
-                    .max_w(px(crate::tokens::BUBBLE_MAX))
-                    .rounded(px(crate::tokens::BUBBLE_RADIUS))
-                    .px(px(crate::tokens::BUBBLE_PX))
-                    .py(px(crate::tokens::BUBBLE_PY))
-                    .bg(rgb(crate::tokens::CARD).to_hsla())
-                    .shadow(crate::tokens::bubble_shadows())
-                    .child(line!(
-                        line.text.clone(),
-                        crate::tokens::MSG_SIZE,
-                        crate::tokens::BODY_WEIGHT,
-                        ink(),
-                        crate::tokens::BODY_TRACK_EM
-                    )),
-            )
-            .into_element(),
-        "chips" => {
-            let mut row = view()
-                .w_full()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .gap(px(crate::tokens::CHIP_GAP));
-            for chip in line.text.split('\n').filter(|chip| !chip.is_empty()) {
-                row = row.child(
-                    view()
-                        .rounded(px(crate::tokens::CHIP_RADIUS))
-                        .px(px(crate::tokens::CHIP_PX))
-                        .py(px(crate::tokens::CHIP_PY))
-                        .bg(hsla(0.0, 0.0, 1.0, 0.55))
-                        .shadow(crate::tokens::chip_shadows())
-                        .child(line!(
-                            chip.to_string(),
-                            crate::tokens::CHIP_SIZE,
-                            crate::tokens::BODY_WEIGHT,
-                            rgb(crate::tokens::CHIP_INK).to_hsla(),
-                            crate::tokens::BODY_TRACK_EM
-                        )),
-                );
-            }
-            row.into_element()
-        }
-        _ => line!(
-            line.text.clone(),
-            crate::tokens::MSG_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            ink(),
-            crate::tokens::BODY_TRACK_EM
-        )
-        .into_element(),
-    }
-}
-
-fn scope_chip(book: &str) -> AnyElement {
-    let natural = scope_chip_width(book);
-    let width = natural.min(chip_limit(CHAT_W as f32));
-    view()
-        .w(px(width))
-        .h(px(crate::tokens::COMPOSER_CONTROL))
-        .flex_shrink(0.0)
-        .rounded(px(crate::tokens::SCOPE_RADIUS))
-        .px(px(crate::tokens::SCOPE_PX))
-        .gap(px(crate::tokens::SCOPE_GAP))
-        .flex()
-        .flex_row()
-        .items_center()
-        .bg(rgb(crate::tokens::SCOPE_BG).to_hsla())
-        .child(glyph_box(
-            "book-open",
-            false,
-            crate::tokens::SOURCE_GLYPH,
-            Some("6E6E73"),
-        ))
-        .child(view().flex_1().min_w(px(0.0)).child(fit_text(
-            book.to_string(),
-            crate::tokens::SUB_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            icon_ink(),
-            crate::tokens::BODY_TRACK_EM,
-        )))
-        .into_element()
 }
 
 fn card_face(

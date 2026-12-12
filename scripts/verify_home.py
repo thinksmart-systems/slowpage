@@ -32,7 +32,7 @@ def library_journey(api, out, pid, metrics, ipc):
 
     def library(names):
         return ("全部书籍" in names and "首页" in names
-                and not {"书架", "继续阅读", "你的阅读助手"}.intersection(names)
+                and not {"书架", "继续阅读", "阅读对话"}.intersection(names)
                 and all(names.count(title) == 1 for title in titles))
 
     def ordered(names, expected, first):
@@ -61,15 +61,30 @@ def library_journey(api, out, pid, metrics, ipc):
         return results
     if not step("library-list", "列表", lambda n: ordered(n, titles, "list.0")):
         return results
+    if not step("library-order", "排序方式", lambda n: ordered(n, titles, "list.0")
+                and {"最近", "书名", "作者"}.issubset(n)):
+        return results
     if not step("library-title", "书名", lambda n: ordered(n, titles[::-1], "list.0")):
+        return results
+    if not step("library-jackets-title", "书衣", lambda n: ordered(n, titles[::-1], "cover.0")
+                and presentation("editions") and "作者" not in n):
         return results
     if not step("library-grid", "网格", lambda n: ordered(n, titles[::-1], "cover.0") and presentation("grid")):
         return results
-    if not step("library-talk", "对话", lambda names: "你的阅读助手" in names):
+    if not step("library-talk", "对话", lambda names: {"Alan", "阅读对话", "问问 Alan…", "下一本"}.issubset(names)):
         return results
     if not step("library-collapse", "对话", library):
         return results
     if not step("library-sidebar", "侧边栏", lambda n: library(n) and "高亮与笔记" in n):
+        return results
+    if not step("library-both", "对话", lambda n: {"高亮与笔记", "阅读对话", "Alan"}.issubset(n)):
+        return results
+    if not step("library-both-jackets", "书衣", lambda n: "Alan" in n and "高亮与笔记" in n
+                and presentation("editions")):
+        return results
+    if not step("library-manage", "对话", lambda n: library(n) and "高亮与笔记" in n):
+        return results
+    if not step("library-restore", "网格", lambda n: library(n) and presentation("grid")):
         return results
     filtered = step("library-pdf", "PDF", lambda names: names.count("gpt3") == 1
                     and "朝花夕拾" not in names and "Pride and Prejudice" not in names)
@@ -85,7 +100,7 @@ def library_journey(api, out, pid, metrics, ipc):
         api.capture(window, out / "library-reader-hover.png")
         step("library-back", "返回", lambda names: "首页" in names and "PDF" in names
              and names.count("gpt3") == 1 and "朝花夕拾" not in names
-             and "你的阅读助手" not in names)
+             and "阅读对话" not in names)
         api.park_mouse(mouse, metrics["screen_h"])
     return results
 
@@ -125,7 +140,7 @@ def relaunch(api, out, env, tool, saved):
         if metrics:
             api.capture(metrics["id"], out / "home-relaunch.png")
         restored = (metrics is not None and saved["text"] in dump and "继续阅读" in names
-                    and not {"全部书籍", "你的阅读助手", "高亮与笔记"}.intersection(names))
+                    and not {"全部书籍", "阅读对话", "高亮与笔记"}.intersection(names))
         opened = False
         if restored and api.click_named(pid, "继续阅读"):
             deadline = time.monotonic() + 12
@@ -195,7 +210,7 @@ def run(api, out):
                 "SUPERREADER_SUPPORT_DIR": str(support),
                 "SUPERREADER_LIBRARY": str(source),
                 "SLOWPAGE_IPC_DIR": str(support / "ipc"),
-                "SPIKE_WINDOW": {"compact": "578x528", "english": "1440x900"}.get(name, "1200x800"),
+                "SPIKE_WINDOW": {"compact": "578x528", "english": "1440x900", "books": "1440x900"}.get(name, "1200x800"),
             })
             (support / "ipc").mkdir()
             state = api.launch(out, "home-" + name, env, lambda names: ready in names, 45)
@@ -214,7 +229,7 @@ def run(api, out):
                     break
                 api.capture(window, path)
                 ok = ready in names and "书库" in names and not (
-                    {"全部书籍", "你的阅读助手", "高亮与笔记"} & set(names))
+                    {"全部书籍", "阅读对话", "高亮与笔记"} & set(names))
                 if name in ("resume", "compact"):
                     ok = ok and passage in dump and english not in dump
                 if name == "english":

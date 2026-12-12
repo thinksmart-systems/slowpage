@@ -29,8 +29,8 @@ The card in the stylesheet starts at the sidebar's right edge. The shell keeps a
 | sidebar glyph | 18px, IconMCP `sidebar-left` | `SIDEBAR_ICON` |
 | `.sfield` | height 28, radius 8, pad 8, gap 6, 12.5px, `#8E8E93` | `SEARCH_H`, `SEARCH_RADIUS`, `SEARCH_PAD_X`, `SEARCH_GAP`, `SEARCH_SIZE`, `QUIET` |
 | `.sfield` fill | `rgba(0,0,0,.05)` | `SEARCH_ALPHA` |
-| `.slabel` | 11px / 600, tracking 0.04em, margin 14 0 4 | `LABEL_SIZE`, `LABEL_WEIGHT`, `LABEL_TRACK_EM`, `LABEL_MT`, `LABEL_MB` |
-| `.row` | height 28, radius 7, pad 8/10, gap 8, 13px | `ROW_H`, `ROW_RADIUS`, `ROW_PAD_L`, `ROW_PAD_R`, `ROW_GAP`, `BODY_SIZE` |
+| `.slabel` | 11px / 600, tracking 0.04em, margin 18 0 4 | `LABEL_SIZE`, `LABEL_WEIGHT`, `LABEL_TRACK_EM`, `LABEL_MT`, `LABEL_MB` |
+| `.row` | height 31, radius 7, pad 8/10, gap 8, 13px | `ROW_H`, `ROW_RADIUS`, `ROW_PAD_L`, `ROW_PAD_R`, `ROW_GAP`, `BODY_SIZE` |
 | `.row.on` | `rgba(0,0,0,.07)`, label 600 | `ROW_ON_ALPHA`, `ROW_WEIGHT_ON` |
 | `.row .rn` | 12px `#8E8E93` | `COUNT_ROW_SIZE`, `QUIET` |
 | `.row.add` | `#8E8E93`, plus 14px | `QUIET`, `ADD_ICON` |
@@ -38,7 +38,7 @@ The card in the stylesheet starts at the sidebar's right edge. The shell keeps a
 | `.srcic` | 16px, radius 4 | `SOURCE_BADGE`, `SOURCE_BADGE_RADIUS` |
 | Apple Books badge | `#FFA53D` to `#F27A1A` | `APPLE_FROM`, `APPLE_TO` |
 | calibre badge | `#6B5A4A` to `#4A3C30` | `CALIBRE_FROM`, `CALIBRE_TO` |
-| `.side-foot` | height 28, gap 8, 13px `#6E6E73` | `FOOT_H`, `FOOT_GAP`, `BODY_SIZE`, `ICON` |
+| `.side-foot` | height 31, gap 8, 13px `#6E6E73` | `FOOT_H`, `FOOT_GAP`, `BODY_SIZE`, `ICON` |
 | settings glyph | IconMCP `sliders` | row icon `sliders` |
 
 An empty **书单** group still shows its label. The headless check `shell-sidebar` reads that label. The fixture fills the three lists from the mockup when `SUPERREADER_FORM_FIXTURE=1`.
@@ -94,9 +94,9 @@ An icon and a label in one row share that row's vertical center. A pair on one b
 
 | CSS | Value | Rust |
 | --- | --- | --- |
-| `.ag-head` | height 52 in the stylesheet, gap 10, pad from `.agent` 16 | `CHAT_HEAD_H` is `CHROME_H` (48), `CHAT_HEAD_GAP`, `CHAT_PAD_X` |
-| `.avatar` | 26px, `#F0B267` to `#D2693C`, mark 13px / 700 | `AVATAR`, `AVATAR_FROM`, `AVATAR_TO`, `AVATAR_MARK_SIZE`, `AVATAR_MARK_WEIGHT` |
-| `.ag-name` / `.ag-sub` | 13px / 600 and 11.5px / 400, gap 6 | `NAME_SIZE`, `NAME_WEIGHT`, `SUB_SIZE`, `NAME_GAP` |
+| `.ag-head` | height 48, gap 6, pad from `.agent` 16 | `CHAT_HEAD_H` is `CHROME_H` (48), `CHAT_HEAD_GAP`, `CHAT_PAD_X` |
+| Alan mark | Orange S, 18 points | `AVATAR` |
+| `.ag-name` / `.ag-sub` | 16px / 600 and 11.5px / 400, gap 6 | `ALAN_SIZE`, `NAME_WEIGHT`, `SUB_SIZE`, `NAME_GAP` |
 | header icons | compose `edit`, panel `sidebar-right`, 18px | `PANEL_ICON` |
 | `.conv` | gap 14, padding-top 12 | `CONV_GAP`, `CONV_PT` |
 | `.ctx-line` | 11px `#A1A1A6` | `TIME_RULE_SIZE`, `FAINT` |
@@ -112,7 +112,7 @@ An icon and a label in one row share that row's vertical center. A pair on one b
 | `.send` | 26px, `#D8D8DD` | `SEND` is `COMPOSER_CONTROL`, `SEND_BG` |
 | paperclip / send glyph | 16px, 14px | `ATTACH_ICON`, `SEND_ICON` |
 
-With no stored chat lines the panel shows **阅读助手尚未连接**. The placeholder **问问 Slowpage…** stays on the composer. The fixture writes two exchanges when `SUPERREADER_FORM_FIXTURE=1`.
+With no stored chat lines the panel shows **阅读助手尚未连接**. The placeholder **问问 Alan…** stays on the composer. The fixture writes two exchanges when `SUPERREADER_FORM_FIXTURE=1`.
 
 The composer is one card. Its outer gap is `COMPOSER_INSET` on the left, the right, and the bottom, and that gap is the window corner, so the radius is fully inside the window. Its inner pad is `COMPOSER_PAD` on every side. The placeholder and the paperclip share that left edge. The paperclip is the 16-point glyph in a control of height `COMPOSER_CONTROL`, not the 28-point sidebar toggle. The book chip is the same height as the send button and as wide as its icon, its text, and `SCOPE_PX`. The free space in the row sits between the chip and the send button. The chip does not grow.
 

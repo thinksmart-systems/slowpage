@@ -6,7 +6,7 @@ test("the selected passage leads to next-book controls without sending data", as
   const text = () => app.texts().join("\n");
   await app.waitFor("text:The first saved line.", {timeout: 20000});
   expect(text()).not.toContain("全部书籍");
-  expect(text()).not.toContain("你的阅读助手");
+  expect(text()).not.toContain("阅读对话");
   expect(text()).not.toContain("Private sample");
   expect(text()).not.toContain("The third saved line.");
   await app.press("id:resume-book.book-1");
@@ -54,12 +54,16 @@ test("library sort survives filters and leaves the Home passage alone", async ()
   const titles = () => app.texts().filter((t, i, all) =>
     ["Field Guide", "Folder Book", "Plain Essay"].includes(t) && all[i + 2] !== t
   ).join("|");
+  await app.press("id:shelf-sort");
+  expect(app.texts()).toContain("作者");
   await app.press("id:shelf-order.title");
+  expect(app.texts()).not.toContain("作者");
   expect(titles()).toBe("Field Guide|Folder Book|Plain Essay");
   await app.press("id:shelf-view.editions");
   expect(app.texts().join("|")).toContain("slowpage editions");
   await app.press("id:shelf-view.list");
   expect(app.texts().join("|")).not.toContain("slowpage editions");
+  await app.press("id:shelf-sort");
   await app.press("id:shelf-order.author");
   expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
   await app.type("text:搜索书名、作者", "Field");
@@ -90,4 +94,26 @@ test("search from Home opens one searchable collection and preserves the chosen 
   await app.waitFor("text:第二本书的原文。");
   await app.press("书库");
   await app.waitFor("text:3 本");
+}, 30000);
+
+test("opening both panels preserves the collection and Alan waits for explicit action", async () => {
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
+  await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.press("书库");
+  await app.press("id:shelf-view.editions");
+  await app.press("侧边栏");
+  await app.press("对话");
+  const content = () => app.texts().join("|");
+  expect(content()).toContain("阅读对话");
+  expect(content()).toContain("slowpage editions");
+  expect(content()).toContain("高亮与笔记");
+  expect(content()).not.toContain("Private sample");
+  expect(content()).not.toContain("Alan 正在思考");
+  await app.press("下一本");
+  await app.waitFor("text:请 Alan 选书");
+  expect(content()).not.toContain("正在选书");
+  await app.press("返回");
+  expect(content()).toContain("slowpage editions");
+  await app.press("对话");
+  expect(content()).not.toContain("阅读对话");
 }, 30000);

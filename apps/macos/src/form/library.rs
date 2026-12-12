@@ -144,9 +144,7 @@ pub(super) fn inactive() -> AccessibilityState {
 
 pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement {
     let reserve = gallery::search_width(placed);
-    let collection = gallery::standalone(placed)
-        && library.selected == SelectId::AllBooks
-        && !library.covers.is_empty();
+    let collection = library.selected == SelectId::AllBooks && !library.covers.is_empty();
     let title = if collection {
         "书库".into()
     } else {
@@ -201,6 +199,14 @@ pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement
         .into_element()
 }
 
+fn navigation_limits(left: f32, right: f32) -> Option<(f32, f32)> {
+    let modes = t::SEG_PAD * 2. + gallery::MODE_COUNT * t::SEG_BTN_W;
+    let half = masthead::WIDTH * 0.5;
+    let min = left + half + 10.;
+    let max = right - modes - t::TOOLBAR_GAP - gallery::OPEN_W - half - 10.;
+    (min <= max).then_some((min, max))
+}
+
 pub(super) fn card_toolbar(
     placed: &Placement,
     query: Signal<String>,
@@ -225,18 +231,29 @@ pub(super) fn card_toolbar(
     };
     let CardBox::Placed { rect, .. } = placed.card;
     let width = rect.w as f32;
-    let centered = gallery::standalone(placed) && width >= 690. && !filtering;
+    // Reserve the full expanded sort strip so choosing a key never moves navigation.
+    let limits = navigation_limits(leading, width - toolbar_right(placed));
+    let window_right = placed
+        .chat
+        .map_or(rect.x + rect.w + INSET, |panel| panel.x + panel.w);
+    let center = limits
+        .filter(|_| !filtering)
+        .map(|(min, max)| ((window_right * 0.5 - rect.x) as f32).clamp(min, max));
     if let Some(home) = use_context::<home::Home>() {
         let reset = query;
         let show = move || {
+            browse.sorting.set(false);
             reset.set(String::new());
             browse.selected.set(SelectId::AllBooks);
             home.focus_search.set(false);
             home.shown.set(true);
         };
-        if centered {
-            bar = bar.child(masthead::brand(19.)).child(masthead::switcher(
-                width,
+        if let Some(axis) = center {
+            if placed.sidebar.is_none() && axis - masthead::WIDTH / 2. - leading > 112. {
+                bar = bar.child(masthead::brand(17.));
+            }
+            bar = bar.child(masthead::switcher(
+                axis,
                 (t::TOOLBAR_H - 32.) * 0.5,
                 false,
                 show,
@@ -250,18 +267,6 @@ pub(super) fn card_toolbar(
             .child(view().flex_1().min_w(px(0.0)))
             .child(filter_bar(query))
             .into_element();
-    }
-    if ((!centered && width >= 520.) || width >= 880.)
-        && library.selected == SelectId::AllBooks
-        && !library.covers.is_empty()
-    {
-        bar = bar.child(next::entry(
-            library
-                .continue_reading
-                .first()
-                .and_then(|b| b.open_path.clone())
-                .unwrap_or_default(),
-        ));
     }
     bar = bar.child(view().flex_1().min_w(px(0.0)));
     if placed.face == CardFace::Grid

@@ -130,10 +130,7 @@ fn onset_letters(steps: &[LetterStep]) -> usize {
     while index < len && !is_vowel(steps[index].ch, index) {
         index += 1;
     }
-    if index < len {
-        index += 1;
-    }
-    index.clamp(1, len)
+    index.saturating_add(1).clamp(1, len)
 }
 
 fn is_latin_letter(ch: char) -> bool {

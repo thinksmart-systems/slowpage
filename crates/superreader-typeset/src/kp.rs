@@ -145,12 +145,9 @@ fn break_lines_with(
     if !(last.kind == Kind::Penalty && last.cost <= MIN_COST) {
         panic!("paragraph items must end with a forced break");
     }
-    let negative_stretch = items
-        .iter()
-        .any(|item| item.kind == Kind::Glue && (item.stretch < 0.0 || item.shrink < 0.0));
     let negative_widths = items.iter().any(|item| item.width < 0.0);
     let sums = prefix_sums(items);
-    let suffix = suffix_floor(items, &sums, negative_stretch);
+    let suffix = suffix_floor(items, &sums);
     let max_cap = opts.max_adjustment_ratio.unwrap_or(f64::INFINITY);
     let current_max = initial.min(max_cap);
     let next_content = next_content(items);
@@ -189,11 +186,13 @@ fn break_lines_with(
             if ratio > current_max {
                 min_above = min_above.min(ratio);
             }
-            let overfull = ideal + metrics.start_offset;
-            let future = suffix[b];
-            let can_prune = (!a.fallback || !negative_widths) && !negative_stretch;
             let forced = item.kind == Kind::Penalty && item.cost <= MIN_COST;
-            if forced || (can_prune && ratio < MIN_ADJUSTMENT_RATIO && future > overfull) {
+            let prune = ratio < MIN_ADJUSTMENT_RATIO
+                && !(a.fallback && negative_widths)
+                && suffix
+                    .as_ref()
+                    .is_some_and(|floor| floor[b] > ideal + metrics.start_offset);
+            if forced || prune {
                 active.retain(|&id| id != a_id);
                 last_active = Some(a_id);
             }
@@ -432,11 +431,15 @@ fn prefix_sums(items: &[Item]) -> Sums {
     sums
 }
 
-fn suffix_floor(items: &[Item], sums: &Sums, negative_stretch: bool) -> Vec<f64> {
-    let mut floor = vec![f64::INFINITY; items.len()];
-    if negative_stretch {
-        return floor;
+fn suffix_floor(items: &[Item], sums: &Sums) -> Option<Vec<f64>> {
+    // Signed glue invalidates the lower bound, so no candidate can be pruned by it.
+    if items
+        .iter()
+        .any(|item| item.kind == Kind::Glue && (item.stretch < 0.0 || item.shrink < 0.0))
+    {
+        return None;
     }
+    let mut floor = vec![f64::INFINITY; items.len()];
     for b in 0..items.len() {
         if feasible(items, b) {
             let penalty_width = if items[b].kind == Kind::Penalty {
@@ -444,8 +447,7 @@ fn suffix_floor(items: &[Item], sums: &Sums, negative_stretch: bool) -> Vec<f64>
             } else {
                 0.0
             };
-            floor[b] =
-                sums.box_width[b + 1] + sums.glue_width[b] - sums.glue_shrink[b] + penalty_width;
+            floor[b] = sums.box_width[b] + sums.glue_width[b] - sums.glue_shrink[b] + penalty_width;
         }
     }
     let mut min_floor = f64::INFINITY;
@@ -456,7 +458,7 @@ fn suffix_floor(items: &[Item], sums: &Sums, negative_stretch: bool) -> Vec<f64>
             min_floor = min_floor.min(value);
         }
     }
-    floor
+    Some(floor)
 }
 
 fn next_content(items: &[Item]) -> Vec<usize> {
@@ -572,18 +574,8 @@ fn line_metrics(
     start_break: isize,
     end_break: usize,
 ) -> LineMetrics {
-    let raw = if start_break == PARAGRAPH_START {
-        next_content[0]
-    } else {
-        let start = start_break as usize;
-        let skip = if items[start].kind == Kind::Penalty {
-            1
-        } else {
-            0
-        };
-        next_content[start + skip]
-    };
-    let start = raw.min(end_break + 1);
+    // A feasible previous break is not content, so the lookup already skips it.
+    let start = next_content[usize::try_from(start_break).unwrap_or_default()];
     if start > end_break {
         return LineMetrics {
             actual: 0.0,
@@ -592,18 +584,18 @@ fn line_metrics(
             start_offset: 0.0,
         };
     }
-    let interior = (start + 1).min(end_break);
     let penalty_width = if items[end_break].kind == Kind::Penalty {
         items[end_break].width
     } else {
         0.0
     };
+    // Content cannot start with glue, and a feasible break cannot end on a box.
     LineMetrics {
-        actual: sums.box_width[end_break + 1] - sums.box_width[start]
-            + (sums.glue_width[end_break] - sums.glue_width[interior])
+        actual: sums.box_width[end_break] - sums.box_width[start]
+            + (sums.glue_width[end_break] - sums.glue_width[start])
             + penalty_width,
-        stretch: sums.glue_stretch[end_break] - sums.glue_stretch[interior],
-        shrink: sums.glue_shrink[end_break] - sums.glue_shrink[interior],
+        stretch: sums.glue_stretch[end_break] - sums.glue_stretch[start],
+        shrink: sums.glue_shrink[end_break] - sums.glue_shrink[start],
         start_offset: sums.box_width[start] + sums.glue_width[start] - sums.glue_shrink[start],
     }
 }
@@ -629,85 +621,12 @@ pub(crate) fn line_content_start(items: &[Item], start_break: isize, end_break: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
-
-    fn oracle(items: &[Item], lengths: &[f64], opts: BreakOpts) -> Oracle {
-        let path = oracle_path();
-        std::fs::write(&path, oracle_json(items, lengths, opts)).unwrap();
-        let dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        let output = Command::new("node")
-            .arg(format!("{dir}/tests/break_oracle.js"))
-            .arg(&path)
-            .output()
-            .expect("node");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        parse_oracle(&String::from_utf8_lossy(&output.stdout))
-    }
-
-    enum Oracle {
-        Breaks(Vec<usize>),
-        Exceeded,
-    }
-
-    fn parse_oracle(text: &str) -> Oracle {
-        if text.contains("\"ok\":false") || text.contains("\"ok\": false") {
-            return Oracle::Exceeded;
-        }
-        let start = text.find('[').unwrap();
-        let end = text.find(']').unwrap();
-        let nums = text[start + 1..end]
-            .split(',')
-            .filter(|part| !part.trim().is_empty())
-            .map(|part| part.trim().parse().unwrap())
-            .collect();
-        Oracle::Breaks(nums)
-    }
-
-    fn oracle_json(items: &[Item], lengths: &[f64], opts: BreakOpts) -> String {
-        let mut items_json = String::from("[");
-        for (i, item) in items.iter().enumerate() {
-            if i > 0 {
-                items_json.push(',');
-            }
-            let kind = match item.kind {
-                Kind::Box => "box",
-                Kind::Glue => "glue",
-                Kind::Penalty => "penalty",
-            };
-            items_json.push_str(&format!(
-                "{{\"type\":\"{kind}\",\"width\":{},\"stretch\":{},\"shrink\":{},\"cost\":{},\"flagged\":{}}}",
-                item.width,
-                item.stretch,
-                item.shrink,
-                item.cost,
-                item.flagged
-            ));
-        }
-        items_json.push(']');
-        let lengths: Vec<String> = lengths.iter().map(|n| n.to_string()).collect();
-        let max = match opts.max_adjustment_ratio {
-            Some(value) => value.to_string(),
-            None => "null".to_string(),
-        };
-        format!(
-            "{{\"items\":{items_json},\"lengths\":[{}],\"opts\":{{\"maxAdjustmentRatio\":{max},\"initialMaxAdjustmentRatio\":{},\"doubleHyphenPenalty\":{},\"adjacentLooseTightPenalty\":{}}}}}",
-            lengths.join(","),
-            opts.initial_max_adjustment_ratio,
-            opts.double_hyphen_penalty,
-            opts.adjacent_loose_tight_penalty
-        )
-    }
 
     fn assert_same(items: &[Item], lengths: &[f64], opts: BreakOpts) {
-        let rust = break_lines(items, lengths, opts);
-        match oracle(items, lengths, opts) {
-            Oracle::Breaks(js) => assert_eq!(rust.expect("rust breaks"), js),
-            Oracle::Exceeded => assert!(rust.is_err(), "js threw and rust returned {rust:?}"),
-        }
+        assert_eq!(
+            break_lines(items, lengths, opts),
+            javascript_breaks(items, lengths, opts)
+        );
     }
 
     fn paragraph(words: &[f64], space: f64) -> Vec<Item> {
@@ -757,7 +676,7 @@ mod tests {
             let m = line_metrics(&sums, &items, &next, start_break, end);
             assert_eq!([m.actual, m.stretch, m.shrink, m.start_offset], expected);
         }
-        let floor = suffix_floor(&items, &sums, false);
+        let floor = suffix_floor(&items, &sums).expect("nonnegative glue");
         assert_eq!(
             floor,
             [
@@ -777,6 +696,191 @@ mod tests {
                 f64::INFINITY
             ]
         );
+    }
+
+    #[test]
+    fn discardable_items_between_breaks_do_not_create_content() {
+        let items = [
+            Item::box_(10.0),
+            Item::penalty(0.0, 50.0, true),
+            Item::glue(17.0, 5.0, 3.0),
+            Item::forced(),
+            Item::penalty(0.0, MAX_COST, false),
+            Item::box_(15.0),
+            Item::forced(),
+        ];
+        let sums = prefix_sums(&items);
+        let next = next_content(&items);
+        let empty = line_metrics(&sums, &items, &next, 1, 3);
+        assert_eq!(
+            [
+                empty.actual,
+                empty.stretch,
+                empty.shrink,
+                empty.start_offset
+            ],
+            [0.0; 4]
+        );
+        assert_eq!(line_content_start(&items, 1, 3), 4);
+        assert_eq!(line_content_start(&items, 4, 6), 5);
+        let following = line_metrics(&sums, &items, &next, 3, 6);
+        assert_eq!(
+            [following.actual, following.stretch, following.shrink],
+            [15.0, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn signed_glue_disables_early_overfull_breaks() {
+        for (stretch, shrink, expected) in [
+            (0.0, 0.0, vec![0, 1, 4]),
+            (-1.0, 0.0, vec![0, 4]),
+            (0.0, -1.0, vec![0, 4]),
+        ] {
+            let items = [
+                Item::box_(12.0),
+                Item::glue(1.0, 2.0, 2.0),
+                Item::glue(0.0, stretch, shrink),
+                Item::box_(8.0),
+                Item::forced(),
+            ];
+            let widths = [10.0, 8.0];
+            let opts = BreakOpts::product();
+            assert_eq!(break_lines(&items, &widths, opts), Ok(expected));
+            assert_same(&items, &widths, opts);
+        }
+    }
+
+    #[test]
+    fn a_line_with_no_glue_can_fit_exactly() {
+        let items = [
+            Item::box_(10.0),
+            Item::glue(5.0, 3.0, 4.0),
+            Item::box_(2.0),
+            Item::glue(1.0, 1.0, 8.0),
+            Item::box_(10.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [10.0; 8];
+        let expected = vec![0, 1, 6];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected), [0.0, -0.375]);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn a_later_break_at_the_shrink_limit_must_remain_reachable() {
+        let items = [
+            Item::box_(10.0),
+            Item::glue(3.0, 5.0, 8.0),
+            Item::box_(3.0),
+            Item::glue(3.0, 8.0, 8.0),
+            Item::box_(8.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [8.0; 8];
+        let expected = vec![0, 3, 6];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected), [-1.0, 0.0]);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn pruning_the_next_line_uses_its_own_start_offset() {
+        let items = [
+            Item::box_(9.0),
+            Item::glue(3.0, 6.0, 4.0),
+            Item::box_(12.0),
+            Item::glue(1.0, 7.0, 6.0),
+            Item::box_(2.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [9.0; 8];
+        let expected = vec![0, 1, 6];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected), [0.0, -1.0]);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn a_line_at_the_cap_does_not_block_a_later_overfull_fallback() {
+        let items = [
+            Item::box_(7.0),
+            Item::glue(2.0, 4.0, 4.0),
+            Item::box_(2.0),
+            Item::glue(2.0, 2.0, 3.0),
+            Item::box_(12.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [14.0, 8.0, 9.0, 9.0];
+        let opts = BreakOpts::product();
+        let expected = vec![0, 3, 5, 6];
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected)[0], 0.75);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn fallback_advances_to_the_next_line_width() {
+        let items = [
+            Item::box_(12.0),
+            Item::glue(2.0, 1.0, 3.0),
+            Item::box_(3.0),
+            Item::glue(3.0, 2.0, 5.0),
+            Item::box_(12.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [10.0, 14.0, 20.0, 20.0];
+        let opts = BreakOpts {
+            max_adjustment_ratio: None,
+            ..BreakOpts::product()
+        };
+        let expected = vec![0, 1, 6];
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(
+            adjustment_ratios(&items, &widths, &expected),
+            [f64::NEG_INFINITY, -0.8]
+        );
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn retry_from_the_smallest_excess_ratio_keeps_tighter_candidate_lines() {
+        let items = [
+            Item::box_(4.0),
+            Item::glue(0.0, 5.0, 4.0),
+            Item::box_(6.0),
+            Item::penalty(3.0, -20.0, true),
+            Item::box_(6.0),
+            Item::penalty(0.0, 30.0, false),
+            Item::box_(9.0),
+            Item::glue(3.0, 4.0, 1.0),
+            Item::box_(2.0),
+            Item::penalty(0.0, 30.0, true),
+            Item::box_(12.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [19.0; 14];
+        let opts = BreakOpts {
+            max_adjustment_ratio: None,
+            ..BreakOpts::product()
+        };
+        let expected = vec![0, 3, 9, 12];
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(
+            adjustment_ratios(&items, &widths, &expected),
+            [1.2, -1.0, 0.007]
+        );
+        assert_same(&items, &widths, opts);
     }
 
     #[test]

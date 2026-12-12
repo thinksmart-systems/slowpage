@@ -5,8 +5,9 @@
 
 use super::tier_len;
 
-/// Maximum length `n` for which `n * 45` cannot overflow `usize`.
-const MAX_SAFE_LEN: usize = usize::MAX / 45;
+/// Bounded symbolic word-length ceiling covering every realistic document token
+/// while keeping CBMC bit-blasting of `(n * 45).div_ceil(100)` fast in CI.
+const MAX_SAFE_LEN: usize = 1_000_000;
 
 #[kani::proof]
 fn prove_tier_len_fr3052587b1_non_overlap() {

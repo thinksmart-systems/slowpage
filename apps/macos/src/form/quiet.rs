@@ -311,3 +311,54 @@ pub(crate) fn editor_layout(
         let _ = shape.get();
     }
 }
+
+fn title_inset(mut chrome: crate::tokens::ChromeIn) -> f32 {
+    // Keep the measure stable while the native buttons cross half opacity.
+    chrome.lights = true;
+    chrome.bar = chrome.bar.max(84.0);
+    let back = reading_chrome_seats(chrome, false).back;
+    (back.x + back.w + INSET) as f32
+}
+
+pub(crate) fn book_title(
+    title: Signal<String>,
+    opacity: Signal<f32>,
+    chrome: Signal<crate::tokens::ChromeIn>,
+) -> nsh_core::element::View {
+    view()
+        .h(px(44.0))
+        .w_full()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .opacity(opacity)
+        .pointer_events(PointerEvents::BoxNone)
+        .child(dynamic(move || {
+            let name = title.get();
+            view().w_full().px(px(title_inset(chrome.get()))).child(
+                text(name.clone())
+                    .w_full()
+                    .text_center()
+                    .truncate()
+                    .text_size(px(14.0))
+                    .text_color(ink())
+                    .accessible(true)
+                    .label(name),
+            )
+        }))
+}
+
+#[test]
+fn title_stays_centered_clear_of_controls_even_during_reveal() {
+    let mut chrome = crate::tokens::ChromeIn {
+        bar: 92.0,
+        lights: true,
+        top: 0.0,
+    };
+    let back = reading_chrome_seats(chrome, false).back;
+    let inset = title_inset(chrome);
+    assert!(f64::from(inset) > back.x + back.w);
+    assert!(578.0 - 2.0 * inset > 100.0);
+    chrome.lights = false;
+    assert_eq!(title_inset(chrome), inset);
+}

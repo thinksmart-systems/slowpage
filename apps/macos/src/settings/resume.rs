@@ -86,21 +86,32 @@ pub(crate) fn passage(text: &str, offset: u32, utf16: bool) -> String {
     let mut units = 0;
     let mut space = false;
     let mut end = 0;
-    for ch in text[at..].chars() {
+    let mut chars = text[at..].chars().peekable();
+    while let Some(ch) = chars.next() {
         if ch.is_whitespace() || ch.is_control() {
-            if ch == '\n' && units >= 88 {
+            // A hard wrap in an EPUB or a PDF need not be a paragraph end.
+            if ch == '\n' && units >= 88 && end > 0 {
+                out.truncate(end);
                 break;
             }
             space = !out.is_empty();
             continue;
         }
-        if space {
+        if space && !"。，、：；？！）》」』”’".contains(ch) {
             out.push(' ');
-            space = false;
         }
+        space = false;
         out.push(ch);
         units += if ch.is_ascii() { 1 } else { 2 };
-        if "。！？.!?".contains(ch) && units >= 58 {
+        let stop = "。！？!?".contains(ch)
+            || (ch == '.'
+                && chars
+                    .peek()
+                    .is_none_or(|next| !next.is_ascii_alphanumeric()));
+        if stop && units >= 58 {
+            while let Some(closer) = chars.next_if(|c| "”’」』）》\"')".contains(*c)) {
+                out.push(closer);
+            }
             end = out.len();
             if units >= 134 {
                 break;
@@ -135,6 +146,18 @@ mod tests {
         assert_eq!(passage(text, 3, true), "此处 接着读。");
         assert_eq!(passage(text, 200, true), "");
         assert!(passage(&"句子。".repeat(100), 0, true).ends_with('。'));
+    }
+    #[test]
+    fn wrapped_text_ends_with_the_whole_sentence_including_its_closing_quote() {
+        let sentence = format!("“{}。”", "春雨".repeat(18));
+        let wrapped = format!(
+            "{}下一句还没有说完，\n后半句。",
+            sentence.replace('。', " 。")
+        );
+        assert_eq!(passage(&wrapped, 0, false), sentence);
+        assert_eq!(passage(&wrapped, 0, true), sentence);
+        let long = format!("{}3.14米。", "长".repeat(70));
+        assert_eq!(passage(&long, 0, false), long);
     }
     #[test]
     fn no_excerpt_at_a_different_place_or_after_clear() {

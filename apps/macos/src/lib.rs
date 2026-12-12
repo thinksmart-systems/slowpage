@@ -828,13 +828,10 @@ fn ShellRoot() -> impl IntoElement {
                 move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
             },
             {
-                let title = title.clone();
-                let variant = variant.clone();
-                let title_opacity = title_opacity.clone();
-                let title_rest = title_rest.clone();
-                let title_hover = title_hover.clone();
-                let chrome_shared = chrome_shared.clone();
                 move || {
+                    if shell_on {
+                        return form::quiet::book_title(title, title_opacity, shell_chrome);
+                    }
                     view()
                         .h(px(44.0))
                         .px_4()
@@ -844,9 +841,6 @@ fn ShellRoot() -> impl IntoElement {
                         .justify_between()
                         .opacity(title_opacity)
                         .on_mouse_enter({
-                            let title_opacity = title_opacity.clone();
-                            let title_hover = title_hover.clone();
-                            let chrome_shared = chrome_shared.clone();
                             move |_: &MouseEvent| {
                                 if !chrome_shared.get() {
                                     title_hover.set(true);
@@ -855,10 +849,6 @@ fn ShellRoot() -> impl IntoElement {
                             }
                         })
                         .on_mouse_leave({
-                            let title_opacity = title_opacity.clone();
-                            let title_rest = title_rest.clone();
-                            let title_hover = title_hover.clone();
-                            let chrome_shared = chrome_shared.clone();
                             move |_: &MouseEvent| {
                                 if !chrome_shared.get() {
                                     title_hover.set(false);

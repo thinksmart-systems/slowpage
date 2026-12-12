@@ -6,6 +6,51 @@ import time
 from zipfile import ZipFile
 
 
+def library_journey(api, out, pid, window):
+    """Check settled native surfaces with motion, without sending a chat."""
+    results = []
+
+    def step(label, action, ready):
+        clicked = api.click_named(pid, action)
+        deadline = time.monotonic() + 8
+        names, dump = [], ""
+        while clicked and time.monotonic() < deadline:
+            time.sleep(0.35)
+            names, dump = api.ax_names(pid)
+            if ready(names):
+                break
+        (out / f"{label}-ax.txt").write_text(dump)
+        api.capture(window, out / f"{label}.png")
+        ok = clicked and ready(names)
+        results.append(api.check(label, "shell", "window", "pass" if ok else "fail",
+                                 f"pressed={clicked}, reached requested state={ok}", [f"{label}.png"]))
+        return names if ok else []
+
+    def has_book(names, title):
+        return any(n == title or n.startswith("继续阅读 " + title + " ") for n in names)
+
+    def library(names):
+        return ("书架" in names and "你的阅读助手" not in names
+                and has_book(names, "朝花夕拾") and has_book(names, "gpt3"))
+
+    if not step("library-quiet", "书库", library):
+        return results
+    if not step("library-talk", "对话", lambda names: "你的阅读助手" in names):
+        return results
+    if not step("library-collapse", "对话", library):
+        return results
+    filtered = step("library-pdf", "PDF", lambda names: has_book(names, "gpt3")
+                    and not has_book(names, "朝花夕拾") and not has_book(names, "Pride and Prejudice"))
+    if not filtered:
+        return results
+    action = next(n for n in filtered if has_book([n], "gpt3"))
+    if step("library-read", action, lambda names: "返回" in names and "书架" not in names
+            and any(n.startswith("2/") and n.endswith("页") for n in names)):
+        step("library-back", "返回", lambda names: "书架" in names and has_book(names, "gpt3")
+             and "你的阅读助手" not in names)
+    return results
+
+
 def turn_and_save(api, pid, support, book, prior):
     if not api.click_named(pid, "下一页"):
         return None
@@ -126,6 +171,8 @@ def run(api, out):
                     ok = ok and passage in dump and english not in dump
                 results.append(api.check("home-" + name, "shell", "window",
                                          "pass" if ok else "fail", ready, [path.name]))
+                if name == "books" and ok:
+                    results.extend(library_journey(api, out, state["pid"], window))
                 if name == "resume" and ok:
                     clicked = api.click_named(state["pid"], "继续阅读")
                     deadline = time.monotonic() + 12

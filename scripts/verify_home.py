@@ -45,7 +45,8 @@ def library_journey(api, out, pid, window):
         return results
     action = next(n for n in filtered if has_book([n], "gpt3"))
     if step("library-read", action, lambda names: "返回" in names and "书架" not in names
-            and any(n.startswith("2/") and n.endswith("页") for n in names)):
+            and "Language Models are Few-Shot Learners" in names
+            and "2/75" in api.page_numbers(names)):
         step("library-back", "返回", lambda names: "书架" in names and has_book(names, "gpt3")
              and "你的阅读助手" not in names)
     return results

@@ -48,6 +48,9 @@ def library_journey(api, out, pid, metrics, ipc):
     if not step("library-quiet", "书库", lambda n: ordered(n, titles, "cover.0")
                 and "高亮与笔记" not in n and "Library Search" in n):
         return results
+    if not step("library-editions", "书衣", lambda n: ordered(n, titles, "cover.0")
+                and "slowpage editions" in n):
+        return results
     if not step("library-list", "列表", lambda n: ordered(n, titles, "list.0")):
         return results
     if not step("library-title", "书名", lambda n: ordered(n, titles[::-1], "list.0")):

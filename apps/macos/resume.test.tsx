@@ -56,7 +56,10 @@ test("library sort survives filters and leaves the Home passage alone", async ()
   ).join("|");
   await app.press("id:shelf-order.title");
   expect(titles()).toBe("Field Guide|Folder Book|Plain Essay");
+  await app.press("id:shelf-view.editions");
+  expect(app.texts().join("|")).toContain("slowpage editions");
   await app.press("id:shelf-view.list");
+  expect(app.texts().join("|")).not.toContain("slowpage editions");
   await app.press("id:shelf-order.author");
   expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
   await app.type("text:搜索书名、作者", "Field");

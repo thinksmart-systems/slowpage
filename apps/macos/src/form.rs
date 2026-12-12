@@ -992,8 +992,10 @@ macro_rules! line {
 
 pub(crate) mod gallery;
 use gallery::cover_tile;
+mod editions;
 pub(crate) mod home;
 mod library;
+mod masthead;
 pub(crate) mod next;
 mod notebook;
 pub(crate) mod quiet;
@@ -1052,6 +1054,7 @@ pub fn mount(
             if let Some(page) = home.and_then(|nav| {
                 home::screen(
                     window,
+                    chrome_b.get(),
                     &library,
                     &saved,
                     nav,
@@ -1949,7 +1952,7 @@ fn push_chrome_boxes(
         false,
     ));
     let sort_w = gallery::ORDER_W;
-    let view_w = crate::tokens::SEG_PAD * 2.0 + crate::tokens::SEG_BTN_W * 2.0;
+    let view_w = crate::tokens::SEG_PAD * 2.0 + crate::tokens::SEG_BTN_W * gallery::MODE_COUNT;
     let view_h = crate::tokens::SEG_BTN_H + crate::tokens::SEG_PAD * 2.0;
     let view_x = rect.x as f32 + rect.w as f32 - library::toolbar_right(placed) - view_w;
     let sort_x = view_x - crate::tokens::TOOLBAR_GAP - sort_w;

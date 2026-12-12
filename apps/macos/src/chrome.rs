@@ -605,6 +605,11 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
 fn sync_hud_plates(window: &NSWindow) {
     for (anchor, plate, slot) in [
         (
+            "slowpage.anchor.switcher",
+            "slowpage.plate.switcher",
+            crate::material::Slot::Contents,
+        ),
+        (
             "slowpage.anchor.menu",
             "slowpage.plate.menu",
             crate::material::Slot::Menu,

@@ -8,6 +8,7 @@ pub(super) fn search_field(query: Signal<String>) -> AnyElement {
     let write = query.clone();
     let input_el = nsh_core::element::input()
         .key("shelf-search")
+        .auto_focus(use_context::<home::Home>().is_some_and(|h| h.focus_search.get_untracked()))
         .flex_1()
         .min_w(px(0.0))
         .font_family(SharedString::from(t::FONT_STACK))
@@ -149,10 +150,18 @@ pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement
         .items_center()
         .gap(px(14.0))
         .pr(px(if reserve > 0.0 { reserve + 14.0 } else { 0.0 }))
-        .child(home::literary(
-            selected_title(&library.selected),
-            t::H1_SIZE,
-        ));
+        .child(
+            view().min_w(px(0.)).flex_shrink(1.).child(
+                text(selected_title(&library.selected))
+                    .accessible(true)
+                    .label(selected_title(&library.selected))
+                    .text_size(px(t::H1_SIZE))
+                    .font_weight(t::H1_WEIGHT)
+                    .text_color(ink())
+                    .line_height(px(t::H1_SIZE * 1.28))
+                    .truncate(),
+            ),
+        );
     if !matches!(
         library.selected,
         SelectId::Notes | SelectId::Settings | SelectId::Want
@@ -201,12 +210,27 @@ pub(super) fn card_toolbar(
     let Some(browse) = use_context::<gallery::Browse>() else {
         return bar.into_element();
     };
+    let CardBox::Placed { rect, .. } = placed.card;
+    let width = rect.w as f32;
+    let centered = gallery::standalone(placed) && width >= 690. && !filtering;
     if let Some(home) = use_context::<home::Home>() {
-        bar = bar.child(home::button("首页", false, move || {
-            query.set(String::new());
+        let reset = query;
+        let show = move || {
+            reset.set(String::new());
             browse.selected.set(SelectId::AllBooks);
+            home.focus_search.set(false);
             home.shown.set(true);
-        }));
+        };
+        if centered {
+            bar = bar.child(masthead::brand(19.)).child(masthead::switcher(
+                width,
+                (t::TOOLBAR_H - 32.) * 0.5,
+                false,
+                show,
+            ));
+        } else {
+            bar = bar.child(home::button("首页", false, show));
+        }
     }
     if filtering {
         return bar
@@ -214,8 +238,10 @@ pub(super) fn card_toolbar(
             .child(filter_bar(query))
             .into_element();
     }
-    let CardBox::Placed { rect, .. } = placed.card;
-    if rect.w >= 540.0 && library.selected == SelectId::AllBooks && !library.covers.is_empty() {
+    if ((!centered && width >= 520.) || width >= 880.)
+        && library.selected == SelectId::AllBooks
+        && !library.covers.is_empty()
+    {
         bar = bar.child(next::entry(
             library
                 .continue_reading

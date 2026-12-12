@@ -78,7 +78,8 @@ pub(super) fn header_search(placed: &Placement, query: Signal<String>) -> Option
 }
 
 const ORDER: &[(&str, &str)] = &[("recent", "最近"), ("title", "书名"), ("author", "作者")];
-const MODE: &[(&str, &str)] = &[("grid", "网格"), ("list", "列表")];
+const MODE: &[(&str, &str)] = &[("grid", "网格"), ("editions", "书衣"), ("list", "列表")];
+pub(super) const MODE_COUNT: f32 = MODE.len() as f32;
 pub(super) const ORDER_W: f32 = 126.0;
 
 pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
@@ -136,14 +137,19 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
                         .bottom(px(0.0))
                         .w(px(18.0))
                         .h(px(2.0))
-                        .bg(rgb(0xB55537).to_hsla()),
+                        .bg(rgb(masthead::ORANGE).to_hsla()),
                 )
             };
         } else {
             item = item.hover(|s| s.bg(wash(0.045)));
         }
         let icon = mode
-            .then(|| crate::icons::glyph_ink(key, if active { "1D1D1F" } else { "6E6E73" }))
+            .then(|| {
+                crate::icons::glyph_ink(
+                    if key == "editions" { "book" } else { key },
+                    if active { "1D1D1F" } else { "6E6E73" },
+                )
+            })
             .flatten();
         if let Some(path) = icon {
             item = item
@@ -243,18 +249,8 @@ fn caption(value: String, strong: bool, lines: u32) -> AnyElement {
                 } else {
                     t::BODY_WEIGHT
                 })
-                .text_color(if strong {
-                    rgb(0x1E3538).to_hsla()
-                } else {
-                    icon_ink()
-                })
-                .font_family(SharedString::from(if !strong {
-                    t::FONT_STACK
-                } else if value.is_ascii() {
-                    "Iowan Old Style"
-                } else {
-                    "Songti SC"
-                }))
+                .text_color(if strong { ink() } else { icon_ink() })
+                .font_family(SharedString::from(t::FONT_STACK))
                 .line_height(px(if strong { 21.0 } else { 17.0 }))
                 .number_of_lines(lines)
                 .accessible(true)
@@ -291,7 +287,13 @@ pub(super) fn cover_tile(
         .w(px(grid.cover_w))
         .flex()
         .flex_col()
-        .child(art.child(cover_art(card, grid.cover_w, grid.cover_h)))
+        .child(art.child(
+            if use_context::<Browse>().is_some_and(|b| b.mode.get() == "editions") {
+                editions::jacket(card, grid.cover_w, grid.cover_h)
+            } else {
+                cover_art(card, grid.cover_w, grid.cover_h)
+            },
+        ))
         .child(lines)
         .into_element()
 }
@@ -331,7 +333,16 @@ fn list(
         if !wide && !info.is_empty() {
             name = name.child(caption(info.clone(), false, 1));
         }
-        row = row.child(cover_art(card, THUMB, THUMB * 1.5)).child(name);
+        row = row
+            .child(
+                view().w(px(THUMB)).child(
+                    text(format!("{:02}", index + 1))
+                        .font_family(SharedString::from("Menlo"))
+                        .text_size(px(13.))
+                        .text_color(icon_ink()),
+                ),
+            )
+            .child(name);
         if wide {
             row = row
                 .child(view().w(px(150.0)).child(caption(info, false, 2)))

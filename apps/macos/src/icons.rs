@@ -154,6 +154,7 @@ fn named_svg(name: &str) -> Option<&'static str> {
         "edit" => EDIT,
         "paperclip" => PAPERCLIP,
         "arrow-up" => ARROW_UP,
+        "slowpage" => include_str!("../../../assets/icon/mark.svg"),
         "maximize" => MAXIMIZE,
         _ => return None,
     })

@@ -101,6 +101,7 @@ pub struct Runtime {
     traffic: RefCell<Option<TrafficLights>>,
     chrome_fade: Cell<crate::reading::ChromeFade>,
     chrome_gen: Cell<u64>,
+    fade_frame: Cell<Option<(i32, i32, i32, i32)>>,
     chrome_cut: Cell<bool>,
     chrome_tick: Cell<Option<Instant>>,
     sent_lights: Cell<f64>,
@@ -159,6 +160,7 @@ impl Default for Runtime {
             traffic: RefCell::new(None),
             chrome_fade: Cell::new(crate::reading::ChromeFade::hidden()),
             chrome_gen: Cell::new(0),
+            fade_frame: Cell::new(None),
             chrome_cut: Cell::new(false),
             chrome_tick: Cell::new(None),
             sent_lights: Cell::new(f64::NAN),
@@ -178,10 +180,6 @@ impl Runtime {
         self.chrome_gen.set(self.chrome_gen.get().wrapping_add(1));
         self.lights.set(0.0);
         self.sent_lights.set(f64::NAN);
-    }
-
-    pub fn resize_chrome(&self) {
-        self.chrome_gen.set(self.chrome_gen.get().wrapping_add(1));
     }
 
     pub fn lights_changed(&self, alpha: f64) -> bool {
@@ -1474,15 +1472,18 @@ fn apply_frame(window: &NSWindow, screen: &NSScreen, frame: &Frame, animate: boo
 
 fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
     let now = Instant::now();
-    let dt = rt
+    // AppKit can apply a new frame inside sync, before the next layout callback.
+    let size = window.frame().size;
+    let key = crate::stage::shell_publish_key(size.width, size.height, rt.bar_w.get(), false);
+    if crate::stage::publish_key_effect(rt.fade_frame.replace(key), key).resize {
+        rt.chrome_gen.set(rt.chrome_gen.get().wrapping_add(1));
+        rt.chrome_tick.set(None);
+    }
+    let elapsed = rt
         .chrome_tick
-        .get()
-        .map(|then| {
-            let ms = now.saturating_duration_since(then).as_millis();
-            u32::try_from(ms).unwrap_or(u32::MAX)
-        })
-        .unwrap_or(0);
-    rt.chrome_tick.set(Some(now));
+        .replace(Some(now))
+        .map_or(0, |then| now.duration_since(then).as_millis());
+    let dt = u32::try_from(elapsed).unwrap_or(u32::MAX);
     let sample = crate::reading::ChromeSample {
         generation: rt.chrome_gen.get(),
         pointer_at_top: near_top(window),
@@ -1500,11 +1501,7 @@ fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
 }
 
 fn hover_target(window: &NSWindow) -> f64 {
-    if near_top(window) {
-        1.0
-    } else {
-        0.0
-    }
+    f64::from(near_top(window))
 }
 
 fn near_top(window: &NSWindow) -> bool {

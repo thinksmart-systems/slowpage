@@ -9718,6 +9718,11 @@ def run_reading_chrome(out, session_id):
         shots["reading-chrome-shot-entry"] = snap_reading(
             out, window_tool, state["pid"], "reading-chrome-entry.png"
         )
+        names, dump = ax_names(state["pid"])
+        (out / "reading-entry-ax.txt").write_text(dump)
+        if "全部书籍" in names or "你的阅读助手" in names or "返回" not in names:
+            return [check("reading-chrome-surface", "window-chrome", "window", "fail",
+                          "The reader did not replace the library. See reading-entry-ax.txt.")]
         metrics = window_metrics(window_tool, state["pid"])
         if not metrics:
             return score_reading_chrome(read_status_lines(session_id), samples, shots)

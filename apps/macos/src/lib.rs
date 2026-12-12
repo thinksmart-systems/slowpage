@@ -1177,8 +1177,8 @@ fn ShellRoot() -> impl IntoElement {
                                     let page = settings::resume_page(&settings::path(), &path);
                                     record_simulated_open(&path, page);
                                     notice_open.set(String::new());
-                                    // Which tile was pressed. Its place comes from the shelf
-                                    // picture, including a press after the form is already the page.
+                                    // Immersion removes the library immediately. Fade in the page
+                                    // without keeping a second copy of the shelf above the stage.
                                     shelf_pass::note_shelf(form_open.get());
                                     form::show_reading(&form_open);
                                     let mut current = visit_open.get();
@@ -1187,14 +1187,7 @@ fn ShellRoot() -> impl IntoElement {
                                         &visit_open,
                                         visit::open_cover(&current, &path, page),
                                     );
-                                    shelf_pass::intend_reading(
-                                        &path,
-                                        matches!(
-                                            from,
-                                            form::CoverFrom::Shelf | form::CoverFrom::Continue
-                                        )
-                                        .then_some(from),
-                                    );
+                                    shelf_pass::intend_reading(&path, None);
                                     note_shelf_flags(&visit_open, &body_open, &shelf_flag);
                                     if let Some(name) = cover_title(&library_open.get(), &path) {
                                         title_open.set(name);

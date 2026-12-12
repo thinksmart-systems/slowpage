@@ -5504,9 +5504,6 @@ fn publish_shell_if_resized(state: &Rc<RefCell<State>>, width: f64, height: f64,
         effect
     });
     trace_resize(source, width, height, effect.publish);
-    if effect.resize {
-        state.borrow().chrome.resize_chrome();
-    }
     if effect.publish {
         state.borrow_mut().publish();
     }

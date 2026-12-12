@@ -679,7 +679,13 @@ pub fn step_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
     }
     if sample.pointer_at_top {
         clock.away_ms = None;
-        clock.alpha = approach_chrome(clock.alpha, 1.0);
+        // The pump normally ticks at 50 ms. Catch up only while already revealing.
+        let step = if clock.alpha > 0.0 {
+            sample.dt_ms.clamp(50, 200) as f32 / 200.0
+        } else {
+            CHROME_STEP
+        };
+        clock.alpha = (clock.alpha + step).min(1.0);
         return clock;
     }
     let away = clock.away_ms.unwrap_or(0).saturating_add(sample.dt_ms);
@@ -687,10 +693,7 @@ pub fn step_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
     if away < TITLE_DELAY_MS {
         return clock;
     }
-    clock.alpha = approach_chrome(clock.alpha, 0.0);
-    if clock.alpha < 0.02 {
-        clock.alpha = 0.0;
-    }
+    clock.alpha = (clock.alpha - CHROME_STEP).max(0.0);
     clock
 }
 
@@ -699,21 +702,8 @@ pub fn step_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
 pub fn snap_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
     clock.generation = sample.generation;
     clock.away_ms = None;
-    if sample.cut || !sample.focused || !sample.pointer_at_top {
-        clock.alpha = 0.0;
-    } else {
-        clock.alpha = 1.0;
-    }
+    clock.alpha = f32::from(!sample.cut && sample.focused && sample.pointer_at_top);
     clock
-}
-
-fn approach_chrome(current: f32, target: f32) -> f32 {
-    let delta = target - current;
-    if delta.abs() <= CHROME_STEP {
-        target
-    } else {
-        current + delta.signum() * CHROME_STEP
-    }
 }
 
 mod surface;
@@ -2931,6 +2921,13 @@ mod tests {
 
     #[test]
     fn reading_chrome_follows_the_pointer_and_drops_a_stale_hide() {
+        let entered = step_chrome(
+            ChromeFade::hidden(),
+            chrome_sample(0, true, true, 400, false),
+        );
+        assert_eq!(entered.alpha, CHROME_STEP);
+        let caught_up = step_chrome(entered, chrome_sample(0, true, true, 180, false));
+        assert_eq!(caught_up.alpha, 1.0);
         let mut clock = ChromeFade::hidden();
         for _ in 0..4 {
             clock = step_chrome(clock, chrome_sample(0, true, true, 16, false));

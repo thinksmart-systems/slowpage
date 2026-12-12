@@ -6,6 +6,61 @@ import time
 from zipfile import ZipFile
 
 
+def turn_and_save(api, pid, support, book, prior):
+    if not api.click_named(pid, "下一页"):
+        return None
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        time.sleep(0.2)
+        try:
+            store = json.loads((support / "settings.json").read_text())
+        except (OSError, ValueError):
+            continue
+        row = next((r for r in store.get("history", []) if r["path"] == book), {})
+        for excerpt in store.get("passages", []):
+            if (excerpt["path"] == book and excerpt["page"] == 2
+                    and excerpt["offset"] > 0 and excerpt["text"] not in ("", prior)
+                    and all(excerpt[k] == row.get(k) for k in ("path", "page", "href", "offset"))):
+                return excerpt
+    return None
+
+
+def relaunch(api, out, env, tool, saved):
+    # Reuse the product's persisted store. Only IPC is fresh for this process.
+    ipc = Path(env["SUPERREADER_SUPPORT_DIR"]) / "relaunch-ipc"
+    ipc.mkdir()
+    env = dict(env, SLOWPAGE_IPC_DIR=str(ipc))
+    state = api.launch(out, "home-relaunch", env, lambda names: "继续阅读" in names, 45)
+    try:
+        pid = state["pid"]
+        names, dump = api.ax_names(pid)
+        (out / "home-relaunch-ax.txt").write_text(dump)
+        chrome = ipc / "chrome.json"
+        layout = json.loads(chrome.read_text()) if chrome.exists() else {}
+        metrics, _, _ = api.lookup_content_window(tool, pid, layout)
+        if metrics:
+            api.capture(metrics["id"], out / "home-relaunch.png")
+        restored = (metrics is not None and saved["text"] in dump and "继续阅读" in names
+                    and not {"全部书籍", "你的阅读助手", "高亮与笔记"}.intersection(names))
+        opened = False
+        if restored and api.click_named(pid, "继续阅读"):
+            deadline = time.monotonic() + 12
+            while time.monotonic() < deadline:
+                time.sleep(0.4)
+                names, dump = api.ax_names(pid)
+                (out / "home-reopened-ax.txt").write_text(dump)
+                if any(n.startswith("2/") and n.endswith("页") for n in names):
+                    opened = "朝花夕拾" in names and "继续阅读" not in names
+                    break
+            if opened:
+                api.capture(metrics["id"], out / "home-reopened.png")
+        return api.check("home-relaunch", "shell", "window",
+                         "pass" if restored and opened else "fail",
+                         f"saved passage visible={restored}, reopened page 2={opened}")
+    finally:
+        api.finish_launch(state)
+
+
 def run(api, out):
     tool = api.compile_window_id(out)
     results = []
@@ -39,6 +94,7 @@ def run(api, out):
             ("books", {"history": history}, "打开其他书籍"),
             ("resume", {"history": history, "passages": excerpts}, "继续阅读"),
         ]:
+            turned = None
             support = base / name
             support.mkdir()
             (support / "settings.json").write_text(json.dumps(saved))
@@ -95,6 +151,15 @@ def run(api, out):
                                              "pass" if opened else "fail",
                                              f"pressed={clicked} reading={chrome.get('reading')} "
                                              f"immersive={chrome.get('immersive')}"))
+                    if opened:
+                        turned = turn_and_save(api, state["pid"], support, str(zhao), passage)
+                        results.append(api.check("home-turn", "shell", "window",
+                                                 "pass" if turned else "fail",
+                                                 "Second page and matching new excerpt persisted"))
+                        _, dump = api.ax_names(state["pid"])
+                        (out / "home-turn-ax.txt").write_text(dump)
             finally:
                 api.finish_launch(state)
+            if turned:
+                results.append(relaunch(api, out, env, tool, turned))
     return results

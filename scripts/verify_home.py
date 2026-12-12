@@ -55,7 +55,12 @@ def run(api, out):
                 names, dump = api.ax_names(state["pid"])
                 (out / f"home-{name}-ax.txt").write_text(dump)
                 path = out / f"home-{name}.png"
-                api.capture(api.window_id(tool, state["pid"]), path)
+                window = api.window_id(tool, state["pid"]) if state["alive"] else None
+                if not window:
+                    results.append(api.check("home-" + name, "shell", "window", "fail",
+                                             f"No live window, see home-{name}.log"))
+                    break
+                api.capture(window, path)
                 ok = ready in names and "书库" in names and not (
                     {"全部书籍", "你的阅读助手", "高亮与笔记"} & set(names))
                 if name == "resume":

@@ -562,14 +562,14 @@ fn set_alpha(view: &NSView, alpha: f64) {
 }
 
 pub(crate) fn note_layer(view: &NSView, clear: bool) {
-    let layer: Option<Retained<AnyObject>> = unsafe { msg_send![view, layer] };
-    let Some(layer) = layer else {
+    use objc2_core_graphics::CGColor;
+    let Some(layer): Option<Retained<AnyObject>> = (unsafe { msg_send![view, layer] }) else {
         return;
     };
     unsafe {
         let _: () = msg_send![&*layer, setOpaque: !clear];
         if clear {
-            let _: () = msg_send![&*layer, setBackgroundColor: std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![&*layer, setBackgroundColor: std::ptr::null::<CGColor>()];
         }
     }
 }

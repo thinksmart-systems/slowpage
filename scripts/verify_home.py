@@ -55,10 +55,13 @@ def run(api, out):
                 names, dump = api.ax_names(state["pid"])
                 (out / f"home-{name}-ax.txt").write_text(dump)
                 path = out / f"home-{name}.png"
-                window = api.window_id(tool, state["pid"]) if state["alive"] else None
+                chrome_path = support / "ipc" / "chrome.json"
+                chrome = json.loads(chrome_path.read_text()) if chrome_path.exists() else {}
+                metrics, rows, _ = api.lookup_content_window(tool, state["pid"], chrome)
+                window = metrics["id"] if metrics and state["alive"] else None
                 if not window:
                     results.append(api.check("home-" + name, "shell", "window", "fail",
-                                             f"No live window, see home-{name}.log"))
+                                             f"Missing content window {api.describe_windows(rows)}, see home-{name}.log"))
                     break
                 api.capture(window, path)
                 ok = ready in names and "书库" in names and not (

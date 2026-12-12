@@ -9,25 +9,50 @@ pub struct LoadedChapter {
     pub stylesheet: String,
 }
 
+fn chapter_matches(href: &str, requested: &str) -> bool {
+    let name = requested.trim_start_matches('/');
+    !name.is_empty()
+        && href
+            .strip_suffix(name)
+            .is_some_and(|parent| parent.is_empty() || parent.ends_with('/'))
+}
+
+#[test]
+fn chapter_numbers_are_not_partial_file_names() {
+    assert!(!chapter_matches("/OPS/11.xhtml", "1.xhtml"));
+    assert!(!chapter_matches("OPS/B/1.xhtml", "A/1.xhtml"));
+    assert!(chapter_matches("/OPS/1.xhtml", "1.xhtml"));
+    assert!(chapter_matches("OPS/1.xhtml", "/OPS/1.xhtml"));
+}
+
 pub fn load_chapter(epub_path: &str, href_suffix: &str) -> Result<LoadedChapter, TypesetError> {
     let epub = Epub::open(epub_path).map_err(|err| TypesetError::Epub(err.to_string()))?;
-    let mut found = None;
+    // Some editions prefix filenames with a generated identifier. Keep
+    // suffix lookup for them, but never let 11.xhtml win over 1.xhtml.
+    let mut suffix = None;
+    let mut ambiguous = false;
+    let mut exact = None;
     for entry in epub.spine().iter() {
         let Some(manifest) = entry.manifest_entry() else {
             continue;
         };
         let href = manifest.href().as_str().to_string();
-        if href.ends_with(href_suffix) {
-            let xhtml = manifest
-                .read_str()
-                .map_err(|err| TypesetError::Epub(err.to_string()))?;
-            found = Some((href, xhtml));
+        if chapter_matches(&href, href_suffix) {
+            exact = Some((href, manifest));
             break;
         }
+        if !href_suffix.is_empty() && href.ends_with(href_suffix) {
+            ambiguous |= suffix.is_some();
+            suffix = Some((href, manifest));
+        }
     }
-    let Some((href, xhtml)) = found else {
+    let found = exact.or(if ambiguous { None } else { suffix });
+    let Some((href, manifest)) = found else {
         return Err(TypesetError::Epub(format!("spine has no {href_suffix}")));
     };
+    let xhtml = manifest
+        .read_str()
+        .map_err(|err| TypesetError::Epub(err.to_string()))?;
     let mut stylesheet = String::new();
     for raw in link_hrefs(&xhtml) {
         let joined = join_href(&href, &raw);

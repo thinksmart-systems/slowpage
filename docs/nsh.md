@@ -1,8 +1,8 @@
-# NSH 0.7.2
+# NSH 0.9.0
 
-The shell pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` at exactly 0.7.2. Tag `v0.7.2` is commit `0c29b5e3351128f489fe53bfb167160801707191`, published 2026-11-27. 0.7.1 is tag `v0.7.1`, published 2026-11-25. 0.7.0 is tag `v0.7.0`, published 2026-11-25. The nightly after `v0.7.2` is not the pin. The workspace `rust-version` is 1.97. This repo's toolchain is 1.98.1. NSH 0.7.2's `rust-version` is 1.97. The license is Apache-2.0.
+The shell pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` to 0.9.0. Use the same CLI release for shell tests. Cargo.lock resolves the published `nsh-ui-sdk` crate to 0.11.0. The toolchain is Rust 1.98.1.
 
-`nsh-platform-macos` is built with `default-features = false`. That leaves `updater` off, and also `js`, `shader`, `editor`, `emoji-picker`, `highlight`, `math`, `plot`, `rich-editor`, `term`, `zlib`, `crypto`, `svg`, and `websocket`. `nsh.json` does not set `updater` and this repo does not write `latest.json`. `nsh-engine` 0.7.2 still depends on the `nsh-updater` crate for non-wasm targets. The shell does not call it. An update check is not part of this app.
+The macOS platform crate builds with default features disabled. The workspace lockfile has no `nsh-updater` dependency.
 
 `nsh.json` does not declare `capabilities`, so the 0.6.0 rule that a declared list must include `application` and `homeDir` does not apply. The shell does not use `clip_chars`, NSH web-view downloads, `ContextMenu`, `Transition`, `ModalConfig`, or `RichEditor`. File open is still `Root::url_schemes(["file"])` and `next_open_files`, which returns `Answer<Vec<PathBuf>>`. A press still goes to one node. `pick_press` gives a tap to the innermost enabled view that listens for a tap. `Press::target` sends `Press` to that node.
 

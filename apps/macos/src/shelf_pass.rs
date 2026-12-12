@@ -34,9 +34,10 @@ struct Pass {
     path: String,
     /// Which painted tile this flight belongs to. `None` is a file open.
     tile: Option<form::CoverFrom>,
-    /// Columns of the shelf picture. Leaving sets both open, matching `launch`.
+    /// Columns of the shelf picture. Returning follows the quiet launch shelf.
     sidebar: bool,
     chat: bool,
+    immersive: bool,
 }
 
 impl Default for Pass {
@@ -52,7 +53,8 @@ impl Default for Pass {
             path: String::new(),
             tile: None,
             sidebar: true,
-            chat: true,
+            chat: false,
+            immersive: false,
         }
     }
 }
@@ -71,6 +73,7 @@ pub(crate) fn reset() {
 
 pub(crate) fn intend_reading(path: &str, tile: Option<form::CoverFrom>) {
     with_pass(|pass| {
+        pass.immersive = form::immersive_on();
         let settled_here = pass.span_ms == 0
             && pass.seat == Seat::Reading
             && (pass.to - 1.0).abs() < 1e-3
@@ -103,9 +106,9 @@ pub(crate) fn intend_reading(path: &str, tile: Option<form::CoverFrom>) {
 
 pub(crate) fn intend_shelf() {
     with_pass(|pass| {
-        // Leaving opens the launch shelf, with both columns shown.
-        pass.sidebar = true;
-        pass.chat = true;
+        pass.immersive = form::immersive_on();
+        // Keep the collection width on return, even when chat was open.
+        pass.chat = false;
         let from = progress_of(pass);
         if pass.span_ms == 0 && pass.seat == Seat::Shelf && from < 1e-3 {
             return;
@@ -350,6 +353,9 @@ pub(crate) fn shelf_card(width: f64, height: f64, top: f64) -> Rect {
 }
 
 pub(crate) fn reading_card(width: f64, height: f64, top: f64) -> Rect {
+    if with_pass(|pass| pass.immersive) {
+        return form::immersive_frame(width, height).card;
+    }
     form::reading_frame(width, height, top, 0.0, form::margin_shown()).card
 }
 
@@ -1009,7 +1015,10 @@ mod tests {
         let origin = crate::form::drawn_cover(form, window, chrome, &library, "cover.0")
             .expect("painted cover");
         assert!(
-            (origin.x - (6.0 + f64::from(crate::tokens::CARD_PAD_X))).abs() < 0.01,
+            (origin.x
+                - (INSET + f64::from(tokens::shelf_pad((window.width - INSET * 2.0) as f32))))
+            .abs()
+                < 0.01,
             "{}",
             origin.x
         );
@@ -1038,16 +1047,8 @@ mod tests {
         assert!((flown.rect.w - origin.w).abs() < 0.01, "{}", flown.rect.w);
         assert!((flown.rect.h - origin.h).abs() < 0.01, "{}", flown.rect.h);
         assert!((flown.alpha - 1.0).abs() < 0.001);
-        let continued =
-            crate::form::drawn_cover(form, window, chrome, &library, "continue.0.cover")
-                .expect("continue cover");
-        intend_reading("guide.epub", Some(crate::form::CoverFrom::Continue));
-        let row = flight(window, chrome, &library, card).expect("continue frame");
-        assert!((row.rect.x - continued.x).abs() < 0.01, "{}", row.rect.x);
-        assert!((row.rect.y - continued.y).abs() < 0.01, "{}", row.rect.y);
-        assert!((row.rect.w - continued.w).abs() < 0.01);
-        assert!((row.rect.h - continued.h).abs() < 0.01);
-        assert!((row.alpha - 1.0).abs() < 0.001);
-        assert!((continued.y - origin.y).abs() > 1.0 || (continued.w - origin.w).abs() > 1.0);
+        assert!(
+            crate::form::drawn_cover(form, window, chrome, &library, "continue.0.cover").is_none()
+        );
     }
 }

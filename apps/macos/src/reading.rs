@@ -679,7 +679,13 @@ pub fn step_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
     }
     if sample.pointer_at_top {
         clock.away_ms = None;
-        clock.alpha = approach_chrome(clock.alpha, 1.0);
+        // The pump normally ticks at 50 ms. Catch up only while already revealing.
+        let step = if clock.alpha > 0.0 {
+            sample.dt_ms.clamp(50, 200) as f32 / 200.0
+        } else {
+            CHROME_STEP
+        };
+        clock.alpha = (clock.alpha + step).min(1.0);
         return clock;
     }
     let away = clock.away_ms.unwrap_or(0).saturating_add(sample.dt_ms);
@@ -687,10 +693,7 @@ pub fn step_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
     if away < TITLE_DELAY_MS {
         return clock;
     }
-    clock.alpha = approach_chrome(clock.alpha, 0.0);
-    if clock.alpha < 0.02 {
-        clock.alpha = 0.0;
-    }
+    clock.alpha = (clock.alpha - CHROME_STEP).max(0.0);
     clock
 }
 
@@ -699,63 +702,12 @@ pub fn step_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
 pub fn snap_chrome(mut clock: ChromeFade, sample: ChromeSample) -> ChromeFade {
     clock.generation = sample.generation;
     clock.away_ms = None;
-    if sample.cut || !sample.focused || !sample.pointer_at_top {
-        clock.alpha = 0.0;
-    } else {
-        clock.alpha = 1.0;
-    }
+    clock.alpha = f32::from(!sample.cut && sample.focused && sample.pointer_at_top);
     clock
 }
 
-fn approach_chrome(current: f32, target: f32) -> f32 {
-    let delta = target - current;
-    if delta.abs() <= CHROME_STEP {
-        target
-    } else {
-        current + delta.signum() * CHROME_STEP
-    }
-}
-
-/// The book is on screen. The library is not.
-pub fn reader_shown(book_open: bool, on_library: bool) -> bool {
-    book_open && !on_library
-}
-
-/// An open PDF has no web view. The reading clock still uses that book.
-pub fn reading_clock_open(web: bool, pdf: bool) -> bool {
-    web || pdf
-}
-
-/// The glyph-run page is a reader too. The clock stays on while it is showing.
-pub fn reading_surface_open(web: bool, pdf: bool, typeset: bool) -> bool {
-    reading_clock_open(web, pdf) || typeset
-}
-
-/// The first status for a shell book. The open-time title is the other path.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ReadingChrome {
-    pub title_opacity: f32,
-    pub chrome_shared: bool,
-}
-
-pub fn enter_reading_chrome(
-    shell: bool,
-    reading: bool,
-    lights: f32,
-    opened_title: f32,
-) -> ReadingChrome {
-    if shell && reading {
-        ReadingChrome {
-            title_opacity: lights,
-            chrome_shared: true,
-        }
-    } else {
-        ReadingChrome {
-            title_opacity: opened_title,
-            chrome_shared: false,
-        }
-    }
-}
+mod surface;
+pub use surface::*;
 
 fn fade_down(elapsed: u32, delay: u32, over: u32) -> f32 {
     let value = if elapsed <= delay {
@@ -1848,12 +1800,12 @@ const SCRIPT: &str = r#"
       page: column().page
     }));
   }, true);
-  window.spikeSeekLast = function () {
+  window.spikeSeekLast = function (arrival) {
     const w = pageWidth();
     const pages = Math.max(1, Math.round(Math.max(root.scrollWidth, w) / w));
     seek((pages - 1) * w);
     settled = column().page;
-    post({ kind: "seek" });
+    post(arrival ? { kind: "turn", arrived: true } : { kind: "seek" });
   };
   let edgeX = 0;
   let edgeY = 0;
@@ -2089,7 +2041,7 @@ const SCRIPT: &str = r#"
     }
     requestAnimationFrame(frame);
   }
-  window.spikeFollowEnd = function (delta, token) {
+  window.spikeFollowEnd = function (delta, token, adjacent) {
     if (window.__spikeEase || easeCut) {
       if (!easeCut) {
         easeCut = 1;
@@ -2122,6 +2074,7 @@ const SCRIPT: &str = r#"
     const box = column();
     const blocked = !delta || (delta > 0 && box.page >= box.pages) || (delta < 0 && box.page <= 1);
     if (blocked) {
+      if (delta && adjacent) post({ kind: "turn", edge: delta < 0 ? "prev" : "next", frames: [], sentence: 0 });
       if (delta && from === 0) {
         followGen++;
         easeOut(delta < 0 ? -1 : 1);
@@ -2968,6 +2921,13 @@ mod tests {
 
     #[test]
     fn reading_chrome_follows_the_pointer_and_drops_a_stale_hide() {
+        let entered = step_chrome(
+            ChromeFade::hidden(),
+            chrome_sample(0, true, true, 400, false),
+        );
+        assert_eq!(entered.alpha, CHROME_STEP);
+        let caught_up = step_chrome(entered, chrome_sample(0, true, true, 180, false));
+        assert_eq!(caught_up.alpha, 1.0);
         let mut clock = ChromeFade::hidden();
         for _ in 0..4 {
             clock = step_chrome(clock, chrome_sample(0, true, true, 16, false));

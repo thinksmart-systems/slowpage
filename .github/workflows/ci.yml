@@ -171,8 +171,7 @@ jobs:
         run: |
           cargo nextest run --locked -p spike-pdf --lib
           # One package, not the workspace: spike-measure unifies taffy's calc feature.
-          cargo nextest run --locked -p spike-shell --lib --test-threads 1 \
-            -E 'not test(a_minimum_window_hides_chat_and_keeps_two_columns)'
+          cargo nextest run --locked -p spike-shell --lib --test-threads 1
           cargo test --locked -p spike-shell --test material_host
       - if: needs.changes.outputs.rust == 'true'
         name: Cache typesetter fixture fonts
@@ -238,6 +237,11 @@ jobs:
           support_dir="$(mktemp -d)"
           trap 'rm -rf "$support_dir"' EXIT
           SUPERREADER_SUPPORT_DIR="$support_dir" nsh test shell.test.tsx
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Resume, next book preferences and note return (NSH)
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: python3 scripts/test-resume.py
       - if: needs.changes.outputs.nsh == 'true'
         name: Headless access-denied UI tree test (shell.access.test.tsx)
         working-directory: apps/macos

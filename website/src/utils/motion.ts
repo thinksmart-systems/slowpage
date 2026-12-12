@@ -141,7 +141,7 @@ export function createSwipePager(opts: SwipePagerOptions) {
 
   const isInteractiveTarget = (target: EventTarget | null) => {
     if (!(target instanceof Element)) return false
-    return Boolean(target.closest('a, input, textarea, select, [data-no-drag], [role="button"]'))
+    return Boolean(target.closest('button, a, input, textarea, select, [data-no-drag], [role="button"]'))
   }
 
   const applyDrag = (rawDelta: number) => {
@@ -178,7 +178,7 @@ export function createSwipePager(opts: SwipePagerOptions) {
   }
 
   const onPointerDown = (e: PointerEvent) => {
-    if (e.button !== 0 && e.pointerType === 'mouse') return
+    if (e.pointerType === 'mouse') return
     if (activePointerId !== null || isInteractiveTarget(e.target)) return
     activePointerId = e.pointerId
     startX = e.clientX
@@ -274,98 +274,4 @@ export function createSwipePager(opts: SwipePagerOptions) {
       onPointerCancel: finishDrag,
     },
   }
-}
-
-/**
- * One-shot IntersectionObserver reveal hook; resolves immediately under prefers-reduced-motion.
- */
-export function useReveal(
-  ref: () => HTMLElement | undefined,
-  opts: { threshold?: number; rootMargin?: string; immediate?: boolean } = {},
-) {
-  const [revealed, setRevealed] = createSignal(Boolean(opts.immediate) || prefersReducedMotion())
-
-  onSettled(() => {
-    if (revealed()) return
-    const el = ref()
-    if (!el || typeof IntersectionObserver === 'undefined') {
-      setRevealed(true)
-      return
-    }
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setRevealed(true)
-            io.disconnect()
-            break
-          }
-        }
-      },
-      {
-        threshold: opts.threshold ?? 0.12,
-        rootMargin: opts.rootMargin ?? '0px 0px -40px 0px',
-      },
-    )
-    io.observe(el)
-    return () => io.disconnect()
-  })
-
-  return revealed
-}
-
-/**
- * Passive scroll threshold hook for the edge-to-edge sticky Apple navbar.
- */
-export function useScrolled(threshold = 12) {
-  const [scrolled, setScrolled] = createSignal(
-    typeof window !== 'undefined' ? window.scrollY > threshold : false,
-  )
-
-  onSettled(() => {
-    const update = () => setScrolled(window.scrollY > threshold)
-    update()
-    window.addEventListener('scroll', update, { passive: true })
-    return () => window.removeEventListener('scroll', update)
-  })
-
-  return scrolled
-}
-
-/**
- * Subtle normalized entrance progress (0..1) as an element settles into viewport focus.
- */
-export function useScrollProgress(ref: () => HTMLElement | undefined) {
-  const [progress, setProgress] = createSignal(prefersReducedMotion() ? 1 : 0.72)
-
-  onSettled(() => {
-    if (prefersReducedMotion()) {
-      setProgress(1)
-      return
-    }
-    let raf = 0
-    const measure = () => {
-      raf = 0
-      const el = ref()
-      if (!el) return
-      const rect = el.getBoundingClientRect()
-      const vh = window.innerHeight || 900
-      // Settles toward 1 once the top half of the window enters comfortably into view
-      const raw = (vh - rect.top) / (vh * 0.65)
-      setProgress(Math.max(0.5, Math.min(1, raw)))
-    }
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(measure)
-    }
-    measure()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    window.addEventListener('resize', onScroll, { passive: true })
-    return () => {
-      if (raf) cancelAnimationFrame(raf)
-      window.removeEventListener('scroll', onScroll)
-      window.removeEventListener('resize', onScroll)
-    }
-  })
-
-  return progress
 }

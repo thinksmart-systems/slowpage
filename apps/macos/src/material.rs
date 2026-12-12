@@ -257,33 +257,8 @@ pub(crate) fn sync_window(window: &NSWindow) {
     content.addSubview_positioned_relativeTo(&base, NSWindowOrderingMode::Below, None);
 }
 
-pub(crate) fn sync_anchor_plate(window: &NSWindow, anchor_id: &str, plate_id: &str, slot: Slot) {
-    let Some(content) = window.contentView() else {
-        return;
-    };
-    let Some(anchor) = find_child(&content, anchor_id) else {
-        dismiss(&content, plate_id);
-        return;
-    };
-    let alpha = alpha_of(&anchor);
-    let hidden = anchor.isHidden() || alpha < 0.02;
-    sync_plate(
-        window,
-        plate_id,
-        anchor.frame(),
-        slot,
-        hidden,
-        alpha,
-        Some(&anchor),
-    );
-}
-
-pub(crate) fn dismiss_plate(window: &NSWindow, plate_id: &str) {
-    let Some(content) = window.contentView() else {
-        return;
-    };
-    dismiss(&content, plate_id);
-}
+mod anchors;
+pub(crate) use anchors::{dismiss_plate, sync_anchor_plate, sync_hud_plates};
 
 fn sync_plate(
     window: &NSWindow,
@@ -393,7 +368,11 @@ fn install_glass(
         NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
     );
     glass.setStyle(NSGlassEffectViewStyle::Regular);
-    glass.setCornerRadius(f64::from(crate::tokens::TOGGLE_RADIUS));
+    glass.setCornerRadius(if plate_id == "slowpage.plate.switcher" {
+        frame.size.height * 0.5
+    } else {
+        f64::from(crate::tokens::TOGGLE_RADIUS)
+    });
     glass.setIdentifier(Some(&NSString::from_str(plate_id)));
     let glass_view = glass.into_super();
     pin_aqua(&glass_view);
@@ -562,14 +541,14 @@ fn set_alpha(view: &NSView, alpha: f64) {
 }
 
 pub(crate) fn note_layer(view: &NSView, clear: bool) {
-    let layer: Option<Retained<AnyObject>> = unsafe { msg_send![view, layer] };
-    let Some(layer) = layer else {
+    use objc2_core_graphics::CGColor;
+    let Some(layer): Option<Retained<AnyObject>> = (unsafe { msg_send![view, layer] }) else {
         return;
     };
     unsafe {
         let _: () = msg_send![&*layer, setOpaque: !clear];
         if clear {
-            let _: () = msg_send![&*layer, setBackgroundColor: std::ptr::null::<AnyObject>()];
+            let _: () = msg_send![&*layer, setBackgroundColor: std::ptr::null::<CGColor>()];
         }
     }
 }

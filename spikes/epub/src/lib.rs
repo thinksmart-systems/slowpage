@@ -32,6 +32,7 @@ pub fn cover_bytes(path: &std::path::Path) -> Option<Vec<u8>> {
     epub.manifest().cover_image()?.read_bytes().ok()
 }
 
+/// Four long samples for the measurement tools. Never use as a reader index.
 pub fn open_book(path: &str) -> Result<Book, String> {
     let epub = Epub::open(path).map_err(|e| format!("epub open: {e}"))?;
     let title = epub
@@ -83,9 +84,77 @@ pub struct PackedBook {
     pub spine: Vec<String>,
 }
 
-pub fn pack(path: &str) -> Result<PackedBook, String> {
-    let book = open_book(path)?;
+/// Only publisher metadata and reading order. Opening one typeset chapter
+/// should not decode every illustration and embedded font in the archive.
+pub struct ReadingIndex {
+    pub title: String,
+    pub author: Option<String>,
+    pub spine: Vec<String>,
+    pub declared_page: Option<(f64, f64)>,
+}
+
+pub fn reading_index(path: &std::path::Path) -> Result<ReadingIndex, String> {
     let epub = Epub::open(path).map_err(|e| format!("epub open: {e}"))?;
+    index(&epub, path)
+}
+
+fn index(epub: &Epub, path: &std::path::Path) -> Result<ReadingIndex, String> {
+    let entries = epub.spine();
+    let linear = entries.iter().any(|e| e.is_linear());
+    let mut spine = Vec::new();
+    let mut auxiliary = Vec::new();
+    for entry in entries.iter().filter(|e| !linear || e.is_linear()) {
+        let Some(item) = entry.manifest_entry() else {
+            continue;
+        };
+        if !matches!(item.media_type(), "application/xhtml+xml" | "text/html") {
+            continue;
+        }
+        let href = normalize_href(item.href().as_ref());
+        let file = href.rsplit('/').next().unwrap_or("");
+        let leaf = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        // Exact names only. A chapter named discovery.xhtml contains "cover".
+        if matches!(
+            entry.idref(),
+            "pg-header" | "pg-footer" | "coverpage-wrapper"
+        ) || matches!(
+            leaf.to_ascii_lowercase().as_str(),
+            "titlepage" | "imprint" | "cover" | "toc" | "nav" | "uncopyright" | "colophon"
+        ) {
+            auxiliary.push(href);
+        } else {
+            spine.push(href);
+        }
+    }
+    if spine.is_empty() {
+        spine = auxiliary
+    }
+    if spine.is_empty() {
+        return Err(format!("no reading documents in {}", path.display()));
+    }
+    let metadata = epub.metadata();
+    let title = metadata
+        .title()
+        .map(|t| t.value().trim().to_owned())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    let author = metadata.creators().next().map(|c| c.value().to_owned());
+    Ok(ReadingIndex {
+        title,
+        author,
+        spine,
+        declared_page: declared_page(epub),
+    })
+}
+
+pub fn pack(path: &str) -> Result<PackedBook, String> {
+    let epub = Epub::open(path).map_err(|e| format!("epub open: {e}"))?;
+    let book = index(&epub, std::path::Path::new(path))?;
     let mut files = HashMap::new();
     for entry in epub.manifest().iter() {
         let href = normalize_href(entry.href().as_ref());
@@ -93,7 +162,7 @@ pub fn pack(path: &str) -> Result<PackedBook, String> {
             files.insert(href, bytes);
         }
     }
-    let href = normalize_href(&book.chapters[0].href);
+    let href = book.spine[0].clone();
     if !files.contains_key(&href) {
         return Err(format!("chapter {href} is not in the manifest"));
     }
@@ -102,13 +171,12 @@ pub fn pack(path: &str) -> Result<PackedBook, String> {
         .language()
         .map(|lang| lang.value().to_string())
         .unwrap_or_else(|| "en".to_string());
-    let declared_page = declared_page(&epub);
+    let declared_page = book.declared_page;
     let spine = book
-        .chapters
-        .iter()
-        .map(|chapter| normalize_href(&chapter.href))
+        .spine
+        .into_iter()
         .filter(|href| files.contains_key(href))
-        .collect::<Vec<_>>();
+        .collect();
     Ok(PackedBook {
         title: book.title,
         href,

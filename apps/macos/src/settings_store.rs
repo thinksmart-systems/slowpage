@@ -28,6 +28,14 @@ pub(crate) struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub library_folder: Option<String>,
+    #[serde(
+        default,
+        rename = "librarySources",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passages: Vec<super::resume::Passage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<StoredPlace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -67,6 +75,8 @@ pub(crate) struct StoredHistoryRow {
     pub opened_label: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub caret: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub finished: bool,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -106,6 +116,7 @@ impl StoredHistoryRow {
             mark: row.mark.clone(),
             opened_label: row.opened_label.clone(),
             caret: row.caret,
+            finished: row.finished,
             extra: serde_json::Map::new(),
         }
     }
@@ -124,6 +135,7 @@ impl StoredHistoryRow {
             mark: self.mark.filter(|text| !text.is_empty()),
             opened_label: self.opened_label.filter(|text| !text.is_empty()),
             caret: self.caret,
+            finished: self.finished,
         })
     }
 }

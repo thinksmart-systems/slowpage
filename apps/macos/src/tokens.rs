@@ -17,11 +17,8 @@ pub const CITE: u32 = 0x0055_555B;
 pub const FIELD_TOP: u32 = 0x00EE_EEF0;
 pub const FIELD_BOTTOM: u32 = 0x00E9_E9EC;
 pub const CARD: u32 = 0x00FF_FFFF;
-pub const CONTINUE_BG: u32 = 0x00F5_F5F7;
 pub const SCOPE_BG: u32 = 0x00F2_F2F4;
 pub const SEND_BG: u32 = 0x00D8_D8DD;
-pub const AVATAR_FROM: u32 = 0x00F0_B267;
-pub const AVATAR_TO: u32 = 0x00D2_693C;
 pub const APPLE_FROM: u32 = 0x00FF_A53D;
 pub const APPLE_TO: u32 = 0x00F2_7A1A;
 pub const CALIBRE_FROM: u32 = 0x006B_5A4A;
@@ -35,13 +32,12 @@ pub const H1_TRACK_EM: f32 = -0.01;
 pub const LABEL_TRACK_EM: f32 = 0.04;
 pub const TAG_TRACK_EM: f32 = 0.04;
 
-pub const H1_SIZE: f32 = 26.0;
+pub const H1_SIZE: f32 = 39.0;
 pub const H1_WEIGHT: FontWeight = FontWeight::BOLD;
 pub const COUNT_SIZE: f32 = 13.0;
 pub const COUNT_WEIGHT: FontWeight = FontWeight::NORMAL;
 pub const SECTION_SIZE: f32 = 15.0;
 pub const SECTION_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
-pub const SECTION_NOTE_SIZE: f32 = 12.0;
 pub const BODY_SIZE: f32 = 13.0;
 pub const BODY_WEIGHT: FontWeight = FontWeight::NORMAL;
 pub const ROW_WEIGHT_ON: FontWeight = FontWeight::SEMIBOLD;
@@ -50,22 +46,17 @@ pub const LABEL_SIZE: f32 = 11.0;
 pub const LABEL_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub const COUNT_ROW_SIZE: f32 = 12.0;
 pub const TOOL_SIZE: f32 = 12.5;
-pub const SHELF_TITLE_SIZE: f32 = 12.5;
-pub const SHELF_TITLE_WEIGHT: FontWeight = FontWeight::MEDIUM;
-pub const SHELF_META_SIZE: f32 = 11.5;
-pub const CONTINUE_TITLE_SIZE: f32 = 13.0;
-pub const CONTINUE_TITLE_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
-pub const CONTINUE_META_SIZE: f32 = 12.0;
-pub const PROGRESS_SIZE: f32 = 11.0;
+pub const SHELF_TITLE_SIZE: f32 = 16.0;
+pub const SHELF_TITLE_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
+pub const SHELF_META_SIZE: f32 = 12.5;
 pub const TIME_SIZE: f32 = 11.0;
 pub const TAG_SIZE: f32 = 9.0;
 pub const TAG_SM_SIZE: f32 = 8.5;
 pub const TAG_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
+pub const ALAN_SIZE: f32 = 16.;
 pub const NAME_SIZE: f32 = 13.0;
 pub const NAME_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub const SUB_SIZE: f32 = 11.5;
-pub const AVATAR_MARK_SIZE: f32 = 13.0;
-pub const AVATAR_MARK_WEIGHT: FontWeight = FontWeight::BOLD;
 pub const MSG_SIZE: f32 = 13.0;
 pub const CHIP_SIZE: f32 = 12.0;
 pub const CITE_SIZE: f32 = 11.5;
@@ -97,10 +88,10 @@ pub const SEARCH_PAD_X: f32 = 8.0;
 pub const SEARCH_GAP: f32 = 6.0;
 pub const SEARCH_MB: f32 = 8.0;
 pub const LABEL_H: f32 = 16.0;
-pub const LABEL_MT: f32 = 14.0;
+pub const LABEL_MT: f32 = 18.0;
 pub const LABEL_MB: f32 = 4.0;
 pub const LABEL_PX: f32 = 10.0;
-pub const ROW_H: f32 = 28.0;
+pub const ROW_H: f32 = 31.0;
 pub const ROW_RADIUS: f32 = 7.0;
 pub const ROW_PAD_L: f32 = 8.0;
 pub const ROW_PAD_R: f32 = 10.0;
@@ -126,10 +117,10 @@ pub const TOOL_PX: f32 = 8.0;
 pub const TOOL_GAP: f32 = 5.0;
 pub const TOOL_RADIUS: f32 = 7.0;
 pub const SEG_PAD: f32 = 2.0;
-pub const SEG_RADIUS: f32 = 8.0;
+pub const SEG_RADIUS: f32 = 14.0;
 pub const SEG_BTN_W: f32 = 28.0;
 pub const SEG_BTN_H: f32 = 22.0;
-pub const SEG_BTN_RADIUS: f32 = 6.0;
+pub const SEG_BTN_RADIUS: f32 = 11.0;
 pub const SORT_ICON: f32 = 15.0;
 pub const CHEVRON_ICON: f32 = 11.0;
 pub const VIEW_ICON: f32 = 15.0;
@@ -140,31 +131,16 @@ pub const CARD_SPREAD: f32 = 0.5;
 pub const CARD_SPREAD_ALPHA: f32 = 0.07;
 
 pub const CARD_PAD_X: f32 = 40.0;
-pub const CARD_PAD_TOP: f32 = 4.0;
-pub const TITLE_ROW_H: f32 = 36.0;
+pub const CARD_PAD_TOP: f32 = 32.0;
+pub const SHELF_TOP: f32 = 36.0;
+pub const TITLE_ROW_H: f32 = 62.0;
 pub const TITLE_GAP: f32 = 10.0;
-pub const SECTION_MT: f32 = 28.0;
-pub const SECTION_MB: f32 = 12.0;
 pub const SECTION_GAP: f32 = 8.0;
-
-pub const CONTINUE_GAP: f32 = 16.0;
-pub const CONTINUE_MAX: usize = 3;
-pub const CONTINUE_PAD: f32 = 12.0;
-pub const CONTINUE_RADIUS: f32 = 12.0;
-pub const CONTINUE_TEXT_PT: f32 = 0.0;
-pub const CONTINUE_META_MT: f32 = 2.0;
-pub const CONTINUE_INNER_GAP: f32 = 14.0;
-pub const CONTINUE_COVER_W: f32 = 52.0;
-pub const CONTINUE_COVER_H: f32 = 78.0;
-pub const BAR_H: f32 = 3.0;
-pub const BAR_RADIUS: f32 = 2.0;
-pub const BAR_GAP: f32 = 8.0;
 
 pub const SHELF_COVER_W: f32 = 128.0;
 pub const SHELF_COVER_H: f32 = 192.0;
 pub const COVER_LABEL_PX: f32 = 8.0;
-pub const SHELF_RADIUS: f32 = 3.0;
-pub const SHELF_ROW_GAP: f32 = 28.0;
+pub const SHELF_RADIUS: f32 = 2.0;
 /// Sidebar, two minimum covers, and the chrome around them. Chat is hidden.
 pub const MIN_WINDOW_W: f64 = 578.0;
 /// Two 112-point covers and the 42-point gap. The content width of the minimum window.
@@ -185,8 +161,8 @@ pub const MARGIN_CARD_X: f32 = CHAT_PAD_X;
 pub const MARGIN_CARD_GAP: f32 = ROW_GAP;
 pub const MARGIN_COMPOSER_H: f32 = 88.0;
 pub const CHAT_HEAD_H: f32 = CHROME_H;
-pub const CHAT_HEAD_GAP: f32 = 10.0;
-pub const AVATAR: f32 = 26.0;
+pub const CHAT_HEAD_GAP: f32 = 6.0;
+pub const AVATAR: f32 = 18.0;
 pub const NAME_GAP: f32 = 6.0;
 pub const TOOL_CLUSTER_GAP: f32 = 2.0;
 pub const CONV_GAP: f32 = 14.0;
@@ -227,7 +203,6 @@ pub const CHIP_PY: f32 = 4.0;
 pub const ROW_ON_ALPHA: f32 = 0.07;
 pub const SEARCH_ALPHA: f32 = 0.05;
 pub const SEG_ALPHA: f32 = 0.05;
-pub const BAR_TRACK_ALPHA: f32 = 0.08;
 pub const TAG_BORDER_ALPHA: f32 = 0.25;
 
 pub fn track(size: f32, em: f32) -> f32 {
@@ -327,93 +302,31 @@ pub fn content_top(window_h: f64, content_h: f64, content_y: f64, stage_h: f64) 
 /// Card content width after the live sidebar, the live chat panel, the insets, and the pads.
 pub fn content_width(window_w: f32, sidebar_w: f32, chat_w: f32) -> f32 {
     let card = window_w - sidebar_w - chat_w - INSET as f32 * 2.0;
-    (card - CARD_PAD_X * 2.0).max(0.0)
+    card_content_width(card)
+}
+
+/// Open up the fore-edge when the management columns fold away.
+pub fn shelf_pad(card: f32) -> f32 {
+    CARD_PAD_X + ((card - 888.0) * 0.20).clamp(0.0, 80.0)
+}
+
+/// A placed card already excludes the window insets.
+pub fn card_content_width(card: f32) -> f32 {
+    (card - shelf_pad(card) * 2.0).max(0.0)
 }
 
 /// The 320-point chat panel fits beside a two-column shelf.
 pub fn chat_fits(window_w: f32, sidebar_w: f32) -> bool {
-    content_width(window_w, sidebar_w, CHAT_W as f32) + 0.5 >= TWO_COLUMN_CONTENT
+    content_width(window_w, sidebar_w, CHAT_W as f32) >= TWO_COLUMN_CONTENT
 }
 
-/// One section label: the margin above it, the line box, and the margin below it.
-/// Text paints a line box of 1.2 times the font size.
-pub fn section_block() -> f32 {
-    SECTION_MT + SECTION_SIZE * 1.2 + SECTION_MB
-}
-
-/// A continue card is the 78-point cover plus the padding above and below it.
-pub fn continue_card_h() -> f32 {
-    CONTINUE_PAD * 2.0 + CONTINUE_COVER_H
-}
-
-/// Toolbar, title, the continue row, and one full shelf row, with both section labels.
-/// The last `CARD_RADIUS` is empty card, so the caption clears the rounded corner.
-pub fn library_stack() -> f32 {
-    let shelf = spike_library::shelf_grid(TWO_COLUMN_CONTENT);
-    TOOLBAR_H
-        + CARD_PAD_TOP
-        + TITLE_ROW_H
-        + section_block()
-        + continue_card_h()
-        + section_block()
-        + shelf.cover_h
-        + shelf.caption_h
-        + CARD_RADIUS as f32
-}
-
-/// The stack plus the inset above and below the card.
+/// Room for the sidebar, toolbar, and a complete row of books.
 pub fn library_min_height() -> f64 {
-    f64::from(library_stack()) + INSET * 2.0
+    528.0
 }
 
 pub fn window_min() -> Size<Points> {
     size(px(MIN_WINDOW_W as f32), px(library_min_height() as f32))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ContinueLayout {
-    pub cards: u32,
-    pub card_w: f32,
-    pub cover_w: f32,
-    pub cover_h: f32,
-    pub gap: f32,
-}
-
-/// Continue cards share the row, then the count drops. The cover stays 52 by 78.
-pub fn continue_layout(content_w: f32, available: u32) -> ContinueLayout {
-    let content_w = if content_w.is_finite() {
-        content_w.max(0.0)
-    } else {
-        0.0
-    };
-    let wanted = available.min(CONTINUE_MAX as u32);
-    if wanted == 0 {
-        return ContinueLayout {
-            cards: 0,
-            card_w: 0.0,
-            cover_w: CONTINUE_COVER_W,
-            cover_h: CONTINUE_COVER_H,
-            gap: 0.0,
-        };
-    }
-    let card_min = CONTINUE_PAD * 2.0 + CONTINUE_COVER_W + CONTINUE_INNER_GAP + CONTINUE_TITLE_SIZE;
-    let mut cards = wanted;
-    while cards > 1 {
-        let need = cards as f32 * card_min + (cards - 1) as f32 * CONTINUE_GAP;
-        if need <= content_w + 0.5 {
-            break;
-        }
-        cards -= 1;
-    }
-    let gap = if cards <= 1 { 0.0 } else { CONTINUE_GAP };
-    let card_w = ((content_w - (cards - 1) as f32 * gap) / cards as f32).max(0.0);
-    ContinueLayout {
-        cards,
-        card_w,
-        cover_w: CONTINUE_COVER_W,
-        cover_h: CONTINUE_COVER_H,
-        gap,
-    }
 }
 
 fn black(alpha: f32) -> nsh_core::color::Rgba {
@@ -448,7 +361,7 @@ pub fn cover_shadows() -> Vec<BoxShadow> {
     vec![
         layer(0.0, 0.0, 0.0, 0.5, 0.08),
         layer(0.0, 1.0, 2.0, 0.0, 0.12),
-        layer(0.0, 6.0, 14.0, -4.0, 0.18),
+        layer(1.5, 7.0, 15.0, -4.0, 0.19),
     ]
 }
 
@@ -495,23 +408,39 @@ mod tests {
             (content_width(MIN_WINDOW_W as f32, SIDEBAR_W as f32, 0.0) - TWO_COLUMN_CONTENT).abs()
                 < 0.1
         );
-        let wide = continue_layout(808.0, 3);
-        assert_eq!(wide.cards, 3);
-        assert!((wide.cover_w - 52.0).abs() < 0.1);
-        let narrow = continue_layout(TWO_COLUMN_CONTENT, 3);
-        assert_eq!(narrow.cards, 2);
-        assert!((narrow.cover_w - 52.0).abs() < 0.1);
     }
 
     #[test]
-    fn the_minimum_window_fits_the_continue_row_and_one_shelf_row() {
-        let stack = library_stack();
+    fn a_shelf_always_fits_at_least_two_columns() {
+        for half_points in 1156..=6880 {
+            let width = half_points as f32 / 2.0;
+            for sidebar in [0.0, SIDEBAR_W as f32] {
+                let chat = if chat_fits(width, sidebar) {
+                    CHAT_W as f32
+                } else {
+                    0.0
+                };
+                let content = content_width(width, sidebar, chat);
+                let grid = spike_library::shelf_grid(content);
+                assert!(
+                    grid.columns >= 2 && spike_library::row_width(grid) <= content + 0.01,
+                    "{width}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_minimum_window_fits_the_full_caption() {
         let shelf = spike_library::shelf_grid(TWO_COLUMN_CONTENT);
-        let continue_and_shelf =
-            section_block() + continue_card_h() + section_block() + shelf.cover_h + shelf.caption_h;
-        assert!(stack > continue_and_shelf);
-        assert!((library_min_height() - (f64::from(stack) + INSET * 2.0)).abs() < 0.1);
-        assert!(library_min_height() > 400.0);
+        let stack = TOOLBAR_H
+            + CARD_PAD_TOP
+            + TITLE_ROW_H
+            + SHELF_TOP
+            + shelf.cover_h
+            + shelf.caption_h
+            + CARD_RADIUS as f32;
+        assert!(library_min_height() >= f64::from(stack) + INSET * 2.0);
     }
 
     #[test]

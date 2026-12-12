@@ -25,7 +25,7 @@ OPEN_TO_FIRST_MS = 100.0
 LATER_PAGE_MS = 16.7
 PRESCRIBED_LOAD = 8.0
 MEASURE_RUNS = 5
-NSH_VERSION = "0.7.2"
+NSH_VERSION = "0.9.0"
 
 ROOT = Path(__file__).resolve().parents[1]
 SPIKES = ROOT / "spikes"
@@ -62,11 +62,14 @@ NSH_CASES = {
     "no night mode": ("nsh-no-night-mode", "reading-bars"),
     "no theme switch": ("nsh-no-theme-switch", "reading-bars"),
     "no spread": ("nsh-no-spread", "reading-bars"),
-    "full form lists the sidebar groups and the chat field": (
+    "library shows sidebar groups with chat closed": (
         "shell-sidebar",
         "shell",
     ),
     "an imported source appears under 来源": ("shell-source-imported", "shell"),
+    "clear an empty search with the sidebar folded at minimum width": ("shell-clear-search", "shell"),
+    "notes and reading settings explain where the actions live": ("shell-empty-sections", "shell"),
+    "one shelf shows each opened book once with the latest first": ("shell-resume", "shell"),
     "sidebar toggle hides and shows the sidebar": ("shell-sidebar-toggle", "shell"),
     "the shell does not offer the bare shelf picker": ("shell-no-shelf", "shell"),
 }
@@ -360,9 +363,9 @@ MOCK_GRID = {
     "cover_w": 128.0,
     "cover_h": 192.0,
     "column_gap": 42.0,
-    "row_gap": 28.0,
+    "row_gap": 22.0,
     "columns": 5,
-    "caption_h": 42.0,
+    "caption_h": 96.0,
 }
 SHELL_CLICK_GAP = (
     "A cover click leaves the library and shows the existing reader chrome. "
@@ -517,9 +520,9 @@ def read_font_notes():
         "12 本": (13, 400),
         "继续阅读": (15, 600),
         "书架": (15, 600),
-        "Slowpage": (13, 600),
-        "你的阅读助手": (11.5, 400),
-        "问问 Slowpage…": (13, 400),
+        "Alan": (16, 600),
+        "阅读对话": (11.5, 400),
+        "问 Alan…": (13, 400),
         "最近阅读": (12.5, 400),
     }
     found = {}
@@ -614,14 +617,17 @@ GEOM_TOL = 1.0
 
 
 def grid_rule(content_w):
-    """The shelf rule. Columns fill from a 112-point cover; width stretches to 168."""
+    """The shelf rule. Prefer 128 points, allowing two covers at minimum width."""
     try:
         usable = float(content_w)
     except (TypeError, ValueError):
         usable = 0.0
     if usable != usable or usable < 0.0:
         usable = 0.0
-    columns = int((usable + COLUMN_GAP) // (COVER_MIN_W + COLUMN_GAP))
+    preferred = COVER_MIN_W if usable < 2 * 128.0 + COLUMN_GAP else 128.0
+    if usable >= 5 * 142.0 + 4 * COLUMN_GAP:
+        preferred = 142.0
+    columns = int((usable + COLUMN_GAP) // (preferred + COLUMN_GAP))
     if columns < 1:
         columns = 1
     raw = (usable - (columns - 1) * COLUMN_GAP) / columns
@@ -633,8 +639,8 @@ def grid_rule(content_w):
         "cover_w": cover_w,
         "cover_h": cover_w * 3.0 / 2.0,
         "column_gap": 0.0 if columns <= 1 else COLUMN_GAP,
-        "row_gap": 28.0,
-        "caption_h": 42.0,
+        "row_gap": 22.0,
+        "caption_h": 96.0,
     }
 
 
@@ -1863,7 +1869,7 @@ def clear_layout_files():
 
 
 def placeholder_seen(names):
-    if "问问 Slowpage…" in names:
+    if "问 Alan…" in names:
         return True
     path = Path("/tmp/superreader-spike/fonts.json")
     if not path.is_file():
@@ -1873,7 +1879,7 @@ def placeholder_seen(names):
     except json.JSONDecodeError:
         return False
     return any(
-        isinstance(note, dict) and note.get("label") == "问问 Slowpage…" for note in notes
+        isinstance(note, dict) and note.get("label") == "问 Alan…" for note in notes
     )
 
 
@@ -1914,7 +1920,7 @@ def form_diff_self_check():
         measured["columns"] = columns
         wrong, _detail = geometry_detail(measured)
         assert not wrong, columns
-    for content, columns, cover in ((266.0, 2, 112.0), (648.0, 4, 130.5), (808.0, 5, 128.0)):
+    for content, columns, cover in ((266.0, 2, 112.0), (648.0, 4, 130.5), (808.0, 5, 128.0), (888.0, 5, 144.0)):
         rule = grid_rule(content)
         assert rule["columns"] == columns, (content, rule)
         assert abs(rule["cover_w"] - cover) < 0.1, (content, rule)
@@ -2476,15 +2482,10 @@ def run_form_fixture(out, window_tool):
             "人间词话",
         ]
         missing = [title for title in titles if title not in names]
-        blob = "\n" + "\n".join(names) + "\n"
-        continue_at = blob.find("\n继续阅读\n")
-        shelf_at = blob.find("\n书架\n")
-        row = blob[continue_at:shelf_at] if continue_at >= 0 and shelf_at > continue_at else ""
-        order_ok = (
-            row.find("Pride and Prejudice") >= 0
-            and row.find("三体") > row.find("Pride and Prejudice")
-            and row.find("The Art of Computer Programming") > row.find("三体")
-        )
+        buttons = [line.split("\t")[1] for line in state["dump"].splitlines()
+                   if line.startswith("AXButton\t") and line.split("\t")[1] in titles]
+        order_ok = (buttons[:3] == titles[:3] and len(buttons) == len(set(buttons))
+                    and "继续阅读" not in names)
         window = window_id(window_tool, state["pid"]) if state["alive"] else None
         shot = out / "form-fixture.png"
         parity_detail = "window id missing"
@@ -3924,8 +3925,9 @@ def self_test():
     assert CHAPTER_LEFT.fullmatch("1 page left in this chapter")
     assert CHAPTER_LEFT.fullmatch("0 pages left in this chapter")
     assert not CHAPTER_LEFT.fullmatch("74 pages left")
-    assert nsh_is_pinned("nsh 0.7.2 (0c29b5e)")
-    assert nsh_is_pinned("nsh 0.7.2")
+    assert nsh_is_pinned("nsh 0.9.0 (24aaed6)")
+    assert nsh_is_pinned("nsh 0.9.0")
+    assert not nsh_is_pinned("nsh 0.8.0")
     assert not nsh_is_pinned("nsh 0.6.1")
     assert not nsh_is_pinned("nsh 0.5.1")
     assert not nsh_is_pinned("nsh 0.5.0")
@@ -5650,7 +5652,12 @@ tell application "System Events"
   end tell
 end tell
 '''
-    proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    try:
+        proc = subprocess.run(["osascript", "-e", script], capture_output=True,
+                              text=True, timeout=12)
+    except subprocess.TimeoutExpired:
+        text, error = ax_swift_dump(pid)
+        return ax_content_names(text), text or error
     if proc.returncode != 0:
         return [], (proc.stderr or proc.stdout or "osascript failed").strip()
     text = proc.stdout
@@ -9690,19 +9697,27 @@ def run_reading_chrome(out, session_id):
                     "SUPERREADER_VERIFY_SESSION": session_id,
                 }
             ),
-            lambda names: "Pride and Prejudice" in names,
+            lambda names: "Pride and Prejudice" in names
+            and "人间词话" in names,
             45,
         )
         if not state["alive"]:
             return reading_chrome_blocked("spike-shell exited before the library was up")
-        if not click_named(state["pid"], "Pride and Prejudice"):
+        # The conversation scope also contains a static label with this title.
+        if not click_named(state["pid"], "Pride and Prejudice", button_only=True):
             return reading_chrome_blocked("System Events did not press Pride and Prejudice")
         absorb_chrome(samples, "entry", 1.0)
         if not any(sample.get("reading") is True for sample in samples):
+            (out / "reading-entry-ax.txt").write_text(ax_swift_dump(state["pid"])[0])
             return reading_chrome_blocked("the library press did not open a book")
         shots["reading-chrome-shot-entry"] = snap_reading(
             out, window_tool, state["pid"], "reading-chrome-entry.png"
         )
+        names, dump = ax_names(state["pid"])
+        (out / "reading-entry-ax.txt").write_text(dump)
+        if "全部书籍" in names or "阅读对话" in names or "返回" not in names:
+            return [check("reading-chrome-surface", "window-chrome", "window", "fail",
+                          "The reader did not replace the library. See reading-entry-ax.txt.")]
         metrics = window_metrics(window_tool, state["pid"])
         if not metrics:
             return score_reading_chrome(read_status_lines(session_id), samples, shots)
@@ -9714,12 +9729,27 @@ def run_reading_chrome(out, session_id):
         )
         park_mouse(mouse, metrics["screen_h"])
         absorb_chrome(samples, "short-leave", 0.2)
-        reveal_lights(mouse, metrics)
+        # A quick synthetic enter/leave can fit between two AppKit polls.
+        # Confirm a new reveal before timing the next independent exit.
+        def reenter(phase):
+            reveal_lights(mouse, metrics)
+            absorb_chrome(samples, phase, 0.65)
+            rows = _chrome_phase(samples, phase)
+            return bool(rows and rows[-1].get("pointer_at_top") is True
+                        and (_chrome_num(rows[-1], "button_alpha") or 0) >= 0.99)
+
+        if not reenter("before-leave"):
+            return reading_chrome_blocked("the pointer did not re-enter before the timed exit")
         park_mouse(mouse, metrics["screen_h"])
         absorb_chrome(samples, "leave", 2.2)
         shots["reading-chrome-shot-hidden"] = snap_reading(
             out, window_tool, state["pid"], "reading-chrome-hidden.png"
         )
+        # Exercise resize during a pending fade, not after alpha has reached zero.
+        if not reenter("before-resize"):
+            return reading_chrome_blocked("the toolbar was not shown before resize")
+        park_mouse(mouse, metrics["screen_h"])
+        absorb_chrome(samples, "resize", 0.12)
         (session_root / "shell-frame").write_text("1100 800\n")
         absorb_chrome(samples, "resize", 1.4)
         (session_root / "chrome-blur").write_text("1\n")
@@ -9746,6 +9776,8 @@ def run_reading_chrome(out, session_id):
             out, window_tool, state["pid"], "reading-chrome-fullscreen.png"
         )
         (session_root / "bar-fullscreen").write_text("0\n")
+        fields = ("phase", "t_ms", "button_alpha", "pointer_at_top", "focused", "generation", "window_w", "window_h")
+        (out / "chrome-samples.json").write_text(json.dumps([{k: s.get(k) for k in fields} for s in samples]))
         present = {key: value for key, value in shots.items() if value}
         return score_reading_chrome(read_status_lines(session_id), samples, present)
     finally:
@@ -11189,7 +11221,8 @@ def reader_body(started):
         return None
 
 
-def click_named(pid, name):
+def click_named(pid, name, button_only=False):
+    role_test = ' and (role of e is "AXButton")' if button_only else ""
     safe = name.replace("\\", "\\\\").replace('"', '\\"')
     script = f'''
 tell application "System Events"
@@ -11203,7 +11236,7 @@ tell application "System Events"
           if n is "missing value" or n is "" then
             set n to description of e as text
           end if
-          if n is "{safe}" then
+          if n is "{safe}"{role_test} then
             click e
             return "clicked"
           end if
@@ -11486,8 +11519,8 @@ def main():
     parser.add_argument("--doctor", action="store_true")
     parser.add_argument(
         "--subset",
-        choices=["cache", "alpha", "shelf", "preflight", "reading-chrome"],
-        help="preflight launches only the shell form. reading-chrome launches one library session and scores the reading chrome",
+        choices=["cache", "alpha", "shelf", "preflight", "reading-chrome", "home"],
+        help="home checks three launch states. preflight launches only the shell form. reading-chrome launches one library session and scores the reading chrome",
     )
     args = parser.parse_args()
     if args.harness:
@@ -11549,6 +11582,10 @@ def main():
         rows.extend(skipped("not run because the release build failed"))
         rows.extend(reading_chrome_blocked("not run because the release build failed"))
         rows.extend(pending_rows())
+        return finish(rows)
+    if args.subset == "home":
+        import verify_home
+        rows.extend(verify_home.run(sys.modules[__name__], out))
         return finish(rows)
     if args.subset == "reading-chrome":
         try:

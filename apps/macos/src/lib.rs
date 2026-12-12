@@ -24,6 +24,7 @@
 )]
 
 pub mod agent_bridge;
+mod alan;
 #[allow(unsafe_code, reason = "Core Graphics bitmap adapter")]
 mod bitmap;
 mod bold_word;
@@ -44,6 +45,8 @@ mod reading;
 mod settings;
 mod shelf;
 mod shelf_pass;
+mod sources;
+use sources::{stream_import, Imports};
 #[allow(unsafe_code, reason = "AppKit reader view adapter")]
 mod stage;
 mod tokens;
@@ -78,59 +81,14 @@ pub use material::prove_material_host;
 pub use stage::register;
 pub use web::mark_process_start;
 
-fn home_dir() -> PathBuf {
-    std::env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| "/tmp".into())
-}
-
-fn env_path(key: &str) -> Option<PathBuf> {
-    std::env::var(key)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
-fn empty_catalog() -> Catalog {
-    spike_library::open(Scope {
-        support: settings::support_dir(),
-        override_root: None,
-        remembered: None,
-        home: Home::Closed,
-    })
-}
-
-fn root_scope(root: PathBuf) -> Scope {
-    Scope {
-        support: settings::support_dir(),
-        override_root: Some(root),
-        remembered: None,
-        home: Home::Closed,
-    }
-}
-
-fn apple_scope() -> Scope {
-    if let Some(root) = env_path("SUPERREADER_LIBRARY") {
-        return root_scope(root);
-    }
-    Scope {
-        support: settings::support_dir(),
-        override_root: None,
-        remembered: None,
-        home: Home::Open(home_dir()),
-    }
-}
-
-fn calibre_scope() -> Option<Scope> {
-    if let Some(root) = env_path("SUPERREADER_CALIBRE") {
-        return Some(root_scope(root));
-    }
-    let root = home_dir().join("Calibre Library");
-    if root.join("metadata.db").is_file() {
-        Some(root_scope(root))
-    } else {
-        None
+mod scopes;
+use scopes::{apple_scope, calibre_scope, empty_catalog, env_path, home_dir, root_scope};
+// Native readers record history in State::open_at only after the document opens.
+// The manual-clock tree has no native stage to acknowledge a validated fixture.
+fn record_simulated_open(path: &str, page: u32) {
+    if nsh_core::time::manual() && ready_book(path) {
+        let file = settings::path();
+        let _ = settings::record_open(&file, path, page, None, next_opened_at(&file));
     }
 }
 
@@ -149,73 +107,6 @@ pub(crate) fn next_opened_at(path: &Path) -> i64 {
     } else {
         latest.saturating_add(1)
     }
-}
-
-fn stream_import(
-    owner: Owner,
-    catalog: Signal<Catalog>,
-    epoch: Signal<u64>,
-    scope: Scope,
-    source: SourceName,
-) {
-    let ticket = epoch.get().wrapping_add(1);
-    epoch.set(ticket);
-    let base = catalog.get();
-    // A manual clock does not run a timer during the press, so the streaming
-    // check sees the shelf grow as it advances frames. The press listener's
-    // owner dies when the first book replaces the empty shelf, so that task
-    // has to live on the app. On the system clock the press returns before
-    // those frames, so the list the check reads is the settled catalog.
-    if !nsh_core::time::manual() {
-        let mut import = spike_library::Import::begin(scope);
-        let mut books = Vec::new();
-        loop {
-            match import.step() {
-                spike_library::ImportStep::Book(book) => {
-                    books.push(book);
-                    catalog.set(
-                        base.clone()
-                            .admit(source.clone(), Catalog::streaming(books.clone())),
-                    );
-                }
-                spike_library::ImportStep::Finished(done) => {
-                    let next = attach_pdf_covers(base.admit(source, done));
-                    shelf::stamp_form(&next);
-                    catalog.set(next);
-                    return;
-                }
-            }
-        }
-    }
-    owner.run(|| {
-        spawn(async move {
-            let mut import = spike_library::Import::begin(scope);
-            let mut books = Vec::new();
-            loop {
-                if epoch.get() != ticket {
-                    return;
-                }
-                match import.step() {
-                    spike_library::ImportStep::Book(book) => {
-                        books.push(book);
-                        catalog.set(
-                            base.clone()
-                                .admit(source.clone(), Catalog::streaming(books.clone())),
-                        );
-                        timer(Duration::from_millis(20)).await;
-                    }
-                    spike_library::ImportStep::Finished(done) => {
-                        if epoch.get() == ticket {
-                            let next = attach_pdf_covers(base.admit(source.clone(), done));
-                            shelf::stamp_form(&next);
-                            catalog.set(next);
-                        }
-                        return;
-                    }
-                }
-            }
-        });
-    });
 }
 
 fn attach_pdf_covers(mut catalog: Catalog) -> Catalog {
@@ -252,18 +143,17 @@ fn choose_folder() -> Option<PathBuf> {
         return None;
     }
     let folder = PathBuf::from(path);
-    let _ = settings::store_library_folder(&settings::path(), &folder);
     Some(folder)
 }
 
-fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, epoch: &Signal<u64>) {
+fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, imports: &Imports) {
     let Some(folder) = choose_folder() else {
         return;
     };
     stream_import(
         owner,
         *catalog,
-        *epoch,
+        imports.clone(),
         root_scope(folder.clone()),
         SourceName::Folder(folder.display().to_string()),
     );
@@ -293,10 +183,7 @@ pub fn launches_full() -> bool {
 
 /// Where a launch opens.
 ///
-/// `docs/design/shell/spec.md` Commands: "Launch opens Full. The sidebar is
-/// shown and the chat panel is open." A stored place does not open the book
-/// by itself. That place is what an explicit file, and the shelf's 继续阅读
-/// row, resume. The row is not the S3 reading form.
+/// Launch opens the quiet home. Opening a file explicitly resumes its saved place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LaunchTarget {
     Shelf,
@@ -373,6 +260,7 @@ fn main_window_attributes() -> WindowAttributes {
 #[component]
 fn ShellRoot() -> impl IntoElement {
     let app_owner = Owner::current();
+    form::talk::install();
     let stage = element_ref();
     let title = signal(String::new());
     let trim_id = signal(settings::load(&settings::path()));
@@ -380,20 +268,21 @@ fn ShellRoot() -> impl IntoElement {
     let empty = signal(false);
     let shelf_on = shelf_launch();
     let catalog = signal(empty_catalog());
-    let epoch = signal(0_u64);
+    let imports = Imports::default();
     let visit = signal(visit::Visit::shelf());
     visit::publish_surface(visit::Surface::Library);
     let notice = signal(String::new());
     let arrival = signal((0_u64, String::new()));
     let arrival_menu = arrival.clone();
     let shell_form = signal(form::launch());
+    form::home::install(arrival, imports.1, shell_form);
     let column = signal(spike_library::column::Column::default());
     effect({
         let trim_id = trim_id.clone();
         let bold_on = bold_on.clone();
         let stage = stage.clone();
         let catalog = catalog.clone();
-        let epoch = epoch.clone();
+        let imports = imports.clone();
         let arrival_menu = arrival_menu.clone();
         let form_menu = shell_form.clone();
         let visit_menu = visit.clone();
@@ -407,7 +296,7 @@ fn ShellRoot() -> impl IntoElement {
             let stage_bold = stage.clone();
             let bold_slot = bold_on.clone();
             let catalog_slot = catalog.clone();
-            let epoch_slot = epoch.clone();
+            let imports_slot = imports.clone();
             let form_pick = form_menu.clone();
             let visit_pick = visit_menu.clone();
             let stage_immersive = stage.clone();
@@ -416,7 +305,7 @@ fn ShellRoot() -> impl IntoElement {
                 &current,
                 bold,
                 needs_folder,
-                move || apply_chosen(app_owner, &catalog_slot, &epoch_slot),
+                move || apply_chosen(app_owner, &catalog_slot, &imports_slot),
                 move |id: String| {
                     stage_trim.command("trim", json!(id));
                 },
@@ -472,6 +361,7 @@ fn ShellRoot() -> impl IntoElement {
     let body_on = signal(false);
     let shelf_on = signal(false);
     let margin_live = signal(spike_library::margin::LivePage::default());
+    let turns = signal(form::quiet::Turns::default());
     let margin_hold = signal(spike_library::margin::Hold::default());
     let margin_fault = signal(String::new());
     let margin_note = signal(spike_library::margin::MarginInk::default());
@@ -480,6 +370,7 @@ fn ShellRoot() -> impl IntoElement {
     let shell_chrome = signal(form::chrome_off());
     let bars_row = signal(shell_on);
     let search_query = signal(String::new());
+    form::gallery::install(shell_selected, search_query);
     let zoom_scale = signal("retina-1x".to_string());
     let dropped = stage.clone();
     on_key("1", {
@@ -606,6 +497,10 @@ fn ShellRoot() -> impl IntoElement {
             if form::take_find_escape() {
                 return;
             }
+            if shell_form.get() == form::Form::Immersive && margin_hold.get().selected.is_some() {
+                margin_hold.update(|h| h.selected = None);
+                return;
+            }
             apply_leave(
                 &visit,
                 &shell_form,
@@ -672,36 +567,34 @@ fn ShellRoot() -> impl IntoElement {
             form::apply_immersive(&shell_form, reading, false, &stage);
         }
     });
-    let import_apple = {
-        let catalog = catalog.clone();
-        let epoch = epoch.clone();
-        move || {
-            stream_import(
+    let import_peer = {
+        let imports = imports.clone();
+        move |peer| match peer {
+            form::Peer::AppleBooks => stream_import(
                 app_owner,
                 catalog,
-                epoch,
+                imports.clone(),
                 apple_scope(),
                 SourceName::AppleBooks,
-            );
-        }
-    };
-    let import_calibre = {
-        let catalog = catalog.clone();
-        let epoch = epoch.clone();
-        move || {
-            if let Some(scope) = calibre_scope() {
-                stream_import(app_owner, catalog, epoch, scope, SourceName::Calibre);
-                return;
+            ),
+            form::Peer::Calibre => {
+                if let Some(scope) = calibre_scope() {
+                    stream_import(
+                        app_owner,
+                        catalog,
+                        imports.clone(),
+                        scope,
+                        SourceName::Calibre,
+                    );
+                } else {
+                    apply_chosen(app_owner, &catalog, &imports);
+                }
             }
-            apply_chosen(app_owner, &catalog, &epoch);
+            form::Peer::AddFolder => apply_chosen(app_owner, &catalog, &imports),
         }
-    };
-    let import_folder = {
-        let catalog = catalog.clone();
-        let epoch = epoch.clone();
-        move || apply_chosen(app_owner, &catalog, &epoch)
     };
     let history = signal(settings::load_history(&settings::path()));
+    form::next::install(history);
     let source_menu = signal(false);
     let reading_query = signal(String::new());
     let shell_library = signal(shelf::project(
@@ -712,9 +605,20 @@ fn ShellRoot() -> impl IntoElement {
     effect({
         let visit = visit.clone();
         let history = history.clone();
+        let imports = imports.clone();
+        let last_read = std::cell::RefCell::new(None);
         move || {
-            if visit.get().surface == visit::Surface::Library {
-                history.set(settings::load_history(&settings::path()));
+            let current = visit.get();
+            if current.surface == visit::Surface::Library {
+                let rows = settings::load_history(&settings::path());
+                if let Some(path) = last_read.take() {
+                    if rows.iter().any(|row| row.path == path) {
+                        imports.opened(app_owner, catalog, PathBuf::from(path));
+                    }
+                }
+                history.set(rows);
+            } else {
+                last_read.replace(Some(current.path));
             }
         }
     });
@@ -752,8 +656,6 @@ fn ShellRoot() -> impl IntoElement {
     listen_for_opens(arrival);
     effect({
         let catalog = catalog.clone();
-        let shell_selected = shell_selected.clone();
-        let shell_library = shell_library.clone();
         let history = history.clone();
         move || {
             let _tick = history.get();
@@ -779,11 +681,14 @@ fn ShellRoot() -> impl IntoElement {
         }
     });
     if std::env::var("SUPERREADER_FORM_FIXTURE").ok().as_deref() == Some("1") {
+        // This composition includes a seeded conversation. Exercise the
+        // expanded layout through the same command as the panel button.
+        shell_form.set(form::step(form::launch(), form::Command::TogglePanel));
         if let Some(root) = env_path("SUPERREADER_LIBRARY") {
             stream_import(
                 app_owner,
                 catalog.clone(),
-                epoch.clone(),
+                imports.clone(),
                 root_scope(root),
                 SourceName::AppleBooks,
             );
@@ -792,7 +697,7 @@ fn ShellRoot() -> impl IntoElement {
             stream_import(
                 app_owner,
                 catalog.clone(),
-                epoch.clone(),
+                imports.clone(),
                 root_scope(root),
                 SourceName::Calibre,
             );
@@ -801,11 +706,13 @@ fn ShellRoot() -> impl IntoElement {
             stream_import(
                 app_owner,
                 catalog.clone(),
-                epoch.clone(),
+                imports.clone(),
                 root_scope(root),
                 SourceName::Folder("~/Books".into()),
             );
         }
+    } else if shell_on {
+        sources::restore(app_owner, catalog, imports.clone());
     }
     let agent_registry = agent_bridge::mount_without_appearance(agent_bridge::BridgeHandles {
         shell_on,
@@ -920,13 +827,10 @@ fn ShellRoot() -> impl IntoElement {
                 move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
             },
             {
-                let title = title.clone();
-                let variant = variant.clone();
-                let title_opacity = title_opacity.clone();
-                let title_rest = title_rest.clone();
-                let title_hover = title_hover.clone();
-                let chrome_shared = chrome_shared.clone();
                 move || {
+                    if shell_on {
+                        return form::quiet::book_title(title, title_opacity, shell_chrome);
+                    }
                     view()
                         .h(px(44.0))
                         .px_4()
@@ -936,9 +840,6 @@ fn ShellRoot() -> impl IntoElement {
                         .justify_between()
                         .opacity(title_opacity)
                         .on_mouse_enter({
-                            let title_opacity = title_opacity.clone();
-                            let title_hover = title_hover.clone();
-                            let chrome_shared = chrome_shared.clone();
                             move |_: &MouseEvent| {
                                 if !chrome_shared.get() {
                                     title_hover.set(true);
@@ -947,10 +848,6 @@ fn ShellRoot() -> impl IntoElement {
                             }
                         })
                         .on_mouse_leave({
-                            let title_opacity = title_opacity.clone();
-                            let title_rest = title_rest.clone();
-                            let title_hover = title_hover.clone();
-                            let chrome_shared = chrome_shared.clone();
                             move |_: &MouseEvent| {
                                 if !chrome_shared.get() {
                                     title_hover.set(false);
@@ -975,6 +872,17 @@ fn ShellRoot() -> impl IntoElement {
             view()
                 .flex_1()
                 .relative()
+                .on_layout({
+                    // The shell mounts before reader.stage can publish its first native event.
+                    let window = shell_window.clone();
+                    move |bounds: &Bounds<Points>| {
+                        let width = f64::from(bounds.size.width.0);
+                        let height = f64::from(bounds.size.height.0);
+                        if width > 1.0 && height > 1.0 {
+                            window.set(form::Window { width, height });
+                        }
+                    }
+                })
                 .child(
                     native("reader.stage")
                         .element_ref(&stage)
@@ -1062,6 +970,10 @@ fn ShellRoot() -> impl IntoElement {
                                 history.set(settings::load_history(&settings::path()));
                                 let page = event.data["page"].as_u64().unwrap_or(0) as u32;
                                 let pages = event.data["pages"].as_u64().unwrap_or(0) as u32;
+                                turns.set(form::quiet::Turns {
+                                    back: event.data["can_back"] == true,
+                                    next: event.data["can_next"] == true,
+                                });
                                 if pages > 0 {
                                     let mut current = visit.get();
                                     if current.surface == visit::Surface::Reading
@@ -1207,9 +1119,7 @@ fn ShellRoot() -> impl IntoElement {
                         let shell_window = shell_window.clone();
                         let shell_chrome = shell_chrome.clone();
                         let shell_library = shell_library.clone();
-                        let import_apple = import_apple.clone();
-                        let import_calibre = import_calibre.clone();
-                        let import_folder = import_folder.clone();
+                        let import_peer = import_peer.clone();
                         let stage = stage.clone();
                         let history = history.clone();
                         let source_menu = source_menu.clone();
@@ -1247,28 +1157,17 @@ fn ShellRoot() -> impl IntoElement {
                                 ease_open,
                                 search_query,
                                 Some(stage.clone()),
-                                move |peer| match peer {
-                                    form::Peer::AppleBooks => import_apple(),
-                                    form::Peer::Calibre => import_calibre(),
-                                    form::Peer::AddFolder => import_folder(),
-                                },
+                                import_peer.clone(),
                                 move |path, from| {
-                                    // The headless runner never builds the native stage, so
-                                    // the open command does not write history there. Record
-                                    // the click here, then let the stage replace the row
-                                    // with the real page and total when it opens.
-                                    let settings_path = settings::path();
-                                    let page = settings::resume_page(&settings_path, &path);
-                                    let _ = settings::record_open(
-                                        &settings_path,
-                                        &path,
-                                        page,
-                                        None,
-                                        next_opened_at(&settings_path),
-                                    );
+                                    if !ready_book(&path) {
+                                        notice_open.set(visit::OPEN_REFUSAL.to_string());
+                                        return;
+                                    }
+                                    let page = settings::resume_page(&settings::path(), &path);
+                                    record_simulated_open(&path, page);
                                     notice_open.set(String::new());
-                                    // Which tile was pressed. Its place comes from the shelf
-                                    // picture, including a press after the form is already the page.
+                                    // Immersion removes the library immediately. Fade in the page
+                                    // without keeping a second copy of the shelf above the stage.
                                     shelf_pass::note_shelf(form_open.get());
                                     form::show_reading(&form_open);
                                     let mut current = visit_open.get();
@@ -1277,13 +1176,21 @@ fn ShellRoot() -> impl IntoElement {
                                         &visit_open,
                                         visit::open_cover(&current, &path, page),
                                     );
-                                    shelf_pass::intend_reading(&path, Some(from));
+                                    shelf_pass::intend_reading(&path, None);
                                     note_shelf_flags(&visit_open, &body_open, &shelf_flag);
                                     if let Some(name) = cover_title(&library_open.get(), &path) {
                                         title_open.set(name);
                                     }
                                     variant_open.set(String::new());
-                                    stage_open.command("open", json!(path));
+                                    stage_open.command(
+                                        "open",
+                                        match from {
+                                            form::CoverFrom::Note(id) => {
+                                                json!({"path":path,"note":id})
+                                            }
+                                            _ => json!(path),
+                                        },
+                                    );
                                     history_open.set(settings::load_history(&settings::path()));
                                 },
                             )
@@ -1295,15 +1202,7 @@ fn ShellRoot() -> impl IntoElement {
             {
                 let visit = visit.clone();
                 let shelf_on = shelf_on.clone();
-                let shell_form = shell_form.clone();
-                move || {
-                    visit::show_reading_chrome(
-                        shell_on,
-                        visit.get().surface,
-                        shelf_on.get(),
-                        matches!(shell_form.get(), form::Form::Immersive),
-                    )
-                }
+                move || visit::show_reading_chrome(shell_on, visit.get().surface, shelf_on.get())
             },
             {
                 let shell_form = shell_form.clone();
@@ -1313,9 +1212,7 @@ fn ShellRoot() -> impl IntoElement {
                 let shell_library = shell_library.clone();
                 let source_menu = source_menu.clone();
                 let reading_query = reading_query.clone();
-                let import_apple = import_apple.clone();
-                let import_calibre = import_calibre.clone();
-                let import_folder = import_folder.clone();
+                let import_peer = import_peer.clone();
                 let stage = stage.clone();
                 let visit = visit.clone();
                 let margin_note = margin_note.clone();
@@ -1333,6 +1230,7 @@ fn ShellRoot() -> impl IntoElement {
                     let ease_chrome = ease_chrome.clone();
                     form::reading_chrome(
                         shell_form,
+                        title_opacity,
                         shell_selected,
                         shell_window,
                         shell_chrome,
@@ -1340,11 +1238,7 @@ fn ShellRoot() -> impl IntoElement {
                         source_menu,
                         reading_query,
                         ease_chrome,
-                        move |peer| match peer {
-                            form::Peer::AppleBooks => import_apple(),
-                            form::Peer::Calibre => import_calibre(),
-                            form::Peer::AddFolder => import_folder(),
-                        },
+                        import_peer.clone(),
                         move || {
                             apply_leave(
                                 &visit_back,
@@ -1373,26 +1267,41 @@ fn ShellRoot() -> impl IntoElement {
                 let ease = ease_tick.clone();
                 let live = margin_live.clone();
                 let hold = margin_hold.clone();
-                let fault = margin_fault.clone();
-                let note = margin_note.clone();
-                let gen = margin_gen.clone();
-                let measures = margin_measures.clone();
-                let column = column.clone();
                 move || {
-                    form::reading_margin(
-                        form.clone(),
-                        window.clone(),
-                        chrome.clone(),
-                        stage.clone(),
-                        ease.clone(),
-                        live.clone(),
-                        hold.clone(),
-                        fault.clone(),
-                        note.clone(),
-                        gen.clone(),
-                        measures.clone(),
-                        column.clone(),
-                    )
+                    let stage = stage.clone();
+                    let layout = form::quiet::editor_layout(margin_note, column);
+                    dynamic(move || {
+                        layout();
+                        let _ = (
+                            form.get(),
+                            window.get(),
+                            chrome.get(),
+                            ease.get(),
+                            live.get(),
+                            hold.get(),
+                            margin_gen.get(),
+                            margin_measures.get(),
+                            turns.get(),
+                        );
+                        untracked(|| {
+                            form::reading_margin(
+                                form.clone(),
+                                window.clone(),
+                                chrome.clone(),
+                                stage.clone(),
+                                ease.clone(),
+                                live.clone(),
+                                hold.clone(),
+                                margin_fault,
+                                margin_note,
+                                margin_gen,
+                                margin_measures,
+                                column,
+                                title_opacity,
+                                turns,
+                            )
+                        })
+                    })
                 }
             },
         ))
@@ -1415,16 +1324,7 @@ fn ShellRoot() -> impl IntoElement {
             {
                 let left = left.clone();
                 let right = right.clone();
-                move || {
-                    view()
-                        .h(px(36.0))
-                        .px_4()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(text(move || left.get()).text_size(px(13.0)))
-                        .child(text(move || right.get()).text_size(px(13.0)))
-                }
+                move || form::quiet::footer(left, right, shell_form, shell_on)
             },
         ))
 }
@@ -1502,14 +1402,7 @@ fn receive_file(
         title.set(name.to_string());
     }
     variant.set(String::new());
-    let settings_path = settings::path();
-    let _ = settings::record_open(
-        &settings_path,
-        path,
-        *page,
-        None,
-        next_opened_at(&settings_path),
-    );
+    record_simulated_open(path, *page);
     commit_visit(visit, visit::apply_file_open(&current, &open));
     match visit::stage_open(&open, stage.node().is_some()) {
         visit::StageOpen::Command => stage.command("open", json!(path)),
@@ -1954,17 +1847,11 @@ mod launch_tests {
             assert_eq!(store.resume().offset, 12);
 
             form::show_reading(&form);
-            assert!(!form::immersive_on());
-            assert!(matches!(
-                form.get(),
-                form::Form::PageAndPanel {
-                    sidebar: form::Presence::Hidden,
-                    margin: form::Presence::Hidden,
-                }
-            ));
+            assert!(form::immersive_on());
+            assert_eq!(form.get(), form::Form::Immersive);
+            assert!(crate::ease::immersive_landed());
             assert_eq!(store.resume().page, 4);
 
-            assert_eq!(toggle(&form, &visit), Some(true));
             assert_eq!(toggle(&form, &visit), Some(false));
             assert!(matches!(
                 form.get(),
@@ -2029,8 +1916,11 @@ mod launch_tests {
                 ),
                 None
             );
+            assert_eq!(form.get(), form::launch());
+            assert_eq!(visit.get().surface, Surface::Library);
+            crate::commit_visit(&visit, visit::open_cover(&visit.get(), book, 4));
+            form::show_reading(&form);
             assert_eq!(form.get(), form::Form::Immersive);
-            assert_eq!(visit.get().surface, Surface::Reading);
             assert_eq!(visit.get().page, 4);
 
             assert_eq!(
@@ -2054,6 +1944,7 @@ mod launch_tests {
             assert!(form::margin_chrome(form.get()));
             assert_eq!(visit.get().surface, Surface::Reading);
             assert_eq!(visit.get().page, 4);
+            crate::ease::advance(crate::ease::EASE_MS);
             let column = drawn(818.0, 800.0);
             let hidden = form::page_frame(818.0, 800.0, false, false);
             assert!((hidden.card.w - column.card.w - form::MARGIN_W).abs() < 0.1);
@@ -2102,7 +1993,6 @@ mod launch_tests {
             assert_eq!(
                 sent.0.borrow().as_slice(),
                 [
-                    ("immersive".to_string(), true),
                     ("immersive".to_string(), true),
                     ("immersive".to_string(), false),
                     ("immersive".to_string(), true),

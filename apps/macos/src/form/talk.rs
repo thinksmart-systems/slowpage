@@ -1,0 +1,473 @@
+//! A shelf conversation is transient and independent from annotation threads.
+use super::*;
+
+#[derive(Clone, Copy)]
+pub(super) struct Talk {
+    owner: Owner,
+    draft: Signal<String>,
+    messages: Signal<Vec<ChatLine>>,
+    busy: Signal<bool>,
+    failed: Signal<bool>,
+    reset: Signal<bool>,
+}
+
+pub(crate) fn install() {
+    provide_context(Talk {
+        owner: Owner::current(),
+        draft: signal(String::new()),
+        messages: signal(vec![]),
+        busy: signal(false),
+        failed: signal(false),
+        reset: signal(false),
+    });
+}
+
+pub(super) fn clear() {
+    if let Some(talk) = use_context::<Talk>() {
+        if !talk.busy.get() {
+            talk.draft.set(String::new());
+            talk.messages.set(vec![]);
+            talk.reset.set(true);
+            talk.failed.set(false);
+        }
+    }
+}
+
+fn send(talk: Talk, book: &str) {
+    let question = talk.draft.get().trim().to_owned();
+    if question.is_empty() || talk.busy.get() {
+        return;
+    }
+    let mut transcript = talk.messages.get();
+    transcript.push(ChatLine {
+        kind: "user".into(),
+        text: question.clone(),
+    });
+    let messages=transcript.iter().skip(transcript.len().saturating_sub(12)).map(|m|serde_json::json!({"speaker":m.kind,"text":m.text.chars().take(2400).collect::<String>()})).collect::<Vec<_>>();
+    let payload = serde_json::json!({"book":book,"conversation":messages}).to_string();
+    talk.busy.set(true);
+    talk.failed.set(false);
+    talk.messages.set(transcript);
+    talk.draft.set(String::new());
+    talk.owner.run(|| {
+        spawn(async move {
+            let reply = blocking(move || crate::alan::discuss(payload)).await;
+            let Some(mut rows) = talk.messages.try_get() else {
+                return;
+            };
+            if let Ok(Ok(answer)) = reply {
+                rows.push(ChatLine {
+                    kind: "assistant".into(),
+                    text: answer,
+                });
+            } else {
+                rows.pop();
+                talk.failed.set(true);
+                if talk.draft.get().is_empty() {
+                    talk.draft.set(question);
+                }
+            }
+            talk.messages.set(rows);
+            talk.busy.set(false);
+        })
+    });
+}
+
+fn introduction(subject: Option<&CoverCard>) -> AnyElement {
+    let mut group = view().flex().flex_col().pt(px(24.)).gap(px(14.));
+    if let Some(book) = subject {
+        let mut caption = view()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                text(book.title.clone())
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(20.))
+                    .line_height(px(25.))
+                    .text_color(ink())
+                    .number_of_lines(3),
+            );
+        if !book.author.is_empty() {
+            caption = caption.child(fit_text(
+                book.author.clone(),
+                13.,
+                FontWeight::NORMAL,
+                icon_ink(),
+                0.,
+            ));
+        }
+        group = group.child(
+            view()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(16.))
+                .tooltip(text(book.title.clone()))
+                .child(cover_art(book, 64., 96.))
+                .child(caption),
+        );
+    }
+    let notice = if subject.is_some() {
+        "发送时会附上书名和本次对话。退出应用后，Slowpage 不保留对话。"
+    } else {
+        "发送时只附上本次对话。退出应用后，Slowpage 不保留对话。"
+    };
+    group
+        .child(view().w_full().h(px(1.)).bg(wash(0.15)))
+        .child(
+            text(notice)
+                .text_size(px(12.5))
+                .line_height(px(20.))
+                .text_color(rgb(crate::tokens::CITE).to_hsla()),
+        )
+        .into_element()
+}
+
+pub(super) fn thread(library: &LibraryIn) -> AnyElement {
+    let Some(talk) = use_context::<Talk>() else {
+        return view().into_element();
+    };
+    let prior = library.chat.clone();
+    let subject = library.continue_reading.first().cloned();
+    let stocked = !library.covers.is_empty();
+    dynamic(move || {
+        let mut column = view()
+            .w_full()
+            .flex()
+            .flex_col()
+            .px(px(crate::tokens::CHAT_PAD_X))
+            .pt(px(crate::tokens::CONV_PT))
+            .gap(px(crate::tokens::CONV_GAP));
+        let current = talk.messages.get();
+        if current.is_empty() && (prior.is_empty() || talk.reset.get()) {
+            column = column.child(introduction(subject.as_ref()));
+            if stocked {
+                let path = subject
+                    .as_ref()
+                    .and_then(|b| b.open_path.clone())
+                    .unwrap_or_default();
+                column = column.child(
+                    view()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .child(text("想换一本？").text_size(px(13.)).text_color(icon_ink()))
+                        .child(view().flex_1())
+                        .child(next::entry(path)),
+                );
+            }
+        }
+        if !talk.reset.get() {
+            for row in &prior {
+                column = column.child(chat_line(row));
+            }
+        }
+        for row in &current {
+            column = column.child(chat_line(row));
+        }
+        if talk.busy.get() {
+            column = column.child(text("Alan 正在思考…").text_size(px(13.0)));
+        }
+        if talk.failed.get() {
+            column =
+                column.child(text("Alan 暂时不可用，请检查默认连接后重试。").text_size(px(13.0)));
+        }
+        scroll()
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0))
+            .mb(px(crate::tokens::COMPOSER_CLEAR))
+            .scrollable(true)
+            .child(column)
+    })
+    .into_element()
+}
+
+pub(super) fn composer(book: &str) -> AnyElement {
+    let Some(talk) = use_context::<Talk>() else {
+        return view().into_element();
+    };
+    let submit = book.to_owned();
+    let press = submit.clone();
+    let submit_btn = dynamic(move || {
+        let enabled = !talk.busy.get() && !talk.draft.get().trim().is_empty();
+        let mut button = view()
+            .size(px(crate::tokens::SEND))
+            .rounded(px(crate::tokens::SEND / 2.0))
+            .bg(if enabled {
+                rgb(masthead::ORANGE).to_hsla()
+            } else {
+                wash(0.12)
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .accessible(true)
+            .role(AccessibilityRole::Button)
+            .label("发送");
+        if enabled {
+            let book = press.clone();
+            button = button.on_press(move || send(talk, &book));
+        } else {
+            button = button.accessibility_state(library::inactive());
+        }
+        if let Some(path) = crate::icons::glyph_ink("arrow-up", "FFFFFF") {
+            button = button.child(image(path).size(px(crate::tokens::SEND_ICON)));
+        }
+        button
+    });
+    let mut tools = view()
+        .mt(px(crate::tokens::COMPOSER_ROW_MT))
+        .h(px(crate::tokens::COMPOSER_CONTROL))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(crate::tokens::COMPOSER_ROW_GAP));
+    if !book.is_empty() {
+        tools = tools.child(scope_chip(book));
+    }
+    let tools = tools
+        .child(view().flex_1().min_w(px(0.0)))
+        .child(submit_btn);
+    remember_font(
+        "问 Alan…",
+        crate::tokens::BODY_SIZE,
+        crate::tokens::BODY_WEIGHT,
+    );
+    view()
+        .absolute()
+        .left(px(crate::tokens::COMPOSER_INSET))
+        .right(px(crate::tokens::COMPOSER_INSET))
+        .bottom(px(crate::tokens::COMPOSER_INSET))
+        .rounded(px(crate::tokens::COMPOSER_RADIUS))
+        .p(px(crate::tokens::COMPOSER_PAD))
+        .bg(rgb(crate::tokens::CARD).to_hsla())
+        .shadow(crate::tokens::composer_shadows())
+        .child(
+            nsh_core::element::input()
+                .key("shelf-ask")
+                .w_full()
+                .h(px(26.0))
+                .text_size(px(crate::tokens::BODY_SIZE))
+                .text_color(ink())
+                .placeholder_color(icon_ink())
+                .placeholder("问 Alan…")
+                .accessible(true)
+                .label("问 Alan…")
+                .value(move || talk.draft.get())
+                .on_change(move |text: &str| talk.draft.set(text.to_owned()))
+                .submit_behavior(SubmitBehavior::Submit)
+                .on_submit(move |text: &str| {
+                    talk.draft.set(text.to_owned());
+                    send(talk, &submit);
+                }),
+        )
+        .child(tools)
+        .into_element()
+}
+
+pub(super) fn pane(
+    rect: Option<Rect>,
+    form: Signal<Form>,
+    library: &LibraryIn,
+    stage: Option<ElementRef>,
+) -> AnyElement {
+    let chip = library
+        .continue_reading
+        .first()
+        .map(|card| card.title.clone())
+        .unwrap_or_default();
+    let mut pane = view().w(px(CHAT_W as f32)).h_full().flex().flex_col();
+    if let Some(rect) = rect {
+        pane = pane
+            .absolute()
+            .left(px(rect.x as f32))
+            .top(px(rect.y as f32))
+            .w(px(rect.w as f32))
+            .h(px(rect.h as f32));
+    }
+    pane.child(chat_head(form, stage))
+        .child(thread(library))
+        .child(composer(&chip))
+        .into_element()
+}
+
+fn chat_head(form: Signal<Form>, stage: Option<ElementRef>) -> AnyElement {
+    view()
+        .h(px(crate::tokens::CHAT_HEAD_H))
+        .px(px(crate::tokens::CHAT_PAD_X))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(crate::tokens::CHAT_HEAD_GAP))
+        .child(glyph_box(
+            "slowpage",
+            false,
+            crate::tokens::AVATAR,
+            Some("FF4D00"),
+        ))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .flex_row()
+                .items_baseline()
+                .gap(px(crate::tokens::NAME_GAP))
+                .child(view().flex_shrink(1.0).min_w(px(0.0)).child(fit_text(
+                    "Alan".to_string(),
+                    crate::tokens::ALAN_SIZE,
+                    crate::tokens::NAME_WEIGHT,
+                    ink(),
+                    crate::tokens::BODY_TRACK_EM,
+                )))
+                .child(view().flex_1().min_w(px(0.0)).child(fit_text(
+                    "阅读对话".to_string(),
+                    crate::tokens::SUB_SIZE,
+                    crate::tokens::BODY_WEIGHT,
+                    quiet(),
+                    crate::tokens::BODY_TRACK_EM,
+                ))),
+        )
+        .child(
+            view()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(crate::tokens::TOOL_CLUSTER_GAP))
+                .child(icon_button("edit", "新对话", crate::tokens::PANEL_ICON))
+                .child(panel_toggle_button(
+                    form,
+                    false,
+                    true,
+                    stage,
+                    crate::tokens::chrome_row(chrome_off()),
+                )),
+        )
+        .into_element()
+}
+
+fn icon_button(name: &str, label: &str, size: f32) -> AnyElement {
+    let mut button = view()
+        .w(px(crate::tokens::TOGGLE_SIZE))
+        .h(px(crate::tokens::TOGGLE_SIZE))
+        .rounded(px(crate::tokens::TOGGLE_RADIUS))
+        .flex()
+        .items_center()
+        .justify_center()
+        .accessible(true)
+        .label(label.to_string())
+        .role(AccessibilityRole::Button)
+        .hover(|s| s.bg(wash(0.06)))
+        .active(|s| s.opacity(0.65))
+        .on_press(clear)
+        .tooltip(text("新对话"));
+    if let Some(path) = crate::icons::glyph_ink(name, "6E6E73") {
+        button = button.child(image(path).size(px(size)));
+    }
+    button.into_element()
+}
+
+fn chat_line(line: &ChatLine) -> AnyElement {
+    match line.kind.as_str() {
+        "time" => view()
+            .flex()
+            .justify_center()
+            .child(line!(
+                line.text.clone(),
+                crate::tokens::TIME_RULE_SIZE,
+                crate::tokens::BODY_WEIGHT,
+                faint(),
+                crate::tokens::BODY_TRACK_EM
+            ))
+            .into_element(),
+        "user" => view()
+            .flex()
+            .flex_row()
+            .justify_end()
+            .child(
+                view()
+                    .max_w(px(crate::tokens::BUBBLE_MAX))
+                    .rounded(px(crate::tokens::BUBBLE_RADIUS))
+                    .px(px(crate::tokens::BUBBLE_PX))
+                    .py(px(crate::tokens::BUBBLE_PY))
+                    .bg(rgb(crate::tokens::CARD).to_hsla())
+                    .shadow(crate::tokens::bubble_shadows())
+                    .child(line!(
+                        line.text.clone(),
+                        crate::tokens::MSG_SIZE,
+                        crate::tokens::BODY_WEIGHT,
+                        ink(),
+                        crate::tokens::BODY_TRACK_EM
+                    )),
+            )
+            .into_element(),
+        "chips" => {
+            let mut row = view()
+                .w_full()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .gap(px(crate::tokens::CHIP_GAP));
+            for chip in line.text.split('\n').filter(|chip| !chip.is_empty()) {
+                row = row.child(
+                    view()
+                        .rounded(px(crate::tokens::CHIP_RADIUS))
+                        .px(px(crate::tokens::CHIP_PX))
+                        .py(px(crate::tokens::CHIP_PY))
+                        .bg(hsla(0.0, 0.0, 1.0, 0.55))
+                        .shadow(crate::tokens::chip_shadows())
+                        .child(line!(
+                            chip.to_string(),
+                            crate::tokens::CHIP_SIZE,
+                            crate::tokens::BODY_WEIGHT,
+                            rgb(crate::tokens::CHIP_INK).to_hsla(),
+                            crate::tokens::BODY_TRACK_EM
+                        )),
+                );
+            }
+            row.into_element()
+        }
+        _ => line!(
+            line.text.clone(),
+            crate::tokens::MSG_SIZE,
+            crate::tokens::BODY_WEIGHT,
+            ink(),
+            crate::tokens::BODY_TRACK_EM
+        )
+        .into_element(),
+    }
+}
+
+fn scope_chip(book: &str) -> AnyElement {
+    let natural = scope_chip_width(book);
+    let width = natural.min(chip_limit(CHAT_W as f32));
+    view()
+        .w(px(width))
+        .h(px(crate::tokens::COMPOSER_CONTROL))
+        .flex_shrink(0.0)
+        .rounded(px(crate::tokens::SCOPE_RADIUS))
+        .px(px(crate::tokens::SCOPE_PX))
+        .gap(px(crate::tokens::SCOPE_GAP))
+        .flex()
+        .flex_row()
+        .items_center()
+        .bg(rgb(crate::tokens::SCOPE_BG).to_hsla())
+        .child(glyph_box(
+            "book-open",
+            false,
+            crate::tokens::SOURCE_GLYPH,
+            Some("6E6E73"),
+        ))
+        .child(view().flex_1().min_w(px(0.0)).child(fit_text(
+            book.to_string(),
+            crate::tokens::SUB_SIZE,
+            crate::tokens::BODY_WEIGHT,
+            icon_ink(),
+            crate::tokens::BODY_TRACK_EM,
+        )))
+        .into_element()
+}

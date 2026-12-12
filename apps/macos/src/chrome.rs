@@ -101,6 +101,7 @@ pub struct Runtime {
     traffic: RefCell<Option<TrafficLights>>,
     chrome_fade: Cell<crate::reading::ChromeFade>,
     chrome_gen: Cell<u64>,
+    fade_frame: Cell<Option<(i32, i32, i32, i32)>>,
     chrome_cut: Cell<bool>,
     chrome_tick: Cell<Option<Instant>>,
     sent_lights: Cell<f64>,
@@ -159,6 +160,7 @@ impl Default for Runtime {
             traffic: RefCell::new(None),
             chrome_fade: Cell::new(crate::reading::ChromeFade::hidden()),
             chrome_gen: Cell::new(0),
+            fade_frame: Cell::new(None),
             chrome_cut: Cell::new(false),
             chrome_tick: Cell::new(None),
             sent_lights: Cell::new(f64::NAN),
@@ -178,10 +180,6 @@ impl Runtime {
         self.chrome_gen.set(self.chrome_gen.get().wrapping_add(1));
         self.lights.set(0.0);
         self.sent_lights.set(f64::NAN);
-    }
-
-    pub fn resize_chrome(&self) {
-        self.chrome_gen.set(self.chrome_gen.get().wrapping_add(1));
     }
 
     pub fn lights_changed(&self, alpha: f64) -> bool {
@@ -489,7 +487,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
             }
         }
         rt.full.set(true);
-        sync_hud_plates(window);
+        crate::material::sync_hud_plates(window);
         write_json(window, rt, true);
         return;
     }
@@ -600,35 +598,8 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
     if let Some(measured) = measure_traffic_bar(window) {
         *rt.traffic.borrow_mut() = Some(measured);
     }
-    sync_hud_plates(window);
+    crate::material::sync_hud_plates(window);
     write_json(window, rt, false);
-}
-
-fn sync_hud_plates(window: &NSWindow) {
-    for (anchor, plate, slot) in [
-        (
-            "slowpage.anchor.menu",
-            "slowpage.plate.menu",
-            crate::material::Slot::Menu,
-        ),
-        (
-            "slowpage.anchor.drawer",
-            "slowpage.plate.drawer",
-            crate::material::Slot::Drawer,
-        ),
-        (
-            "slowpage.anchor.immersive",
-            "slowpage.plate.immersive",
-            crate::material::Slot::ImmersiveButton,
-        ),
-        (
-            "slowpage.anchor.margin",
-            "slowpage.plate.margin",
-            crate::material::Slot::MarginToggle,
-        ),
-    ] {
-        crate::material::sync_anchor_plate(window, anchor, plate, slot);
-    }
 }
 
 pub fn paint_paper_layer(view: &AnyObject) {
@@ -1179,9 +1150,8 @@ fn file_flag(path: impl AsRef<std::path::Path>) -> Option<bool> {
 }
 
 fn note_immersive(rt: &Runtime) {
-    let Some(want) = file_flag(crate::verify_session::ipc_path("bar-immersive")) else {
-        return;
-    };
+    let want = file_flag(crate::verify_session::ipc_path("bar-immersive"))
+        .unwrap_or_else(crate::form::immersive_on);
     if rt.immersive.get() != want {
         rt.immersive.set(want);
         rt.mark_bar_dirty();
@@ -1473,50 +1443,8 @@ fn apply_frame(window: &NSWindow, screen: &NSScreen, frame: &Frame, animate: boo
     );
 }
 
-fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
-    let now = Instant::now();
-    let dt = rt
-        .chrome_tick
-        .get()
-        .map(|then| {
-            let ms = now.saturating_duration_since(then).as_millis();
-            u32::try_from(ms).unwrap_or(u32::MAX)
-        })
-        .unwrap_or(0);
-    rt.chrome_tick.set(Some(now));
-    let sample = crate::reading::ChromeSample {
-        generation: rt.chrome_gen.get(),
-        pointer_at_top: near_top(window),
-        focused: window.isKeyWindow(),
-        dt_ms: dt,
-        cut: rt.chrome_cut.replace(false),
-    };
-    let clock = if crate::material::reduce_motion() {
-        crate::reading::snap_chrome(rt.chrome_fade.get(), sample)
-    } else {
-        crate::reading::step_chrome(rt.chrome_fade.get(), sample)
-    };
-    rt.chrome_fade.set(clock);
-    f64::from(clock.alpha)
-}
-
-fn hover_target(window: &NSWindow) -> f64 {
-    if near_top(window) {
-        1.0
-    } else {
-        0.0
-    }
-}
-
-fn near_top(window: &NSWindow) -> bool {
-    let mouse = objc2_app_kit::NSEvent::mouseLocation();
-    let frame = window.frame();
-    let top = frame.origin.y + frame.size.height;
-    mouse.x >= frame.origin.x
-        && mouse.x <= frame.origin.x + frame.size.width
-        && mouse.y <= top
-        && mouse.y >= top - 56.0
-}
+mod fade;
+use fade::{hover_target, near_top, reading_chrome_alpha};
 
 fn approach(current: f64, target: f64) -> f64 {
     let delta = (target - current).clamp(-0.25, 0.25);

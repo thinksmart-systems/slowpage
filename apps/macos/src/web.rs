@@ -864,6 +864,7 @@ struct Slot {
     shown_handler: Retained<WebHandler>,
     inbox: Rc<RefCell<Inbox>>,
     scripted: bool,
+    arrival: Option<chapter::Arrival>,
 }
 
 #[derive(Clone)]
@@ -957,6 +958,7 @@ impl WebChapter {
             shown_handler: handler.clone(),
             inbox: inbox.clone(),
             scripted: false,
+            arrival: None,
         }));
         let hooked = slot.clone();
         let hook: Rc<dyn Fn(&serde_json::Value)> = Rc::new(move |value| {
@@ -964,7 +966,9 @@ impl WebChapter {
                 on_link(&hooked, value);
                 return;
             }
-            note_shown(&hooked, value);
+            if !chapter::turn(&hooked, value) {
+                note_shown(&hooked, value);
+            }
         });
         handler.ivars().hook.replace(Some(hook));
         Ok(WebChapter {
@@ -1209,7 +1213,18 @@ impl WebChapter {
         let (web, _, href) = self.shown();
         eval(
             &web,
-            &crate::visit::release_command(delta, token),
+            &if token == 0 && delta != 0 && {
+                let slot = self.slot.borrow();
+                if delta < 0 {
+                    slot.shown_index > 0
+                } else {
+                    slot.shown_index + 1 < slot.spine.len()
+                }
+            } {
+                format!("window.spikeFollowEnd&&window.spikeFollowEnd({delta},0,true)")
+            } else {
+                crate::visit::release_command(delta, token)
+            },
             self.inbox.clone(),
             href,
             commit,
@@ -1252,6 +1267,7 @@ impl WebChapter {
         let (web, href) = {
             let mut slot = self.slot.borrow_mut();
             let href = slot.spine.get(index)?.clone();
+            slot.arrival = None;
             slot.shown_index = index;
             slot.shown_href = href.clone();
             let handler = slot.shown_handler.clone();
@@ -1781,55 +1797,5 @@ fn reset_restore_epoch(doc: u64) {
     });
 }
 
-/// Handle one scroll-wheel sample while an EPUB page is showing.
-/// True means the event was the page gesture and must not also reach the view.
-pub fn take_epub_wheel(phase: u64, momentum: u64, dx: f64, dy: f64) -> bool {
-    let Some(web) = SWIPE_SHOWN.with(|shown| shown.borrow().clone()) else {
-        return false;
-    };
-    let (page, pages) = web
-        .inbox
-        .borrow()
-        .pages
-        .map(|(page, pages)| (page as u32, pages as u32))
-        .unwrap_or((0, 0));
-    let effect = SESSION.with(|session| {
-        crate::visit::offer_while_reading(
-            &mut session.borrow_mut().reader.swipe,
-            crate::visit::WheelTick {
-                finger: crate::visit::finger_bits(phase),
-                momentum: momentum != 0,
-                dx,
-                dy,
-            },
-            page,
-            pages,
-            crate::ease::current(),
-        )
-    });
-    if !matches!(effect, crate::visit::WheelMove::Pass) {
-        spike_library::column::arm_nav(spike_library::column::NavIntent::Trackpad);
-    }
-    match effect {
-        crate::visit::WheelMove::Pass => false,
-        crate::visit::WheelMove::Swallow | crate::visit::WheelMove::Hold => true,
-        crate::visit::WheelMove::Follow(offset) => {
-            web.follow(offset);
-            true
-        }
-        crate::visit::WheelMove::Commit(delta) => {
-            let token =
-                SESSION.with(|session| session.borrow().reader.swipe.commit_token().unwrap_or(0));
-            web.release_swipe(delta, token);
-            true
-        }
-        crate::visit::WheelMove::Ease(delta) => {
-            web.release_swipe(delta, 0);
-            true
-        }
-        crate::visit::WheelMove::Cancel => {
-            web.release_swipe(0, 0);
-            true
-        }
-    }
-}
+mod chapter;
+pub use chapter::take_epub_wheel;

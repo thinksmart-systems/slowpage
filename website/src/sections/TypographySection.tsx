@@ -1,10 +1,9 @@
+import { Toggle, ToggleGroup } from '@ui-sdk/solid/toggle'
 import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
-import { GlassTabs } from 'solid-liquid-glass'
 
 import { FactLine } from '../components/FactLine'
-import { locale, t } from '../i18n'
+import { locale, say } from '../i18n'
 import type { LayoutMetrics, SetLine } from '../typeset/knuthPlass'
-import { useReveal } from '../utils/motion'
 
 type LangKey = 'en' | 'zh'
 type TrimKey = '32kai' | 'paperback' | 'trade'
@@ -14,7 +13,7 @@ type TrimSpec = {
   labelZh: string
   labelEn: string
   dimensions: string
-  measureClass: string
+  measure: string
 }
 
 const TRIMS: readonly TrimSpec[] = [
@@ -23,21 +22,21 @@ const TRIMS: readonly TrimSpec[] = [
     labelZh: '32 开',
     labelEn: 'Pocket',
     dimensions: '130 × 184 mm',
-    measureClass: 'max-w-[340px]',
+    measure: '340px',
   },
   {
     key: 'paperback',
     labelZh: '平装',
     labelEn: 'Paperback',
     dimensions: '129 × 198 mm',
-    measureClass: 'max-w-[430px]',
+    measure: '430px',
   },
   {
     key: 'trade',
     labelZh: '大开本',
     labelEn: 'Trade',
     dimensions: '140 × 216 mm',
-    measureClass: 'max-w-[500px]',
+    measure: '500px',
   },
 ]
 
@@ -162,7 +161,7 @@ function EnglishPage(props: {
         root = el
       }}
       lang="en"
-      class="sp-reading-en text-[18px] leading-[1.6] sm:text-[18px]"
+      class="sp-reading-en"
     >
       <Show when={props.mode === 'browser'}>
         <For each={EN_TEXT}>{(para) => <p class="sp-cmp-p sp-cmp-browser">{para}</p>}</For>
@@ -173,7 +172,7 @@ function EnglishPage(props: {
 
 function ChinesePage(props: { mode: 'browser' | 'slowpage' }) {
   return (
-    <div lang="zh-CN" class="sp-reading-zh text-[18px] leading-[1.8] sm:text-[18px]">
+    <div lang="zh-CN" class="sp-reading-zh">
       <For each={ZH_TEXT}>
         {(para) => <p class={`sp-cmp-p ${props.mode === 'browser' ? 'sp-cmp-zh-naive' : 'sp-cmp-zh-set'}`}>{para}</p>}
       </For>
@@ -188,8 +187,8 @@ function Page(props: {
   onMetrics?: (metrics: LayoutMetrics | null) => void
 }) {
   return (
-    <div class="px-5 pt-16 pb-10 sm:px-7 sm:pt-[72px] sm:pb-12">
-      <div class={`mx-auto w-full ${props.trim.measureClass}`}>
+    <div class="comparison-page">
+      <div style={{ "max-width": props.trim.measure }}>
         <Show when={props.lang === 'en'} fallback={<ChinesePage mode={props.mode} />}>
           <EnglishPage mode={props.mode} trim={props.trim.key} onMetrics={props.onMetrics} />
         </Show>
@@ -199,106 +198,39 @@ function Page(props: {
 }
 
 export function TypographySection() {
-  const [lang, setLang] = createSignal<LangKey>('en')
-  const [trimKey, setTrimKey] = createSignal<TrimKey>('32kai')
+  const [override, setLanguage] = createSignal<LangKey>()
+  const language = () => override() ?? locale()
+  const [trim, setTrim] = createSignal(TRIMS[1])
   const [metrics, setMetrics] = createSignal<LayoutMetrics | null>(null)
-
-  let headerRef: HTMLDivElement | undefined
-  const headerShown = useReveal(() => headerRef)
-
-  const notes = () => (lang() === 'en' ? t.typeNotesEn : t.typeNotesZh)
-  const activeTrim = () => TRIMS.find((item) => item.key === trimKey()) ?? TRIMS[0]
-
   const caption = () => {
-    const current = activeTrim()
-    const label = locale() === 'en' ? current.labelEn : current.labelZh
-    const base = [label, current.dimensions]
     const m = metrics()
-    if (lang() !== 'en' || !m) return base
-    const ws = formatWordSpacing(m.maxWordSpacing)
-    return locale() === 'en'
-      ? [...base, `${m.lines} lines`, `max word-spacing ${ws}`]
-      : [...base, `${m.lines} 行`, `最大词距微调 ${ws}`]
+    return [trim().dimensions, ...(language() === 'en' && m
+      ? [m.lines + say(' 行', ' lines'), say('最大词距微调 ', 'Max word adjustment ') + formatWordSpacing(m.maxWordSpacing)]
+      : [])]
   }
-
-  return (
-    <section id="typography" class="bg-[var(--sp-surface-studio)] px-5 py-24 sm:px-8 sm:py-32">
-      <div class="mx-auto max-w-[1120px]">
-        <div
-          ref={(el) => {
-            headerRef = el
-          }}
-          class="mx-auto max-w-2xl text-center"
-        >
-          <p data-shown={headerShown() ? 'true' : 'false'} style={{ '--sp-delay': '0ms' }} class="sp-reveal sp-eyebrow">
-            {t.typeEyebrow}
-          </p>
-          <h2
-            data-shown={headerShown() ? 'true' : 'false'}
-            style={{ '--sp-delay': '60ms' }}
-            class="sp-reveal sp-h2 mt-3"
-          >
-            {t.typeTitle}
-          </h2>
-          <p
-            data-shown={headerShown() ? 'true' : 'false'}
-            style={{ '--sp-delay': '120ms' }}
-            class="sp-reveal sp-lead mt-4"
-          >
-            {t.typeLead}
-          </p>
-        </div>
-
-        <div class="mt-12 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
-          <GlassTabs
-            aria-label={locale() === 'en' ? 'Language' : '语言'}
-            size="sm"
-            value={lang()}
-            onValueChange={(v) => setLang(v as LangKey)}
-            options={[
-              { value: 'en', label: t.typeLangEn },
-              { value: 'zh', label: t.typeLangZh },
-            ]}
-          />
-          <GlassTabs
-            aria-label={locale() === 'en' ? 'Book trim' : '书本开本'}
-            size="sm"
-            value={trimKey()}
-            onValueChange={(v) => setTrimKey(v as TrimKey)}
-            options={TRIMS.map((item) => ({
-              value: item.key,
-              label: locale() === 'en' ? item.labelEn : item.labelZh,
-            }))}
-          />
-        </div>
-
-        {/* Side by side: the same text, set by the browser and by the reader. */}
-        <div class="mx-auto mt-8 grid max-w-[1120px] overflow-hidden rounded-[24px] bg-white shadow-[var(--sp-sheet-shadow)] md:grid-cols-2">
-          <figure class="relative m-0">
-            <figcaption class="sp-compare-tag left-4 bg-[var(--sp-field-top)] text-[var(--sp-chip-ink)]">{t.typeLeft}</figcaption>
-            <Page mode="browser" lang={lang()} trim={activeTrim()} />
-          </figure>
-          <figure class="relative m-0 border-t border-black/[0.06] md:border-t-0 md:border-l">
-            <figcaption class="sp-compare-tag left-4 bg-[#FBEBE2] text-[#9A4317]">{t.typeRight}</figcaption>
-            <Page mode="slowpage" lang={lang()} trim={activeTrim()} onMetrics={setMetrics} />
-          </figure>
-        </div>
-
-        <p class="sp-tabular mx-auto mt-3.5 max-w-[1120px] text-center text-[13px] leading-[1.5] text-[var(--sp-ink-secondary)] [text-wrap:balance]">
-          <FactLine items={caption()} />
-        </p>
-
-        <ul class="mx-auto mt-8 grid max-w-[880px] gap-4 text-left sm:grid-cols-3 sm:gap-8 sm:text-center">
-          <For each={notes()}>
-            {(note) => (
-              <li class="text-[14px] leading-[1.55] text-[var(--sp-ink-secondary)] [text-wrap:balance]">
-                <span class="block font-semibold text-[var(--sp-ink)]">{note[0]}</span>
-                {note[1]}
-              </li>
-            )}
-          </For>
-        </ul>
-      </div>
-    </section>
-  )
+  return <details class="typesetting">
+    <summary>{say('对照中英文排印', 'Compare typesetting')}</summary>
+    <div class="settings">
+      <ToggleGroup class="options" aria-label={say('排印语言', 'Typesetting language')} deselectable={false}
+        value={[language()]} onValueChange={([lang]) => setLanguage(lang === 'zh' ? 'zh' : 'en')}>
+        <Toggle lang="zh-CN" value="zh">中文</Toggle>
+        <Toggle lang="en" value="en">English</Toggle>
+      </ToggleGroup>
+      <ToggleGroup class="options" aria-label={say('开本', 'Trim size')} deselectable={false}
+        value={[trim().key]} onValueChange={([key]) => setTrim(TRIMS.find(t => t.key === key) ?? trim())}>
+        <For each={TRIMS}>{item => <Toggle value={item.key}>{say(item.labelZh,item.labelEn)}</Toggle>}</For>
+      </ToggleGroup>
+    </div>
+    <div class="comparison">
+      <figure>
+        <figcaption>{say('浏览器默认', 'Browser default')}</figcaption>
+        <Page mode="browser" lang={language()} trim={trim()} />
+      </figure>
+      <figure>
+        <figcaption>Slowpage</figcaption>
+        <Page mode="slowpage" lang={language()} trim={trim()} onMetrics={setMetrics} />
+      </figure>
+    </div>
+    <p><FactLine items={caption()} /></p>
+  </details>
 }

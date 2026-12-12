@@ -249,14 +249,13 @@ pub fn raster(svg: &str, px: u32) -> Result<resvg::tiny_skia::Pixmap, String> {
     Ok(pixmap)
 }
 
-/// 16 and 32 point @1x. Strips fine cadence lines and ribbon details that blur
-/// below half a pixel, keeping the warm squircle and open turning pages crisp.
+/// Use the same mark at every size unless the artwork supplies optional details.
 pub fn small_variant(svg: &str) -> Result<String, String> {
     let start_mark = "<g id=\"detail-fine\">";
     let end_mark = "</g>";
-    let start = svg
-        .find(start_mark)
-        .ok_or_else(|| "icon svg is missing #detail-fine".to_string())?;
+    let Some(start) = svg.find(start_mark) else {
+        return Ok(svg.to_owned());
+    };
     let after = start + start_mark.len();
     let rel_end = svg[after..]
         .find(end_mark)
@@ -293,29 +292,29 @@ mod tests {
         pixmap.pixels().iter().filter(|pixel| pred(pixel)).count()
     }
 
-    fn amber_glass(pixel: &resvg::tiny_skia::PremultipliedColorU8) -> bool {
+    fn orange_field(pixel: &resvg::tiny_skia::PremultipliedColorU8) -> bool {
         pixel.alpha() > 200
             && pixel.red() > 170
             && pixel.green() > 55
             && pixel.red() > pixel.blue().saturating_add(30)
     }
 
-    fn white_paper(pixel: &resvg::tiny_skia::PremultipliedColorU8) -> bool {
-        pixel.alpha() > 220 && pixel.red() > 220 && pixel.green() > 220 && pixel.blue() > 220
+    fn black_mark(pixel: &resvg::tiny_skia::PremultipliedColorU8) -> bool {
+        pixel.alpha() > 220 && pixel.red() < 40 && pixel.green() < 40 && pixel.blue() < 40
     }
 
     #[test]
-    fn resized_slots_preserve_amber_glass_and_white_paper() {
+    fn resized_slots_preserve_orange_field_and_black_mark() {
         let source = decode_non_empty_png(PNG).unwrap();
         let p128 = resize_pixmap(&source, 128).unwrap();
         assert_eq!(p128.pixel(0, 0).unwrap().alpha(), 0);
-        assert!(tally(&p128, amber_glass) > 600);
-        assert!(tally(&p128, white_paper) > 3000);
+        assert!(tally(&p128, orange_field) > 600);
+        assert!(tally(&p128, black_mark) > 1800);
 
         let p32 = resize_pixmap(&source, 32).unwrap();
         assert_eq!(p32.pixel(0, 0).unwrap().alpha(), 0);
-        assert!(tally(&p32, amber_glass) > 40);
-        assert!(tally(&p32, white_paper) > 180);
+        assert!(tally(&p32, orange_field) > 40);
+        assert!(tally(&p32, black_mark) > 100);
     }
 
     #[test]

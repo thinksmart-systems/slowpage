@@ -1,7 +1,7 @@
 //! Native Rust `nsh-agent/0.3` semantic bridge coordinator for Slowpage (`apps/macos`).
 //!
 //! Coordinates registration across owning domain modules (`shelf`, `reading`,
-//! `settings`) powered by `nsh-ui-sdk` (`use_*_parts`, `use_part`,
+//! `settings`) powered by `nsh-ui-sdk v0.11.0` (`use_*_parts`, `use_part`,
 //! `use_revealed_scope_unit`, `StatusParts`, and fail-closed two-phase `confirmToken` IPC).
 
 use std::io;
@@ -133,13 +133,7 @@ pub(crate) fn open_shelf_book(
 ) {
     let settings_path = settings::path();
     let page = settings::resume_page(&settings_path, path);
-    let _ = settings::record_open(
-        &settings_path,
-        path,
-        page,
-        None,
-        crate::next_opened_at(&settings_path),
-    );
+    crate::record_simulated_open(path, page);
     handles.notice.try_set(String::new());
     form::show_reading(&handles.shell_form);
 
@@ -457,7 +451,6 @@ mod tests {
                     AgentStep::new("Library Search", "clear"),
                     AgentStep::new("Shelf Books", "open").with_arg("Pride and Prejudice"),
                     AgentStep::new("Current Book", "nextPage"),
-                    AgentStep::new("Immersive Reading", "toggle"),
                     AgentStep::new("Page Trim", "select").with_arg("32开"),
                     AgentStep::new("Bold Word Starts", "toggle"),
                     AgentStep::new("Page Zoom", "select").with_arg("2x Zoom"),
@@ -471,6 +464,7 @@ mod tests {
 
             let leave = registry.act(
                 &[
+                    AgentStep::new("Immersive Reading", "toggle"),
                     AgentStep::new("Immersive Reading", "setChecked").with_arg(false),
                     AgentStep::new("Annotation Margin", "setChecked").with_arg(false),
                     AgentStep::new("Current Book", "returnToShelf"),
@@ -657,6 +651,12 @@ mod tests {
                 AgentStep::new("library-search", "setQuery").with_arg("buffett"),
                 json!("buffett"),
             );
+
+            search_parts
+                .clear()
+                .expect("clear the agent query from the toolbar");
+            assert!(search_parts.value().is_empty());
+            assert!(handles.search_query.get_untracked().is_empty());
 
             assert!(
                 nsh_ui_sdk::use_part_in::<nsh_ui_sdk::StatusParts>(registry, "settings-summary")

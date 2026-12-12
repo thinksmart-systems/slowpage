@@ -308,6 +308,7 @@ pub struct ReadingRecord {
     pub opened_label: Option<String>,
     /// A caret hit, including character 0. Absent in the file means a page-only row.
     pub caret: bool,
+    pub finished: bool,
 }
 
 pub struct StoredList {
@@ -517,6 +518,7 @@ fn write_history(
             mark: None,
             opened_label: None,
             caret: caret.unwrap_or(false),
+            finished: false,
         });
     }
     settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
@@ -564,85 +566,18 @@ pub fn record_marked(
             mark: Some(mark.to_string()),
             opened_label: Some(opened_label.to_string()),
             caret: false,
+            finished: false,
         });
     }
     settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
     write_settings(path, &settings)
 }
 
-pub fn load_lists(path: &Path) -> Vec<StoredList> {
-    read_settings(path)
-        .lists
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| {
-            if row.label.is_empty() {
-                return None;
-            }
-            let color = parse_hex(&row.color).unwrap_or(0x008E_8E93);
-            Some(StoredList {
-                label: row.label,
-                count: row.count,
-                color,
-            })
-        })
-        .collect()
-}
-
-pub fn load_chat(path: &Path) -> Vec<StoredChat> {
-    read_settings(path)
-        .chat
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| {
-            if row.text.is_empty() {
-                return None;
-            }
-            Some(StoredChat {
-                kind: row.kind,
-                text: row.text,
-            })
-        })
-        .collect()
-}
-
-pub fn store_form_chrome(
-    path: &Path,
-    lists: &[StoredList],
-    chat: &[StoredChat],
-) -> Result<(), String> {
-    let mut settings = read_settings(path);
-    if settings.lists.is_none() {
-        settings.lists = Some(lists.iter().map(StoredListRow::from_list).collect());
-    }
-    if settings.chat.is_none() {
-        settings.chat = Some(chat.iter().map(StoredChatRow::from_chat).collect());
-    }
-    write_settings(path, &settings)
-}
-
-fn parse_hex(text: &str) -> Option<u32> {
-    let hex = text.trim().trim_start_matches('#');
-    if hex.len() != 6 {
-        return None;
-    }
-    u32::from_str_radix(hex, 16).ok()
-}
-
-pub fn library_folder(path: &Path) -> Option<PathBuf> {
-    let folder = PathBuf::from(read_settings(path).library_folder?);
-    if folder.is_dir() {
-        Some(folder)
-    } else {
-        None
-    }
-}
-
-pub fn store_library_folder(path: &Path, folder: &Path) -> Result<(), String> {
-    let mut settings = read_settings(path);
-    settings.library_folder = Some(folder.display().to_string());
-    write_settings(path, &settings)
-}
+mod display;
+pub use display::{load_chat, load_lists, store_form_chrome};
+pub(crate) mod resume;
+mod sources;
+pub(crate) use sources::{load_sources, remember_source};
 
 pub fn store_bold(path: &Path, on: bool) -> Result<(), String> {
     let mut settings = read_settings(path);
@@ -657,6 +592,7 @@ pub fn store_bold(path: &Path, on: bool) -> Result<(), String> {
 /// reader preferences (`trim`, `boldWordStarts`, `libraryFolder`, etc.) intact.
 pub fn clear_history(path: &Path) -> Result<(), String> {
     let mut settings = read_settings(path);
+    settings.passages.clear();
     settings.history = None;
     settings.place = None;
     write_settings(path, &settings)

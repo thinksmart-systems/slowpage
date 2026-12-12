@@ -11,7 +11,8 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 
 | Term | Meaning |
 | --- | --- |
-| **Library Form** | The shelf and continue-reading view for browsing books, with an optional collapsible sidebar and library chat panel when window width permits. |
+| **Resume Home** | The launch page with one saved passage and up to two alternative books. |
+| **Library Form** | One collection in a cover grid or a list, with a collapsible sidebar and on-demand chat when window width permits. |
 | **Reading Form** | The focused single-page reading view for one EPUB or PDF book, paired with the line-aligned Annotation Margin. |
 | **Single-Page Reading** | The sole reading layout: one book page at a time on Books-white (`#ffffff`) paper, with the book title in the toolbar and `current/total` plus pages-left-in-chapter in the footer. |
 | **Trim Preset** | A named page geometry preset (such as paperback trim) that adapts reading margins and measure cleanly across window widths. |

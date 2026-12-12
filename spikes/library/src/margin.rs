@@ -911,25 +911,6 @@ impl Notes {
         Ok(self.conn.last_insert_rowid())
     }
 
-    pub fn list_spine(&self, book: &str, spine: &str) -> Result<Vec<StoredNote>, String> {
-        if book.is_empty() || spine.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.collect(
-            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right
-             FROM notes WHERE book = ?1 AND spine = ?2 ORDER BY id",
-            (book, spine),
-        )
-    }
-
-    pub fn list(&self, book: &str, page: u32, spine: &str) -> Result<Vec<StoredNote>, String> {
-        self.collect(
-            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right
-             FROM notes WHERE book = ?1 AND page = ?2 AND spine = ?3 ORDER BY id",
-            (book, page, spine),
-        )
-    }
-
     fn collect<P: rusqlite::Params>(
         &self,
         sql: &str,
@@ -1263,8 +1244,9 @@ pub struct CardDraft {
     pub notice: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Face {
+    #[default]
     New,
     Card(CardKey),
 }
@@ -1272,8 +1254,9 @@ pub enum Face {
 /// One margin writer. `New` is the bottom field. `Card` is the only other
 /// input, and the bottom field is not live while it is open. `parked` is the
 /// new-note draft stashed on entry. It is not loaded again until `restore_new`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct MarginInk {
+    pub other_books: std::collections::BTreeMap<String, (String, Option<String>)>,
     pub face: Face,
     pub new_note: NoteField,
     pub parked: Option<NoteField>,
@@ -1284,20 +1267,8 @@ pub struct MarginInk {
     pub place_page: u32,
 }
 
-impl Default for MarginInk {
-    fn default() -> Self {
-        Self {
-            face: Face::New,
-            new_note: NoteField::default(),
-            parked: None,
-            drafts: Vec::new(),
-            focus_new: 0,
-            place_book: String::new(),
-            place_spine: String::new(),
-            place_page: 0,
-        }
-    }
-}
+mod drafts;
+pub mod overview;
 
 impl MarginInk {
     pub fn notice_line(&self) -> String {
@@ -1440,8 +1411,7 @@ pub fn retarget(ink: &MarginInk, book: &str, spine: &str, page: u32) -> MarginIn
         next.face = Face::New;
     }
     if had_place && ink.place_book != book {
-        next.new_note.passage = None;
-        next.new_note.fingerprint = None;
+        drafts::switch_book(&mut next, book);
     }
     next.place_book = book.to_string();
     next.place_spine = spine.to_string();
@@ -3415,9 +3385,12 @@ mod tests {
         assert!(other.new_note.passage.is_none());
         assert_eq!(other.draft(&key).unwrap().body, "改过");
         assert_eq!(other.draft(&key).unwrap().key.book, passage.book);
-        assert_eq!(other.new_note.body, "第二条");
-        assert_eq!(other.parked.as_ref().unwrap().body, "未发送");
-        let again = begin_card(&other, key.clone(), "不该覆盖");
+        assert!(other.new_note.body.is_empty());
+        assert!(other.parked.is_none());
+        let back = retarget(&other, &passage.book, "", 1);
+        assert_eq!(back.new_note.body, "第二条");
+        assert_eq!(back.parked.as_ref().unwrap().body, "未发送");
+        let again = begin_card(&back, key.clone(), "不该覆盖");
         assert!(matches!(again.face, Face::Card(_)));
         assert_eq!(again.draft(&key).unwrap().body, "改过");
         let _ = std::fs::remove_dir_all(dir);

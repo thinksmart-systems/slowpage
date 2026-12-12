@@ -1,15 +1,15 @@
-const P = '\x1b[38;2;248;116;25m'
+const P = '\x1b[38;2;255;77;0m'
 const B = '\x1b[1m'
 const D = '\x1b[2m'
 const X = '\x1b[0m'
 
 const BANNER = `
-  ${B}${P}SLOWPAGE${X}  —  读得慢一点，懂得多一点 · Read slower. Understand more.
+  ${B}${P}SLOWPAGE${X}  —  从上次那句接着读。 · Pick up where you left off.
   EPUB & PDF reader for macOS
 
   ${B}FEATURES${X}
     Paper-first      Opaque #FFFFFF reading sheet, warm serif proportions
-    Marginalia       Line-anchored notes & in-process @alan reading companion
+    Margin notes       Line-anchored notes & in-process @alan reading companion
     Local library    Apple Books, Calibre, and local EPUB / PDF folders
     Typesetting      Paragraph-at-once (Knuth–Plass) justification, CJK kinsoku
 
@@ -123,7 +123,8 @@ export default {
 
     if (isRoot) {
       const lang = negotiateLocale(request)
-      const targetPath = lang === 'en' ? '/_i18n/en' : '/'
+      // Vite dev serves the client entry for both locales. The build emits two documents.
+      const targetPath = !import.meta.env.DEV && lang === 'en' ? '/_i18n/en' : '/'
       const res = await env.ASSETS.fetch(new Request(new URL(targetPath, url), request))
       const headers = new Headers(res.headers)
       headers.set('vary', ROOT_VARY)

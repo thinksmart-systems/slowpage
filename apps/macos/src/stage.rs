@@ -1,3 +1,5 @@
+mod chapter;
+mod excerpt;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -569,6 +571,7 @@ struct State {
     find: Option<FindJob>,
     find_paint: Vec<FindPaint>,
     find_current: Option<(u32, u32, u32)>,
+    cached_excerpt: Option<(String, crate::visit::ReadingPlace, String)>,
     excerpt_key: String,
     excerpt_text: String,
     pdf_marks: spike_pdf::PageMarkCache,
@@ -835,6 +838,10 @@ impl State {
             .typeset_raster_frame()
             .map(|frame| frame.w)
             .unwrap_or(0.0);
+        // The finger recognizer only needs to know whether a turn exists.
+        // Leave painting and page numbers in chapter-local coordinates.
+        let prior = u32::from(session.neighbor(-1).is_some());
+        let next = u32::from(session.neighbor(1).is_some());
         let effect = crate::visit::offer_while_reading(
             &mut self.typeset_swipe,
             crate::visit::WheelTick {
@@ -843,8 +850,8 @@ impl State {
                 dx,
                 dy,
             },
-            page,
-            pages,
+            page + prior,
+            pages + prior + next,
             crate::ease::current(),
         );
         let token = self.typeset_swipe.commit_token().unwrap_or(0);
@@ -856,6 +863,17 @@ impl State {
             .typeset_motion
             .as_ref()
             .is_some_and(|motion| !motion.ease);
+        if let crate::visit::WheelMove::Commit(delta) = effect {
+            if !committing && !key_slide && session.neighbor(delta).is_some() {
+                spike_library::column::arm_nav(spike_library::column::NavIntent::Trackpad);
+                if self.turn_chapter_edge(delta) {
+                    return;
+                }
+                self.typeset_swipe.retire(token);
+                self.typeset_drag = 0.0;
+                return;
+            }
+        }
         let decision = crate::visit::typeset_wheel(
             effect,
             token,
@@ -1147,6 +1165,7 @@ impl State {
                 let _ = crate::settings::store_bold(&crate::settings::path(), on);
                 self.find_paint.clear();
                 self.find_current = None;
+                self.cached_excerpt = None;
                 self.excerpt_text.clear();
                 self.excerpt_key.clear();
                 if let Some(web) = &self.web {
@@ -1552,63 +1571,6 @@ impl State {
         }
         self.paint_epub_hits();
         self.publish();
-    }
-
-    fn reading_excerpt(&mut self) -> String {
-        if self.mode == Mode::Typeset {
-            let (plain, offset) = self
-                .typeset
-                .as_ref()
-                .map(|session| (session.plain().to_string(), session.held()))
-                .unwrap_or_default();
-            return excerpt_window(&plain, offset);
-        }
-        let place = self.visit_place();
-        if place.href.is_empty() {
-            let index = place.page.saturating_sub(1) as usize;
-            return excerpt_window(&self.pdf_plain(index), 0);
-        }
-        let key = format!("{}|{}", self.book_path, place.href);
-        if self.excerpt_key != key {
-            let text = self.chapter_text(&place.href);
-            self.excerpt_text = text;
-            self.excerpt_key = key;
-        }
-        excerpt_window(&self.excerpt_text, place.offset)
-    }
-
-    fn pdf_plain(&mut self, index: usize) -> String {
-        if let Some(pdf) = self.pdf.as_ref() {
-            if let Some(text) = pdf.text.get(&index) {
-                return text.plain.clone();
-            }
-        }
-        let Some(pdf) = self.pdf.as_mut() else {
-            return String::new();
-        };
-        let text = pdf.doc.text(index);
-        let plain = text.plain.clone();
-        pdf.text.insert(index, text);
-        plain
-    }
-
-    fn chapter_text(&self, href: &str) -> String {
-        let Ok(packed) = spike_epub::pack(&self.book_path) else {
-            return String::new();
-        };
-        let want = spike_epub::normalize_href(href);
-        let Some(key) = packed
-            .spine
-            .iter()
-            .find(|item| spike_epub::normalize_href(item) == want)
-        else {
-            return String::new();
-        };
-        let Some(bytes) = packed.files.get(key) else {
-            return String::new();
-        };
-        let raw = String::from_utf8_lossy(bytes);
-        search_chapter(&raw)
     }
 
     fn visit_place(&self) -> crate::visit::ReadingPlace {
@@ -2596,6 +2558,7 @@ impl State {
         self.drag = None;
         self.clear_selection();
         self.anchor_payload.clear();
+        self.cached_excerpt = None;
         self.book_path = book.path.clone();
         self.stop_find();
         let mut replaced_href = String::new();
@@ -2624,6 +2587,13 @@ impl State {
             let opened_typeset = if debug {
                 match crate::typeset_page::Session::open(&book.path, &href) {
                     Ok(mut session) => {
+                        if !href.is_empty()
+                            && crate::visit::spine_key(&href)
+                                != crate::visit::spine_key(session.href())
+                        {
+                            offset = 0;
+                            page = 1;
+                        }
                         if offset > 0 {
                             let local = session.local_offset(offset);
                             session.show_sentence(local);
@@ -2632,6 +2602,10 @@ impl State {
                             session.hold(0);
                         }
                         let shown = session.page().saturating_add(1);
+                        page = shown;
+                        if session.href() != href {
+                            replaced_href = session.href().to_owned();
+                        }
                         self.web_pages = session.page_count() as usize;
                         self.epub_page = session.page() as usize;
                         self.page_total = Some(session.page_count());
@@ -2662,7 +2636,7 @@ impl State {
                 self.open_web(view, &href);
                 if let Some(web) = &self.web {
                     let open = crate::visit::opened_place(&web.spine(), &href, page, sentence);
-                    if open.page != page || open.offset != sentence {
+                    if open.page != page || open.offset != sentence || href.is_empty() {
                         page = open.page;
                         offset = open.offset;
                         if offset == 0 {
@@ -3621,7 +3595,13 @@ impl State {
                 web.set_footer(&left, &right);
             }
         }
-        let margin_order = self.web.as_ref().map(|web| web.spine()).unwrap_or_default();
+        let margin_order = self
+            .typeset
+            .as_ref()
+            .map(|book| book.spine().to_vec())
+            .or_else(|| self.web.as_ref().map(|web| web.spine()))
+            .unwrap_or_default();
+        let chapter = margin_order.iter().position(|href| href == &margin_spine);
         let margin_excerpt = self.reading_excerpt();
         let mut status = json!({
             "title": title,
@@ -3638,6 +3618,8 @@ impl State {
             "trim": self.trim_id,
             "page": shown_page,
             "pages": shown_pages,
+            "can_back": shown_page>1 || chapter.is_some_and(|i|i>0),
+            "can_next": shown_page<shown_pages || chapter.is_some_and(|i|i+1<margin_order.len()),
             "margin_book": margin_book,
             "margin_spine": margin_spine,
             "margin_order": margin_order,
@@ -4139,6 +4121,9 @@ impl State {
                 self.typeset_swipe.note_answer(token, "glide");
             }
         } else if delta != 0 && count > 0 {
+            if self.turn_chapter_edge(delta) {
+                return;
+            }
             if token != 0 {
                 self.typeset_swipe.note_answer(token, "no");
             }
@@ -4438,61 +4423,6 @@ impl State {
             )
         };
         self.write_typeset_place(page, shared, &href);
-    }
-
-    fn typeset_chapter(&mut self, index: usize, offset: u32) {
-        self.typeset_land = None;
-        self.drop_typeset_gesture();
-        let fragment = std::mem::take(&mut self.typeset_fragment);
-        let href = self
-            .typeset
-            .as_ref()
-            .and_then(|session| session.spine().get(index).cloned());
-        let Some(href) = href else {
-            return;
-        };
-        let opened = self
-            .typeset
-            .as_mut()
-            .and_then(|session| session.open_href(&href, offset).ok());
-        if opened.is_none() {
-            eprintln!("typeset chapter did not open: {href}");
-            let (page, sentence, shown) = {
-                let Some(session) = self.typeset.as_ref() else {
-                    return;
-                };
-                (
-                    session.page().saturating_add(1),
-                    session.held(),
-                    session.href().to_string(),
-                )
-            };
-            let shared = self.typeset_shared(sentence);
-            self.write_typeset_place(page, shared, &shown);
-            return;
-        }
-        if offset == 0 && !fragment.is_empty() {
-            if let Some(session) = self.typeset.as_mut() {
-                if let Some(sentence) = session.anchor_sentence(&fragment) {
-                    session.show_sentence(sentence);
-                }
-            }
-        }
-        let (page, sentence, shown) = {
-            let Some(session) = self.typeset.as_ref() else {
-                return;
-            };
-            (
-                session.page().saturating_add(1),
-                session.held(),
-                session.href().to_string(),
-            )
-        };
-        self.clear_selection();
-        self.sync_typeset_counts();
-        let shared = self.typeset_shared(sentence);
-        self.write_typeset_place(page, shared, &shown);
-        self.paint_typeset_hits();
     }
 
     fn typeset_jump(&mut self, href: &str, offset: u32) {
@@ -5171,6 +5101,7 @@ impl Stage {
             find: None,
             find_paint: Vec::new(),
             find_current: None,
+            cached_excerpt: None,
             excerpt_key: String::new(),
             excerpt_text: String::new(),
             pdf_marks: spike_pdf::PageMarkCache::new(),
@@ -5298,7 +5229,11 @@ impl NativeComponent for Stage {
                         .map(str::to_string)
                 })
                 .unwrap_or_default();
-            self.state.borrow_mut().open_requested(&self.view, &path);
+            let mut state = self.state.borrow_mut();
+            state.open_requested(&self.view, &path);
+            if let Some(id) = args["note"].as_i64() {
+                state.revisit(&path, id);
+            }
         } else if name == "trim" {
             self.state
                 .borrow_mut()
@@ -5569,9 +5504,6 @@ fn publish_shell_if_resized(state: &Rc<RefCell<State>>, width: f64, height: f64,
         effect
     });
     trace_resize(source, width, height, effect.publish);
-    if effect.resize {
-        state.borrow().chrome.resize_chrome();
-    }
     if effect.publish {
         state.borrow_mut().publish();
     }

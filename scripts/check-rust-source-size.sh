@@ -17,6 +17,9 @@ if [[ -n "${SLOWPAGE_QUALITY_GIT_DIR:-}" ]]; then
     git_command=(git --git-dir="$SLOWPAGE_QUALITY_GIT_DIR")
 fi
 base_ref="${SLOWPAGE_QUALITY_BASE_REF:-HEAD}"
+if [[ "$base_ref" == "0000000000000000000000000000000000000000" ]]; then
+    base_ref="HEAD"
+fi
 
 cd "$ROOT"
 search_dirs=()

@@ -743,12 +743,11 @@ fn reading_order(mut glyphs: Vec<Glyph>) -> PageText {
     });
     let mut lines: Vec<Vec<Glyph>> = Vec::new();
     for glyph in glyphs {
-        let same_line = lines.last().is_some_and(|line| {
+        if let Some(last) = lines.last_mut().filter(|line| {
             let top = line.iter().map(|g| g.quad.y).fold(f32::MAX, f32::min);
             glyph.quad.y - top <= HAYRO_LINE_SLACK
-        });
-        if same_line {
-            lines.last_mut().unwrap().push(glyph);
+        }) {
+            last.push(glyph);
         } else {
             lines.push(vec![glyph]);
         }
@@ -851,7 +850,7 @@ pub fn select_drag(
     }
     hit.sort_by_key(|g| g.index);
     let start = hit[0].index;
-    let end = hit.last().unwrap().index + 1;
+    let end = hit[hit.len() - 1].index + 1;
     let selected: String = text
         .plain
         .chars()

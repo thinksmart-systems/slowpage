@@ -28,6 +28,6 @@ wildcards = "allow"
 
 [sources]
 unknown-registry = "deny"
-unknown-git = "warn"
+unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 allow-git = ["https://github.com/realmorrisliu/nsh-ui-sdk.git"]

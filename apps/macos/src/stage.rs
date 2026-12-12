@@ -3335,7 +3335,7 @@ impl State {
         let (kx, ky, kw, kh) = fitted.key();
         let key = (kx, ky, kw, kh, self.trim_id.clone());
         let (hold, hold_probe, missed, shown, pages, pages_known, figure, figure_lost) = {
-            let inbox = self.web.as_ref().unwrap().inbox.borrow();
+            let inbox = self.web.as_ref().expect("web checked above").inbox.borrow();
             let figure = inbox.figure.clone();
             let figure_lost = inbox.figure_lost;
             match inbox.pages {

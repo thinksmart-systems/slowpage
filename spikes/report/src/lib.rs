@@ -206,7 +206,7 @@ pub fn stat(values: &[f64]) -> Stat {
     Stat {
         median,
         min: xs[0],
-        max: *xs.last().unwrap(),
+        max: xs[xs.len() - 1],
     }
 }
 

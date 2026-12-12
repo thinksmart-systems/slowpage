@@ -1179,9 +1179,8 @@ fn file_flag(path: impl AsRef<std::path::Path>) -> Option<bool> {
 }
 
 fn note_immersive(rt: &Runtime) {
-    let Some(want) = file_flag(crate::verify_session::ipc_path("bar-immersive")) else {
-        return;
-    };
+    let want = file_flag(crate::verify_session::ipc_path("bar-immersive"))
+        .unwrap_or_else(crate::form::immersive_on);
     if rt.immersive.get() != want {
         rt.immersive.set(want);
         rt.mark_bar_dirty();

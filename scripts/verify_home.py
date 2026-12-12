@@ -82,6 +82,8 @@ def run(api, out):
                             break
                         time.sleep(0.1)
                     time.sleep(1.0)
+                    if chrome_path.exists():
+                        chrome = json.loads(chrome_path.read_text())
                     _, reading_dump = api.ax_names(state["pid"])
                     (out / "home-open-ax.txt").write_text(reading_dump)
                     metrics, rows, _ = api.lookup_content_window(tool, state["pid"], chrome)

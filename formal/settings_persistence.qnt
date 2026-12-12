@@ -1,12 +1,9 @@
 // Formal state-machine specification of Slowpage's crash-safe atomic settings
 // persistence (`apps/macos/src/settings_store.rs`: unique sibling temp file
 // via `create_new(true)` + `write_all` + `sync_all` + atomic POSIX `rename`)
-// under concurrent writers and arbitrary power-loss crashes.
-//
-// Run with:
-//   just formal-check
-//   quint typecheck formal/settings_persistence.qnt
-//   quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+// under concurrent writers and crashes. We check the contents of a surviving
+// target, not whether an acknowledged rename survives power loss: the parent
+// directory is not fsynced by the implementation. Run with `just formal-check`.
 
 module settings_persistence {
     pure val WRITERS: Set[int] = Set(1, 2)
@@ -20,8 +17,8 @@ module settings_persistence {
         synced: bool,
     }
 
-    // Durable target (`settings.json`) and crash/sync history.
-    var durableTarget: int
+    // Visible target (`settings.json`) and crash/sync history.
+    var targetVersion: int
     var targetCorrupt: bool
     var nextSeq: int
     var syncedVersions: Set[int]
@@ -37,10 +34,10 @@ module settings_persistence {
     }
 
     action init = all {
-        durableTarget' = 0,
+        targetVersion' = 0,
         targetCorrupt' = false,
         nextSeq' = 0,
-        syncedVersions' = Set(),
+        syncedVersions' = Set(0),
         committedVersions' = Set(0),
         orphanTmps' = Set(),
         writers' = WRITERS.mapBy(_ => IDLE_WRITER),
@@ -61,7 +58,7 @@ module settings_persistence {
                 version: seq,
                 synced: false,
             }),
-            durableTarget' = durableTarget,
+            targetVersion' = targetVersion,
             targetCorrupt' = targetCorrupt,
             syncedVersions' = syncedVersions,
             committedVersions' = committedVersions,
@@ -82,7 +79,7 @@ module settings_persistence {
                 synced: true,
             }),
             syncedVersions' = syncedVersions.union(Set(st.version)),
-            durableTarget' = durableTarget,
+            targetVersion' = targetVersion,
             targetCorrupt' = targetCorrupt,
             nextSeq' = nextSeq,
             committedVersions' = committedVersions,
@@ -95,7 +92,7 @@ module settings_persistence {
         w.in(WRITERS),
         writers.get(w).phase == "writing",
         writers' = writers.set(w, IDLE_WRITER),
-        durableTarget' = durableTarget,
+        targetVersion' = targetVersion,
         targetCorrupt' = targetCorrupt,
         nextSeq' = nextSeq,
         syncedVersions' = syncedVersions,
@@ -103,17 +100,16 @@ module settings_persistence {
         orphanTmps' = orphanTmps,
     }
 
-    // Atomic POSIX rename(tmp_path, settings_path).
-    // Fault model: renaming an unsynced temp file WOULD corrupt settings.json on
-    // power loss; enforcing `st.synced` is what preserves `noTornSettingsFile`.
-    action atomicRenameCommit(w: int): bool = all {
+    // The filesystem accepts a rename of any pending temp file. The application
+    // requires sync first; the fault trace below deliberately bypasses that check.
+    action atomicRenameCommit(w: int, requireSync: bool): bool = all {
         w.in(WRITERS),
-        writers.get(w).phase == "synced",
+        writers.get(w).phase != "idle",
         val st = writers.get(w)
         all {
-            st.synced,
-            durableTarget' = st.version,
-            targetCorrupt' = (targetCorrupt or not(st.synced)),
+            requireSync implies st.synced,
+            targetVersion' = st.version,
+            targetCorrupt' = false,
             committedVersions' = committedVersions.union(Set(st.version)),
             writers' = writers.set(w, IDLE_WRITER),
             nextSeq' = nextSeq,
@@ -127,7 +123,7 @@ module settings_persistence {
         w.in(WRITERS),
         writers.get(w).phase == "synced",
         writers' = writers.set(w, IDLE_WRITER),
-        durableTarget' = durableTarget,
+        targetVersion' = targetVersion,
         targetCorrupt' = targetCorrupt,
         nextSeq' = nextSeq,
         syncedVersions' = syncedVersions,
@@ -135,9 +131,8 @@ module settings_persistence {
         orphanTmps' = orphanTmps,
     }
 
-    // Power loss / crash at any point: in-flight temp files become orphans on disk,
-    // all writers reset to idle, and durableTarget remains at the last completed
-    // atomic rename without tearing.
+    // In-flight temp files become orphans. If the published name survives a
+    // crash, its contents may be torn when the source was not synced.
     action crashAndRecover = {
         val activeTmps = WRITERS
             .filter(w => writers.get(w).phase != "idle")
@@ -145,8 +140,8 @@ module settings_persistence {
         all {
             orphanTmps' = orphanTmps.union(activeTmps),
             writers' = WRITERS.mapBy(_ => IDLE_WRITER),
-            durableTarget' = durableTarget,
-            targetCorrupt' = targetCorrupt,
+            targetVersion' = targetVersion,
+            targetCorrupt' = not(targetVersion.in(syncedVersions)),
             nextSeq' = nextSeq,
             syncedVersions' = syncedVersions,
             committedVersions' = committedVersions,
@@ -164,7 +159,7 @@ module settings_persistence {
         writeFailCleanup(w),
 
         nondet w = WRITERS.oneOf()
-        atomicRenameCommit(w),
+        atomicRenameCommit(w, true),
 
         nondet w = WRITERS.oneOf()
         renameFailCleanup(w),
@@ -175,10 +170,10 @@ module settings_persistence {
     // 1. settings.json is never torn by an unsynced rename or mid-write crash.
     val noTornSettingsFile: bool = not(targetCorrupt)
 
-    // 2. Every non-initial durable snapshot came from a completed sync_all() and atomic rename.
-    val durableOnlyFromSyncedCommit: bool = all {
-        durableTarget.in(committedVersions),
-        durableTarget == 0 or durableTarget.in(syncedVersions),
+    // 2. Every visible version came from sync followed by publication (or init).
+    val targetOnlyFromSyncedCommit: bool = all {
+        targetVersion.in(committedVersions),
+        targetVersion.in(syncedVersions),
     }
 
     // 3. Concurrent active writers never collide on sibling temp file IDs or orphan IDs.
@@ -196,8 +191,8 @@ module settings_persistence {
         ),
     }
 
-    // 4. Durable target never holds an unissued snapshot version.
-    val targetNeverExceedsIssued: bool = durableTarget <= nextSeq
+    // 4. The target never holds an unissued snapshot version.
+    val targetNeverExceedsIssued: bool = targetVersion <= nextSeq
 
     // 5. Any rename-ready writer holds a synced temp file in syncedVersions.
     val renameOnlyAfterSync: bool =
@@ -206,9 +201,23 @@ module settings_persistence {
                 (writers.get(w).synced and writers.get(w).version.in(syncedVersions))
         )
 
+    run unsyncedRenameCanTearOnCrashTest = init
+        .then(beginWrite(1))
+        .then(atomicRenameCommit(1, false))
+        .then(crashAndRecover)
+        .expect(targetCorrupt and not(inv))
+
+    run crashLeavesOnlyTheUncommittedWriterTempTest = init
+        .then(beginWrite(1))
+        .then(beginWrite(2))
+        .then(writeAndSync(2))
+        .then(atomicRenameCommit(2, true))
+        .then(crashAndRecover)
+        .expect(inv and targetVersion == 2 and orphanTmps == Set(1))
+
     val inv: bool = all {
         noTornSettingsFile,
-        durableOnlyFromSyncedCommit,
+        targetOnlyFromSyncedCommit,
         uniqueTempPaths,
         targetNeverExceedsIssued,
         renameOnlyAfterSync,

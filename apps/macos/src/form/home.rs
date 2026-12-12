@@ -254,7 +254,7 @@ fn measure_for_passage(body: &str, font: f32, width: f32) -> f32 {
     let columns = (width / font).floor() as usize;
     let count = body.chars().count();
     let lines = count.div_ceil(columns.max(1));
-    if (2..=4).contains(&lines) && count - (lines - 1) * columns < columns / 2 {
+    if (3..=4).contains(&lines) && count - (lines - 1) * columns < columns / 2 {
         // One spare cell lets punctuation stay with the preceding character.
         return ((count.div_ceil(lines) + 1) as f32 * font).min(width);
     }

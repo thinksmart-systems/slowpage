@@ -148,8 +148,7 @@ jobs:
         run: |
           cargo nextest run --locked -p spike-pdf --lib
           # One package, not the workspace: spike-measure unifies taffy's calc feature.
-          cargo nextest run --locked -p spike-shell --lib --test-threads 1 \
-            -E 'not test(a_minimum_window_hides_chat_and_keeps_two_columns)'
+          cargo nextest run --locked -p spike-shell --lib --test-threads 1
           cargo test --locked -p spike-shell --test material_host
       - if: needs.changes.outputs.rust == 'true'
         name: Cache typesetter fixture fonts

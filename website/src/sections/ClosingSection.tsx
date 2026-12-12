@@ -1,7 +1,7 @@
 import { GlassButton } from 'solid-liquid-glass'
 
 import { FactLine } from '../components/FactLine'
-import { REPO_URL, t } from '../i18n'
+import { BETA_RELEASE_URL, REPO_URL, t } from '../i18n'
 import { useDownloadLink, useReleaseVersion } from '../release'
 import { useReveal } from '../utils/motion'
 
@@ -63,6 +63,9 @@ export function ClosingSection() {
           >
             {t.closeDownload}
           </GlassButton>
+          <a href={BETA_RELEASE_URL} class="sp-link inline-flex min-h-11 items-center text-[18px]">
+            {t.closeBeta} ›
+          </a>
           <a
             href={REPO_URL}
             target="_blank"
@@ -79,7 +82,7 @@ export function ClosingSection() {
           style={{ '--sp-delay': '220ms' }}
           class="sp-reveal mt-4 text-[12px] text-[var(--sp-ink-secondary)] [text-wrap:balance]"
         >
-          <FactLine items={t.closeFine} />
+          <FactLine items={[...t.closeFine, download.size()]} />
         </p>
       </div>
     </section>

@@ -2,8 +2,8 @@ import { createSignal, lazy, Loading, onSettled, Show } from 'solid-js'
 import { GlassButton } from 'solid-liquid-glass'
 
 import { FactLine } from '../components/FactLine'
-import { BETA_RELEASE_URL, t } from '../i18n'
-import { useDownloadLink, useReleaseVersion } from '../release'
+import { t } from '../i18n'
+import { useDownloadLink } from '../release'
 
 // The interactive window is the heaviest part of the page. It loads as its own
 // chunk once it nears the viewport, so first paint and input never wait for it.
@@ -12,7 +12,7 @@ const HeroStage = lazy(() => import('./HeroStage'), { export: 'HeroStage' })
 /** Same footprint as the loaded stage (window + mode dock), so nothing shifts when it arrives. */
 function StagePlaceholder(props: { ref?: (el: HTMLDivElement) => void }) {
   return (
-    <div id="preview" ref={props.ref} data-stage-placeholder="" class="mx-auto mt-14 max-w-[1120px]" aria-hidden="true">
+    <div id="preview" ref={props.ref} data-stage-placeholder="" class="mx-auto mt-8 max-w-[1120px] sm:mt-10" aria-hidden="true">
       <div
         class="mx-auto h-[620px] rounded-[16px] bg-gradient-to-b from-[#EEEEF0] to-[#E9E9EC] shadow-[var(--sp-window-shadow)] ring-1 ring-black/[0.08]"
         style={{ transform: 'translate3d(0, 5px, 0) scale(0.993)' }}
@@ -23,11 +23,11 @@ function StagePlaceholder(props: { ref?: (el: HTMLDivElement) => void }) {
 }
 
 export function HeroSection() {
-  const version = useReleaseVersion()
   const download = useDownloadLink()
   const [loadStage, setLoadStage] = createSignal(
     typeof window !== 'undefined' && window.location.hash === '#preview',
   )
+  let startReading: (() => void) | undefined
   let placeholder: HTMLDivElement | undefined
 
   onSettled(() => {
@@ -57,16 +57,16 @@ export function HeroSection() {
   })
 
   return (
-    <section id="top" class="bg-white px-5 pt-14 pb-20 sm:px-8 sm:pt-20 sm:pb-28">
+    <section id="top" class="bg-white px-4 pt-8 pb-20 sm:px-8 sm:pt-12 sm:pb-28">
       {/* Headline renders immediately, with no opacity gating, for an instant LCP. */}
       <div class="mx-auto flex max-w-4xl flex-col items-center text-center">
         <p class="sp-eyebrow">{t.heroEyebrow}</p>
 
-        <h1 class="mt-3 text-[48px] leading-[1.06] font-semibold tracking-[-0.035em] text-[var(--sp-ink)] [text-wrap:balance] sm:text-[64px] lg:text-[76px]">
+        <h1 class="sp-hero-title mt-3 font-semibold tracking-[-0.035em] text-[var(--sp-ink)]">
           {t.heroTitle}
         </h1>
 
-        <p class="relative mt-6 max-w-2xl text-[18px] leading-[1.6] text-[var(--sp-ink-secondary)] [text-wrap:pretty] sm:text-[20px]">
+        <p class="relative mt-4 max-w-2xl text-[16px] leading-[1.6] text-[var(--sp-ink-secondary)] [text-wrap:balance] sm:text-[20px]">
           {t.heroLeadBefore}{' '}
           <span tabindex="0" aria-describedby="alan-tip" class="sp-alan-term font-medium text-[var(--sp-ink)]">
             {t.heroAlan}
@@ -77,7 +77,7 @@ export function HeroSection() {
           {t.heroLeadAfter}
         </p>
 
-        <div class="mt-9 flex flex-wrap items-center justify-center gap-x-7 gap-y-4">
+        <div class="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-1 sm:gap-x-7">
           <GlassButton
             material="tinted"
             size="lg"
@@ -92,22 +92,23 @@ export function HeroSection() {
             {t.heroDownload}
           </GlassButton>
 
-          <a href="#preview" class="sp-link text-[18px]">
+          <a
+            href="#preview"
+            onClick={() => startReading?.()}
+            class="sp-link inline-flex min-h-11 items-center text-[16px] sm:text-[18px]"
+          >
             {t.heroTry} ›
-          </a>
-          <a href={BETA_RELEASE_URL} class="sp-link text-[18px]">
-            {t.heroBeta} ›
           </a>
         </div>
 
-        <p class="sp-tabular mt-4 text-[12px] text-[var(--sp-ink-secondary)] [text-wrap:balance]">
-          <FactLine items={t.heroFine(version(), download.size())} />
+        <p class="sp-tabular mt-3 text-[12px] text-[var(--sp-ink-secondary)] [text-wrap:balance]">
+          <FactLine items={t.heroFine} />
         </p>
       </div>
 
       <Show when={loadStage()} fallback={<StagePlaceholder ref={(el) => (placeholder = el)} />}>
         <Loading fallback={<StagePlaceholder />}>
-          <HeroStage />
+          <HeroStage onReady={(read) => (startReading = read)} />
         </Loading>
       </Show>
     </section>

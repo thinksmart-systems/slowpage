@@ -144,6 +144,38 @@ body {
   overflow-wrap: anywhere;
 }
 
+.sp-hero-title {
+  font-size: clamp(2rem, 10.5vw, 4.5rem);
+  line-height: 1.1;
+  text-wrap: balance;
+}
+
+:lang(zh).sp-hero-title {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 640px) {
+  .sp-hero-title {
+    font-size: min(6.8vw, 4.5rem);
+  }
+}
+
+/* The annotation follows the passage when there is no room for a margin. */
+.sp-inline-reply {
+  margin-top: 0.875rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 2px solid var(--sp-warm-from);
+  color: var(--sp-chip-ink);
+  font: 14px/1.6 var(--sp-font-ui);
+}
+
+@media (min-width: 768px) {
+  .sp-inline-reply {
+    display: none;
+  }
+}
+
 /* Mode dock under the hero window, reserved while the window chunk loads. */
 .sp-stage-dock-space {
   height: 110px;

@@ -32,6 +32,8 @@ type BookPage = {
   authors?: string
   paragraphs: string[]
   highlightIndex?: number
+  highlightPhrase?: string
+  reply?: string
 }
 
 type ShelfBook = {
@@ -43,7 +45,7 @@ type ShelfBook = {
   progress: string
   percent?: number
   recentNote?: string
-  marginUser: { author: string; time: string; text: string }
+  marginUser?: { author: string; time: string; text: string }
   marginAlan: string
   pages: BookPage[]
 }
@@ -59,23 +61,17 @@ function getShelfBooks(en: boolean): ShelfBook[] {
       author: 'Jane Austen',
       kind: 'EPUB',
       lang: 'en',
-      progress: en ? 'Ch. 3 · The Assembly' : '第 3 章 · 舞会',
+      progress: en ? 'Ch. 1 · Netherfield' : '第 1 章 · 尼日斐花园',
       percent: 37,
       recentNote: en ? 'Today 17:42' : '今天 17:42',
-      marginUser: {
-        author: 'Morris',
-        time: en ? 'Just now' : '刚才',
-        text: en
-          ? 'Opens like an indisputable axiom, then pivots straight into matchmaking math — the irony lands immediately.'
-          : '开篇像一句不容置疑的公理，紧接着落回门第与婚姻的盘算，反讽一下立住了。',
-      },
       marginAlan: en
-        ? 'Austen sets up mock-philosophical gravity with “universally acknowledged,” then cuts straight to the Bennets’ drawing-room banter.'
-        : '奥斯汀先用 “universally acknowledged” 托举出庄重语气，再在第二页由 Bennet 夫妇的家常拌嘴把镜头拉回客厅。',
+        ? 'Austen gives gossip the force of a universal truth. The irony starts here.'
+        : '奥斯汀把一句闲话写成了公理。反讽从这里开始。',
       pages: [
         {
           heading: 'Chapter I',
-          highlightIndex: 2,
+          highlightIndex: 0,
+          highlightPhrase: 'universally acknowledged',
           paragraphs: [
             'It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife.',
             'However little known the feelings or views of such a man may be on his first entering a neighbourhood, this truth is so well fixed in the minds of the surrounding families, that he is considered the rightful property of some one or other of their daughters.',
@@ -84,6 +80,9 @@ function getShelfBooks(en: boolean): ShelfBook[] {
         },
         {
           heading: 'Chapter I (cont.)',
+          reply: en
+            ? 'Mr. Bennet knows his wife will tell him the news whether he asks or not.'
+            : '贝内特先生知道，就算他不问，太太也会把消息讲给他听。',
           highlightIndex: 0,
           paragraphs: [
             'Mr. Bennet replied that he had not. “But it is,” returned she; “for Mrs. Long has just been here, and she told me all about it.”',
@@ -254,8 +253,8 @@ const PEEK_BOOKS: Array<{ id: CoverId; title: string; author: string; targetInde
   { id: 'weicheng', title: '围城', author: '钱锺书', targetIndex: 1 },
 ]
 
-export function HeroStage() {
-  const [form, setForm] = createSignal<ShellForm>('full')
+export function HeroStage(props: { onReady: (read: () => void) => void }) {
+  const [form, setForm] = createSignal<ShellForm>('page')
   const [selectedBook, setSelectedBook] = createSignal(0)
   const [heroPageIdx, setHeroPageIdx] = createSignal(0)
   const [sidebarShown, setSidebarShown] = createSignal(true)
@@ -270,6 +269,16 @@ export function HeroStage() {
   const activeBook = createMemo(() => shelfBooks()[selectedBook()])
   const currentPage = createMemo(() => activeBook().pages[heroPageIdx()] ?? activeBook().pages[0])
 
+  const reply = () => currentPage().reply ?? activeBook().marginAlan
+  const inlineReply = () => (
+    <Show when={isPage() && marginShown()}>
+      <aside class="sp-inline-reply">
+        <strong class="font-medium text-[var(--sp-accent-text)]">@alan </strong>
+        {reply()}
+      </aside>
+    </Show>
+  )
+
   const pager = createSwipePager({
     pageIndex: heroPageIdx,
     pageCount: () => activeBook().pages.length,
@@ -282,6 +291,11 @@ export function HeroStage() {
     setHeroPageIdx(0)
     setForm('page')
   }
+
+  props.onReady(() => {
+    openBook(0)
+    setMarginShown(true)
+  })
 
   const toggleImmersive = () => {
     setForm((f) => (f === 'immersive' ? 'page' : 'immersive'))
@@ -302,7 +316,7 @@ export function HeroStage() {
   }
 
   return (
-    <div id="preview" class="mx-auto mt-14 max-w-[1120px]">
+    <div id="preview" class="mx-auto mt-8 max-w-[1120px] sm:mt-10">
         <div
           ref={(el) => {
             windowRef = el
@@ -315,7 +329,7 @@ export function HeroStage() {
           <div
             class="relative mx-auto overflow-hidden rounded-[16px] bg-gradient-to-b from-[#EEEEF0] to-[#E9E9EC] shadow-[var(--sp-window-shadow)] ring-1 ring-black/[0.08] transition-[padding,border-radius] duration-200 ease-[cubic-bezier(0.37,0,0.63,1)]"
             style={{
-              height: '620px',
+              height: isFull() ? '620px' : 'auto',
               padding: isImmersive() ? '0px' : '6px',
             }}
           >
@@ -325,7 +339,7 @@ export function HeroStage() {
                 class="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-12 items-center justify-between px-4 transition-[opacity,transform,filter] duration-220 ease-[cubic-bezier(0.22,1,0.36,1)]"
               >
                 <div class="pointer-events-auto flex items-center gap-2.5">
-                  <div class="flex items-center gap-2" aria-hidden="true">
+                  <div class="hidden items-center gap-2 sm:flex" aria-hidden="true">
                     <span class="size-3 rounded-full bg-[#FF5F57] shadow-[var(--sp-inset-hairline)]" />
                     <span class="size-3 rounded-full bg-[#FEBC2E] shadow-[var(--sp-inset-hairline)]" />
                     <span class="size-3 rounded-full bg-[#28C840] shadow-[var(--sp-inset-hairline)]" />
@@ -334,14 +348,14 @@ export function HeroStage() {
                     size="sm"
                     swell="subtle"
                     backdrop="#top"
-                    class="h-7 w-7 !px-0"
+                    class="h-10 w-10 !px-0 sm:h-8 sm:w-8"
                     aria-label={isEn() ? 'Back to Shelf' : '返回书架'}
                     title={isEn() ? 'Back to Shelf' : '返回书架'}
                     onClick={() => setForm('full')}
                   >
                     <IconList class="size-3.5 text-[var(--sp-ink-secondary)]" />
                   </GlassButton>
-                  <span class="hidden text-[12px] font-medium text-[#5c544a] sm:inline">
+                  <span class="absolute right-28 left-16 truncate text-center text-[13px] font-medium text-[var(--sp-ink)] sm:inset-x-32 sm:text-[15px]">
                     {activeBook().title}
                   </span>
                 </div>
@@ -351,7 +365,7 @@ export function HeroStage() {
                     size="sm"
                     swell="subtle"
                     backdrop="#top"
-                    class="h-7 w-7 !px-0"
+                    class="h-10 w-10 !px-0 sm:h-8 sm:w-8"
                     aria-label={
                       isImmersive()
                         ? isEn()
@@ -379,7 +393,7 @@ export function HeroStage() {
                       size="sm"
                       swell="subtle"
                       backdrop="#top"
-                      class="h-7 w-7 !px-0"
+                      class="h-10 w-10 !px-0 sm:h-8 sm:w-8"
                       aria-label={
                         marginShown()
                           ? isEn()
@@ -407,9 +421,10 @@ export function HeroStage() {
               </div>
             </Show>
 
-            <div class="flex h-full w-full items-stretch">
+            <div class={isFull() ? 'flex h-full w-full items-stretch' : 'flex min-h-[608px] w-full items-stretch'}>
               {/* Left Sidebar — continuously slides & fades out smoothly instead of popping */}
               <aside
+                inert={!isFull() || !sidebarShown()}
                 aria-hidden={!isFull() || !sidebarShown() ? 'true' : undefined}
                 class={`hidden shrink-0 overflow-hidden transition-[width,opacity,transform] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:flex ${
                   isFull() && sidebarShown()
@@ -565,7 +580,7 @@ export function HeroStage() {
                     /* Reading Page inside the card with 1:1 Pointer Drag + Edge-Click */
                     <div
                       {...pager.handlers}
-                      class={`relative flex h-full flex-col items-center justify-between px-6 pt-12 pb-6 text-left select-none ${
+                      class={`relative flex flex-1 flex-col items-center justify-between px-4 pt-14 pb-2 text-left select-none sm:px-6 sm:pt-16 sm:pb-4 ${
                         pager.isDragging() ? 'cursor-grabbing' : 'cursor-grab'
                       }`}
                       style={{ 'touch-action': 'pan-y' }}
@@ -584,7 +599,7 @@ export function HeroStage() {
                       />
 
                       <div
-                        class="mx-auto flex w-full max-w-[460px] flex-1 flex-col justify-center will-change-transform"
+                        class="mx-auto flex w-full max-w-[640px] flex-1 flex-col will-change-transform"
                         style={{
                           transform: `translate3d(${pager.offsetX().toFixed(1)}px, 0, 0)`,
                         }}
@@ -593,7 +608,7 @@ export function HeroStage() {
                           when={activeBook().kind === 'EPUB'}
                           fallback={
                             /* Realistic Archival PDF Sheet Facsimile */
-                            <div class="mx-auto flex h-[430px] w-full max-w-[340px] flex-col justify-between rounded-[8px] border border-black/8 bg-white px-7 py-6 shadow-[var(--sp-popover-shadow)]">
+                            <div class="mx-auto flex min-h-[430px] w-full max-w-[340px] flex-col justify-between rounded-[8px] border border-black/8 bg-white px-3 py-6 sm:px-7 shadow-[var(--sp-popover-shadow)]">
                               <div>
                                 <div class="flex items-center justify-between text-[10px] text-[var(--sp-icon)]">
                                   <span>{currentPage().meta}</span>
@@ -627,6 +642,7 @@ export function HeroStage() {
                                 <span>{activeBook().author}</span>
                                 <span>{isEn() ? 'Original layout preserved' : '原版面整页呈阅'}</span>
                               </div>
+                              {inlineReply()}
                             </div>
                           }
                         >
@@ -634,25 +650,35 @@ export function HeroStage() {
                             class={
                               activeBook().lang === 'zh'
                                 ? 'sp-reading-zh text-[18px] leading-[1.72] sm:text-[18px]'
-                                : 'sp-reading-en text-[18px] leading-[1.52] sm:text-[18px]'
+                                : 'sp-reading-en text-[17px] leading-[1.52] sm:text-[19px] lg:text-[22px]'
                             }
                           >
-                            <p class="mb-4 text-[12px] tracking-[0.04em] text-[var(--sp-ink-secondary)]">{currentPage().heading}</p>
+                            <p class="mb-3 text-[14px] tracking-[0.04em] sm:text-[16px] text-[var(--sp-ink-secondary)]">{currentPage().heading}</p>
                             <For each={currentPage().paragraphs}>
-                              {(para, idx) => (
-                                <p class={`${idx() > 0 ? 'mt-3.5' : ''} text-justify indent-6`}>
-                                  <Show when={idx() === currentPage().highlightIndex} fallback={para}>
-                                    <span class="sp-highlight-amber bg-[var(--sp-warm-from)]/28">{para}</span>
-                                  </Show>
-                                </p>
-                              )}
+                              {(para, idx) => {
+                                const marked = () => idx() === currentPage().highlightIndex
+                                const phrase = currentPage().highlightPhrase ?? para
+                                const [before, after] = para.split(phrase)
+                                return (
+                                  <>
+                                    <p class={`${idx() > 0 ? 'mt-3.5' : ''} indent-5 sm:text-justify sm:indent-8`}>
+                                      <Show when={marked()} fallback={para}>
+                                        {before}
+                                        <mark class="sp-highlight-amber bg-[var(--sp-warm-from)]/28 text-inherit">{phrase}</mark>
+                                        {after}
+                                      </Show>
+                                    </p>
+                                    <Show when={marked()}>{inlineReply()}</Show>
+                                  </>
+                                )
+                              }}
                             </For>
                           </article>
                         </Show>
                       </div>
 
                       {/* Divider-less tabular footer */}
-                      <div class="sp-tabular relative z-20 flex w-full max-w-[460px] items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
+                      <div class="sp-tabular relative z-20 mt-3 flex w-full max-w-[640px] items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
                         <span>
                           {isEn()
                             ? `Page ${heroPageIdx() + 1} of ${activeBook().pages.length}`
@@ -664,7 +690,7 @@ export function HeroStage() {
                             data-no-drag=""
                             onClick={() => pager.triggerTurn(-1)}
                             disabled={heroPageIdx() === 0}
-                            class="cursor-pointer rounded px-1.5 py-0.5 text-[var(--sp-ink-secondary)] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
+                            class="min-h-11 cursor-pointer rounded px-1.5 py-0.5 text-[var(--sp-ink-secondary)] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
                           >
                             {isEn() ? 'Previous' : '上一页'}
                           </button>
@@ -673,11 +699,11 @@ export function HeroStage() {
                             data-no-drag=""
                             onClick={() => pager.triggerTurn(1)}
                             disabled={heroPageIdx() >= activeBook().pages.length - 1}
-                            class="cursor-pointer rounded px-1.5 py-0.5 text-[var(--sp-ink-secondary)] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
+                            class="min-h-11 cursor-pointer rounded px-1.5 py-0.5 text-[var(--sp-ink-secondary)] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
                           >
                             {isEn() ? 'Next' : '下一页'}
                           </button>
-                          <span>
+                          <span class="hidden sm:inline">
                             {isEn()
                               ? `${activeBook().pages.length - 1 - heroPageIdx()} left in chapter`
                               : `本章还剩 ${activeBook().pages.length - 1 - heroPageIdx()} 页`}
@@ -688,7 +714,7 @@ export function HeroStage() {
                   }
                 >
                   {/* Full-Form Shelf matching approved-full-form.png */}
-                  <div class="flex h-full flex-col overflow-hidden px-6 pt-5 pb-0 text-left">
+                  <div class="flex h-full flex-col overflow-y-auto px-4 pt-5 pb-0 text-left sm:px-6">
                     <div class="flex items-center justify-between">
                       <div class="flex items-center gap-2.5">
                         <Show when={!sidebarShown()}>
@@ -802,6 +828,7 @@ export function HeroStage() {
 
               {/* Right Assistant Panel (Full form) — smooth width/opacity morph */}
               <aside
+                inert={!isFull()}
                 aria-hidden={!isFull() ? 'true' : undefined}
                 class={`hidden shrink-0 overflow-hidden transition-[width,opacity,transform] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] lg:flex ${
                   isFull()
@@ -825,36 +852,11 @@ export function HeroStage() {
                   <div class="space-y-3 px-1 text-[12px] leading-[1.55]">
                     <div class="flex justify-end">
                       <div class="rounded-[12px] bg-white/85 px-3 py-1.5 text-[var(--sp-ink)] shadow-[var(--sp-hairline-shadow)]">
-                        {isEn()
-                          ? 'Summarize Chapter 3 of Pride and Prejudice'
-                          : '帮我总结一下《傲慢与偏见》第三章'}
+                        {isEn() ? 'How does Pride and Prejudice begin?' : '《傲慢与偏见》的开篇有什么妙处？'}
                       </div>
                     </div>
 
-                    <div class="space-y-1.5 text-[var(--sp-chip-ink)]">
-                      <p class="font-medium text-[var(--sp-ink)]">
-                        {isEn()
-                          ? 'Chapter 3 opens at the Meryton assembly, where the main tension begins:'
-                          : '第三章是梅里顿的舞会，也是全书矛盾的起点：'}
-                      </p>
-                      <ul class="list-disc space-y-1 pl-4">
-                        <li>
-                          {isEn()
-                            ? 'Bingley is warm and sociable, dances twice with Jane, and charms the room.'
-                            : '宾利开朗随和，和简跳了两支舞，在场的人都喜欢他。'}
-                        </li>
-                        <li>
-                          {isEn()
-                            ? 'Darcy stays aloof and calls Elizabeth “tolerable; but not handsome enough to tempt me.”'
-                            : '达西冷淡傲慢，当众说伊丽莎白“还过得去”，打动不了他。'}
-                        </li>
-                        <li>
-                          {isEn()
-                            ? 'Elizabeth overhears him and laughs it off, quietly seeding her prejudice.'
-                            : '伊丽莎白听见了，一笑置之，对达西的偏见就此埋下。'}
-                        </li>
-                      </ul>
-                    </div>
+                    <p class="text-[var(--sp-chip-ink)]">{shelfBooks()[0].marginAlan}</p>
 
                     <div class="flex flex-wrap gap-1.5 pt-1 text-[11px] text-[var(--sp-ink-secondary)]">
                       <button
@@ -862,14 +864,7 @@ export function HeroStage() {
                         onClick={() => openBook(0)}
                         class="sp-pressable cursor-pointer rounded-full bg-white/75 px-2.5 py-1 shadow-[var(--sp-hairline-shadow)] hover:bg-white"
                       >
-                        {isEn() ? 'Jump to Ch. 3' : '跳到第三章'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => openBook(0)}
-                        class="sp-pressable cursor-pointer rounded-full bg-white/75 px-2.5 py-1 shadow-[var(--sp-hairline-shadow)] hover:bg-white"
-                      >
-                        {isEn() ? 'Save as Note' : '存为笔记'}
+                        {isEn() ? 'Read Chapter 1' : '试读第一章'}
                       </button>
                     </div>
                   </div>
@@ -897,39 +892,22 @@ export function HeroStage() {
                     : 'pointer-events-none w-0 translate-x-4 opacity-0'
                 }`}
               >
-                <div class="flex h-full w-[228px] shrink-0 flex-col justify-between px-2.5 pt-12 pb-3 text-left">
-                  <div class="space-y-2.5">
-                    <div class="rounded-[12px] bg-white p-3 shadow-[var(--sp-hairline-shadow)]">
-                      <div class="flex items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
-                        <span class="font-medium text-[var(--sp-ink)]">{activeBook().marginUser.author}</span>
-                        <span>{activeBook().marginUser.time}</span>
-                      </div>
-                      <p class="mt-1 text-[12px] leading-snug text-[var(--sp-chip-ink)]">
-                        {activeBook().marginUser.text}
-                      </p>
-                    </div>
-
-                    <div class="rounded-[12px] bg-white p-3 shadow-[var(--sp-hairline-shadow)]">
-                      <div class="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--sp-accent-text)]">
-                        <span>@alan</span>
-                        <span class="font-normal text-[var(--sp-ink-secondary)]">{isEn() ? '· companion reply' : '· 伴读回复'}</span>
-                      </div>
-                      <p class="mt-1 text-[12px] leading-snug text-[var(--sp-chip-ink)]">
-                        {activeBook().marginAlan}
-                      </p>
-                    </div>
+                <div class="w-[228px] shrink-0 space-y-3 px-2.5 pt-24 pb-3 text-left">
+                  <div class="rounded-[12px] bg-white p-3 shadow-[var(--sp-hairline-shadow)]">
+                    <span class="text-[14px] font-medium text-[var(--sp-accent-text)]">@alan</span>
+                    <p class="mt-1 text-[15px] leading-relaxed text-[var(--sp-chip-ink)]">{reply()}</p>
                   </div>
-
-                  <div class="flex h-[72px] flex-col justify-between rounded-[12px] bg-white p-2.5 shadow-[var(--sp-popover-shadow)]">
-                    <span class="text-[12px] text-[var(--sp-ink-secondary)]">
-                      {isEn() ? 'Write a margin note, or @alan…' : '写下页边笔记，或 @alan…'}
-                    </span>
-                    <div class="flex justify-end">
-                      <span class="text-[11px] font-medium text-[var(--sp-ink-secondary)]">
-                        {isEn() ? 'Press Return to save' : '按回车保存'}
-                      </span>
-                    </div>
-                  </div>
+                  <Show when={activeBook().marginUser}>
+                    {(note) => (
+                      <div class="rounded-[12px] bg-white p-3 shadow-[var(--sp-hairline-shadow)]">
+                        <div class="flex items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
+                          <span class="font-medium text-[var(--sp-ink)]">{note().author}</span>
+                          <span>{note().time}</span>
+                        </div>
+                        <p class="mt-1 text-[12px] leading-snug text-[var(--sp-chip-ink)]">{note().text}</p>
+                      </div>
+                    )}
+                  </Show>
                 </div>
               </aside>
             </div>

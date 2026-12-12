@@ -3,136 +3,96 @@
 use super::*;
 use nsh_core::element::ImageSrc;
 
-const PAPER: [u32; 8] = [
-    0xefe0b8, 0xd9cee7, 0xb4d2e6, 0xb7c6a3, 0xefbc91, 0xdfdcd1, 0xc4ceea, 0xeeb99f,
+mod prints;
+
+const PAPER: [u32; 12] = [
+    0xf6e9ce, 0xf3cdc3, 0xb9d7e8, 0xc1cfaa, 0xffc478, 0xe7e1d3, 0xc8d1ee, 0xf4bc97, 0xdaccea,
+    0xeed775, 0xadd7ca, 0xead6b0,
+];
+const NIGHT: [u32; 6] = [0x142447, 0x293d32, 0x343032, 0x1e3851, 0x333059, 0x4b2737];
+const FAMILIES: usize = 16;
+const INKS: [(&str, &str); 4] = [
+    ("#141413", "#ff4d00"),
+    ("#17306c", "#e93d20"),
+    ("#143b35", "#c83220"),
+    ("#fff2d6", "#ff6335"),
 ];
 
-fn edition(card: &CoverCard) -> (usize, usize) {
-    // Stable across restarts, path changes, sorting and search.
-    let hash = card
-        .title
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+struct Edition {
+    paper: u32,
+    print: usize,
+    image_first: bool,
+}
+
+fn edition(title: &str, author: &str) -> Edition {
+    // All decisions depend on bibliographic data only. Mix high and low
+    // bits so volumes differing by a single digit get distinct designs.
+    let mut hash = title
         .bytes()
         .chain([0])
-        .chain(card.author.bytes())
+        .chain(author.bytes())
         .fold(2166136261u32, |h, b| {
             (h ^ u32::from(b)).wrapping_mul(16777619)
         });
-    // Use independent bits for the paper and print, including for PDFs.
-    ((hash as usize) % PAPER.len(), (hash >> 29) as usize)
+    hash ^= hash >> 16;
+    hash = hash.wrapping_mul(0x7feb352d);
+    hash ^= hash >> 15;
+    let seed = hash as usize;
+    let ink = (seed >> 8) % INKS.len();
+    let paper = if ink == 3 { &NIGHT[..] } else { &PAPER[..] };
+    Edition {
+        paper: paper[(seed >> 12) % paper.len()],
+        print: ink * FAMILIES + seed % FAMILIES,
+        image_first: seed & (1 << 20) != 0,
+    }
 }
 
 fn motif(index: usize) -> Option<ImageSrc> {
-    // Eight bounded, reusable raster keys for the whole collection.
-    thread_local! {static ART:[Option<ImageSrc>;8]=std::array::from_fn(render);}
-    ART.with(|art| art.get(index).cloned().flatten())
+    // Render on first use. Sixty-four prints max, shared across every shelf
+    // and book, even if a collection contains thousands of titles.
+    use std::cell::OnceCell;
+    thread_local! { static ART: [OnceCell<Option<ImageSrc>>; FAMILIES*INKS.len()] = std::array::from_fn(|_|OnceCell::new()); }
+    ART.with(|art| art[index].get_or_init(|| render(index)).clone())
 }
 
 fn render(index: usize) -> Option<ImageSrc> {
-    let mut body = String::new();
-    let sun = r##"<circle fill="#ff4d00" cx="212" cy="85" r="76"/>"##;
-    match index {
-        0 => {
-            body.push_str(sun);
-            for (x, y, scale) in [(80, 86, 1.), (226, 161, 0.72), (24, 187, 0.42)] {
-                body += &format!(
-                    r#"<path fill="none" stroke="black" stroke-width="4" d="M128 238 Q125 160 {x} {y}"/><g transform="translate({x} {y}) scale({scale})">"#
-                );
-                for i in 0..18 {
-                    body += &format!(
-                        r#"<ellipse cy="-46" ry="48" rx="15" transform="rotate({})"/>"#,
-                        i * 20
-                    );
-                }
-                body += "</g>";
-            }
-        }
-        1 => {
-            body += r##"<circle cx="100" cy="112" r="89"/><circle cx="200" cy="112" r="89" fill="#eb4d21"/><path fill="#fffbf1" d="M150 38a89 89 0 0 1 0 148 89 89 0 0 1 0-148"/>"##
-        }
-        4 => {
-            for i in 0..9 {
-                for j in 0..8 {
-                    let radius = (i * j + 4) % 13;
-                    if radius == 0 {
-                        continue;
-                    }
-                    body += &format!(
-                        r#"<circle cx="{}" cy="{}" r="{}"/>"#,
-                        30 + 30 * i,
-                        18 + j * 27,
-                        radius
-                    );
-                }
-            }
-        }
-        3 => {
-            for i in 0..12 {
-                body += &format!(
-                    r#"<path fill="none" stroke="black" stroke-width="8" d="M-8 {}l90 -80 75 45 69 -45 85 80"/>"#,
-                    90 + 12 * i
-                );
-            }
-        }
-        2 => {
-            for i in 0..7 {
-                let x = i * 45 - 16;
-                body += &format!(
-                    r##"<path fill="{}" d="M{x} 220v-140l40 -60v140Z"/>"##,
-                    if i == 4 { "#ff4d00" } else { "#141413" }
-                );
-            }
-        }
-        6 => {
-            body += sun;
-            for i in 0..19 {
-                body += &format!(
-                    r#"<path fill="none" stroke="black" stroke-width="6" d="M{} 240 Q120 0 322 {}"/>"#,
-                    12 * i - 64,
-                    8 * i + 24
-                );
-            }
-        }
-        7 => {
-            for i in 0..8 {
-                body += &format!(
-                    r##"<circle cx="{}" cy="120" r="{}" fill="none" stroke="{}" stroke-width="10"/>"##,
-                    114 + i * 6,
-                    16 + i * 17,
-                    if i == 2 { "#ff4d00" } else { "#141413" }
-                );
-            }
-        }
-        _ => {
-            body += sun;
-            for i in 0..10 {
-                body += &format!(
-                    r#"<path fill="none" stroke="black" stroke-width="7" d="M-5 {}q78 -95 150 -15t170 0"/>"#,
-                    96 + i * 12
-                );
-            }
-        }
+    let (ink, accent) = INKS[index / FAMILIES];
+    let mut body = prints::artwork(index % FAMILIES)
+        .replace("black", ink)
+        .replace("#141413", ink)
+        .replace("#ff4d00", accent)
+        .replace("#eb4d21", accent);
+    if index / FAMILIES == 3 {
+        body = body.replace("#fffbf1", "#17181a");
     }
     let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="240" fill="#141413">{body}</svg>"##
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="300" height="240" fill="{ink}">{body}</svg>"#
     );
     let tree = resvg::usvg::Tree::from_str(&svg, &Default::default()).ok()?;
-    let mut p = resvg::tiny_skia::Pixmap::new(600, 480)?;
+    let mut p = resvg::tiny_skia::Pixmap::new(360, 288)?;
     resvg::render(
         &tree,
-        resvg::tiny_skia::Transform::from_scale(2., 2.),
+        resvg::tiny_skia::Transform::from_scale(1.2, 1.2),
         &mut p.as_mut(),
     );
-    Some(ImageSrc::rgba(600, 480, p.take()))
+    Some(ImageSrc::rgba(360, 288, p.take()))
 }
 
 pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
-    let (color, art) = edition(card);
+    let design = edition(&card.title, &card.author);
+    let text_ink = rgb(if design.print / FAMILIES == 3 {
+        0xfff6e8
+    } else {
+        0x151514
+    })
+    .to_hsla();
     let title_size =
         (w * 0.125).min((w * 1.72 / text_width(&card.title, 1.).max(1.)).max(w * 0.071));
     let mut field = view()
         .w(px(w))
         .h(px(h))
-        .bg(rgb(PAPER[color]).to_hsla())
+        .bg(rgb(design.paper).to_hsla())
         .flex()
         .flex_col()
         .px(px(w * 0.07))
@@ -143,22 +103,27 @@ pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
                 .label("slowpage editions")
                 .text_size(px(w * 0.049))
                 .font_weight(FontWeight::BOLD)
-                .text_color(ink()),
+                .text_color(text_ink),
         )
         .child(
-            view().mt(px(w * 0.055)).child(
-                text(card.title.clone())
-                    .font_family(SharedString::from(if card.title.is_ascii() {
-                        "Baskerville"
-                    } else {
-                        "Songti SC"
-                    }))
-                    .text_size(px(title_size))
-                    .line_height(px(title_size * 1.12))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(ink())
-                    .number_of_lines(2),
-            ),
+            view()
+                .absolute()
+                .left(px(w * 0.07))
+                .w(px(w * 0.86))
+                .top(px(w * if design.image_first { 1.01 } else { 0.166 }))
+                .child(
+                    text(card.title.clone())
+                        .font_family(SharedString::from(if card.title.is_ascii() {
+                            "Baskerville"
+                        } else {
+                            "Songti SC"
+                        }))
+                        .text_size(px(title_size))
+                        .line_height(px(title_size * 1.12))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(text_ink)
+                        .number_of_lines(2),
+                ),
         )
         .child(
             view()
@@ -169,15 +134,15 @@ pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
                 .child(
                     text(card.author.clone())
                         .text_size(px((w * 0.056).max(9.)))
-                        .text_color(ink())
+                        .text_color(text_ink)
                         .truncate(),
                 ),
         );
-    if let Some(src) = motif(art) {
+    if let Some(src) = motif(design.print) {
         field = field.child(
             image(src)
                 .absolute()
-                .top(px(w * 0.46))
+                .top(px(w * if design.image_first { 0.16 } else { 0.46 }))
                 .left(px(0.))
                 .w(px(w))
                 .h(px(w * 0.8)),
@@ -188,7 +153,29 @@ pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
 
 #[test]
 fn all_jacket_prints_render() {
-    for i in 0..8 {
+    for i in 0..FAMILIES * INKS.len() {
         assert!(motif(i).is_some());
+    }
+}
+
+#[test]
+fn series_with_related_titles_have_varied_reproducible_jackets() {
+    use std::collections::HashSet;
+    let titles: Vec<_> = (1..=120)
+        .map(|i| format!("Collected Stories {i}"))
+        .collect();
+    let mut designs: Vec<_> = titles.iter().map(|t| edition(t, "A. Bell")).collect();
+    assert!(designs.iter().collect::<HashSet<_>>().len() >= 100);
+    assert_eq!(
+        designs
+            .iter()
+            .map(|d| d.print % FAMILIES)
+            .collect::<HashSet<_>>()
+            .len(),
+        FAMILIES
+    );
+    designs.reverse();
+    for (title, expected) in titles.iter().rev().zip(designs) {
+        assert_eq!(edition(title, "A. Bell"), expected);
     }
 }

@@ -132,7 +132,7 @@ A shell change does not invent an unset item. Pull request 29's connector is not
 
 ## Commands
 
-Launch opens Full with the sidebar shown and the chat panel closed.
+Launch opens Home unless the user opens a file. The first visit to a stocked library starts with the sidebar and conversation closed. Source setup keeps the sidebar open. Opening a book from the collection remembers the sidebar for the trip back.
 
 Opening a book from a cover, **继续阅读** or a file enters Immersive. The back control and the 28 point mode button follow the shared title fade. Command-[ and Back return directly to the library.
 
@@ -185,11 +185,11 @@ Icons on the rows come from IconMCP. The parameters are outline, stroke 1.25, an
 
 ## Library card
 
-Home owns the resume passage and the two other books. The library shows each file once. The earlier reference image with a separate **继续阅读** strip is historical. The library opens with chat closed. **首页** returns to the passage without changing the last reading location.
+Home owns the resume passage and the two other books. In the illustrated design the passage takes the left side, with an original landscape on the right. The illustration never appears on a reading page. At widths below 740 points the text takes the available width. A ruled strip below the passage holds up to three covers, with a short underline on the current selection. The switcher moves the passage without opening a book. The library shows each file once. The earlier reference image with a separate **继续阅读** strip is historical. The library opens with chat closed. **首页** returns to the passage without changing the last reading location.
 
-The header gives the selection and book count. **最近**, **书名**, and **作者** order the filtered shelf. **网格** and **列表** share this order for the lifetime of the window. Filtering, sorting, or changing the view returns to the top. An ordinary trip into a book and back keeps the filter and view. Sorting never rearranges Home.
+With both panels closed the inset and the main surface are the same white. The header gives the selection and book count. Search sits opposite the title when the sidebar is folded and the card has at least 530 points. Otherwise, the sidebar holds the field. **最近**, **书名**, and **作者** order the filtered shelf. **网格** and **列表** share this order for the lifetime of the window. Filtering, sorting, or changing the view returns to the top. An ordinary trip into a book and back keeps the filter and view. Sorting never rearranges Home.
 
-The grid fits each embedded image or PDF preview inside a 2 by 3 box without cropping or overprinting it. Aim for 128 to 168 points per cover, allowing two 112-point covers in the narrowest window. Allow two lines for the title followed by the author and stored position when available. The list uses small covers and aligns positions and recent dates on wide windows. An EPUB page count belongs to a chapter. It cannot establish whole-book completion or percentage. No calibre writes.
+The grid fits each embedded image or PDF preview inside a 2 by 3 box without cropping or overprinting it. Aim for 142 to 168 points per cover on a wide shelf and 128 to 168 on a smaller shelf, allowing two 112-point covers in the narrowest window. Allow two lines for the title followed by the author and stored position when available. The list uses small covers and aligns positions and recent dates on wide windows. An EPUB page count belongs to a chapter. It cannot establish whole-book completion or percentage. No calibre writes.
 
 An empty `Catalog` still uses this card. The card offers Apple Books, calibre, and adding a folder as peers. None is a primary button. That empty state replaces the centered shelf buttons.
 

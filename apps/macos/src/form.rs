@@ -4881,7 +4881,9 @@ fn card_face(
 ) -> AnyElement {
     let CardBox::Placed { rect, radius, .. } = placed.card;
     let face = placed.face;
-    let content_w = crate::tokens::card_content_width(rect.w as f32);
+    let pad = crate::tokens::shelf_pad(rect.w as f32);
+    let full =
+        face == CardFace::Grid && library.selected != SelectId::Notes && !library.covers.is_empty();
     let mut body = view()
         .flex_1()
         .rounded(px(radius as f32))
@@ -4912,25 +4914,31 @@ fn card_face(
         .flex_1()
         .flex()
         .flex_col()
-        .px(px(crate::tokens::shelf_pad(rect.w as f32)))
+        .px(px(if full { 0.0 } else { pad }))
         .pt(px(crate::tokens::CARD_PAD_TOP));
     if matches!(face, CardFace::Grid) {
         column = column.pb(px(crate::tokens::CARD_RADIUS as f32));
     }
     if !matches!(face, CardFace::Page) {
-        column = column.child(library::card_header(library, placed));
+        column = column.child(
+            view()
+                .px(px(if full { pad } else { 0.0 }))
+                .child(library::card_header(library, placed)),
+        );
     }
     if let Some(notice) = &library.notice {
         column = column.child(
-            line!(
-                notice.clone(),
-                crate::tokens::BODY_SIZE,
-                crate::tokens::BODY_WEIGHT,
-                quiet(),
-                crate::tokens::BODY_TRACK_EM
-            )
-            .accessible(true)
-            .label(notice.clone()),
+            view().px(px(if full { pad } else { 0.0 })).child(
+                line!(
+                    notice.clone(),
+                    crate::tokens::BODY_SIZE,
+                    crate::tokens::BODY_WEIGHT,
+                    quiet(),
+                    crate::tokens::BODY_TRACK_EM
+                )
+                .accessible(true)
+                .label(notice.clone()),
+            ),
         );
     }
     column = match face {
@@ -4941,30 +4949,7 @@ fn card_face(
         CardFace::Grid if library.covers.is_empty() => {
             column.child(library::empty_message(&library.selected, filtering))
         }
-        CardFace::Grid => {
-            let shelf = element_ref();
-            remember_shelf(&shelf);
-            let saved = shelf_scroll();
-            column.child(
-                scroll()
-                    .element_ref(&shelf)
-                    .flex_1()
-                    .flex_shrink(1.0)
-                    .min_h(px(0.0))
-                    .overflow_hidden()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .scrollable(true)
-                    .content_offset(point(px(0.0), px(saved)))
-                    .on_scroll(|scroll: &ScrollEvent| note_shelf_offset(scroll.offset.y.0))
-                    .child(if list {
-                        gallery::list(library, content_w, on_open)
-                    } else {
-                        gallery::book_grid(library, rect, on_open)
-                    }),
-            )
-        }
+        CardFace::Grid => column.child(gallery::viewport(library, rect, list, on_open)),
         CardFace::Placeholder => column.child(library::empty_message(&library.selected, false)),
         CardFace::Page => column,
     };

@@ -298,7 +298,7 @@ pub(super) fn cover_tile(
 
 pub(super) const ROW_H: f32 = 92.0;
 pub(super) const THUMB: f32 = 44.0;
-pub(super) fn list(
+fn list(
     library: &LibraryIn,
     width: f32,
     open: impl Fn(String, CoverFrom) + Clone + 'static,
@@ -357,7 +357,45 @@ pub(super) fn list(
     rows.into_element()
 }
 
-pub(super) fn book_grid(
+pub(super) fn viewport(
+    library: &LibraryIn,
+    rect: Rect,
+    list: bool,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
+) -> AnyElement {
+    let shelf = element_ref();
+    remember_shelf(&shelf);
+    let saved = shelf_scroll();
+    let width = t::card_content_width(rect.w as f32);
+    let content = if list {
+        self::list(library, width, on_open)
+    } else {
+        book_grid(library, rect, on_open)
+    };
+    // Leave the clip at the window edges. Shadows and scrollbar belong in
+    // the margins, outside the columns used for hit testing.
+    scroll()
+        .element_ref(&shelf)
+        .flex_1()
+        .flex_shrink(0.0)
+        .min_h(px(0.0))
+        .overflow_hidden()
+        .w_full()
+        .flex()
+        .flex_col()
+        .scrollable(true)
+        .content_offset(point(px(0.0), px(saved)))
+        .on_scroll(|scroll: &ScrollEvent| note_shelf_offset(scroll.offset.y.0))
+        .child(
+            view()
+                .w_full()
+                .px(px(t::shelf_pad(rect.w as f32)))
+                .child(content),
+        )
+        .into_element()
+}
+
+fn book_grid(
     library: &LibraryIn,
     rect: Rect,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,

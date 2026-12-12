@@ -40,7 +40,9 @@ fn choices<'a>(library: &'a LibraryIn, saved: &'a [Passage]) -> Vec<(&'a CoverCa
 }
 
 fn label(value: String, size: f32, strong: bool) -> AnyElement {
-    text(value)
+    text(value.clone())
+        .accessible(true)
+        .label(value)
         .text_size(px(size))
         .font_family(SharedString::from(crate::tokens::FONT_STACK))
         .font_weight(if strong {
@@ -342,6 +344,55 @@ fn first_visit(
         .into_element()
 }
 
+// Only reflow a short excerpt when complete clauses will fit comfortably.
+// AX, saved passages and the reading location keep the unbroken source.
+fn phrase_lines(body: &str, columns: usize, limit: usize) -> Option<String> {
+    if body
+        .chars()
+        .any(|c| c.is_ascii_alphanumeric() || c.is_whitespace())
+        || body.chars().count() <= columns
+    {
+        return None;
+    }
+    let mut lengths = vec![0usize];
+    let mut result = String::with_capacity(body.len() + limit);
+    for part in body.split_inclusive(['，', '。', '！', '？', '；', '：']) {
+        let count = part.chars().count();
+        if count > columns || part.starts_with(['”', '’', '」', '》', '』']) {
+            return None;
+        }
+        let used = lengths.last_mut()?;
+        if *used + count > columns {
+            if lengths.len() == limit {
+                return None;
+            }
+            result.push('\n');
+            lengths.push(count);
+        } else {
+            *used += count;
+        }
+        result.push_str(part);
+    }
+    let longest = lengths.iter().max()?;
+    if lengths.iter().any(|n| n * 2 < *longest) {
+        return None;
+    }
+    Some(result)
+}
+
+#[test]
+fn keep_chinese_clauses_whole_only_when_they_fit() {
+    let source = "我常想在紛擾中尋出一點閒靜來，然而委實不容易。目前是這麼離奇，心裏是這麼蕪雜。";
+    let set = phrase_lines(source, 16, 5).expect("fits in three lines");
+    assert_eq!(set.lines().count(), 3);
+    assert!(set.contains("這麼離奇"));
+    assert_eq!(set.replace('\n', ""), source);
+    assert!(phrase_lines(source, 16, 2).is_none());
+    assert!(phrase_lines(source, 9, 5).is_none());
+    assert!(phrase_lines("一二三四五六七，八。", 7, 5).is_none());
+    assert!(phrase_lines("See Vol. 1，及下篇。", 12, 5).is_none());
+}
+
 // For a short Chinese passage prefer a sentence boundary over a ragged
 // two-line break. Balance a short last line without inserting line breaks.
 fn measure_for_passage(body: &str, font: f32, width: f32) -> f32 {
@@ -457,8 +508,20 @@ pub(super) fn screen(
     } else {
         "Iowan Old Style"
     };
-    let prose = text(excerpt.text.clone())
-        .w(px(measure_for_passage(&excerpt.text, font, measure)))
+    let phrases = phrase_lines(
+        &excerpt.text,
+        (measure / font).floor() as usize,
+        lines as usize,
+    );
+    let text_w = if phrases.is_some() {
+        measure
+    } else {
+        measure_for_passage(&excerpt.text, font, measure)
+    };
+    let prose = text(phrases.unwrap_or_else(|| excerpt.text.clone()))
+        .accessible(true)
+        .label(excerpt.text.clone())
+        .w(px(text_w))
         .font_family(SharedString::from(face))
         .text_color(rgb(0x1D3033).to_hsla())
         .text_size(px(font))

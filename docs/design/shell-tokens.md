@@ -53,37 +53,18 @@ An empty **书单** group still shows its label. The headless check `shell-sideb
 | `.vseg` | pad 2, radius 8, button 28 by 22, radius 6 | `SEG_PAD`, `SEG_RADIUS`, `SEG_BTN_W`, `SEG_BTN_H`, `SEG_BTN_RADIUS` |
 | `.vseg` track | `rgba(0,0,0,.05)` | `SEG_ALPHA` |
 | `.vseg .on` shadow | 0.5px ring and 1px/2px | `seg_shadows` |
-| `.card-body` padding | 4px 40px 0 | `CARD_PAD_TOP`, `CARD_PAD_X` |
-| `.title-row` | height 36, gap 10 | `TITLE_ROW_H`, `TITLE_GAP` |
-| `h1` | 26px / 700, tracking -0.01em | `H1_SIZE`, `H1_WEIGHT`, `H1_TRACK_EM` |
-| `.h1-sub` | 13px / 400 `#8E8E93` | `COUNT_SIZE`, `COUNT_WEIGHT`, `QUIET` |
-| `.sec` | 15px / 600, margin 28 0 12, gap 8 | `SECTION_SIZE`, `SECTION_WEIGHT`, `SECTION_MT`, `SECTION_MB`, `SECTION_GAP` |
-| `.sec-n` | 12px / 400 `#8E8E93` | `SECTION_NOTE_SIZE`, `BODY_WEIGHT`, `QUIET` |
-| `.cr-row` gap | 16px, at most 3 cards | `CONTINUE_GAP`, `CONTINUE_MAX` |
-| `.cr` | pad 12, radius 12, gap 14, `#F5F5F7` | `CONTINUE_PAD`, `CONTINUE_RADIUS`, `CONTINUE_INNER_GAP`, `CONTINUE_BG` |
-| continue cover | 52 by 78 | `CONTINUE_COVER_W`, `CONTINUE_COVER_H` |
-| `.cr-t` | 13px / 600 | `CONTINUE_TITLE_SIZE`, `CONTINUE_TITLE_WEIGHT` |
-| `.cr-a` | 12px `#8E8E93`, margin-top 2 | `CONTINUE_META_SIZE`, `QUIET`, `CONTINUE_META_MT` |
-| `.bar` | height 3, radius 2, track `rgba(0,0,0,.08)`, fill `#1d1d1f` | `BAR_H`, `BAR_RADIUS`, `BAR_TRACK_ALPHA`, `INK` |
-| `.cr-p` | 11px, gap 8 | `PROGRESS_SIZE`, `BAR_GAP` |
-| `.cr-w` | 11px `#A1A1A6` | `TIME_SIZE`, `FAINT` |
-| `.grid` row gap | 28px | `SHELF_ROW_GAP` |
-| shelf cover | 128 by 192, radius 3 | `SHELF_COVER_W`, `SHELF_COVER_H`, `SHELF_RADIUS` |
-| column count | continuous rule; 5 at content width 808 | `shelf_grid` |
-| cover shadow | 0.5px ring, 1px/2px, 6px/14px spread -4 | `cover_shadows` |
-| `.b-t` | 12.5px / 500, margin-top 10 | `SHELF_TITLE_SIZE`, `SHELF_TITLE_WEIGHT`, `SHELF_TITLE_MT` |
-| `.b-a` | 11.5px `#8E8E93`, gap 6, margin-top 1 | `SHELF_META_SIZE`, `QUIET`, `SHELF_META_GAP`, `SHELF_META_MT` |
-| `.pct` | 11px `#8E8E93`, on the author line | `PROGRESS_SIZE` |
-| `.tag` | 9px / 600, radius 3, pad 3, 0.5px border | `TAG_SIZE`, `TAG_WEIGHT`, `TAG_RADIUS`, `TAG_PX`, `TAG_BORDER` |
-| `.tag.sm` | 8.5px | `TAG_SM_SIZE` |
+| Body | Top 32, sides 40–120 | shelf_pad, CARD_PAD_TOP |
+| Collection heading | 32-point type, row 62 | H1_SIZE, TITLE_ROW_H |
+| Count | 13 points, regular | COUNT_SIZE, COUNT_WEIGHT |
+| Books | Top 36, column gap 42, caption 96, row gap 22 | SHELF_TOP, shelf_grid |
+| Cover | Original proportions within a 2:3 box, corner radius 2 | SHELF_RADIUS |
+| Title and author | Title 16 on 21, author 12.5 on 17 | SHELF_TITLE_SIZE, SHELF_META_SIZE |
 
-Shelf metadata, continuation times, progress, and the title count use the darker ICON ink for legibility. The title count follows the title by TITLE_GAP. When chat is hidden, the trailing toolbar clears the floating panel toggle by TOOLBAR_GAP.
+The collection uses a 40-point inset on each side up to a card width of 888 points. Each margin takes 20 percent of the additional width until it reaches 120 points. The header, scroll content, and cover positions use the same inset.
 
-The shelf is one continuous rule, not a second breakpoint. `columns = floor((content + 42) / 154)`, and the cover width is the share of that content clamped to 112..168 points. The height is `width * 3 / 2`. The column gap stays 42 and the row gap stays 28. At the mockup content width of 808 the rule is five columns of 128 by 192. A content width of 648 is four columns of 130.5 by 195.75. A content width of 266, the two-column minimum, is two columns of 112 by 168. A cover never grows past 168, and the row never runs past the content width.
+For the shelf, use the greatest column count that leaves 142 points per book once five such books fit. Below that, aim for 128 points and compress the last two columns down to 112 at the minimum. Keep 42 points between covers. At a content width of 808 points, five covers measure 128 by 192. At 648 points, four measure 130.5 by 195.75. At 266 points, two measure 112 by 168.
 
-The continue-reading row keeps the 52 by 78 cover. Each card needs 125 points, leaving 35 points for text beside its cover. Below seven metadata ems of text space, the card keeps the numeric percentage, shortens the page and local date labels, and omits the bar and PDF badge. Tooltips and accessibility labels keep the full location and local time. The row takes the largest count from 1 to 3 that fits, then stretches those cards across the content width. At 808 that is three cards. At 266 it is two.
-
-The window minimum is 578 by 528. The width is the 220-point sidebar, the 6-point inset, the 40-point card padding, a 266-point two-column shelf, the padding again, and the inset. The height is the card stack: the 36-point toolbar, the title, the continue row, one full shelf row, both section labels, a 12-point corner clearance so the caption is not clipped by the card radius, and the 6-point inset above and below. The sidebar list scrolls in the space above the pinned settings row. The chat panel is 320 points and does not shrink. It is shown only when the content width beside it is still at least 266, which is a 898-point window with the sidebar open. Below that the library form hides the panel. The preference is kept, and the toolbar toggle shows it again once the window is wide enough. This is not the reading-form annotation-margin drawer.
+The library minimum is 578 by 528. Its width includes a 220-point sidebar, two 6-point insets, two 40-point margins, and 266 points for two books. Its height accommodates the complete first row including the caption.
 
 ## Alignment grid
 

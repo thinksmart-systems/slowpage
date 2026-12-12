@@ -2,6 +2,14 @@ import { expect, open, test } from "nsh/test";
 
 const openDesktop = () => open(".", { platform: "macos", width: 1280, height: 800 });
 
+// A restored source opens directly in the gallery. A new installation
+// exposes source setup first. Both paths must lead to the same sidebar.
+async function showSources(app: Awaited<ReturnType<typeof openDesktop>>) {
+  await app.press("书库");
+  if (!app.texts().includes("设置")) await app.press("侧边栏");
+  await app.waitFor("text:设置");
+}
+
 test("first launch is a quiet page and the library is opt-in", async () => {
   const app = await openDesktop();
   const text = () => app.texts().join("\n");
@@ -87,7 +95,7 @@ test("an imported source appears under 来源", async () => {
 
 test("添加来源 adds a second source and PDF filters the grid", async () => {
   const app = await openDesktop();
-  await app.press("书库");
+  await showSources(app);
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
   await app.press("id:library-section.pdf");
@@ -116,7 +124,7 @@ function captions(texts: string[]) {
 
 test("one shelf shows each opened book once with the latest first", async () => {
   const app = await open(".", { platform: "macos", width: 1280, height: 800, clock: {} });
-  await app.press("书库");
+  await showSources(app);
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
   await app.waitFor("text:Plain Essay");
@@ -145,7 +153,7 @@ test("one shelf shows each opened book once with the latest first", async () => 
 
 test("sidebar toggle hides and shows the sidebar", async () => {
   const app = await openDesktop();
-  await app.press("书库");
+  await showSources(app);
   expect(app.texts().join("\n")).toContain("设置");
   await app.press("侧边栏");
   expect(app.texts().join("\n")).not.toContain("设置");
@@ -155,7 +163,7 @@ test("sidebar toggle hides and shows the sidebar", async () => {
 
 test("clear an empty search with the sidebar folded at minimum width", async () => {
   const app = await open(".", { platform: "macos", width: 578, height: 528 });
-  await app.press("书库");
+  await showSources(app);
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
   await app.press("id:library-section.pdf");
@@ -175,7 +183,7 @@ test("clear an empty search with the sidebar folded at minimum width", async () 
 
 test("notes and reading settings explain where the actions live", async () => {
   const app = await open(".", { platform: "macos", width: 1440, height: 900 });
-  await app.press("书库");
+  await showSources(app);
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
   await app.press("高亮与笔记");

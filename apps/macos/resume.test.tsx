@@ -34,6 +34,8 @@ test("notes are private until requested, searchable, and reopen their own book",
   const app = await open(".", { platform: "macos", width: 1280, height: 800 });
   await app.waitFor("text:The first saved line.", {timeout: 20000});
   await app.press("书库");
+  expect(app.texts().join("|")).not.toContain("高亮与笔记");
+  await app.press("侧边栏");
   await app.press("高亮与笔记");
   await app.waitFor("text:Private sample");
   expect(app.texts().join("\n")).not.toContain("Never show");
@@ -61,6 +63,7 @@ test("library sort survives filters and leaves the Home passage alone", async ()
   expect(titles()).toBe("Field Guide");
   await app.press("清除搜索");
   expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
+  await app.press("侧边栏");
   await app.press("id:library-section.pdf");
   expect(titles()).toBe("Field Guide");
   await app.press("首页");

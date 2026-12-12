@@ -45,7 +45,8 @@ def library_journey(api, out, pid, metrics, ipc):
         ids = {node["id"] for node in layout["nodes"]}
         return first in ids and not {"cover.0", "list.0"}.issubset(ids)
 
-    if not step("library-quiet", "书库", lambda n: ordered(n, titles, "cover.0")):
+    if not step("library-quiet", "书库", lambda n: ordered(n, titles, "cover.0")
+                and "高亮与笔记" not in n and "Library Search" in n):
         return results
     if not step("library-list", "列表", lambda n: ordered(n, titles, "list.0")):
         return results
@@ -56,6 +57,8 @@ def library_journey(api, out, pid, metrics, ipc):
     if not step("library-talk", "对话", lambda names: "你的阅读助手" in names):
         return results
     if not step("library-collapse", "对话", library):
+        return results
+    if not step("library-sidebar", "侧边栏", lambda n: library(n) and "高亮与笔记" in n):
         return results
     filtered = step("library-pdf", "PDF", lambda names: names.count("gpt3") == 1
                     and "朝花夕拾" not in names and "Pride and Prejudice" not in names)
@@ -164,8 +167,12 @@ def run(api, out):
         for path in filter(None, os.environ.get("SPIKE_GALLERY_EPUBS", "").split(os.pathsep)):
             books.append(dict(path=str(Path(path).resolve(strict=True)), page=1,
                               openedAt=now-len(books)*86400000))
+        alternate = [dict(row) for row in history]
+        alternate[1]["openedAt"] = now
         for name, saved, ready in [
             ("empty", {}, "打开一本书"),
+            ("compact", {"history": history, "passages": excerpts}, "继续阅读"),
+            ("english", {"history": alternate, "passages": excerpts}, "继续阅读"),
             ("books", {"history": books}, "打开其他书籍"),
             ("resume", {"history": history, "passages": excerpts}, "继续阅读"),
         ]:
@@ -177,7 +184,7 @@ def run(api, out):
                 "SUPERREADER_SUPPORT_DIR": str(support),
                 "SUPERREADER_LIBRARY": str(source),
                 "SLOWPAGE_IPC_DIR": str(support / "ipc"),
-                "SPIKE_WINDOW": "1200x800",
+                "SPIKE_WINDOW": {"compact": "578x528", "english": "1440x900"}.get(name, "1200x800"),
             })
             (support / "ipc").mkdir()
             state = api.launch(out, "home-" + name, env, lambda names: ready in names, 45)
@@ -197,8 +204,10 @@ def run(api, out):
                 api.capture(window, path)
                 ok = ready in names and "书库" in names and not (
                     {"全部书籍", "你的阅读助手", "高亮与笔记"} & set(names))
-                if name == "resume":
+                if name in ("resume", "compact"):
                     ok = ok and passage in dump and english not in dump
+                if name == "english":
+                    ok = ok and english in dump and passage not in dump
                 results.append(api.check("home-" + name, "shell", "window",
                                          "pass" if ok else "fail", ready, [path.name]))
                 if name == "books" and ok:

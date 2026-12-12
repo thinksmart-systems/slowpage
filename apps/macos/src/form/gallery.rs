@@ -40,6 +40,43 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
     });
 }
 
+pub(super) fn standalone(placed: &Placement) -> bool {
+    placed.sidebar.is_none() && placed.chat.is_none() && placed.face != CardFace::Page
+}
+
+pub(super) fn search_width(placed: &Placement) -> f32 {
+    let CardBox::Placed { rect, .. } = placed.card;
+    if placed.sidebar.is_some() || placed.face == CardFace::Page || rect.w < 530.0 {
+        return 0.0;
+    }
+    (t::card_content_width(rect.w as f32) * 0.32).clamp(168.0, 228.0)
+}
+
+// Mount the native input independently of the results so editing and IME
+// composition survive every keystroke. Only one search field exists at a time.
+pub(super) fn header_search(placed: &Placement, query: Signal<String>) -> Option<AnyElement> {
+    let width = search_width(placed);
+    if width == 0.0 {
+        return None;
+    }
+    let CardBox::Placed { rect, .. } = placed.card;
+    let y = rect.y as f32
+        + t::chrome_row(placed.chrome).toolbar_h
+        + t::CARD_PAD_TOP
+        + (t::H1_SIZE * 1.35 - t::SEARCH_H) * 0.5;
+    Some(
+        view()
+            .absolute()
+            .top(px(y))
+            .left(px((rect.x + rect.w) as f32
+                - t::shelf_pad(rect.w as f32)
+                - width))
+            .w(px(width))
+            .child(search_field(query))
+            .into_element(),
+    )
+}
+
 const ORDER: &[(&str, &str)] = &[("recent", "最近"), ("title", "书名"), ("author", "作者")];
 const MODE: &[(&str, &str)] = &[("grid", "网格"), ("list", "列表")];
 pub(super) const ORDER_W: f32 = 126.0;
@@ -93,7 +130,14 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
             item = if mode {
                 item.bg(rgb(t::CARD).to_hsla()).shadow(t::seg_shadows())
             } else {
-                item.bg(wash(0.065))
+                item.child(
+                    view()
+                        .absolute()
+                        .bottom(px(0.0))
+                        .w(px(18.0))
+                        .h(px(2.0))
+                        .bg(rgb(0xB55537).to_hsla()),
+                )
             };
         } else {
             item = item.hover(|s| s.bg(wash(0.045)));
@@ -199,8 +243,19 @@ fn caption(value: String, strong: bool, lines: u32) -> AnyElement {
                 } else {
                     t::BODY_WEIGHT
                 })
-                .text_color(if strong { ink() } else { icon_ink() })
-                .line_height(px(if strong { 18.0 } else { 16.0 }))
+                .text_color(if strong {
+                    rgb(0x1E3538).to_hsla()
+                } else {
+                    icon_ink()
+                })
+                .font_family(SharedString::from(if !strong {
+                    t::FONT_STACK
+                } else if value.is_ascii() {
+                    "Iowan Old Style"
+                } else {
+                    "Songti SC"
+                }))
+                .line_height(px(if strong { 21.0 } else { 17.0 }))
                 .number_of_lines(lines)
                 .accessible(true)
                 .label(value),
@@ -216,7 +271,7 @@ pub(super) fn cover_tile(
     let mut lines = view()
         .h(px(grid.caption_h))
         .w_full()
-        .pt(px(11.0))
+        .pt(px(16.0))
         .flex()
         .flex_col()
         .gap(px(2.0))
@@ -241,7 +296,7 @@ pub(super) fn cover_tile(
         .into_element()
 }
 
-pub(super) const ROW_H: f32 = 88.0;
+pub(super) const ROW_H: f32 = 92.0;
 pub(super) const THUMB: f32 = 44.0;
 pub(super) fn list(
     library: &LibraryIn,
@@ -250,7 +305,7 @@ pub(super) fn list(
 ) -> AnyElement {
     let wide = width >= 540.0;
     let mut rows = view().w_full().flex().flex_col().pt(px(t::SHELF_TOP));
-    for card in &library.covers {
+    for (index, card) in library.covers.iter().enumerate() {
         let mut row = target(card, open.clone())
             .w_full()
             .h(px(ROW_H))
@@ -286,9 +341,91 @@ pub(super) fn list(
                         .child(caption(card.opened.clone(), false, 1)),
                 );
         }
+        if index > 0 {
+            row = row.child(
+                view()
+                    .absolute()
+                    .left(px(THUMB + 16.0))
+                    .right(px(0.0))
+                    .top(px(0.0))
+                    .h(px(1.0))
+                    .bg(wash(0.055)),
+            );
+        }
         rows = rows.child(row);
     }
     rows.into_element()
+}
+
+pub(super) fn book_grid(
+    library: &LibraryIn,
+    rect: Rect,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
+) -> AnyElement {
+    let width = t::card_content_width(rect.w as f32);
+    let mut column = view()
+        .flex()
+        .flex_col()
+        .w_full()
+        .pt(px(crate::tokens::SHELF_TOP));
+    let grid = spike_library::shelf_grid(width);
+    write_geometry(
+        &grid,
+        library.covers.last().map(|card| card.title.as_str()),
+        rect.w as f32,
+    );
+    if crate::cover_move::moving() {
+        column = column.child(moving_covers(library, width, on_open));
+    } else {
+        let columns = grid.columns.max(1);
+        let gap = grid.column_gap;
+        let row_w = spike_library::row_width(grid);
+        let mut row = view()
+            .w(px(row_w))
+            .mb(px(grid.row_gap))
+            .flex()
+            .flex_row()
+            .gap(px(gap));
+        let mut placed = 0u32;
+        for card in &library.covers {
+            if placed == columns {
+                column = column.child(row);
+                row = view()
+                    .w(px(row_w))
+                    .mb(px(grid.row_gap))
+                    .flex()
+                    .flex_row()
+                    .gap(px(gap));
+                placed = 0;
+            }
+            row = row.child(cover_tile(card, on_open.clone(), grid));
+            placed += 1;
+        }
+        if placed > 0 {
+            column = column.child(row);
+        }
+    }
+    column.into_element()
+}
+
+fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, card_width: f32) {
+    let body = serde_json::json!({
+        "cover_w": grid.cover_w,
+        "cover_h": grid.cover_h,
+        "column_gap": grid.column_gap,
+        "row_gap": grid.row_gap,
+        "columns": grid.columns,
+        "caption_h": grid.caption_h,
+        "scrolls": grid.scrolls,
+        "last_title": last_title.unwrap_or(""),
+        "content_w": t::card_content_width(card_width),
+        "chrome_center": crate::tokens::chrome_center(),
+        "inset": INSET,
+        "card_pad_x": t::shelf_pad(card_width),
+    });
+    let dir = crate::verify_session::ipc_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("geometry.json"), body.to_string());
 }
 
 #[test]

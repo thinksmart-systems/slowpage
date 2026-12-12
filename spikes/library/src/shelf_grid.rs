@@ -19,7 +19,7 @@ pub const COVER_MIN_W: f32 = 112.0;
 pub const COVER_MAX_W: f32 = 168.0;
 pub const COLUMN_GAP: f32 = 42.0;
 pub const ROW_GAP: f32 = 22.0;
-pub const CAPTION_H: f32 = 84.0;
+pub const CAPTION_H: f32 = 96.0;
 
 /// Columns, gaps, and cover size for a card content width in points.
 pub fn shelf_grid(content_w: f32) -> ShelfGrid {
@@ -28,7 +28,9 @@ pub fn shelf_grid(content_w: f32) -> ShelfGrid {
     } else {
         0.0
     };
-    let preferred = if usable < 2.0 * 128.0 + COLUMN_GAP {
+    let preferred = if usable >= 5.0 * 142.0 + 4.0 * COLUMN_GAP {
+        142.0
+    } else if usable < 2.0 * 128.0 + COLUMN_GAP {
         COVER_MIN_W
     } else {
         128.0
@@ -73,7 +75,7 @@ mod tests {
         near(grid.cover_h, 192.0);
         near(grid.column_gap, 42.0);
         near(grid.row_gap, 22.0);
-        near(grid.caption_h, 84.0);
+        near(grid.caption_h, 96.0);
         assert!(grid.scrolls);
         near(row_width(grid), 808.0);
     }

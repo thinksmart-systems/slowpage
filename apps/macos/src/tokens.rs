@@ -34,7 +34,7 @@ pub const H1_TRACK_EM: f32 = -0.01;
 pub const LABEL_TRACK_EM: f32 = 0.04;
 pub const TAG_TRACK_EM: f32 = 0.04;
 
-pub const H1_SIZE: f32 = 26.0;
+pub const H1_SIZE: f32 = 32.0;
 pub const H1_WEIGHT: FontWeight = FontWeight::BOLD;
 pub const COUNT_SIZE: f32 = 13.0;
 pub const COUNT_WEIGHT: FontWeight = FontWeight::NORMAL;
@@ -48,9 +48,9 @@ pub const LABEL_SIZE: f32 = 11.0;
 pub const LABEL_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub const COUNT_ROW_SIZE: f32 = 12.0;
 pub const TOOL_SIZE: f32 = 12.5;
-pub const SHELF_TITLE_SIZE: f32 = 13.5;
+pub const SHELF_TITLE_SIZE: f32 = 16.0;
 pub const SHELF_TITLE_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
-pub const SHELF_META_SIZE: f32 = 12.0;
+pub const SHELF_META_SIZE: f32 = 12.5;
 pub const TIME_SIZE: f32 = 11.0;
 pub const TAG_SIZE: f32 = 9.0;
 pub const TAG_SM_SIZE: f32 = 8.5;
@@ -134,16 +134,16 @@ pub const CARD_SPREAD: f32 = 0.5;
 pub const CARD_SPREAD_ALPHA: f32 = 0.07;
 
 pub const CARD_PAD_X: f32 = 40.0;
-pub const CARD_PAD_TOP: f32 = 4.0;
-pub const SHELF_TOP: f32 = 26.0;
-pub const TITLE_ROW_H: f32 = 36.0;
+pub const CARD_PAD_TOP: f32 = 32.0;
+pub const SHELF_TOP: f32 = 36.0;
+pub const TITLE_ROW_H: f32 = 62.0;
 pub const TITLE_GAP: f32 = 10.0;
 pub const SECTION_GAP: f32 = 8.0;
 
 pub const SHELF_COVER_W: f32 = 128.0;
 pub const SHELF_COVER_H: f32 = 192.0;
 pub const COVER_LABEL_PX: f32 = 8.0;
-pub const SHELF_RADIUS: f32 = 3.0;
+pub const SHELF_RADIUS: f32 = 2.0;
 /// Sidebar, two minimum covers, and the chrome around them. Chat is hidden.
 pub const MIN_WINDOW_W: f64 = 578.0;
 /// Two 112-point covers and the 42-point gap. The content width of the minimum window.
@@ -308,9 +308,14 @@ pub fn content_width(window_w: f32, sidebar_w: f32, chat_w: f32) -> f32 {
     card_content_width(card)
 }
 
+/// Open up the fore-edge when the management columns fold away.
+pub fn shelf_pad(card: f32) -> f32 {
+    CARD_PAD_X + ((card - 888.0) * 0.20).clamp(0.0, 80.0)
+}
+
 /// A placed card already excludes the window insets.
 pub fn card_content_width(card: f32) -> f32 {
-    (card - CARD_PAD_X * 2.0).max(0.0)
+    (card - shelf_pad(card) * 2.0).max(0.0)
 }
 
 /// The 320-point chat panel fits beside a two-column shelf.
@@ -359,7 +364,7 @@ pub fn cover_shadows() -> Vec<BoxShadow> {
     vec![
         layer(0.0, 0.0, 0.0, 0.5, 0.08),
         layer(0.0, 1.0, 2.0, 0.0, 0.12),
-        layer(0.0, 6.0, 14.0, -4.0, 0.18),
+        layer(1.5, 7.0, 15.0, -4.0, 0.19),
     ]
 }
 

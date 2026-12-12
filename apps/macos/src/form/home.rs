@@ -7,12 +7,16 @@ use crate::settings::resume::Passage;
 pub(crate) struct Home {
     pub shown: Signal<bool>,
     pub pick: Signal<String>,
+    form: Signal<Form>,
+    visited: Signal<bool>,
     arrival: Signal<(u64, String)>,
     pending: Signal<bool>,
 }
 
-pub(crate) fn install(arrival: Signal<(u64, String)>, pending: Signal<bool>) {
+pub(crate) fn install(arrival: Signal<(u64, String)>, pending: Signal<bool>, form: Signal<Form>) {
     provide_context(Home {
+        form,
+        visited: signal(false),
         arrival,
         pending,
         shown: signal(std::env::var("SUPERREADER_FORM_FIXTURE").as_deref() != Ok("1")),
@@ -55,56 +59,149 @@ fn label(value: String, size: f32, strong: bool) -> AnyElement {
 }
 
 pub(super) fn button(title: &'static str, primary: bool, press: impl Fn() + 'static) -> AnyElement {
-    let fill = if primary { ink() } else { transparent_black() };
-    view()
-        .h(px(if primary { 36.0 } else { 30.0 }))
-        .px(px(if primary { 26.0 } else { 12.0 }))
+    let fill = if primary {
+        rgb(0x28474B).to_hsla()
+    } else {
+        transparent_black()
+    };
+    let mut item = view()
+        .h(px(if primary { 38.0 } else { 30.0 }))
+        .px(px(if primary { 19.0 } else { 10.0 }))
         .flex()
+        .flex_row()
+        .gap(px(8.0))
         .items_center()
         .justify_center()
-        .rounded(px(18.0))
+        .rounded(px(9.0))
         .bg(fill)
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(title)
-        .hover(move |style| {
-            style.bg(if primary {
-                rgb(0x393935).to_hsla()
+        .hover(move |s| {
+            s.bg(if primary {
+                rgb(0x365E60).to_hsla()
             } else {
-                wash(0.06)
+                wash(0.045)
             })
         })
         .active(|s| s.opacity(0.68))
-        .on_press(press)
+        .on_press(press);
+    if matches!(title, "继续阅读" | "打开一本书" | "书库" | "首页") {
+        let icon = if title == "书库" {
+            "library"
+        } else {
+            "book-open"
+        };
+        item = item.child(glyph_box(
+            icon,
+            false,
+            16.0,
+            Some(if primary { "FFFFFF" } else { "35474A" }),
+        ));
+    }
+    item.child(
+        text(title)
+            .text_size(px(if primary { 14.0 } else { 13.0 }))
+            .font_weight(if primary {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            })
+            .text_color(rgb(if primary { 0xffffff } else { 0x35474A }).to_hsla()),
+    )
+    .into_element()
+}
+
+pub(super) fn literary(value: String, size: f32) -> AnyElement {
+    let family = if value.is_ascii() {
+        "Iowan Old Style"
+    } else {
+        "Songti SC"
+    };
+    view()
+        .min_w(px(0.0))
+        .flex_shrink(1.0)
+        .tooltip(text(value.clone()).text_size(px(13.0)).text_color(ink()))
         .child(
-            text(title)
-                .text_size(px(14.0))
-                .font_weight(crate::tokens::NAME_WEIGHT)
-                .text_color(if primary {
-                    rgb(0xffffff).to_hsla()
-                } else {
-                    ink()
-                }),
+            text(value.clone())
+                .font_family(SharedString::from(family))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(size))
+                .line_height(px(size * 1.35))
+                .text_color(rgb(0x203439).to_hsla())
+                .truncate()
+                .accessible(true)
+                .label(value),
         )
         .into_element()
 }
 
+// The frontispiece is bundled with the executable. Decode this opaque print
+// once per UI thread and keep NSH's image key stable when changing books.
+fn print_source() -> Option<nsh_core::element::ImageSrc> {
+    thread_local! {
+        static PRINT: Option<nsh_core::element::ImageSrc> =
+            resvg::tiny_skia::Pixmap::decode_png(include_bytes!("../../../../assets/illustrations/lakeshore.png"))
+                .ok().map(|p| nsh_core::element::ImageSrc::rgba(p.width(),p.height(),p.take()));
+    }
+    PRINT.with(Clone::clone)
+}
+
+fn frontispiece(size: Window, footer: f32) -> AnyElement {
+    let width = size.width as f32;
+    let room = (size.height as f32 - 56.0 - footer).max(0.0);
+    let span = (width * 0.78).min(room * 1.86).min(1540.0);
+    let mut canvas = view()
+        .absolute()
+        .inset(px(0.0))
+        .pointer_events(PointerEvents::None);
+    if width >= 740.0 {
+        if let Some(src) = print_source() {
+            canvas = canvas.child(
+                image(src)
+                    .absolute()
+                    .right(px(0.0))
+                    .top(px(56.0 + (room - span * 0.5) * 0.5))
+                    .w(px(span))
+                    .h(px(span * 0.5)),
+            );
+        }
+    }
+    canvas.into_element()
+}
+
 fn header(home: Home, source: Option<String>) -> AnyElement {
-    let bar = view()
+    let stocked = source.is_some();
+    let mut bar = view()
         .w_full()
         .h(px(56.0))
+        .flex_shrink(0.0)
         .flex()
         .flex_row()
         .items_center()
-        .justify_end()
-        .pr(px(26.0));
-    let bar = if let Some(source) = source {
-        bar.child(next::entry(source))
-    } else {
-        bar
-    };
-    bar.child(button("书库", false, move || home.shown.set(false)))
-        .into_element()
+        .pl(px(98.0))
+        .pr(px(26.0))
+        .child(if stocked {
+            literary("Slowpage".into(), 20.0)
+        } else {
+            view().into_element()
+        })
+        .child(view().flex_1());
+    if let Some(source) = source {
+        bar = bar.child(next::entry(source));
+    }
+    bar.child(button("书库", false, move || {
+        // Keep source setup visible until there are books to browse.
+        if stocked && !home.visited.get_untracked() {
+            home.form.set(Form::Full {
+                sidebar: Presence::Hidden,
+                chat: Presence::Hidden,
+            });
+        }
+        home.visited.set(true);
+        home.shown.set(false);
+    }))
+    .into_element()
 }
 
 fn first_visit(
@@ -115,7 +212,8 @@ fn first_visit(
     peer: impl Fn(Peer) + 'static,
 ) -> AnyElement {
     let small = size.height < 680.0 || size.width < 700.0;
-    let width = (size.width as f32 - 80.0).clamp(280.0, 624.0);
+    let empty = library.covers.is_empty();
+    let width = (size.width as f32 - 80.0).clamp(280.0, 640.0);
     let mut body = view()
         .w(px(width))
         .flex()
@@ -142,10 +240,11 @@ fn first_visit(
             String::new()
         }
     });
+    let illustrated = empty && books.is_empty() && size.width >= 740.0;
     if books.is_empty() {
         body = body.child(
             text("Slowpage")
-                .font_family(SharedString::from("Baskerville"))
+                .font_family(SharedString::from("Iowan Old Style"))
                 .text_size(px(if small { 40.0 } else { 52.0 }))
                 .line_height(px(62.0))
                 .text_color(ink()),
@@ -217,10 +316,11 @@ fn first_visit(
     if let Some(message) = &library.notice {
         body = body.child(label(message.clone(), 13.0, false));
     }
-    view()
-        .absolute()
-        .inset(px(0.0))
-        .bg(rgb(0xFCFBF8).to_hsla())
+    let mut canvas = view().absolute().inset(px(0.0)).bg(rgb(0xFFFFFF).to_hsla());
+    if illustrated {
+        canvas = canvas.child(frontispiece(size, 56.0));
+    }
+    canvas
         .flex()
         .flex_col()
         .items_center()
@@ -231,6 +331,11 @@ fn first_visit(
                 .flex()
                 .items_center()
                 .justify_center()
+                .pr(px(if illustrated {
+                    size.width as f32 * 0.43
+                } else {
+                    0.0
+                }))
                 .pb(px(50.0))
                 .child(body),
         )
@@ -302,68 +407,72 @@ pub(super) fn screen(
         .find(|(_, row)| row.path == selected)
         .or_else(|| books.first())
         .copied()?;
-    let compact = size.height < 680.0 || size.width < 730.0;
-    let width = (size.width as f32 - 104.0).clamp(280.0, 624.0);
-    let (font, leading, lines) = if compact {
-        (20.0, 33.0, 4)
+
+    let compact = size.height < 650.0 || size.width < 740.0;
+    let w = size.width as f32;
+    let left = if w < 740.0 {
+        44.0
     } else {
-        (24.0, 41.0, 5)
+        (w * 0.108).max(72.0)
     };
-    let cover_w = if compact { 40.0 } else { 52.0 };
+    let measure = if w < 740.0 {
+        w - 2.0 * left
+    } else {
+        (w * 0.407).min(680.0)
+    };
+    let font = if compact {
+        20.0
+    } else {
+        (w / 41.5).clamp(23.0, 30.0)
+    };
+    let leading = (font * 1.68).round();
+    let lines = if compact { 4 } else { 5 };
     let mut byline = vec![
         book.author.as_str(),
         book.position.as_str(),
         book.opened.as_str(),
     ];
     byline.retain(|v| !v.is_empty());
-    let identity = view()
-        .max_w(px(width))
+    let source = view()
+        .w(px(measure))
         .flex()
-        .flex_row()
-        .gap(px(17.0))
-        .items_center()
-        .child(cover_art(book, cover_w, cover_w * 1.48))
+        .flex_col()
+        .gap(px(6.0))
         .child(
             view()
-                .max_w(px(width - cover_w - 20.0))
-                .min_w(px(0.0))
+                .w_full()
                 .flex()
-                .flex_col()
-                .gap(px(5.0))
-                .child(label(book.title.clone(), 17.0, true))
-                .child(label(byline.join("   ·   "), 13.0, false)),
-        );
-    let text_face = if excerpt
-        .text
-        .chars()
-        .any(|ch| ('\u{3400}'..='\u{9fff}').contains(&ch))
-    {
+                .flex_row()
+                .gap(px(10.0))
+                .items_center()
+                .child(glyph_box("bookmark", true, 16.0, Some("B55537")))
+                .child(literary(
+                    book.title.clone(),
+                    if compact { 18.0 } else { 21.0 },
+                )),
+        )
+        .child(label(byline.join("    ·    "), 13.0, false));
+    let face = if excerpt.text.chars().any(|ch| ('一'..='鿿').contains(&ch)) {
         "Songti SC"
     } else {
-        "Georgia"
+        "Iowan Old Style"
     };
     let prose = text(excerpt.text.clone())
-        .w(px(measure_for_passage(&excerpt.text, font, width)))
-        .text_center()
-        .font_family(SharedString::from(text_face))
-        .text_color(ink())
+        .w(px(measure_for_passage(&excerpt.text, font, measure)))
+        .font_family(SharedString::from(face))
+        .text_color(rgb(0x1D3033).to_hsla())
         .text_size(px(font))
         .line_height(px(leading))
         .number_of_lines(lines);
     let path = excerpt.path.clone();
     let main = view()
-        .w(px(width))
+        .w(px(measure))
         .flex()
         .flex_col()
-        .gap(px(if compact { 20.0 } else { 32.0 }))
-        .items_center()
-        .child(identity)
+        .gap(px(if compact { 17.0 } else { 30.0 }))
+        .child(source)
         .child(
             view()
-                .w_full()
-                .flex()
-                .flex_col()
-                .items_center()
                 .max_h(px(leading * lines as f32))
                 .overflow_hidden()
                 .child(prose),
@@ -377,71 +486,83 @@ pub(super) fn screen(
                     open(path.clone(), CoverFrom::Home)
                 })),
         );
-    let mut alternatives = view()
-        .w(px(width))
-        .h(px(66.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(px(if compact { 24.0 } else { 58.0 }));
-    for (index, (other, _)) in books
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, r))| r.path != excerpt.path)
-    {
-        let max_width = (width - if compact { 24.0 } else { 58.0 }) / 2.0;
-        let card = view()
-            .max_w(px(max_width))
-            .min_w(px(0.0))
-            .h(px(64.0))
+    let foot = if compact { 100.0 } else { 135.0 };
+    let rail = w - 2.0 * left;
+    let cell = rail / books.len() as f32;
+    let mut alternatives = view().w(px(rail)).flex().flex_row().items_center();
+    for (index, (other, p)) in books.iter().enumerate() {
+        let current = p.path == excerpt.path;
+        let cover = if compact { 30.0 } else { 39.0 };
+        let mut tab = view()
+            .w(px(cell))
+            .h(px(if compact { 64.0 } else { 82.0 }))
             .flex()
-            .flex_row()
-            .items_center()
-            .rounded(px(9.0))
-            .gap(px(12.0))
-            .px(px(8.0))
-            .hover(|style| style.bg(wash(0.045)))
-            .active(|s| s.opacity(0.65))
-            .child(cover_art(other, 32.0, 48.0))
-            .child(
+            .flex_col()
+            .child(view().w_full().h(px(1.0)).bg(wash(0.105)));
+        if current {
+            tab = tab.child(
                 view()
-                    .max_w(px(max_width - 60.0))
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.0))
-                    .child(label(other.title.clone(), 13.0, true))
-                    .child(label(other.position.clone(), 12.0, false)),
+                    .absolute()
+                    .top(px(0.0))
+                    .w(px(cover))
+                    .h(px(2.0))
+                    .bg(rgb(0xB55537).to_hsla()),
             );
+        }
+        let card = tab.child(
+            view()
+                .mt(px(if compact { 11.0 } else { 20.0 }))
+                .flex()
+                .flex_row()
+                .gap(px(13.0))
+                .items_center()
+                .hover(|s| s.opacity(0.77))
+                .active(|s| s.opacity(0.60))
+                .child(cover_art(other, cover, cover * 1.5))
+                .child(
+                    view()
+                        .w(px((cell - cover - 28.0).min(264.0)))
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(label(
+                            other.title.clone(),
+                            if compact { 13.0 } else { 14.0 },
+                            true,
+                        ))
+                        .child(label(other.position.clone(), 12.0, false)),
+                ),
+        );
         alternatives = alternatives.child(parts.bind_option_with_test_id(
             card,
             format!("book-{index}"),
             format!("切换到{}", other.title),
         ));
     }
-    let alternatives = parts.bind_group_with_test_id(alternatives);
-    let top = header(home, Some(excerpt.path.clone()));
     let root = view()
         .absolute()
         .inset(px(0.0))
-        .bg(rgb(0xFCFBF8).to_hsla())
+        .bg(rgb(0xFFFFFF).to_hsla())
         .flex()
         .flex_col()
-        .items_center()
-        .child(top)
+        .child(frontispiece(size, foot))
+        .child(header(home, Some(excerpt.path.clone())))
         .child(
             view()
                 .flex_1()
+                .pl(px(left))
                 .flex()
-                .items_center()
+                .flex_col()
                 .justify_center()
                 .child(main),
         )
         .child(
             view()
-                .mb(px(if compact { 18.0 } else { 36.0 }))
-                .child(alternatives),
+                .pl(px(left))
+                .h(px(foot))
+                .flex_shrink(0.0)
+                .child(parts.bind_group_with_test_id(alternatives)),
         );
     Some(fade_layer(
         crate::shelf_pass::shelf_veil() as f32,

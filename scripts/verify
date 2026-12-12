@@ -365,7 +365,7 @@ MOCK_GRID = {
     "column_gap": 42.0,
     "row_gap": 22.0,
     "columns": 5,
-    "caption_h": 84.0,
+    "caption_h": 96.0,
 }
 SHELL_CLICK_GAP = (
     "A cover click leaves the library and shows the existing reader chrome. "
@@ -625,6 +625,8 @@ def grid_rule(content_w):
     if usable != usable or usable < 0.0:
         usable = 0.0
     preferred = COVER_MIN_W if usable < 2 * 128.0 + COLUMN_GAP else 128.0
+    if usable >= 5 * 142.0 + 4 * COLUMN_GAP:
+        preferred = 142.0
     columns = int((usable + COLUMN_GAP) // (preferred + COLUMN_GAP))
     if columns < 1:
         columns = 1
@@ -638,7 +640,7 @@ def grid_rule(content_w):
         "cover_h": cover_w * 3.0 / 2.0,
         "column_gap": 0.0 if columns <= 1 else COLUMN_GAP,
         "row_gap": 22.0,
-        "caption_h": 84.0,
+        "caption_h": 96.0,
     }
 
 

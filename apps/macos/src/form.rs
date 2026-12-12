@@ -537,7 +537,7 @@ pub fn show_reading(form: &Signal<Form>) {
 }
 
 pub fn show_shelf(form: &Signal<Form>) {
-    let next = launch();
+    let next = crate::shelf_pass::shelf_form();
     form.set(next);
     publish_reading_sidebar(next);
     publish_immersive(false);
@@ -1170,7 +1170,7 @@ fn painted_covers(
     library: &LibraryIn,
 ) -> (Vec<Rect>, (f64, f64)) {
     let content_w = crate::tokens::card_content_width(rect.w as f32);
-    let origin_x = rect.x as f32 + crate::tokens::CARD_PAD_X;
+    let origin_x = rect.x as f32 + crate::tokens::shelf_pad(rect.w as f32);
     let row = crate::tokens::chrome_row(chrome);
     let y = rect.y as f32
         + row.toolbar_h
@@ -1394,7 +1394,7 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
     let window_h = (rect.y + rect.h + INSET) as f32;
     let window = [0.0_f32, 0.0, window_w, window_h];
     let content_w = crate::tokens::card_content_width(rect.w as f32);
-    let origin_x = rect.x as f32 + crate::tokens::CARD_PAD_X;
+    let origin_x = rect.x as f32 + crate::tokens::shelf_pad(rect.w as f32);
     let content = [origin_x, rect.y as f32, content_w, rect.h as f32];
     let mut nodes = vec![layout_node(
         "card",
@@ -2167,7 +2167,7 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
         "chrome_center": crate::tokens::chrome_center(),
         "inset": INSET,
         "sidebar_pad_x": crate::tokens::SIDE_PAD_X,
-        "card_pad_x": crate::tokens::CARD_PAD_X,
+        "card_pad_x": crate::tokens::shelf_pad(rect.w as f32),
         "chat_pad_x": crate::tokens::CHAT_PAD_X,
         "window_corner": crate::tokens::WINDOW_CORNER,
         "composer_inset": crate::tokens::COMPOSER_INSET,
@@ -2204,7 +2204,10 @@ fn paint(
     if veil < 0.999 {
         root = root.opacity(veil).pointer_events(PointerEvents::BoxNone);
     }
-    if placed.gray && !crate::material::base_shows() {
+    let plain = gallery::standalone(&placed);
+    if plain {
+        root = root.bg(rgb(0xffffff).to_hsla());
+    } else if placed.gray && !crate::material::base_shows() {
         root = root
             .bg_linear_to_b()
             .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
@@ -2219,7 +2222,7 @@ fn paint(
         shadow,
     } = placed.card
     {
-        if shadow {
+        if shadow && !plain {
             root = root.child(
                 view()
                     .absolute()
@@ -2318,6 +2321,9 @@ fn paint(
         }
     }));
     if placed.sidebar.is_none() && !matches!(form.get(), Form::Immersive) {
+        if let Some(field) = gallery::header_search(&placed, query) {
+            root = root.child(field);
+        }
         root = root.child(sidebar_toggle_button(
             crate::tokens::chrome_row(placed.chrome),
             form,
@@ -4880,7 +4886,11 @@ fn card_face(
         .flex_1()
         .rounded(px(radius as f32))
         .bg(rgb(crate::tokens::CARD).to_hsla())
-        .shadow(crate::tokens::card_shadows())
+        .shadow(if gallery::standalone(placed) {
+            vec![]
+        } else {
+            crate::tokens::card_shadows()
+        })
         .overflow_hidden()
         .flex()
         .flex_col()
@@ -4902,13 +4912,13 @@ fn card_face(
         .flex_1()
         .flex()
         .flex_col()
-        .px(px(crate::tokens::CARD_PAD_X))
+        .px(px(crate::tokens::shelf_pad(rect.w as f32)))
         .pt(px(crate::tokens::CARD_PAD_TOP));
     if matches!(face, CardFace::Grid) {
         column = column.pb(px(crate::tokens::CARD_RADIUS as f32));
     }
     if !matches!(face, CardFace::Page) {
-        column = column.child(library::card_header(library));
+        column = column.child(library::card_header(library, placed));
     }
     if let Some(notice) = &library.notice {
         column = column.child(
@@ -4951,7 +4961,7 @@ fn card_face(
                     .child(if list {
                         gallery::list(library, content_w, on_open)
                     } else {
-                        book_grid(library, content_w, on_open)
+                        gallery::book_grid(library, rect, on_open)
                     }),
             )
         }
@@ -4972,7 +4982,7 @@ fn cover_id(card: &CoverCard) -> String {
 fn content_origin(rect: Rect, chrome: crate::tokens::ChromeIn) -> (f64, f64) {
     let row = crate::tokens::chrome_row(chrome);
     (
-        rect.x + f64::from(crate::tokens::CARD_PAD_X),
+        rect.x + f64::from(crate::tokens::shelf_pad(rect.w as f32)),
         rect.y
             + f64::from(row.toolbar_h + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H),
     )
@@ -5090,76 +5100,6 @@ fn moving_covers(
         stage = stage.child(tile.child(cover_tile(&card, on_open.clone(), grid)));
     }
     stage.into_element()
-}
-
-fn book_grid(
-    library: &LibraryIn,
-    width: f32,
-    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
-) -> AnyElement {
-    let mut column = view()
-        .flex()
-        .flex_col()
-        .w_full()
-        .pt(px(crate::tokens::SHELF_TOP));
-    let grid = spike_library::shelf_grid(width);
-    write_geometry(
-        &grid,
-        library.covers.last().map(|card| card.title.as_str()),
-        width,
-    );
-    if crate::cover_move::moving() {
-        column = column.child(moving_covers(library, width, on_open));
-    } else {
-        let columns = grid.columns.max(1);
-        let gap = grid.column_gap;
-        let row_w = spike_library::row_width(grid);
-        let mut row = view()
-            .w(px(row_w))
-            .mb(px(grid.row_gap))
-            .flex()
-            .flex_row()
-            .gap(px(gap));
-        let mut placed = 0u32;
-        for card in &library.covers {
-            if placed == columns {
-                column = column.child(row);
-                row = view()
-                    .w(px(row_w))
-                    .mb(px(grid.row_gap))
-                    .flex()
-                    .flex_row()
-                    .gap(px(gap));
-                placed = 0;
-            }
-            row = row.child(cover_tile(card, on_open.clone(), grid));
-            placed += 1;
-        }
-        if placed > 0 {
-            column = column.child(row);
-        }
-    }
-    column.into_element()
-}
-
-fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, content_w: f32) {
-    let body = serde_json::json!({
-        "cover_w": grid.cover_w,
-        "cover_h": grid.cover_h,
-        "column_gap": grid.column_gap,
-        "row_gap": grid.row_gap,
-        "columns": grid.columns,
-        "caption_h": grid.caption_h,
-        "scrolls": grid.scrolls,
-        "last_title": last_title.unwrap_or(""),
-        "content_w": content_w,
-        "chrome_center": crate::tokens::chrome_center(),
-        "inset": INSET,
-        "card_pad_x": crate::tokens::CARD_PAD_X,
-    });
-    let dir = crate::verify_session::ipc_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("geometry.json"), body.to_string());
 }
 
 fn fallback_color(title: &str) -> u32 {
@@ -6035,8 +5975,11 @@ mod tests {
             CoverFrom::Shelf,
         )
         .expect("sidebar closed");
-        near(tucked.x, 6.0 + f64::from(crate::tokens::CARD_PAD_X));
-        assert!((tucked.x - open.x).abs() > 200.0);
+        near(
+            tucked.x,
+            6.0 + f64::from(crate::tokens::shelf_pad(wide.width as f32 - 332.0)),
+        );
+        assert!(tucked.x < open.x);
         let hidden_chat = launch();
         let wide_grid = cover_slot(
             wide,
@@ -6047,7 +5990,10 @@ mod tests {
             CoverFrom::Shelf,
         )
         .expect("chat closed");
-        assert!((wide_grid.x - open.x).abs() < 0.01);
+        near(
+            wide_grid.x,
+            226.0 + f64::from(crate::tokens::shelf_pad(wide.width as f32 - 232.0)),
+        );
         assert!(
             (wide_grid.w - open.w).abs() > 1.0,
             "{} vs {}",
@@ -6262,19 +6208,19 @@ mod tests {
         assert_flight(guide, wide, chrome, &painted);
         crate::shelf_pass::intend_shelf();
         assert!((crate::shelf_pass::progress() - mid).abs() < 0.02);
-        assert_eq!(crate::shelf_pass::shelf_form(), launch());
-        let launched = drawn_cover(launch(), wide, chrome, &painted, "cover.0").expect("launch");
-        assert!((launched.x - guide.x).abs() > 200.0);
+        assert_eq!(crate::shelf_pass::shelf_form(), hidden);
+        let launched = drawn_cover(hidden, wide, chrome, &painted, "cover.0").expect("launch");
+        near(launched.x, guide.x);
         assert_flight(launched, wide, chrome, &painted);
         restore_shelf_scroll(48.0);
-        let scrolled = drawn_cover(launch(), wide, chrome, &painted, "cover.0").expect("scrolled");
+        let scrolled = drawn_cover(hidden, wide, chrome, &painted, "cover.0").expect("scrolled");
         near(scrolled.x, launched.x);
         near(scrolled.w, launched.w);
         near(scrolled.h, launched.h);
         near(scrolled.y, launched.y - 48.0);
         assert_flight(scrolled, wide, chrome, &painted);
         restore_shelf_scroll(0.0);
-        let unfiltered = drawn_cover(launch(), wide, chrome, &library, "cover.2").expect("cleared");
+        let unfiltered = drawn_cover(hidden, wide, chrome, &library, "cover.2").expect("cleared");
         assert!((unfiltered.x - launched.x).abs() > 100.0);
         assert_flight(unfiltered, wide, chrome, &library);
         for size in [
@@ -6287,8 +6233,7 @@ mod tests {
                 height: 1440.0,
             },
         ] {
-            let resized =
-                drawn_cover(launch(), size, chrome, &painted, "cover.0").expect("resized");
+            let resized = drawn_cover(hidden, size, chrome, &painted, "cover.0").expect("resized");
             assert!((resized.x - launched.x).abs() > 1.0 || (resized.w - launched.w).abs() > 1.0);
             assert_flight(resized, size, chrome, &painted);
         }
@@ -6459,7 +6404,7 @@ mod tests {
             .iter()
             .all(|n| n["id"] != "continue.section" && n["id"] != "shelf.section"));
         let card = frame_of(&nodes, "card");
-        assert!((header[0] - (card[0] + crate::tokens::CARD_PAD_X)).abs() < 0.01);
+        assert!((header[0] - (card[0] + crate::tokens::shelf_pad(card[2]))).abs() < 0.01);
     }
 
     #[test]

@@ -107,7 +107,7 @@ pub(crate) fn intend_reading(path: &str, tile: Option<form::CoverFrom>) {
 pub(crate) fn intend_shelf() {
     with_pass(|pass| {
         pass.immersive = form::immersive_on();
-        pass.sidebar = true;
+        // Keep the collection width on return, even when chat was open.
         pass.chat = false;
         let from = progress_of(pass);
         if pass.span_ms == 0 && pass.seat == Seat::Shelf && from < 1e-3 {
@@ -1015,7 +1015,10 @@ mod tests {
         let origin = crate::form::drawn_cover(form, window, chrome, &library, "cover.0")
             .expect("painted cover");
         assert!(
-            (origin.x - (6.0 + f64::from(crate::tokens::CARD_PAD_X))).abs() < 0.01,
+            (origin.x
+                - (INSET + f64::from(tokens::shelf_pad((window.width - INSET * 2.0) as f32))))
+            .abs()
+                < 0.01,
             "{}",
             origin.x
         );

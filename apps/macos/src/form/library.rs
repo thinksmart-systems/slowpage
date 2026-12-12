@@ -141,31 +141,42 @@ pub(super) fn inactive() -> AccessibilityState {
     }
 }
 
-pub(super) fn card_header(library: &LibraryIn) -> AnyElement {
-    let title = selected_title(&library.selected);
+pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement {
+    let reserve = gallery::search_width(placed);
     let mut row = view()
-        .h(px(t::TITLE_ROW_H))
         .flex()
         .flex_row()
-        .items_baseline()
-        .gap(px(t::TITLE_GAP))
-        .child(view().flex_shrink(1.0).min_w(px(0.0)).child(fit_text(
-            title,
+        .items_center()
+        .gap(px(14.0))
+        .pr(px(if reserve > 0.0 { reserve + 14.0 } else { 0.0 }))
+        .child(home::literary(
+            selected_title(&library.selected),
             t::H1_SIZE,
-            t::H1_WEIGHT,
-            ink(),
-            t::H1_TRACK_EM,
-        )));
+        ));
     if !matches!(
         library.selected,
         SelectId::Notes | SelectId::Settings | SelectId::Want
     ) {
         let label = format!("{} 本", library.book_count);
         remember_font(&label, t::COUNT_SIZE, t::COUNT_WEIGHT);
-        row = row
-            .child(line!(label, t::COUNT_SIZE, t::COUNT_WEIGHT, icon_ink(), 0.0).flex_shrink(0.0));
+        row = row.child(view().pt(px(8.0)).flex_shrink(0.0).child(line!(
+            label,
+            t::COUNT_SIZE,
+            t::COUNT_WEIGHT,
+            icon_ink(),
+            0.0
+        )));
     }
-    row.into_element()
+    view()
+        .w_full()
+        .h(px(t::TITLE_ROW_H))
+        .flex_shrink(0.0)
+        .flex()
+        .flex_col()
+        .child(row)
+        .child(view().flex_1())
+        .child(view().w_full().h(px(1.0)).bg(wash(0.09)))
+        .into_element()
 }
 
 pub(super) fn card_toolbar(
@@ -204,7 +215,7 @@ pub(super) fn card_toolbar(
             .into_element();
     }
     let CardBox::Placed { rect, .. } = placed.card;
-    if rect.w >= 500.0 && library.selected == SelectId::AllBooks && !library.covers.is_empty() {
+    if rect.w >= 540.0 && library.selected == SelectId::AllBooks && !library.covers.is_empty() {
         bar = bar.child(next::entry(
             library
                 .continue_reading
@@ -275,6 +286,28 @@ pub(super) fn cover_art(card: &CoverCard, width: f32, height: f32) -> AnyElement
                     ),
             );
         }
+    }
+    if draw_image && !card.pdf && width >= 90.0 {
+        // The narrow binding stays inside the cover. Never tint the image.
+        art = art
+            .child(
+                view()
+                    .absolute()
+                    .left(px(4.0))
+                    .top(px(0.0))
+                    .w(px(1.0))
+                    .h_full()
+                    .bg(wash(0.12)),
+            )
+            .child(
+                view()
+                    .absolute()
+                    .left(px(5.0))
+                    .top(px(0.0))
+                    .w(px(1.0))
+                    .h_full()
+                    .bg(hsla(0.0, 0.0, 1.0, 0.17)),
+            );
     }
     if !draw_image {
         art = art.child(

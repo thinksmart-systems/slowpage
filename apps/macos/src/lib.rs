@@ -273,9 +273,9 @@ fn ShellRoot() -> impl IntoElement {
     visit::publish_surface(visit::Surface::Library);
     let notice = signal(String::new());
     let arrival = signal((0_u64, String::new()));
-    form::home::install(arrival, imports.1);
     let arrival_menu = arrival.clone();
     let shell_form = signal(form::launch());
+    form::home::install(arrival, imports.1, shell_form);
     let column = signal(spike_library::column::Column::default());
     effect({
         let trim_id = trim_id.clone();

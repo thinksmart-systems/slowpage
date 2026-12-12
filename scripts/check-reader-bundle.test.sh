@@ -159,7 +159,7 @@ if command -v sha256sum >/dev/null 2>&1; then
 else
   actual="$(shasum -a 256 "$icon" | awk '{print $1}')"
 fi
-if [ "$actual" != "cfc5e6f5b741ca3f2d9b3e3565be7cc3fe10e7c4189db45147d94715cbd06dd3" ]; then
+if [ "$actual" != "51165589f9725cdc65a55e0e0fd35a9879986f70b9cb78c0de1559a8d57f8599" ]; then
   echo "Slowpage.png sha256 is $actual" >&2
   exit 1
 fi

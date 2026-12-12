@@ -1,8 +1,46 @@
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::books;
+
+const READER_FORCE_KEYS: &[&str] = &[
+    "SPIKE_MODE",
+    "SPIKE_DRAG",
+    "SPIKE_ENGINE",
+    "SPIKE_SELECT",
+    "SPIKE_TURN",
+    "SPIKE_PLAY",
+    "SPIKE_BOOK",
+    "SPIKE_AT",
+];
+
+pub fn reader_forcing_launch() -> bool {
+    READER_FORCE_KEYS.iter().any(|key| {
+        std::env::var(key)
+            .ok()
+            .is_some_and(|value| !value.trim().is_empty())
+    })
+}
+
+pub fn publish_launch_file() {
+    let Some(cmd) = std::env::args().skip(1).find_map(|arg| {
+        let path = PathBuf::from(&arg);
+        if path.exists() {
+            spike_library::dropped_open(&path)
+        } else {
+            None
+        }
+    }) else {
+        return;
+    };
+    std::env::set_var("SUPERREADER_OPEN_KIND", cmd.kind().as_str());
+    std::env::set_var(
+        "SUPERREADER_OPEN_PATH",
+        cmd.path().as_path().display().to_string(),
+    );
+    std::env::set_var("SUPERREADER_OPEN_TITLE", cmd.title());
+}
 
 static OPEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 

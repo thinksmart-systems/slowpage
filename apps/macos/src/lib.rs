@@ -1,26 +1,56 @@
+#![allow(
+    dead_code,
+    deprecated,
+    irrefutable_let_patterns,
+    private_interfaces,
+    unreachable_patterns,
+    unused_imports,
+    unused_unsafe,
+    clippy::borrow_deref_ref,
+    clippy::clone_on_copy,
+    clippy::cloned_ref_to_slice_refs,
+    clippy::derivable_impls,
+    clippy::field_reassign_with_default,
+    clippy::items_after_test_module,
+    clippy::let_unit_value,
+    clippy::manual_div_ceil,
+    clippy::manual_is_multiple_of,
+    clippy::question_mark,
+    clippy::redundant_closure,
+    clippy::too_many_arguments,
+    clippy::type_complexity,
+    clippy::unnecessary_cast,
+    reason = "existing shell and fixture warnings; keep workspace correctness lints active"
+)]
+
 pub mod agent_bridge;
+#[allow(unsafe_code, reason = "Core Graphics bitmap adapter")]
 mod bitmap;
 mod bold_word;
 mod books;
 mod breaks;
 mod card_ease;
+#[allow(unsafe_code, reason = "AppKit window and toolbar adapter")]
 mod chrome;
 mod cover_move;
 mod ease;
 mod form;
 mod icons;
 mod launch;
+#[allow(unsafe_code, reason = "AppKit material host adapter")]
 mod material;
 mod onboarding;
 mod reading;
 mod settings;
 mod shelf;
 mod shelf_pass;
+#[allow(unsafe_code, reason = "AppKit reader view adapter")]
 mod stage;
 mod tokens;
 mod typeset_page;
 mod verify_session;
 mod visit;
+#[allow(unsafe_code, reason = "WebKit view and delegate adapter")]
 mod web;
 
 use std::path::{Path, PathBuf};
@@ -42,35 +72,11 @@ use serde_json::json;
 use spike_library::{Catalog, Home, Scope, SourceName};
 
 pub use books::in_app_bundle;
-
-pub fn prove_material_host() {
-    material::prove_material_host();
-}
-pub use chrome::opening_size;
-pub use chrome::raise_census_display;
-pub use chrome::shell_opening_size;
-pub use web::mark_process_start;
-
+pub use chrome::{opening_size, raise_census_display, shell_opening_size};
+pub use launch::{publish_launch_file, reader_forcing_launch};
+pub use material::prove_material_host;
 pub use stage::register;
-
-const READER_FORCE_KEYS: &[&str] = &[
-    "SPIKE_MODE",
-    "SPIKE_DRAG",
-    "SPIKE_ENGINE",
-    "SPIKE_SELECT",
-    "SPIKE_TURN",
-    "SPIKE_PLAY",
-    "SPIKE_BOOK",
-    "SPIKE_AT",
-];
-
-pub fn reader_forcing_launch() -> bool {
-    READER_FORCE_KEYS.iter().any(|key| {
-        std::env::var(key)
-            .ok()
-            .is_some_and(|value| !value.trim().is_empty())
-    })
-}
+pub use web::mark_process_start;
 
 fn home_dir() -> PathBuf {
     std::env::var("HOME")
@@ -261,25 +267,6 @@ fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, epoch: &Signal<u64>) {
         root_scope(folder.clone()),
         SourceName::Folder(folder.display().to_string()),
     );
-}
-
-pub fn publish_launch_file() {
-    let Some(cmd) = std::env::args().skip(1).find_map(|arg| {
-        let path = PathBuf::from(&arg);
-        if path.exists() {
-            spike_library::dropped_open(&path)
-        } else {
-            None
-        }
-    }) else {
-        return;
-    };
-    std::env::set_var("SUPERREADER_OPEN_KIND", cmd.kind().as_str());
-    std::env::set_var(
-        "SUPERREADER_OPEN_PATH",
-        cmd.path().as_path().display().to_string(),
-    );
-    std::env::set_var("SUPERREADER_OPEN_TITLE", cmd.title());
 }
 
 fn launch_title() -> Option<String> {

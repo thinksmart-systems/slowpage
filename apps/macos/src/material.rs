@@ -393,7 +393,11 @@ fn install_glass(
         NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
     );
     glass.setStyle(NSGlassEffectViewStyle::Regular);
-    glass.setCornerRadius(f64::from(crate::tokens::TOGGLE_RADIUS));
+    glass.setCornerRadius(if plate_id == "slowpage.plate.switcher" {
+        frame.size.height * 0.5
+    } else {
+        f64::from(crate::tokens::TOGGLE_RADIUS)
+    });
     glass.setIdentifier(Some(&NSString::from_str(plate_id)));
     let glass_view = glass.into_super();
     pin_aqua(&glass_view);

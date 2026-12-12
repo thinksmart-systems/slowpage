@@ -259,6 +259,10 @@ fn caption(value: String, strong: bool, lines: u32) -> AnyElement {
         .into_element()
 }
 
+fn has_jackets() -> bool {
+    use_context::<Browse>().is_some_and(|b| b.mode.get() == "editions")
+}
+
 pub(super) fn cover_tile(
     card: &CoverCard,
     open: impl Fn(String, CoverFrom) + 'static,
@@ -287,13 +291,11 @@ pub(super) fn cover_tile(
         .w(px(grid.cover_w))
         .flex()
         .flex_col()
-        .child(art.child(
-            if use_context::<Browse>().is_some_and(|b| b.mode.get() == "editions") {
-                editions::jacket(card, grid.cover_w, grid.cover_h)
-            } else {
-                cover_art(card, grid.cover_w, grid.cover_h)
-            },
-        ))
+        .child(art.child(if has_jackets() {
+            editions::jacket(card, grid.cover_w, grid.cover_h)
+        } else {
+            cover_art(card, grid.cover_w, grid.cover_h)
+        }))
         .child(lines)
         .into_element()
 }
@@ -459,6 +461,7 @@ fn book_grid(
 
 fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, card_width: f32) {
     let body = serde_json::json!({
+        "presentation": if has_jackets() {"editions"}else{"grid"},
         "cover_w": grid.cover_w,
         "cover_h": grid.cover_h,
         "column_gap": grid.column_gap,
@@ -490,6 +493,7 @@ fn sdk_browse_controls_are_independent_and_reject_unknown_modes() {
         let steps = registry.act(
             &[
                 AgentStep::new("书库排序", "select").with_arg("author"),
+                AgentStep::new("书库视图", "select").with_arg("editions"),
                 AgentStep::new("书库视图", "select").with_arg("list"),
             ],
             None,

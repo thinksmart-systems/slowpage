@@ -76,3 +76,18 @@ test("library sort survives filters and leaves the Home passage alone", async ()
   await app.press("id:shelf-view.grid");
   expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
 }, 30000);
+
+test("search from Home opens one searchable collection and preserves the chosen book", async () => {
+  const app = await open(".", { platform: "macos", width: 1200, height: 800 });
+  await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.press("id:resume-book.book-1");
+  await app.waitFor("text:第二本书的原文。");
+  await app.press("搜索书库");
+  await app.waitFor("text:3 本");
+  await app.type("text:搜索书名、作者", "Plain");
+  await app.waitFor("text:1 本");
+  await app.press("首页");
+  await app.waitFor("text:第二本书的原文。");
+  await app.press("书库");
+  await app.waitFor("text:3 本");
+}, 30000);

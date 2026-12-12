@@ -137,7 +137,7 @@ fn header(
         .flex_row()
         .items_center()
         .pt(px(chrome.top.max(0.)))
-        .pl(px(layout.toggle_x + 8.))
+        .pl(px(layout.toggle_x + 12.))
         .pr(px(14.));
     if stocked && (w - masthead::WIDTH) * 0.5 > layout.toggle_x + 138. {
         bar = bar.child(masthead::brand(19.));
@@ -347,6 +347,57 @@ fn keep_chinese_clauses_whole_only_when_they_fit() {
     assert!(phrase_lines("See Vol. 1，及下篇。", 12, 5).is_none());
 }
 
+// A clause may exceed the measure even when the complete sentence fits.
+// Divide that clause evenly before placing the next clause on its own line.
+fn balanced_clauses(copy: &str, columns: usize, limit: usize) -> Option<String> {
+    if columns < 2 || copy.chars().any(|c| c.is_ascii() || c.is_whitespace()) {
+        return None;
+    }
+    let mut rows = Vec::new();
+    for part in copy.split_inclusive(['，', '。', '！', '？', '；', '：']) {
+        let mut rest = part;
+        let mut count = rest.chars().count();
+        while count > columns {
+            let at = count / count.div_ceil(columns);
+            let (offset, ch) = rest.char_indices().nth(at)?;
+            if "，。！？；：”’」』、".contains(ch)
+                || rest[..offset].ends_with(['“', '‘', '「', '『'])
+            {
+                return None;
+            }
+            rows.push(&rest[..offset]);
+            rest = &rest[offset..];
+            count -= at;
+        }
+        if rest.starts_with(['”', '’', '」', '』']) {
+            return None;
+        }
+        rows.push(rest);
+    }
+    if rows.len() > limit || rows.len() < 2 {
+        return None;
+    }
+    let longest = rows.iter().map(|l| l.chars().count()).max()?;
+    rows.iter()
+        .all(|l| l.chars().count() * 2 >= longest)
+        .then(|| rows.join("\n"))
+}
+
+#[test]
+fn a_long_first_clause_and_short_second_clause_share_three_lines() {
+    let source = "我常想在紛擾中尋出一點閒靜來，然而委實不容易。目前是這麼離奇。";
+    let (short, cjk) = display_copy(source);
+    assert!(cjk);
+    assert_eq!(
+        balanced_clauses(short, 10, 3).as_deref(),
+        Some("我常想在紛擾中\n尋出一點閒靜來，\n然而委實不容易。")
+    );
+    assert_eq!(
+        display_copy("《Small》 A long sentence.").0,
+        "《Small》 A long sentence."
+    );
+}
+
 // For a short Chinese passage prefer a sentence boundary over a ragged
 // two-line break. Balance a short last line without inserting line breaks.
 fn measure_for_passage(body: &str, font: f32, width: f32) -> f32 {
@@ -514,14 +565,22 @@ pub(super) fn screen(
             136.
         })
     .max(100.);
-    let lines = if cjk { 3 } else { 4 };
+    let count = copy.chars().count();
+    let lines = if cjk && count <= 30 { 3 } else { 4 };
+    let columns = if cjk {
+        (count.div_ceil(lines as usize) as f32 + 0.7).max(10.55)
+    } else {
+        (count as f32 * 0.117).max(13.8)
+    };
     let ratio = if cjk { 1.31 } else { 1.12 };
-    let font = (measure / if cjk { 10.55 } else { 12.45 })
+    let font = (measure / columns)
         .min(available / lines as f32 / ratio)
         .min(if cjk { 88. } else { 74. })
         .max(18.);
     let leading = (font * ratio).floor();
-    let phrases = phrase_lines(copy, (measure / font).floor() as usize, lines as usize);
+    let cells = (measure / font).floor() as usize;
+    let phrases = phrase_lines(copy, cells, lines as usize)
+        .or_else(|| balanced_clauses(copy, cells, lines as usize));
     let width = if phrases.is_some() || !cjk {
         measure
     } else {
@@ -532,7 +591,7 @@ pub(super) fn screen(
         .label(excerpt.text.clone())
         .w(px(width))
         .font_family(SharedString::from(if cjk {
-            "PingFang TC"
+            crate::tokens::FONT_STACK
         } else {
             "Baskerville"
         }))

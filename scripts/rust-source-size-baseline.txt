@@ -1,6 +1,6 @@
 # Rust source files under apps/*/src, spikes/*/src, and crates/*/src above the 1,200-line target.
 # Keep sorted by path. A file may only stay equal to this maximum or shrink with this entry tightened.
-apps/macos/src/chrome.rs 2518
+apps/macos/src/chrome.rs 2477
 apps/macos/src/ease.rs 2130
 apps/macos/src/form.rs 7252
 apps/macos/src/lib.rs 2209

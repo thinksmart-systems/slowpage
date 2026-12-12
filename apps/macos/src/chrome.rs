@@ -1443,49 +1443,8 @@ fn apply_frame(window: &NSWindow, screen: &NSScreen, frame: &Frame, animate: boo
     );
 }
 
-fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
-    let now = Instant::now();
-    // AppKit can apply a new frame inside sync, before the next layout callback.
-    let size = window.frame().size;
-    let key = crate::stage::shell_publish_key(size.width, size.height, rt.bar_w.get(), false);
-    if crate::stage::publish_key_effect(rt.fade_frame.replace(key), key).resize {
-        rt.chrome_gen.set(rt.chrome_gen.get().wrapping_add(1));
-        rt.chrome_tick.set(None);
-    }
-    let elapsed = rt
-        .chrome_tick
-        .replace(Some(now))
-        .map_or(0, |then| now.duration_since(then).as_millis());
-    let dt = u32::try_from(elapsed).unwrap_or(u32::MAX);
-    let sample = crate::reading::ChromeSample {
-        generation: rt.chrome_gen.get(),
-        pointer_at_top: near_top(window),
-        focused: window.isKeyWindow(),
-        dt_ms: dt,
-        cut: rt.chrome_cut.replace(false),
-    };
-    let clock = if crate::material::reduce_motion() {
-        crate::reading::snap_chrome(rt.chrome_fade.get(), sample)
-    } else {
-        crate::reading::step_chrome(rt.chrome_fade.get(), sample)
-    };
-    rt.chrome_fade.set(clock);
-    f64::from(clock.alpha)
-}
-
-fn hover_target(window: &NSWindow) -> f64 {
-    f64::from(near_top(window))
-}
-
-fn near_top(window: &NSWindow) -> bool {
-    let mouse = objc2_app_kit::NSEvent::mouseLocation();
-    let frame = window.frame();
-    let top = frame.origin.y + frame.size.height;
-    mouse.x >= frame.origin.x
-        && mouse.x <= frame.origin.x + frame.size.width
-        && mouse.y <= top
-        && mouse.y >= top - 56.0
-}
+mod fade;
+use fade::{hover_target, near_top, reading_chrome_alpha};
 
 fn approach(current: f64, target: f64) -> f64 {
     let delta = (target - current).clamp(-0.25, 0.25);

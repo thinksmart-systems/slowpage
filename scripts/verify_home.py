@@ -11,7 +11,7 @@ def run(api, out):
     results = []
     with tempfile.TemporaryDirectory(prefix="slowpage-home-") as tmp:
         base = Path(tmp).resolve()
-        source = base / "books"
+        source = base / "empty-source"
         source.mkdir()
         zhao = api.FIXTURES / "zhaohua.epub"
         with ZipFile(zhao) as archive:

@@ -58,9 +58,9 @@ jobs:
             (
               cd "$workdir"
               if [ -n "$package_flag" ]; then
-                cargo mutants -p "$package_flag" --file "$file" --output "$out_dir" --no-shuffle --timeout 120 -- --locked
+                cargo mutants --in-place -p "$package_flag" --file "$file" --output "$out_dir" --no-shuffle --timeout 30 -- --locked
               else
-                cargo mutants --file "$file" --output "$out_dir" --no-shuffle --timeout 120 -- --locked
+                cargo mutants --in-place --file "$file" --output "$out_dir" --no-shuffle --timeout 30 -- --locked
               fi
             )
             local rc=$?

@@ -9694,7 +9694,7 @@ def run_reading_chrome(out, session_id):
                     "SUPERREADER_VERIFY_SESSION": session_id,
                 }
             ),
-            lambda names: "Pride and Prejudice" in names,
+            lambda names: "Pride and Prejudice" in names and "人间词话" in names,
             45,
         )
         if not state["alive"]:
@@ -9703,6 +9703,7 @@ def run_reading_chrome(out, session_id):
             return reading_chrome_blocked("System Events did not press Pride and Prejudice")
         absorb_chrome(samples, "entry", 1.0)
         if not any(sample.get("reading") is True for sample in samples):
+            (out / "reading-entry-ax.txt").write_text(ax_names(state["pid"])[1])
             return reading_chrome_blocked("the library press did not open a book")
         shots["reading-chrome-shot-entry"] = snap_reading(
             out, window_tool, state["pid"], "reading-chrome-entry.png"

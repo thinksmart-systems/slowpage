@@ -70,6 +70,29 @@ def run(api, out):
                     ok = ok and passage in dump and english not in dump
                 results.append(api.check("home-" + name, "shell", "window",
                                          "pass" if ok else "fail", ready, [path.name]))
+                if name == "resume" and ok:
+                    clicked = api.click_named(state["pid"], "继续阅读")
+                    deadline = time.monotonic() + 12
+                    while clicked and time.monotonic() < deadline:
+                        try:
+                            chrome = json.loads(chrome_path.read_text())
+                        except (OSError, ValueError):
+                            chrome = {}
+                        if chrome.get("reading"):
+                            break
+                        time.sleep(0.1)
+                    time.sleep(1.0)
+                    _, reading_dump = api.ax_names(state["pid"])
+                    (out / "home-open-ax.txt").write_text(reading_dump)
+                    metrics, rows, _ = api.lookup_content_window(tool, state["pid"], chrome)
+                    if metrics:
+                        api.capture(metrics["id"], out / "home-open.png")
+                    opened = (clicked and metrics and chrome.get("reading") is True
+                              and chrome.get("immersive") is True and "继续阅读" not in reading_dump)
+                    results.append(api.check("home-open", "shell", "window",
+                                             "pass" if opened else "fail",
+                                             f"pressed={clicked} reading={chrome.get('reading')} "
+                                             f"immersive={chrome.get('immersive')}"))
             finally:
                 api.finish_launch(state)
     return results

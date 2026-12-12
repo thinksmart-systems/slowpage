@@ -444,8 +444,7 @@ fn suffix_floor(items: &[Item], sums: &Sums, negative_stretch: bool) -> Vec<f64>
             } else {
                 0.0
             };
-            floor[b] =
-                sums.box_width[b + 1] + sums.glue_width[b] - sums.glue_shrink[b] + penalty_width;
+            floor[b] = sums.box_width[b] + sums.glue_width[b] - sums.glue_shrink[b] + penalty_width;
         }
     }
     let mut min_floor = f64::INFINITY;
@@ -572,18 +571,8 @@ fn line_metrics(
     start_break: isize,
     end_break: usize,
 ) -> LineMetrics {
-    let raw = if start_break == PARAGRAPH_START {
-        next_content[0]
-    } else {
-        let start = start_break as usize;
-        let skip = if items[start].kind == Kind::Penalty {
-            1
-        } else {
-            0
-        };
-        next_content[start + skip]
-    };
-    let start = raw.min(end_break + 1);
+    // A feasible previous break is not content, so the lookup already skips it.
+    let start = next_content[usize::try_from(start_break).unwrap_or_default()];
     if start > end_break {
         return LineMetrics {
             actual: 0.0,
@@ -592,18 +581,18 @@ fn line_metrics(
             start_offset: 0.0,
         };
     }
-    let interior = (start + 1).min(end_break);
     let penalty_width = if items[end_break].kind == Kind::Penalty {
         items[end_break].width
     } else {
         0.0
     };
+    // Content cannot start with glue, and a feasible break cannot end on a box.
     LineMetrics {
-        actual: sums.box_width[end_break + 1] - sums.box_width[start]
-            + (sums.glue_width[end_break] - sums.glue_width[interior])
+        actual: sums.box_width[end_break] - sums.box_width[start]
+            + (sums.glue_width[end_break] - sums.glue_width[start])
             + penalty_width,
-        stretch: sums.glue_stretch[end_break] - sums.glue_stretch[interior],
-        shrink: sums.glue_shrink[end_break] - sums.glue_shrink[interior],
+        stretch: sums.glue_stretch[end_break] - sums.glue_stretch[start],
+        shrink: sums.glue_shrink[end_break] - sums.glue_shrink[start],
         start_offset: sums.box_width[start] + sums.glue_width[start] - sums.glue_shrink[start],
     }
 }
@@ -776,6 +765,38 @@ mod tests {
                 f64::INFINITY,
                 f64::INFINITY
             ]
+        );
+    }
+
+    #[test]
+    fn discardable_items_between_breaks_do_not_create_content() {
+        let items = [
+            Item::box_(10.0),
+            Item::penalty(0.0, 50.0, true),
+            Item::glue(17.0, 5.0, 3.0),
+            Item::forced(),
+            Item::penalty(0.0, MAX_COST, false),
+            Item::box_(15.0),
+            Item::forced(),
+        ];
+        let sums = prefix_sums(&items);
+        let next = next_content(&items);
+        let empty = line_metrics(&sums, &items, &next, 1, 3);
+        assert_eq!(
+            [
+                empty.actual,
+                empty.stretch,
+                empty.shrink,
+                empty.start_offset
+            ],
+            [0.0; 4]
+        );
+        assert_eq!(line_content_start(&items, 1, 3), 4);
+        assert_eq!(line_content_start(&items, 4, 6), 5);
+        let following = line_metrics(&sums, &items, &next, 3, 6);
+        assert_eq!(
+            [following.actual, following.stretch, following.shrink],
+            [15.0, 0.0, 0.0]
         );
     }
 

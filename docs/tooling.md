@@ -22,7 +22,7 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-t
 | `just source-size` | `scripts/check-rust-source-size.sh` (1,200-line cap and shrinking baseline ratchet) |
 | `just arch` | `scripts/check-rust-architecture.sh` (crate-DAG baseline and UI isolation) |
 | `just test-governance` | `scripts/test-governance-scripts.sh` (self-tests for all four governance scripts) |
-| `just formal-check` | Quint model check for `formal/settings_persistence.qnt` (when `quint` is installed) |
+| `just formal-check` | Typecheck and bounded simulation of `formal/settings_persistence.qnt`; fails if Quint is missing. Install the version pinned in `.github/workflows/ci.yml`. |
 | `just unused-deps` | `cargo machete` across root workspace and `crates/superreader-typeset` |
 | `just hooks-install` | Configure `core.hooksPath` to `.githooks` |
 | `just verify` | Serialized `scripts/verify` via `scripts/verify-lock.sh` (macOS UI harness) |

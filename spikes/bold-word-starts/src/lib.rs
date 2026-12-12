@@ -70,6 +70,7 @@ impl<'a> Iterator for Words<'a> {
             }
         }
         let at = start?;
+        debug_assert!(end > self.index, "a yielded word must advance the cursor");
         self.index = end;
         Some(WordSpan {
             at,
@@ -125,12 +126,11 @@ fn letter_steps(word: &str) -> Vec<LetterStep> {
 }
 
 fn onset_letters(steps: &[LetterStep]) -> usize {
-    let len = steps.len();
-    let mut index = 0;
-    while index < len && !is_vowel(steps[index].ch, index) {
-        index += 1;
-    }
-    index.saturating_add(1).clamp(1, len)
+    steps
+        .iter()
+        .enumerate()
+        .position(|(index, step)| is_vowel(step.ch, index))
+        .map_or(steps.len(), |index| index + 1)
 }
 
 fn is_latin_letter(ch: char) -> bool {

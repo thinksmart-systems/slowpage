@@ -326,9 +326,9 @@ export function HeroStage() {
               >
                 <div class="pointer-events-auto flex items-center gap-2.5">
                   <div class="flex items-center gap-2" aria-hidden="true">
-                    <span class="size-3 rounded-full bg-[#FF5F57] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
-                    <span class="size-3 rounded-full bg-[#FEBC2E] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
-                    <span class="size-3 rounded-full bg-[#28C840] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
+                    <span class="size-3 rounded-full bg-[#FF5F57] shadow-[var(--sp-inset-hairline)]" />
+                    <span class="size-3 rounded-full bg-[#FEBC2E] shadow-[var(--sp-inset-hairline)]" />
+                    <span class="size-3 rounded-full bg-[#28C840] shadow-[var(--sp-inset-hairline)]" />
                   </div>
                   <GlassButton
                     size="sm"
@@ -339,7 +339,7 @@ export function HeroStage() {
                     title={isEn() ? 'Back to Shelf' : '返回书架'}
                     onClick={() => setForm('full')}
                   >
-                    <IconList class="size-3.5 text-[#55555B]" />
+                    <IconList class="size-3.5 text-[var(--sp-ink-secondary)]" />
                   </GlassButton>
                   <span class="hidden text-[12px] font-medium text-[#5c544a] sm:inline">
                     {activeBook().title}
@@ -372,7 +372,7 @@ export function HeroStage() {
                     }
                     onClick={toggleImmersive}
                   >
-                    <IconMaximize class="size-3.5 text-[#1D1D1F]" />
+                    <IconMaximize class="size-3.5 text-[var(--sp-ink)]" />
                   </GlassButton>
                   <Show when={!isImmersive()}>
                     <GlassButton
@@ -400,7 +400,7 @@ export function HeroStage() {
                       }
                       onClick={() => setMarginShown((v) => !v)}
                     >
-                      <IconSidebarRight class="size-3.5 text-[#1D1D1F]" />
+                      <IconSidebarRight class="size-3.5 text-[var(--sp-ink)]" />
                     </GlassButton>
                   </Show>
                 </div>
@@ -422,14 +422,14 @@ export function HeroStage() {
                     {/* Traffic lights + sidebar toggle */}
                     <div class="mb-3 flex h-8 items-center justify-between px-1">
                       <div class="flex items-center gap-2" aria-hidden="true">
-                        <span class="size-3 rounded-full bg-[#FF5F57] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
-                        <span class="size-3 rounded-full bg-[#FEBC2E] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
-                        <span class="size-3 rounded-full bg-[#28C840] shadow-[inset_0_0_0_0.5px_rgba(0,0,0,0.15)]" />
+                        <span class="size-3 rounded-full bg-[#FF5F57] shadow-[var(--sp-inset-hairline)]" />
+                        <span class="size-3 rounded-full bg-[#FEBC2E] shadow-[var(--sp-inset-hairline)]" />
+                        <span class="size-3 rounded-full bg-[#28C840] shadow-[var(--sp-inset-hairline)]" />
                       </div>
                       <button
                         type="button"
                         onClick={() => setSidebarShown(false)}
-                        class="sp-pressable flex size-7 cursor-pointer items-center justify-center rounded-[7px] text-[#59595E] transition-colors hover:bg-black/[0.06]"
+                        class="sp-pressable flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--sp-ink-secondary)] transition-colors hover:bg-black/[0.06]"
                         aria-label={isEn() ? 'Collapse sidebar' : '收起侧栏'}
                       >
                         <IconSidebarLeft class="size-4" />
@@ -437,105 +437,105 @@ export function HeroStage() {
                     </div>
 
                     {/* Search */}
-                    <div class="mb-3.5 flex h-8 items-center gap-2 rounded-[8px] bg-black/[0.05] px-2.5 text-[12px] text-[#59595E]">
-                      <IconSearch class="size-3.5 shrink-0 text-[#59595E]" />
+                    <div class="mb-3.5 flex h-8 items-center gap-2 rounded-[8px] bg-black/[0.05] px-2.5 text-[12px] text-[var(--sp-ink-secondary)]">
+                      <IconSearch class="size-3.5 shrink-0 text-[var(--sp-ink-secondary)]" />
                       <span class="truncate">{isEn() ? 'Search books, authors, notes' : '搜索书名、作者、笔记'}</span>
                     </div>
 
                     {/* Groups */}
                     <div class="space-y-3 text-[13px]">
                       <div>
-                        <div class="px-2 pb-1 text-[11px] font-semibold text-[#59595E]">{isEn() ? 'Library' : '书库'}</div>
-                        <div class="flex items-center justify-between rounded-[7px] bg-black/[0.07] px-2 py-1.5 font-medium text-[#1D1D1F]">
+                        <div class="px-2 pb-1 text-[11px] font-semibold text-[var(--sp-ink-secondary)]">{isEn() ? 'Library' : '书库'}</div>
+                        <div class="flex items-center justify-between rounded-[8px] bg-black/[0.07] px-2 py-1.5 font-medium text-[var(--sp-ink)]">
                           <span class="flex items-center gap-2">
-                            <IconLibrary class="size-3.5 text-[#1D1D1F]" />
+                            <IconLibrary class="size-3.5 text-[var(--sp-ink)]" />
                             {isEn() ? 'All Books' : '全部书籍'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">12</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">12</span>
                         </div>
-                        <div class="mt-0.5 flex items-center justify-between rounded-[7px] px-2 py-1 text-[#3A3A3F]">
+                        <div class="mt-0.5 flex items-center justify-between rounded-[8px] px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
-                            <IconBookOpen class="size-3.5 text-[#59595E]" />
+                            <IconBookOpen class="size-3.5 text-[var(--sp-ink-secondary)]" />
                             {isEn() ? 'Reading' : '正在读'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">3</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">3</span>
                         </div>
-                        <div class="flex items-center justify-between rounded-[7px] px-2 py-1 text-[#3A3A3F]">
+                        <div class="flex items-center justify-between rounded-[8px] px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
-                            <IconBook class="size-3.5 text-[#59595E]" />
+                            <IconBook class="size-3.5 text-[var(--sp-ink-secondary)]" />
                             {isEn() ? 'Want to Read' : '想读'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">4</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">4</span>
                         </div>
-                        <div class="flex items-center justify-between rounded-[7px] px-2 py-1 text-[#3A3A3F]">
+                        <div class="flex items-center justify-between rounded-[8px] px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
-                            <IconCheck class="size-3.5 text-[#59595E]" />
+                            <IconCheck class="size-3.5 text-[var(--sp-ink-secondary)]" />
                             {isEn() ? 'Finished' : '已读完'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">5</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">5</span>
                         </div>
-                        <div class="flex items-center justify-between rounded-[7px] px-2 py-1 text-[#3A3A3F]">
+                        <div class="flex items-center justify-between rounded-[8px] px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
-                            <IconFile class="size-3.5 text-[#59595E]" />
+                            <IconFile class="size-3.5 text-[var(--sp-ink-secondary)]" />
                             PDF
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">1</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">1</span>
                         </div>
                       </div>
 
                       <div>
-                        <div class="px-2 pb-1 text-[11px] font-semibold text-[#59595E]">{isEn() ? 'Notes' : '笔记'}</div>
-                        <div class="flex items-center justify-between rounded-[7px] px-2 py-1 text-[#3A3A3F]">
+                        <div class="px-2 pb-1 text-[11px] font-semibold text-[var(--sp-ink-secondary)]">{isEn() ? 'Notes' : '笔记'}</div>
+                        <div class="flex items-center justify-between rounded-[8px] px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
-                            <IconNote class="size-3.5 text-[#59595E]" />
+                            <IconNote class="size-3.5 text-[var(--sp-ink-secondary)]" />
                             {isEn() ? 'Highlights & Notes' : '高亮与笔记'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">86</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">86</span>
                         </div>
                       </div>
 
                       <div>
-                        <div class="px-2 pb-1 text-[11px] font-semibold text-[#59595E]">{isEn() ? 'Lists' : '书单'}</div>
-                        <div class="flex items-center justify-between px-2 py-1 text-[#3A3A3F]">
+                        <div class="px-2 pb-1 text-[11px] font-semibold text-[var(--sp-ink-secondary)]">{isEn() ? 'Lists' : '书单'}</div>
+                        <div class="flex items-center justify-between px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
                             <span class="size-2 rounded-full bg-[#E0773A]" />
                             {isEn() ? '2026 Reading List' : '2026 年想读完'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">4</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">4</span>
                         </div>
-                        <div class="flex items-center justify-between px-2 py-1 text-[#3A3A3F]">
+                        <div class="flex items-center justify-between px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
                             <span class="size-2 rounded-full bg-[#5B8DEF]" />
                             {isEn() ? 'Lu Xun' : '鲁迅全集'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">2</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">2</span>
                         </div>
-                        <div class="flex items-center justify-between px-2 py-1 text-[#3A3A3F]">
+                        <div class="flex items-center justify-between px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
                             <span class="size-2 rounded-full bg-[#7D8C6A]" />
                             {isEn() ? 'English Classics' : '英文经典'}
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">5</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">5</span>
                         </div>
                       </div>
 
                       <div>
-                        <div class="px-2 pb-1 text-[11px] font-semibold text-[#59595E]">{isEn() ? 'Sources' : '来源'}</div>
-                        <div class="flex items-center justify-between px-2 py-1 text-[#3A3A3F]">
+                        <div class="px-2 pb-1 text-[11px] font-semibold text-[var(--sp-ink-secondary)]">{isEn() ? 'Sources' : '来源'}</div>
+                        <div class="flex items-center justify-between px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
-                            <span class="inline-flex size-3.5 items-center justify-center rounded-[3px] bg-gradient-to-b from-[#FFA53D] to-[#F27A1A]" />
+                            <span class="inline-flex size-3.5 items-center justify-center rounded-[4px] bg-gradient-to-b from-[#FFA53D] to-[#F27A1A]" />
                             Apple Books
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">5</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">5</span>
                         </div>
-                        <div class="flex items-center justify-between px-2 py-1 text-[#3A3A3F]">
+                        <div class="flex items-center justify-between px-2 py-1 text-[var(--sp-chip-ink)]">
                           <span class="flex items-center gap-2">
                             <IconFolder class="size-3.5 text-[#6B5A4A]" />
                             calibre
                           </span>
-                          <span class="sp-tabular text-[11px] text-[#59595E]">6</span>
+                          <span class="sp-tabular text-[11px] text-[var(--sp-ink-secondary)]">6</span>
                         </div>
-                        <div class="flex items-center gap-2 px-2 py-1 text-[#59595E]">
+                        <div class="flex items-center gap-2 px-2 py-1 text-[var(--sp-ink-secondary)]">
                           <IconPlus class="size-3.5" />
                           <span>{isEn() ? 'Add Source' : '添加来源'}</span>
                         </div>
@@ -543,8 +543,8 @@ export function HeroStage() {
                     </div>
                   </div>
 
-                  <div class="flex items-center gap-2 px-2 py-1 text-[13px] text-[#55555B]">
-                    <IconSettings class="size-3.5 text-[#59595E]" />
+                  <div class="flex items-center gap-2 px-2 py-1 text-[13px] text-[var(--sp-ink-secondary)]">
+                    <IconSettings class="size-3.5 text-[var(--sp-ink-secondary)]" />
                     <span>{isEn() ? 'Settings' : '设置'}</span>
                   </div>
                 </div>
@@ -593,17 +593,17 @@ export function HeroStage() {
                           when={activeBook().kind === 'EPUB'}
                           fallback={
                             /* Realistic Archival PDF Sheet Facsimile */
-                            <div class="mx-auto flex h-[430px] w-full max-w-[340px] flex-col justify-between rounded-[6px] border border-black/8 bg-white px-7 py-6 shadow-[0_3px_14px_rgba(0,0,0,0.05)]">
+                            <div class="mx-auto flex h-[430px] w-full max-w-[340px] flex-col justify-between rounded-[8px] border border-black/8 bg-white px-7 py-6 shadow-[var(--sp-popover-shadow)]">
                               <div>
-                                <div class="flex items-center justify-between text-[10px] text-[#6E6E73]">
+                                <div class="flex items-center justify-between text-[10px] text-[var(--sp-icon)]">
                                   <span>{currentPage().meta}</span>
                                   <span class="sp-tabular">p. {heroPageIdx() + 1}</span>
                                 </div>
-                                <div class="sp-reading-en mt-2.5 text-[15px] font-semibold leading-snug text-[#1D1D1F]">
+                                <div class="sp-reading-en mt-2.5 text-[14px] font-semibold leading-snug text-[var(--sp-ink)]">
                                   {currentPage().heading}
                                 </div>
                                 <Show when={currentPage().authors}>
-                                  <p class="mt-1 text-[10px] leading-relaxed text-[#6E6E73]">
+                                  <p class="mt-1 text-[10px] leading-relaxed text-[var(--sp-icon)]">
                                     {currentPage().authors}
                                   </p>
                                 </Show>
@@ -613,7 +613,7 @@ export function HeroStage() {
                                       <p
                                         class={`sp-reading-en text-justify text-[12px] leading-[1.55] ${
                                           idx() === currentPage().highlightIndex
-                                            ? 'sp-highlight-amber bg-[#F0B267]/26'
+                                            ? 'sp-highlight-amber bg-[var(--sp-warm-from)]/26'
                                             : ''
                                         }`}
                                       >
@@ -623,7 +623,7 @@ export function HeroStage() {
                                   </For>
                                 </div>
                               </div>
-                              <div class="sp-tabular flex items-center justify-between text-[10px] text-[#59595E]">
+                              <div class="sp-tabular flex items-center justify-between text-[10px] text-[var(--sp-ink-secondary)]">
                                 <span>{activeBook().author}</span>
                                 <span>{isEn() ? 'Original layout preserved' : '原版面整页呈阅'}</span>
                               </div>
@@ -633,16 +633,16 @@ export function HeroStage() {
                           <article
                             class={
                               activeBook().lang === 'zh'
-                                ? 'sp-reading-zh text-[18px] leading-[1.72] sm:text-[19px]'
-                                : 'sp-reading-en text-[18px] leading-[1.52] sm:text-[19px]'
+                                ? 'sp-reading-zh text-[18px] leading-[1.72] sm:text-[18px]'
+                                : 'sp-reading-en text-[18px] leading-[1.52] sm:text-[18px]'
                             }
                           >
-                            <p class="mb-4 text-[12px] tracking-[0.04em] text-[#59595E]">{currentPage().heading}</p>
+                            <p class="mb-4 text-[12px] tracking-[0.04em] text-[var(--sp-ink-secondary)]">{currentPage().heading}</p>
                             <For each={currentPage().paragraphs}>
                               {(para, idx) => (
                                 <p class={`${idx() > 0 ? 'mt-3.5' : ''} text-justify indent-6`}>
                                   <Show when={idx() === currentPage().highlightIndex} fallback={para}>
-                                    <span class="sp-highlight-amber bg-[#F0B267]/28">{para}</span>
+                                    <span class="sp-highlight-amber bg-[var(--sp-warm-from)]/28">{para}</span>
                                   </Show>
                                 </p>
                               )}
@@ -652,7 +652,7 @@ export function HeroStage() {
                       </div>
 
                       {/* Divider-less tabular footer */}
-                      <div class="sp-tabular relative z-20 flex w-full max-w-[460px] items-center justify-between text-[11px] text-[#59595E]">
+                      <div class="sp-tabular relative z-20 flex w-full max-w-[460px] items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
                         <span>
                           {isEn()
                             ? `Page ${heroPageIdx() + 1} of ${activeBook().pages.length}`
@@ -664,7 +664,7 @@ export function HeroStage() {
                             data-no-drag=""
                             onClick={() => pager.triggerTurn(-1)}
                             disabled={heroPageIdx() === 0}
-                            class="cursor-pointer rounded px-1.5 py-0.5 text-[#55555B] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
+                            class="cursor-pointer rounded px-1.5 py-0.5 text-[var(--sp-ink-secondary)] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
                           >
                             {isEn() ? 'Previous' : '上一页'}
                           </button>
@@ -673,7 +673,7 @@ export function HeroStage() {
                             data-no-drag=""
                             onClick={() => pager.triggerTurn(1)}
                             disabled={heroPageIdx() >= activeBook().pages.length - 1}
-                            class="cursor-pointer rounded px-1.5 py-0.5 text-[#55555B] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
+                            class="cursor-pointer rounded px-1.5 py-0.5 text-[var(--sp-ink-secondary)] hover:bg-black/[0.05] disabled:cursor-default disabled:opacity-35"
                           >
                             {isEn() ? 'Next' : '下一页'}
                           </button>
@@ -695,25 +695,25 @@ export function HeroStage() {
                           <button
                             type="button"
                             onClick={() => setSidebarShown(true)}
-                            class="sp-pressable flex size-7 cursor-pointer items-center justify-center rounded-[7px] text-[#59595E] hover:bg-black/[0.05]"
+                            class="sp-pressable flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--sp-ink-secondary)] hover:bg-black/[0.05]"
                             aria-label={isEn() ? 'Expand sidebar' : '展开侧栏'}
                           >
                             <IconSidebarLeft class="size-4" />
                           </button>
                         </Show>
-                        <div class="text-[22px] font-bold tracking-[-0.015em] text-[#1D1D1F]">
+                        <div class="text-[20px] font-bold tracking-[-0.015em] text-[var(--sp-ink)]">
                           {isEn() ? 'All Books' : '全部书籍'}
                         </div>
-                        <span class="sp-tabular text-[13px] font-medium text-[#59595E]">
+                        <span class="sp-tabular text-[13px] font-medium text-[var(--sp-ink-secondary)]">
                           {isEn() ? '12 books' : '12 本'}
                         </span>
                       </div>
-                      <div class="flex items-center gap-2 text-[12px] text-[#55555B]">
-                        <span class="inline-flex items-center gap-1 rounded-[7px] bg-black/[0.04] px-2.5 py-1">
+                      <div class="flex items-center gap-2 text-[12px] text-[var(--sp-ink-secondary)]">
+                        <span class="inline-flex items-center gap-1 rounded-[8px] bg-black/[0.04] px-2.5 py-1">
                           <IconSortDesc class="size-3.5" />
                           {isEn() ? 'Recently Read' : '最近阅读'}
                         </span>
-                        <span class="inline-flex size-7 items-center justify-center rounded-[7px] bg-black/[0.04]">
+                        <span class="inline-flex size-7 items-center justify-center rounded-[8px] bg-black/[0.04]">
                           <IconGrid class="size-3.5" />
                         </span>
                       </div>
@@ -721,7 +721,7 @@ export function HeroStage() {
 
                     {/* Continue Reading — with bespoke BookCover thumbs + progress bars */}
                     <div class="mt-4">
-                      <div class="mb-2.5 text-[13px] font-semibold text-[#1D1D1F]">
+                      <div class="mb-2.5 text-[13px] font-semibold text-[var(--sp-ink)]">
                         {isEn() ? 'Continue Reading' : '继续阅读'}
                       </div>
                       <div class="grid gap-2.5 sm:grid-cols-3">
@@ -730,20 +730,20 @@ export function HeroStage() {
                             <button
                               type="button"
                               onClick={() => openBook(i())}
-                              class="sp-pressable flex cursor-pointer items-center gap-3 rounded-[10px] bg-[#F7F7F9] p-2.5 text-left transition-colors hover:bg-[#EFEFF2]"
+                              class="sp-pressable flex cursor-pointer items-center gap-3 rounded-[12px] bg-[var(--sp-surface-studio)] p-2.5 text-left transition-colors hover:bg-[var(--sp-field-top)]"
                             >
                               <BookCover id={b.id} size="thumb" />
                               <div class="min-w-0 flex-1">
-                                <div class="truncate text-[12px] font-semibold text-[#1D1D1F]">{b.title}</div>
-                                <div class="mt-0.5 truncate text-[10.5px] text-[#59595E]">{b.progress}</div>
+                                <div class="truncate text-[12px] font-semibold text-[var(--sp-ink)]">{b.title}</div>
+                                <div class="mt-0.5 truncate text-[11px] text-[var(--sp-ink-secondary)]">{b.progress}</div>
                                 <div class="mt-1.5 flex items-center gap-1.5">
                                   <div class="h-[2.5px] flex-1 overflow-hidden rounded-full bg-black/[0.08]">
                                     <div
-                                      class="h-full rounded-full bg-[#3A3A3F]"
+                                      class="h-full rounded-full bg-[var(--sp-chip-ink)]"
                                       style={{ width: `${b.percent ?? 24}%` }}
                                     />
                                   </div>
-                                  <span class="sp-tabular text-[10px] text-[#59595E]">{b.percent}%</span>
+                                  <span class="sp-tabular text-[10px] text-[var(--sp-ink-secondary)]">{b.percent}%</span>
                                 </div>
                               </div>
                             </button>
@@ -755,8 +755,8 @@ export function HeroStage() {
                     {/* Row 1 Bespoke Editorial Covers */}
                     <div class="mt-5 flex-1">
                       <div class="mb-3 flex items-baseline gap-2">
-                        <span class="text-[13px] font-semibold text-[#1D1D1F]">{isEn() ? 'Shelf' : '书架'}</span>
-                        <span class="text-[11px] text-[#59595E]">{isEn() ? 'Recently Read' : '按最近阅读'}</span>
+                        <span class="text-[13px] font-semibold text-[var(--sp-ink)]">{isEn() ? 'Shelf' : '书架'}</span>
+                        <span class="text-[11px] text-[var(--sp-ink-secondary)]">{isEn() ? 'Recently Read' : '按最近阅读'}</span>
                       </div>
 
                       <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
@@ -768,8 +768,8 @@ export function HeroStage() {
                               class="sp-pressable group cursor-pointer text-left"
                             >
                               <BookCover id={b.id} size="grid" interactive />
-                              <div class="mt-2 truncate text-[12px] font-medium text-[#1D1D1F]">{b.title}</div>
-                              <div class="flex items-center justify-between text-[11px] text-[#59595E]">
+                              <div class="mt-2 truncate text-[12px] font-medium text-[var(--sp-ink)]">{b.title}</div>
+                              <div class="flex items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
                                 <span class="truncate">{b.author}</span>
                                 <Show when={b.percent}>
                                   <span class="sp-tabular ml-1 shrink-0">{b.percent}%</span>
@@ -814,25 +814,25 @@ export function HeroStage() {
                     <div class="flex items-center gap-2.5">
                       <SlowpageAvatar class="size-7" />
                       <div>
-                        <div class="text-[13px] font-semibold text-[#1D1D1F]">Slowpage</div>
-                        <div class="text-[11px] text-[#59595E]">
+                        <div class="text-[13px] font-semibold text-[var(--sp-ink)]">Slowpage</div>
+                        <div class="text-[11px] text-[var(--sp-ink-secondary)]">
                           {isEn() ? 'Your reading companion' : '你的阅读助手'}
                         </div>
                       </div>
                     </div>
                   </div>
 
-                  <div class="space-y-3 px-1 text-[11.5px] leading-[1.55]">
+                  <div class="space-y-3 px-1 text-[12px] leading-[1.55]">
                     <div class="flex justify-end">
-                      <div class="rounded-[12px] bg-white/85 px-3 py-1.5 text-[#1D1D1F] shadow-[0_0_0_0.5px_rgba(0,0,0,0.05)]">
+                      <div class="rounded-[12px] bg-white/85 px-3 py-1.5 text-[var(--sp-ink)] shadow-[var(--sp-hairline-shadow)]">
                         {isEn()
                           ? 'Summarize Chapter 3 of Pride and Prejudice'
                           : '帮我总结一下《傲慢与偏见》第三章'}
                       </div>
                     </div>
 
-                    <div class="space-y-1.5 text-[#3A3A3F]">
-                      <p class="font-medium text-[#1D1D1F]">
+                    <div class="space-y-1.5 text-[var(--sp-chip-ink)]">
+                      <p class="font-medium text-[var(--sp-ink)]">
                         {isEn()
                           ? 'Chapter 3 opens at the Meryton assembly, where the main tension begins:'
                           : '第三章是梅里顿的舞会，也是全书矛盾的起点：'}
@@ -856,31 +856,31 @@ export function HeroStage() {
                       </ul>
                     </div>
 
-                    <div class="flex flex-wrap gap-1.5 pt-1 text-[10.5px] text-[#55555B]">
+                    <div class="flex flex-wrap gap-1.5 pt-1 text-[11px] text-[var(--sp-ink-secondary)]">
                       <button
                         type="button"
                         onClick={() => openBook(0)}
-                        class="sp-pressable cursor-pointer rounded-full bg-white/75 px-2.5 py-1 shadow-[0_0_0_0.5px_rgba(0,0,0,0.06)] hover:bg-white"
+                        class="sp-pressable cursor-pointer rounded-full bg-white/75 px-2.5 py-1 shadow-[var(--sp-hairline-shadow)] hover:bg-white"
                       >
                         {isEn() ? 'Jump to Ch. 3' : '跳到第三章'}
                       </button>
                       <button
                         type="button"
                         onClick={() => openBook(0)}
-                        class="sp-pressable cursor-pointer rounded-full bg-white/75 px-2.5 py-1 shadow-[0_0_0_0.5px_rgba(0,0,0,0.06)] hover:bg-white"
+                        class="sp-pressable cursor-pointer rounded-full bg-white/75 px-2.5 py-1 shadow-[var(--sp-hairline-shadow)] hover:bg-white"
                       >
                         {isEn() ? 'Save as Note' : '存为笔记'}
                       </button>
                     </div>
                   </div>
 
-                  <div class="flex flex-col gap-2 rounded-[14px] bg-white p-2.5 shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_2px_10px_rgba(0,0,0,0.04)]">
-                    <span class="px-0.5 text-[12px] text-[#636366]">{isEn() ? 'Ask Slowpage…' : '问问 Slowpage…'}</span>
+                  <div class="flex flex-col gap-2 rounded-[12px] bg-white p-2.5 shadow-[var(--sp-popover-shadow)]">
+                    <span class="px-0.5 text-[12px] text-[var(--sp-ink-secondary)]">{isEn() ? 'Ask Slowpage…' : '问问 Slowpage…'}</span>
                     <div class="flex items-center justify-between">
-                      <span class="inline-flex items-center gap-1 rounded-[6px] bg-black/[0.04] px-2 py-0.5 text-[10.5px] text-[#55555B]">
+                      <span class="inline-flex items-center gap-1 rounded-[8px] bg-black/[0.04] px-2 py-0.5 text-[11px] text-[var(--sp-ink-secondary)]">
                         <IconBookOpen class="size-3" /> {isEn() ? 'Pride and Prejudice' : '傲慢与偏见'}
                       </span>
-                      <span class="flex size-6 items-center justify-center rounded-full bg-[#D8D8DD] text-[#59595E]">
+                      <span class="flex size-6 items-center justify-center rounded-full bg-[#D8D8DD] text-[var(--sp-ink-secondary)]">
                         <IconArrowUp class="size-3.5" />
                       </span>
                     </div>
@@ -899,33 +899,33 @@ export function HeroStage() {
               >
                 <div class="flex h-full w-[228px] shrink-0 flex-col justify-between px-2.5 pt-12 pb-3 text-left">
                   <div class="space-y-2.5">
-                    <div class="rounded-[12px] bg-white p-3 shadow-[0_0_0_0.5px_rgba(0,0,0,0.07)]">
-                      <div class="flex items-center justify-between text-[11px] text-[#59595E]">
-                        <span class="font-medium text-[#1D1D1F]">{activeBook().marginUser.author}</span>
+                    <div class="rounded-[12px] bg-white p-3 shadow-[var(--sp-hairline-shadow)]">
+                      <div class="flex items-center justify-between text-[11px] text-[var(--sp-ink-secondary)]">
+                        <span class="font-medium text-[var(--sp-ink)]">{activeBook().marginUser.author}</span>
                         <span>{activeBook().marginUser.time}</span>
                       </div>
-                      <p class="mt-1 text-[12px] leading-snug text-[#3A3A3F]">
+                      <p class="mt-1 text-[12px] leading-snug text-[var(--sp-chip-ink)]">
                         {activeBook().marginUser.text}
                       </p>
                     </div>
 
-                    <div class="rounded-[12px] bg-white p-3 shadow-[0_0_0_0.5px_rgba(0,0,0,0.07)]">
-                      <div class="flex items-center gap-1.5 text-[11px] font-semibold text-[#B4531F]">
+                    <div class="rounded-[12px] bg-white p-3 shadow-[var(--sp-hairline-shadow)]">
+                      <div class="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--sp-accent-text)]">
                         <span>@alan</span>
-                        <span class="font-normal text-[#59595E]">{isEn() ? '· companion reply' : '· 伴读回复'}</span>
+                        <span class="font-normal text-[var(--sp-ink-secondary)]">{isEn() ? '· companion reply' : '· 伴读回复'}</span>
                       </div>
-                      <p class="mt-1 text-[12px] leading-snug text-[#3A3A3F]">
+                      <p class="mt-1 text-[12px] leading-snug text-[var(--sp-chip-ink)]">
                         {activeBook().marginAlan}
                       </p>
                     </div>
                   </div>
 
-                  <div class="flex h-[72px] flex-col justify-between rounded-[14px] bg-white p-2.5 shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_2px_10px_rgba(0,0,0,0.05)]">
-                    <span class="text-[12px] text-[#636366]">
+                  <div class="flex h-[72px] flex-col justify-between rounded-[12px] bg-white p-2.5 shadow-[var(--sp-popover-shadow)]">
+                    <span class="text-[12px] text-[var(--sp-ink-secondary)]">
                       {isEn() ? 'Write a margin note, or @alan…' : '写下页边笔记，或 @alan…'}
                     </span>
                     <div class="flex justify-end">
-                      <span class="text-[11px] font-medium text-[#59595E]">
+                      <span class="text-[11px] font-medium text-[var(--sp-ink-secondary)]">
                         {isEn() ? 'Press Return to save' : '按回车保存'}
                       </span>
                     </div>
@@ -948,7 +948,7 @@ export function HeroStage() {
               { value: 'immersive', label: isEn() ? 'Immersive' : '沉浸阅读' },
             ]}
           />
-          <p class="text-[12px] text-[#59595E]">
+          <p class="text-[12px] text-[var(--sp-ink-secondary)]">
             {isEn()
               ? 'Click any cover on the shelf to open it; while reading, drag sideways or tap the page edges to turn pages.'
               : '点击书架上的封面即可翻开试读；阅读时可直接左右拖拽或轻点页缘翻页。'}

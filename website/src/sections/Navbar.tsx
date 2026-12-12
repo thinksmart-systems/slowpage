@@ -22,37 +22,37 @@ export function Navbar() {
       >
         <a
           href="#top"
-          class="sp-pressable flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em] text-[#1D1D1F]"
+          class="sp-pressable flex items-center gap-2 text-[14px] font-semibold tracking-[-0.015em] text-[var(--sp-ink)]"
         >
           <img
             src="/slowpage-icon.png"
             alt=""
             width="24"
             height="24"
-            class="size-6 drop-shadow-[0_1px_2px_rgba(0,0,0,0.1)]"
+            class="size-6 drop-shadow-[var(--sp-hairline-shadow)]"
           />
           <span>Slowpage</span>
         </a>
 
-        <div class="hidden items-center gap-8 text-[12.5px] font-normal text-[#424245] md:flex">
-          <a href="#typography" class="transition-colors duration-150 hover:text-[#1D1D1F]">
+        <div class="hidden items-center gap-8 text-[12px] font-normal text-[var(--sp-chip-ink)] md:flex">
+          <a href="#typography" class="transition-colors duration-150 hover:text-[var(--sp-ink)]">
             {t.navTypography}
           </a>
-          <a href="#marginalia" class="transition-colors duration-150 hover:text-[#1D1D1F]">
+          <a href="#marginalia" class="transition-colors duration-150 hover:text-[var(--sp-ink)]">
             {t.navMarginalia}
           </a>
-          <a href="#library" class="transition-colors duration-150 hover:text-[#1D1D1F]">
+          <a href="#library" class="transition-colors duration-150 hover:text-[var(--sp-ink)]">
             {t.navLibrary}
           </a>
         </div>
 
-        <div class="flex items-center gap-5 text-[12.5px] text-[#424245]">
+        <div class="flex items-center gap-5 text-[12px] text-[var(--sp-chip-ink)]">
           <button
             type="button"
             onClick={() => setLocale(locale() === 'en' ? 'zh' : 'en')}
             lang={t.navOtherLocaleLang}
             aria-label={t.navOtherLocaleLabel}
-            class="cursor-pointer transition-colors duration-150 hover:text-[#1D1D1F]"
+            class="cursor-pointer transition-colors duration-150 hover:text-[var(--sp-ink)]"
           >
             {t.navOtherLocale}
           </button>
@@ -61,7 +61,7 @@ export function Navbar() {
             target="_blank"
             rel="noopener noreferrer"
             data-track="github_click"
-            class="hidden transition-colors duration-150 hover:text-[#1D1D1F] sm:inline"
+            class="hidden transition-colors duration-150 hover:text-[var(--sp-ink)] sm:inline"
           >
             GitHub
           </a>
@@ -69,7 +69,7 @@ export function Navbar() {
             size="sm"
             material="tinted"
             swell="subtle"
-            class="h-7 bg-[#1D1D1F] px-3.5 text-[12px] font-medium text-white"
+            class="h-7 bg-[var(--sp-ink)] px-3.5 text-[12px] font-medium text-white"
             href={download.href()}
             target={download.target()}
             rel="noopener noreferrer"

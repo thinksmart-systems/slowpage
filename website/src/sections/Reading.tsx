@@ -3,7 +3,7 @@ import { books } from '../books'
 import { IconArrowUp } from '../components/Icons'
 import { en, say } from '../i18n'
 import { createSwipePager } from '../utils/motion'
-import { placeNotes, selectedPassage, type Note, type Passage } from '../utils/anchors'
+import { alignEntries, placeNotes, selectedPassage, type Note, type Passage } from '../utils/anchors'
 import { TypographySection } from './TypographySection'
 import '../styles/reader.css'
 
@@ -34,6 +34,7 @@ export function Reading(props: { selected?: string; select: (id: string) => void
     return { id: 0, start: text.indexOf(quote), quote, body: note[en() ? 1 : 0] }
   })
   const notes = createMemo(() => [...(saved()[key()] ?? []), example()])
+  const readingOrder = createMemo(() => [...notes()].sort((a, b) => a.start - b.start || a.id - b.id))
   const current = () => notes().find(n => n.id === open())
   const draft = () => drafts()[key()]
   const pager = createSwipePager({
@@ -67,7 +68,7 @@ export function Reading(props: { selected?: string; select: (id: string) => void
     setSelection(undefined)
     setOpen(editing?.id)
     setPanel(true)
-    requestAnimationFrame(() => sheet.querySelector('input')?.focus({ preventScroll: true }))
+    requestAnimationFrame(() => sheet.querySelector('textarea')?.focus({ preventScroll: true }))
   }
   function cancel() {
     setDrafts(prev => {
@@ -127,8 +128,17 @@ export function Reading(props: { selected?: string; select: (id: string) => void
   createEffect(
     () => [notes(), panel() ? draft() ?? current() : current(), size(), panel()] as const,
     ([items, active]) => {
-      const layout = () => setMarkers(placeNotes(prose, items, active))
+      const entries = sheet.querySelector<HTMLElement>('.entries')
+      const layout = () => {
+        const positions = placeNotes(prose, items, active)
+        setMarkers(positions)
+        if (entries) alignEntries(entries, prose.parentElement!, positions)
+      }
       const observer = new ResizeObserver(layout)
+      if (entries) {
+        observer.observe(entries)
+        for (const entry of entries.children) observer.observe(entry)
+      }
       observer.observe(prose)
       observer.observe(prose.parentElement!)
       document.fonts.addEventListener('loadingdone', layout)
@@ -162,7 +172,7 @@ export function Reading(props: { selected?: string; select: (id: string) => void
           onKeyDown={e => {
             if (e.isComposing) return
             if (e.key === 'Escape') { close(); sheet.focus({ preventScroll: true }); return }
-            if (e.target instanceof HTMLInputElement || e.shiftKey) return
+            if (e.target instanceof HTMLTextAreaElement || e.shiftKey) return
             if (e.key === 'ArrowLeft') pager.triggerTurn(-1)
             if (e.key === 'ArrowRight') pager.triggerTurn(1)
           }}>
@@ -193,13 +203,13 @@ export function Reading(props: { selected?: string; select: (id: string) => void
               <Show when={!panel()}>
                 <For each={notes()}>{n => <button class="marker" hidden={markers()[n.id] === undefined}
                   style={{top: markers()[n.id] + 'px'}} aria-expanded={open() === n.id ? 'true' : 'false'}
-                  aria-label={open() === n.id ? say('收起批注','Hide note') : say('查看批注','View note')}
+                  aria-label={open() === n.id ? say('收起笔记','Hide note') : say('查看笔记','View note')}
                   onClick={() => open() === n.id ? close() : showNote(n.id)} />}</For>
                 <Show when={current()}>{item =>
                   <div class="peek" style={{ '--anchor': (markers()[item().id] ?? 0) + 'px' }}>
                     <p>{item().quote}</p><p>{item().body}</p>
                     <div>
-                      <button onClick={() => setPanel(true)}>{say('全部批注','All notes')}</button>
+                      <button onClick={() => setPanel(true)}>{say('本页笔记','Page notes')}</button>
                       <button onClick={close}>{say('收起','Close')}</button>
                     </div>
                   </div>
@@ -208,7 +218,7 @@ export function Reading(props: { selected?: string; select: (id: string) => void
             </div>
             <Show when={selection()}>{passage =>
               <button class="annotate" onMouseDown={e => e.preventDefault()}
-                onClick={() => write(passage())}>{say('写批注','Write a note')}</button>
+                onClick={() => write(passage())}>{say('写笔记','Write a note')}</button>
             }</Show>
             <For each={[-1, 1] as const}>{step =>
               <button class="edge" data-step={step} hidden={!book().pages[index()+step]}
@@ -226,14 +236,15 @@ export function Reading(props: { selected?: string; select: (id: string) => void
           </div>
           <Show when={panel()}>
             <aside class="notebook">
-              <div><strong>{say('批注','Notes')}</strong><button onClick={close}>{say('收起','Close')}</button></div>
-              <div class="entries" style={{ "--first": (markers()[notes()[0].id] ?? 0) + "px" }}>
-                <For each={notes()}>{n =>
-                  <div class="entry" data-active={n.id === open() ? 'true' : 'false'}>
-                    <button onClick={() => setOpen(n.id)}>
-                      <span>{n.quote}</span>{n.body}
+              <div><strong>{say('笔记','Notes')}</strong><button onClick={close}>{say('收起','Close')}</button></div>
+              <div class="entries">
+                <For each={readingOrder()}>{n =>
+                  <div class="entry" data-note={n.id}>
+                    <button aria-pressed={n.id === open() ? 'true' : 'false'} onClick={() => setOpen(n.id === open() ? undefined : n.id)}>
+                      <span>{n.quote}</span><span class="thought">{n.body}</span>
                     </button>
-                    <Show when={n.id !== 0} fallback={<small>{say('示例批注','Sample note')}</small>}>
+                    <Show when={n.id === 0}><small>{say('示例笔记','Sample note')}</small></Show>
+                    <Show when={n.id !== 0 && n.id === open() && !draft()}>
                       <button onClick={() => write(n,n)}>{say('编辑','Edit')}</button>
                       <button onClick={() => update(n.id)}>{say('删除','Delete')}</button>
                     </Show>
@@ -243,14 +254,18 @@ export function Reading(props: { selected?: string; select: (id: string) => void
               <div class="composer">
                 <Show when={draft()} fallback={<span>{say('选中原文后写笔记','Select a passage to write a note')}</span>}>
                   <span>{draft()?.quote}</span>
-                  <input aria-label={say('笔记','Note')} maxlength={500}
+                  <textarea rows={2} aria-label={say('笔记','Note')} maxlength={500}
                     placeholder={say('写笔记，按回车保存','Write a note and press Return')}
                     value={draft()?.body ?? ''}
                     onInput={e => {
                       const body = e.currentTarget.value
                       setDrafts(prev => ({ ...prev, [key()]: { ...prev[key()], body } }))
                     }}
-                    onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) save() }} />
+                    onKeyDown={e => {
+                      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+                      e.preventDefault()
+                      save()
+                    }} />
                   <button onClick={cancel}>{say('取消','Cancel')}</button>
                   <button onClick={save} disabled={!draft()?.body.trim()}>{say('保存','Save')}</button>
                 </Show>
@@ -262,9 +277,9 @@ export function Reading(props: { selected?: string; select: (id: string) => void
       <div class="reader-guide">
         <button aria-expanded={panel() || current() ? 'true' : 'false'}
           onClick={() => panel() || current() ? close() : showNote(notes()[0].id)}>
-          {say('页边批注','Marginalia')}<IconArrowUp class="out" />
+          {say('页边笔记','Margin notes')}<IconArrowUp class="out" />
         </button>
-        <p>{say('移到页边翻页，选中原文写批注。试读笔记仅在本页保留。','Turn at the edges. Select text to write a note. Notes last until you reload.')}</p>
+        <p>{say('移到页边翻页，选中原文写笔记。刷新后，试读笔记会清空。','Turn at the edges. Select text to write a note. Notes last until you reload.')}</p>
       </div>
       <TypographySection />
     </section>

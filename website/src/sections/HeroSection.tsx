@@ -24,7 +24,7 @@ export function Navbar() {
       <Brand />
       <div class="index">
         <a href="#typography">{say('试读', 'Read')}</a>
-        <a href="#marginalia">{say('页边批注', 'Marginalia')}</a>
+        <a href="#marginalia">{say('页边笔记', 'Margin notes')}</a>
         <a href="#library">{say('书库', 'Library')}</a>
       </div>
       <div class="links">

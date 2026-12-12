@@ -68,3 +68,27 @@ export function placeNotes(root: HTMLElement, notes: Note[], active?: Passage) {
   }
   return positions
 }
+
+// Position the first line of each quote alongside its source. If two notes
+// overlap, flow the later one down. Scroll only the margin, never the page.
+export function alignEntries(list: HTMLElement, paper: HTMLElement, positions: Record<number, number>) {
+  const entries = Array.from(list.querySelectorAll<HTMLElement>('.entry'))
+  const offset = paper.getBoundingClientRect().top - list.getBoundingClientRect().top
+  const heights = entries.map(entry => entry.offsetHeight)
+  const gap = parseFloat(getComputedStyle(list).rowGap)
+  let next = 0
+  for (const [i, entry] of entries.entries()) {
+    const anchor = positions[Number(entry.dataset.note)]
+    // 10px card inset plus half the 18px quote line.
+    const target = anchor === undefined ? next : offset + anchor - 19
+    const top = Math.max(next, Math.min(target, list.clientHeight - heights[i]))
+    entry.style.marginTop = top - next + 'px'
+    next = top + heights[i] + gap
+  }
+  const selected = list.querySelector<HTMLElement>('[aria-pressed="true"]')?.parentElement
+  if (selected) {
+    const top = selected.offsetTop
+    const below = top + selected.offsetHeight - list.clientHeight
+    list.scrollTop = Math.min(top, Math.max(list.scrollTop, below))
+  }
+}

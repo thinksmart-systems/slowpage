@@ -9,7 +9,7 @@ const BANNER = `
 
   ${B}FEATURES${X}
     Paper-first      Opaque #FFFFFF reading sheet, warm serif proportions
-    Marginalia       Line-anchored notes & in-process @alan reading companion
+    Margin notes       Line-anchored notes & in-process @alan reading companion
     Local library    Apple Books, Calibre, and local EPUB / PDF folders
     Typesetting      Paragraph-at-once (Knuth–Plass) justification, CJK kinsoku
 

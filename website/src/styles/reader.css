@@ -9,8 +9,8 @@
   font: 400 13px/1.54 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
 }
 .sheet button { min-height: 28px; font-weight: 500 }
-.sheet button:hover { color: #2a5d97 }
-.sheet button:focus-visible { outline: 2px solid #3975b5; outline-offset: -2px }
+.sheet button:enabled:hover { color: #111110; text-decoration: underline; text-underline-offset: .2em }
+.sheet button:focus-visible { outline: 2px solid #55555b; outline-offset: -2px }
 .sheet-page {
   flex: 1; min-width: 0; min-height: clamp(515px,55cqw,720px);
   position: relative; display: flex; flex-direction: column; background: white;
@@ -71,7 +71,7 @@
   left: min(calc((100% + var(--measure))/2 + 28px),100% - 238px);
   top: clamp(8px, var(--anchor) + 14px, 100% - 198px);
 }
-.peek p, .entry span, .composer span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 18px; color: #69696f; overflow-wrap: anywhere }
+.peek p, .entry span:first-child, .composer span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 18px; color: #69696f; overflow-wrap: anywhere }
 .peek p + p { margin: 10px 0 6px; -webkit-line-clamp: 4; font-size: 13px; line-height: 20px; color: var(--ink) }
 .peek > div, .notebook > div:first-child { justify-content: space-between }
 .annotate { bottom: 48px; right: 46px; width: auto; padding: 7px 12px }
@@ -80,15 +80,29 @@
   width: 240px; display: flex; flex-direction: column; padding: 8px 16px 16px;
   animation: emerge 160ms ease-out; background: #ebebed; z-index: 4;
 }
-.entries { flex: 1; min-height: 0; height: 0; overflow: auto; margin-block: 18px }
-.entry, .composer { background: white; padding: 12px; border-radius: 10px; margin-bottom: 8px }
-.entry[data-active=true] { box-shadow: inset 3px 0 #986d45 }
-.entry button:first-child { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; font-weight: 400 }
-.entry span { margin-bottom: 7px }
-.entry small { display: block; color: #68686e; margin-top: 8px }
-.composer { margin-bottom: 0 }
-.composer input { font: inherit; width: 100%; border: none; padding: 6px 0; margin-block: 6px }
-.notebook button + button { margin-left: 16px }
+.entries {
+  position: relative; display: flex; flex-direction: column; gap: 8px;
+  flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; margin-block: 12px;
+}
+.entry, .composer { flex: none; background: white; padding: 10px 12px; border-radius: 10px }
+.sheet .entry button:first-child {
+  display: block; width: 100%; text-align: left; overflow-wrap: anywhere;
+  font-weight: 400; color: #262623; text-decoration: none;
+}
+.entry .thought {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  overflow: hidden; margin-top: 5px; white-space: pre-wrap;
+}
+.entry button[aria-pressed=true] .thought { display: block; font-weight: 500 }
+.entry small { display: block; color: #68686e; margin-top: 6px }
+.entry button + button, .composer button { color: #585856 }
+.composer textarea {
+  display: block; font: inherit; width: 100%; border: 0; border-bottom: 2px solid transparent;
+  padding: 4px 0; margin: 5px 0; resize: none; border-radius: 0; color: inherit;
+}
+.composer textarea:focus { outline: none; border-bottom-color: #676762 }
+@media (forced-colors: active) { .composer textarea:focus { outline: 2px solid Highlight } }
+.entry button + button + button, .composer button + button { margin-left: 16px }
 .reader-guide { margin-top: .7em; gap: 1.6em; font-size: .88rem }
 .reader-guide button { gap: .35em; white-space: nowrap }
 .reader-guide p { color: var(--muted); font-weight: 400 }
@@ -116,7 +130,6 @@
   .annotate { right: 14px }
 }
 @media (hover:none) { .sheet .edge { opacity: .6 } }
-.entries .entry:first-child { margin-top: clamp(0px, var(--first) - 22px, 45%) }
 .sheet[data-panel=true] .titlebar { border-radius: 12px 12px 0 0 }
 @container (max-width: 520px) {
   .sheet[data-panel=true] .titlebar > :not(i) { visibility: hidden }

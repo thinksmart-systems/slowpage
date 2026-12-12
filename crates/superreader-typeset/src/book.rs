@@ -9,6 +9,22 @@ pub struct LoadedChapter {
     pub stylesheet: String,
 }
 
+fn chapter_matches(href: &str, requested: &str) -> bool {
+    let name = requested.trim_start_matches('/');
+    !name.is_empty()
+        && href
+            .strip_suffix(name)
+            .is_some_and(|parent| parent.is_empty() || parent.ends_with('/'))
+}
+
+#[test]
+fn chapter_numbers_are_not_partial_file_names() {
+    assert!(!chapter_matches("/OPS/11.xhtml", "1.xhtml"));
+    assert!(!chapter_matches("OPS/B/1.xhtml", "A/1.xhtml"));
+    assert!(chapter_matches("/OPS/1.xhtml", "1.xhtml"));
+    assert!(chapter_matches("OPS/1.xhtml", "/OPS/1.xhtml"));
+}
+
 pub fn load_chapter(epub_path: &str, href_suffix: &str) -> Result<LoadedChapter, TypesetError> {
     let epub = Epub::open(epub_path).map_err(|err| TypesetError::Epub(err.to_string()))?;
     let mut found = None;
@@ -17,7 +33,7 @@ pub fn load_chapter(epub_path: &str, href_suffix: &str) -> Result<LoadedChapter,
             continue;
         };
         let href = manifest.href().as_str().to_string();
-        if href.ends_with(href_suffix) {
+        if chapter_matches(&href, href_suffix) {
             let xhtml = manifest
                 .read_str()
                 .map_err(|err| TypesetError::Epub(err.to_string()))?;

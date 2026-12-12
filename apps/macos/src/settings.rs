@@ -9,7 +9,7 @@ pub(crate) enum ReadingTrimChoice {
     Trade,
 }
 
-nsh_ui_nsh::agent_choice! {
+nsh_ui_sdk::agent_choice! {
     ReadingTrimChoice {
         Kai32 => ("32kai", "32开"),
         Paperback => ("paperback", "平装"),
@@ -19,7 +19,7 @@ nsh_ui_nsh::agent_choice! {
 
 /// Declares cold-start `offPage: true` stubs for Appearance before subtree mount.
 pub fn declare_appearance_off_page() {
-    use nsh_ui_nsh::{
+    use nsh_ui_sdk::{
         declare_agent_off_page, with_agent_scope, AgentChoice, AgentScope, OffPageDescriptor,
     };
 
@@ -48,11 +48,11 @@ pub fn register_appearance_controls(
     trim_id: nsh_core::prelude::Signal<String>,
     bold_on: nsh_core::prelude::Signal<bool>,
     stage: std::sync::Arc<dyn crate::form::StageCommand + Send + Sync>,
-) -> (nsh_ui_nsh::SelectParts, nsh_ui_nsh::SwitchParts) {
+) -> (nsh_ui_sdk::SelectParts, nsh_ui_sdk::SwitchParts) {
     use std::sync::Arc;
 
     use nsh_core::prelude::untracked;
-    use nsh_ui_nsh::{
+    use nsh_ui_sdk::{
         use_select_parts, use_switch_parts, with_agent_scope, AgentChoice, AgentScope,
         SelectPartsConfig, SwitchPartsConfig,
     };
@@ -113,7 +113,7 @@ pub fn register_settings_controls(handles: &crate::agent_bridge::BridgeHandles) 
     use std::sync::Arc;
 
     use nsh_core::prelude::untracked;
-    use nsh_ui_nsh::{
+    use nsh_ui_sdk::{
         use_button_parts, use_status_parts, with_agent_scope, ActionOutcome, AgentScope,
         ButtonPartsConfig, StatusPartsConfig,
     };

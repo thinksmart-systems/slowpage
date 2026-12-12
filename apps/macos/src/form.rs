@@ -4632,7 +4632,7 @@ fn search_field(query: Signal<String>) -> AnyElement {
         .bg(transparent_black())
         .value(move || query.get());
     let bound_input =
-        if let Some(ip) = nsh_ui_nsh::use_part::<nsh_ui_nsh::InputParts>("library-search") {
+        if let Some(ip) = nsh_ui_sdk::use_part::<nsh_ui_sdk::InputParts>("library-search") {
             ip.bind_text_input(input_el)
         } else {
             input_el.on_change(move |text: &str| write.set(text.to_string()))
@@ -4699,7 +4699,7 @@ fn side_row(
     let section_key = (!add && !dotted).then(|| crate::shelf::select_id_value(&id));
     let tabs_parts = section_key
         .as_ref()
-        .and_then(|_| nsh_ui_nsh::use_part::<nsh_ui_nsh::TabsParts>("library-section"));
+        .and_then(|_| nsh_ui_sdk::use_part::<nsh_ui_sdk::TabsParts>("library-section"));
     if let (Some(tabs), Some(key)) = (tabs_parts, section_key) {
         let tabs_press = tabs.clone();
         let on_all_books_tab = on_all_books.clone();

@@ -7,7 +7,7 @@ pub(crate) enum ZoomScaleChoice {
     Zoom2x,
 }
 
-nsh_ui_nsh::agent_choice! {
+nsh_ui_sdk::agent_choice! {
     ZoomScaleChoice {
         Retina1x => ("retina-1x", "1x Retina"),
         Zoom2x => ("zoom-2x", "2x Zoom"),
@@ -19,13 +19,13 @@ fn turn_reader_page(
     stage: &dyn crate::form::StageCommand,
     shell_on: bool,
     forward: bool,
-) -> nsh_ui_nsh::ActionOutcome {
+) -> nsh_ui_sdk::ActionOutcome {
     let Some(cur) = nsh_core::prelude::untracked(|| visit_sig.try_get()) else {
-        return nsh_ui_nsh::ActionOutcome::Error("visit signal disposed".to_string());
+        return nsh_ui_sdk::ActionOutcome::Error("visit signal disposed".to_string());
     };
     let delta = crate::visit::page_key_delta(shell_on, cur.surface, forward);
     if delta == 0 {
-        return nsh_ui_nsh::ActionOutcome::Error("not currently reading a book".to_string());
+        return nsh_ui_sdk::ActionOutcome::Error("not currently reading a book".to_string());
     }
     let next_page = if forward {
         cur.page.saturating_add(1).max(1)
@@ -34,19 +34,19 @@ fn turn_reader_page(
     };
     stage.stage_command("page", serde_json::json!(delta));
     visit_sig.try_set(crate::visit::note_page(&cur, next_page));
-    nsh_ui_nsh::ActionOutcome::Ok
+    nsh_ui_sdk::ActionOutcome::Ok
 }
 
 /// Registers Reader section semantic controls on the ambient `AgentRegistry`.
 pub fn register_agent_controls(
-    registry: &nsh_ui_nsh::AgentRegistry,
+    registry: &nsh_ui_sdk::AgentRegistry,
     handles: &crate::agent_bridge::BridgeHandles,
 ) {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
     use nsh_core::prelude::untracked;
-    use nsh_ui_nsh::{
+    use nsh_ui_sdk::{
         register_control, use_select_parts, use_switch_parts, with_agent_scope, ActionOutcome,
         AgentChoice, AgentScope, ComponentDescriptor, SelectPartsConfig, SwitchPartsConfig,
     };

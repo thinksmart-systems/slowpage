@@ -1,7 +1,7 @@
 //! Native Rust `nsh-agent/0.3` semantic bridge coordinator for Slowpage (`apps/macos`).
 //!
 //! Coordinates registration across owning domain modules (`shelf`, `reading`,
-//! `settings`) powered by `nsh-ui-sdk v0.9.0` (`use_*_parts`, `use_part`,
+//! `settings`) powered by `nsh-ui-sdk` (`use_*_parts`, `use_part`,
 //! `use_revealed_scope_unit`, `StatusParts`, and fail-closed two-phase `confirmToken` IPC).
 
 use std::io;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use nsh_core::prelude::*;
-use nsh_ui_nsh::{
+use nsh_ui_sdk::{
     current_change_source, fail_closed_confirm_policy, spawn_agent_ipc, use_agent_root,
     use_revealed_scope_unit, AgentChangeSource, AgentIpcOptions, AgentRegistry,
 };
@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::{form, reading, settings, shelf, visit};
 
-pub use nsh_ui_nsh::AgentIpcReceiver;
+pub use nsh_ui_sdk::AgentIpcReceiver;
 
 pub const AGENT_SOCKET_ENV: &str = "SLOWPAGE_AGENT_SOCKET";
 pub const DEFAULT_SOCKET_FILE: &str = "agent.sock";
@@ -208,8 +208,8 @@ fn ipc_options(socket_path: PathBuf) -> AgentIpcOptions {
 pub fn start_agent_ipc_dispatched(
     socket_path: impl Into<PathBuf>,
     registry: AgentRegistry,
-) -> io::Result<(nsh_ui_nsh::IpcServer, AgentIpcReceiver)> {
-    nsh_ui_nsh::start_agent_ipc(registry, ipc_options(socket_path.into()))
+) -> io::Result<(nsh_ui_sdk::IpcServer, AgentIpcReceiver)> {
+    nsh_ui_sdk::start_agent_ipc(registry, ipc_options(socket_path.into()))
 }
 
 /// Binds Slowpage's desktop Unix domain socket IPC bridge onto the active NSH `Owner`.
@@ -223,11 +223,11 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    use nsh_ui_nsh::testing::{
+    use nsh_ui_sdk::testing::{
         assert_confirm_token_guardrail, assert_ipc_socket_contract, assert_off_page_auto_reveal,
         assert_parts_parity, AgentCoreHarness,
     };
-    use nsh_ui_nsh::{
+    use nsh_ui_sdk::{
         ActOptions, AgentErrorCode, AgentQueryOptions, AgentSnapshotOptions, AgentStep,
         ObserveOptions, ObservedChange,
     };
@@ -575,7 +575,7 @@ mod tests {
 
             // Leaving Settings via UI TabsParts triggers reactive `effect` on the next Core commit
             // so Appearance disposes its sub-root and returns to offPage: true.
-            nsh_ui_nsh::use_part_in::<nsh_ui_nsh::TabsParts>(registry, "library-section")
+            nsh_ui_sdk::use_part_in::<nsh_ui_sdk::TabsParts>(registry, "library-section")
                 .expect("library-section parts mounted")
                 .select("all-books")
                 .expect("leave Settings via library-section");
@@ -626,7 +626,7 @@ mod tests {
 
         harness.with_agent(move |registry| {
             let library_tabs =
-                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::TabsParts>(registry, "library-section")
+                nsh_ui_sdk::use_part_in::<nsh_ui_sdk::TabsParts>(registry, "library-section")
                     .expect("library-section TabsParts mounted");
 
             assert_parts_parity(
@@ -642,7 +642,7 @@ mod tests {
             );
 
             let search_parts =
-                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::InputParts>(registry, "library-search")
+                nsh_ui_sdk::use_part_in::<nsh_ui_sdk::InputParts>(registry, "library-search")
                     .expect("library-search InputParts mounted");
             assert_parts_parity(
                 registry,
@@ -659,7 +659,7 @@ mod tests {
             );
 
             assert!(
-                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::StatusParts>(registry, "settings-summary")
+                nsh_ui_sdk::use_part_in::<nsh_ui_sdk::StatusParts>(registry, "settings-summary")
                     .is_some(),
                 "settings-summary StatusParts mounted"
             );
@@ -668,10 +668,10 @@ mod tests {
             assert_eq!(handles.trim_id.get_untracked(), "trade");
 
             let trim_parts =
-                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::SelectParts>(registry, "reading-trim")
+                nsh_ui_sdk::use_part_in::<nsh_ui_sdk::SelectParts>(registry, "reading-trim")
                     .expect("reading-trim SelectParts mounted after reveal");
             let bold_parts =
-                nsh_ui_nsh::use_part_in::<nsh_ui_nsh::SwitchParts>(registry, "bold-word-starts")
+                nsh_ui_sdk::use_part_in::<nsh_ui_sdk::SwitchParts>(registry, "bold-word-starts")
                     .expect("bold-word-starts SwitchParts mounted after reveal");
 
             assert_parts_parity(

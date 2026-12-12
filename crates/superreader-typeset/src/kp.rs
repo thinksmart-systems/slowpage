@@ -724,6 +724,99 @@ mod tests {
     }
 
     #[test]
+    fn only_two_consecutive_flagged_breaks_pay_the_hyphen_surcharge() {
+        let mut items = [
+            Item::box_(6.0),
+            Item::glue(1.0, 4.0, 4.0),
+            Item::box_(3.0),
+            Item::penalty(1.0, 1.0, true),
+            Item::box_(2.0),
+            Item::glue(1.0, 4.0, 4.0),
+            Item::box_(6.0),
+            Item::penalty(1.0, 3.0, true),
+            Item::box_(4.0),
+            Item::glue(0.0, 16.0, 0.0),
+            Item::forced(),
+        ];
+        let opts = BreakOpts {
+            max_adjustment_ratio: Some(2.0),
+            initial_max_adjustment_ratio: 2.0,
+            double_hyphen_penalty: 0.0,
+            adjacent_loose_tight_penalty: 0.0,
+            ..BreakOpts::default()
+        };
+        let width = [10.0; 3];
+        assert_eq!(break_lines(&items, &width, opts), Ok(vec![0, 3, 7, 10]));
+        let opts = BreakOpts {
+            double_hyphen_penalty: 1000.0,
+            ..opts
+        };
+        assert_eq!(break_lines(&items, &width, opts), Ok(vec![0, 5, 10]));
+        assert_same(&items, &width, opts);
+        for index in [3, 7] {
+            items[index].flagged = false;
+            assert_eq!(break_lines(&items, &width, opts), Ok(vec![0, 3, 7, 10]));
+            items[index].flagged = true;
+        }
+    }
+
+    #[test]
+    fn adjacent_fitness_surcharge_can_favor_a_less_tight_first_line() {
+        let items = [
+            Item::box_(6.0),
+            Item::glue(1.0, 4.0, 4.0),
+            Item::box_(2.0),
+            Item::glue(1.0, 4.0, 4.0),
+            Item::box_(6.0),
+            Item::penalty(1.0, 1.0, true),
+            Item::box_(4.0),
+            Item::glue(0.0, 16.0, 0.0),
+            Item::forced(),
+        ];
+        let opts = BreakOpts {
+            max_adjustment_ratio: Some(2.0),
+            initial_max_adjustment_ratio: 2.0,
+            double_hyphen_penalty: 0.0,
+            adjacent_loose_tight_penalty: 0.0,
+            ..BreakOpts::default()
+        };
+        let width = [12.0; 3];
+        assert_eq!(break_lines(&items, &width, opts), Ok(vec![0, 5, 8]));
+        // The tight -0.625 line followed by a +0.5 line crosses two fitness classes.
+        let opts = BreakOpts {
+            adjacent_loose_tight_penalty: 1000.0,
+            ..opts
+        };
+        assert_eq!(break_lines(&items, &width, opts), Ok(vec![0, 3, 8]));
+        assert_same(&items, &width, opts);
+    }
+
+    #[test]
+    fn a_favorable_penalty_must_outweigh_the_second_lines_badness() {
+        let mut items = [
+            Item::box_(2.0),
+            Item::glue(1.0, 4.0, 4.0),
+            Item::box_(6.0),
+            Item::glue(1.0, 4.0, 4.0),
+            Item::box_(2.0),
+            Item::penalty(1.0, -43.0, true),
+            Item::box_(3.0),
+            Item::glue(0.0, 16.0, 0.0),
+            Item::forced(),
+        ];
+        let opts = BreakOpts {
+            initial_max_adjustment_ratio: 0.75,
+            adjacent_loose_tight_penalty: 0.0,
+            ..BreakOpts::default()
+        };
+        let width = [15.0; 2];
+        assert_eq!(break_lines(&items, &width, opts), Ok(vec![0, 8]));
+        items[5].cost = -44.0;
+        assert_eq!(break_lines(&items, &width, opts), Ok(vec![0, 5, 8]));
+        assert_same(&items, &width, opts);
+    }
+
+    #[test]
     fn line_metrics_discard_edge_glue_and_include_chosen_hyphen_width() {
         let items = [
             Item::glue(11.0, 13.0, 7.0),

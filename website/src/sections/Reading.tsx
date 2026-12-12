@@ -1,3 +1,5 @@
+import { Toggle, ToggleGroup } from '@ui-sdk/solid/toggle'
+import { Textarea } from '@ui-sdk/solid/textarea'
 import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
 import { books } from '../books'
 import { IconArrowUp } from '../components/Icons'
@@ -155,16 +157,19 @@ export function Reading(props: { selected?: string; select: (id: string) => void
       <div class="chapter-top">
         <h2><b>01</b>{say('试读一页', 'Try a page')}</h2>
         <div class="settings">
-          <div class="options">
-            <button lang="zh-CN" aria-pressed={chinese() ? 'true' : 'false'} onClick={() => openBook('zhao')}>中文</button>
-            <button lang="en" aria-pressed={!chinese() ? 'true' : 'false'} onClick={() => { if (chinese()) openBook('pride') }}>English</button>
-          </div>
-          <div class="sizes">
+          <ToggleGroup class="options" aria-label={say('试读语言', 'Sample language')} deselectable={false}
+            value={[chinese() ? 'zh' : 'en']} onValueChange={([lang]) => openBook(lang === 'zh' ? 'zhao' : 'pride')}>
+            <Toggle lang="zh-CN" value="zh">中文</Toggle>
+            <Toggle lang="en" value="en">English</Toggle>
+          </ToggleGroup>
+          <ToggleGroup class="sizes" aria-label={say('字号', 'Text size')} deselectable={false}
+            value={[String(size())]} onValueChange={([next]) => setSize(Number(next))}>
             <For each={['A−','A','A+']}>{(label, i) =>
-              <button aria-pressed={size() === i() ? 'true' : 'false'} aria-label={say(['小号','标准','大号'][i()],['Small','Default','Large'][i()])}
-                onClick={() => setSize(i())}>{label}</button>
+              <Toggle value={String(i())} aria-label={say(['小号','标准','大号'][i()],['Small','Default','Large'][i()])}>
+                {label}
+              </Toggle>
             }</For>
-          </div>
+          </ToggleGroup>
         </div>
       </div>
       <div class="stage">
@@ -254,11 +259,10 @@ export function Reading(props: { selected?: string; select: (id: string) => void
               <div class="composer">
                 <Show when={draft()} fallback={<span>{say('选中原文后写笔记','Select a passage to write a note')}</span>}>
                   <span>{draft()?.quote}</span>
-                  <textarea rows={2} aria-label={say('笔记','Note')} maxlength={500}
-                    placeholder={say('写笔记，按回车保存','Write a note and press Return')}
+                  <Textarea rows={2} aria-label={say('笔记','Note')} maxlength={500}
+                    placeholder={say('写下你的想法…','Write down your thoughts…')}
                     value={draft()?.body ?? ''}
-                    onInput={e => {
-                      const body = e.currentTarget.value
+                    onValueChange={body => {
                       setDrafts(prev => ({ ...prev, [key()]: { ...prev[key()], body } }))
                     }}
                     onKeyDown={e => {
@@ -287,10 +291,11 @@ export function Reading(props: { selected?: string; select: (id: string) => void
     <section class="wrap chapter" id="library">
       <div class="chapter-top">
         <h2><b>02</b>{say('书库', 'Library')}</h2>
-        <div class="options">
-          <button aria-pressed={!list() ? 'true' : 'false'} onClick={() => setList(false)}>{say('书衣','Jackets')}</button>
-          <button aria-pressed={list() ? 'true' : 'false'} onClick={() => setList(true)}>{say('列表','List')}</button>
-        </div>
+        <ToggleGroup class="options" aria-label={say('书库视图','Library view')} deselectable={false}
+          value={[list() ? 'list' : 'jackets']} onValueChange={([mode]) => setList(mode === 'list')}>
+          <Toggle value="jackets">{say('书衣','Jackets')}</Toggle>
+          <Toggle value="list">{say('列表','List')}</Toggle>
+        </ToggleGroup>
       </div>
       <div class={list() ? 'catalog' : 'jackets'}>
         <For each={books}>{(b, i) =>

@@ -6,6 +6,7 @@ Official landing page and interactive typesetting / marginalia preview for **Slo
 
 The [brand and website guide](../docs/design/brand-and-website.md) connects the three-page mark, editorial covers and reading interactions to their native counterparts.
 
+- UI SDK for Solid supplies single-select toggle groups for sample language, font size, trim and shelf view, plus the controlled note editor. Keep the @ui-sdk/core and @ui-sdk/solid versions in sync.
 - Solid 2 and Vite 8 render the same components for both static documents and the interactive page. CSS lives under `src/styles/`. The only client entry is `index.html`.
 - `scripts/prerender.mjs` inlines compiled CSS and renders the complete page in Chinese and English. The typography comparison loads its line breaker on demand. It uses the reader's vendored Knuth–Plass and hyphenation code.
 - The two links `#typography` and `#marginalia` address one reader. Try dragging across text, opening a margin marker and switching books. Preview notes are held in memory for this page only.

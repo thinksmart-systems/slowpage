@@ -1,3 +1,4 @@
+import { Toggle, ToggleGroup } from '@ui-sdk/solid/toggle'
 import { createEffect, createSignal, For, onSettled, Show } from 'solid-js'
 
 import { FactLine } from '../components/FactLine'
@@ -210,14 +211,15 @@ export function TypographySection() {
   return <details class="typesetting">
     <summary>{say('对照中英文排印', 'Compare typesetting')}</summary>
     <div class="settings">
-      <div class="options">
-        <button aria-pressed={language() === 'zh' ? 'true' : 'false'} onClick={() => setLanguage('zh')}>中文</button>
-        <button aria-pressed={language() === 'en' ? 'true' : 'false'} onClick={() => setLanguage('en')}>English</button>
-      </div>
-      <div class="options">
-        <For each={TRIMS}>{item => <button aria-pressed={trim().key === item.key ? 'true' : 'false'}
-          onClick={() => setTrim(item)}>{say(item.labelZh,item.labelEn)}</button>}</For>
-      </div>
+      <ToggleGroup class="options" aria-label={say('排印语言', 'Typesetting language')} deselectable={false}
+        value={[language()]} onValueChange={([lang]) => setLanguage(lang === 'zh' ? 'zh' : 'en')}>
+        <Toggle lang="zh-CN" value="zh">中文</Toggle>
+        <Toggle lang="en" value="en">English</Toggle>
+      </ToggleGroup>
+      <ToggleGroup class="options" aria-label={say('开本', 'Trim size')} deselectable={false}
+        value={[trim().key]} onValueChange={([key]) => setTrim(TRIMS.find(t => t.key === key) ?? trim())}>
+        <For each={TRIMS}>{item => <Toggle value={item.key}>{say(item.labelZh,item.labelEn)}</Toggle>}</For>
+      </ToggleGroup>
     </div>
     <div class="comparison">
       <figure>

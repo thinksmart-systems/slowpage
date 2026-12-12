@@ -77,9 +77,11 @@ An empty **书单** group still shows its label. The headless check `shell-sideb
 | `.tag` | 9px / 600, radius 3, pad 3, 0.5px border | `TAG_SIZE`, `TAG_WEIGHT`, `TAG_RADIUS`, `TAG_PX`, `TAG_BORDER` |
 | `.tag.sm` | 8.5px | `TAG_SM_SIZE` |
 
+Shelf metadata, continuation times, progress, and the title count use the darker ICON ink for legibility. The title count follows the title by TITLE_GAP. When chat is hidden, the trailing toolbar clears the floating panel toggle by TOOLBAR_GAP.
+
 The shelf is one continuous rule, not a second breakpoint. `columns = floor((content + 42) / 154)`, and the cover width is the share of that content clamped to 112..168 points. The height is `width * 3 / 2`. The column gap stays 42 and the row gap stays 28. At the mockup content width of 808 the rule is five columns of 128 by 192. A content width of 648 is four columns of 130.5 by 195.75. A content width of 266, the two-column minimum, is two columns of 112 by 168. A cover never grows past 168, and the row never runs past the content width.
 
-The continue-reading row keeps the 52 by 78 cover. A card needs 103 points before it can sit in the row. The row takes the largest count from 1 to 3 that fits, then stretches those cards across the content width. At 808 that is three cards. At 266 it is two.
+The continue-reading row keeps the 52 by 78 cover. Each card needs 125 points, leaving 35 points for text beside its cover. Below seven metadata ems of text space, the card keeps the numeric percentage, shortens the page and local date labels, and omits the bar and PDF badge. Tooltips and accessibility labels keep the full location and local time. The row takes the largest count from 1 to 3 that fits, then stretches those cards across the content width. At 808 that is three cards. At 266 it is two.
 
 The window minimum is 578 by 528. The width is the 220-point sidebar, the 6-point inset, the 40-point card padding, a 266-point two-column shelf, the padding again, and the inset. The height is the card stack: the 36-point toolbar, the title, the continue row, one full shelf row, both section labels, a 12-point corner clearance so the caption is not clipped by the card radius, and the 6-point inset above and below. The sidebar list scrolls in the space above the pinned settings row. The chat panel is 320 points and does not shrink. It is shown only when the content width beside it is still at least 266, which is a 898-point window with the sidebar open. Below that the library form hides the panel. The preference is kept, and the toolbar toggle shows it again once the window is wide enough. This is not the reading-form annotation-margin drawer.
 
@@ -128,7 +130,7 @@ An icon and a label in one row share that row's vertical center. A pair on one b
 | `.send` | 26px, `#D8D8DD` | `SEND` is `COMPOSER_CONTROL`, `SEND_BG` |
 | paperclip / send glyph | 16px, 14px | `ATTACH_ICON`, `SEND_ICON` |
 
-With no stored chat lines the thread is empty. The placeholder **问问 Slowpage…** stays on the composer. The fixture writes two exchanges when `SUPERREADER_FORM_FIXTURE=1`.
+With no stored chat lines the panel shows **阅读助手尚未连接**. The placeholder **问问 Slowpage…** stays on the composer. The fixture writes two exchanges when `SUPERREADER_FORM_FIXTURE=1`.
 
 The composer is one card. Its outer gap is `COMPOSER_INSET` on the left, the right, and the bottom, and that gap is the window corner, so the radius is fully inside the window. Its inner pad is `COMPOSER_PAD` on every side. The placeholder and the paperclip share that left edge. The paperclip is the 16-point glyph in a control of height `COMPOSER_CONTROL`, not the 28-point sidebar toggle. The book chip is the same height as the send button and as wide as its icon, its text, and `SCOPE_PX`. The free space in the row sits between the chip and the send button. The chip does not grow.
 

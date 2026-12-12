@@ -100,13 +100,8 @@ pub fn show_library(shell: bool, surface: Surface) -> bool {
 /// The reading window's back control and sidebar. The library form is
 /// unmounted while a book is open, and the shelf layer owns the window
 /// during the flight. Immersive reading has no sidebar toggle.
-pub fn show_reading_chrome(
-    shell: bool,
-    surface: Surface,
-    shelf_layer: bool,
-    immersive: bool,
-) -> bool {
-    shell && surface == Surface::Reading && !shelf_layer && !immersive
+pub fn show_reading_chrome(shell: bool, surface: Surface, shelf_layer: bool) -> bool {
+    shell && surface == Surface::Reading && !shelf_layer
 }
 
 pub fn show_reader_chrome(shell: bool, bars: bool, surface: Surface) -> bool {
@@ -3478,11 +3473,8 @@ pub fn leave_key(key: LeaveKey, focus: Focus, immersion: Immersion, surface: Sur
     if focus == Focus::Editing {
         return KeyEffect::None;
     }
-    if immersion == Immersion::On {
-        return match key {
-            LeaveKey::Escape => KeyEffect::StayOnBook,
-            LeaveKey::Back => KeyEffect::None,
-        };
+    if immersion == Immersion::On && key == LeaveKey::Escape {
+        return KeyEffect::StayOnBook;
     }
     if surface == Surface::Reading {
         return KeyEffect::LeaveBook;
@@ -3586,7 +3578,7 @@ mod tests {
     }
 
     #[test]
-    fn leave_keys_skip_editing_and_immersive() {
+    fn back_returns_to_the_shelf_and_escape_leaves_immersion() {
         let reading = Surface::Reading;
         let library = Surface::Library;
         assert_eq!(
@@ -3611,7 +3603,7 @@ mod tests {
         );
         assert_eq!(
             leave_key(LeaveKey::Back, Focus::Idle, Immersion::On, reading),
-            KeyEffect::None
+            KeyEffect::LeaveBook
         );
         assert_eq!(
             leave_key(LeaveKey::Escape, Focus::Idle, Immersion::Off, library),
@@ -3644,11 +3636,10 @@ mod tests {
         assert!(!paper_background(true, Surface::Library));
         assert!(paper_background(true, Surface::Reading));
         assert!(paper_background(false, Surface::Library));
-        assert!(show_reading_chrome(true, Surface::Reading, false, false));
-        assert!(!show_reading_chrome(true, Surface::Library, false, false));
-        assert!(!show_reading_chrome(true, Surface::Reading, true, false));
-        assert!(!show_reading_chrome(true, Surface::Reading, false, true));
-        assert!(!show_reading_chrome(false, Surface::Reading, false, false));
+        assert!(show_reading_chrome(true, Surface::Reading, false));
+        assert!(!show_reading_chrome(true, Surface::Library, false));
+        assert!(!show_reading_chrome(true, Surface::Reading, true));
+        assert!(!show_reading_chrome(false, Surface::Reading, false));
     }
 
     #[test]
@@ -3724,7 +3715,7 @@ mod tests {
         );
         assert_eq!(
             leave_key(LeaveKey::Back, Focus::Idle, Immersion::On, Surface::Reading),
-            KeyEffect::None
+            KeyEffect::LeaveBook
         );
     }
 

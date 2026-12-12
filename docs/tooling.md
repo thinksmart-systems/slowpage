@@ -31,7 +31,7 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-t
 | `just clean-worktrees` | `scripts/cleanup-worktrees.sh` |
 | `just app` / `just dmg` / `just install` | Package `Slowpage.app`, build DMG, or install locally |
 
-Requires Rust **1.98.1** (`rust-toolchain.toml`) and, on macOS for full verify, NSH **0.8.0** (`apps/macos/Cargo.toml`) plus fixtures from `spikes/fetch-fixtures.sh`.
+Requires Rust **1.98.1** (`rust-toolchain.toml`) and, on macOS for full verify, NSH **0.9.0** and nsh-ui-sdk **0.11.0** (`apps/macos/Cargo.toml`) plus fixtures from `spikes/fetch-fixtures.sh`.
 
 ### Verify serialization (morris-mac)
 

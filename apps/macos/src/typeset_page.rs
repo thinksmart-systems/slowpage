@@ -164,8 +164,8 @@ impl Session {
         let faces = face_paths().ok_or_else(|| {
             "typesetter faces are missing (set SPIKE_TYPESET_LATIN, SPIKE_TYPESET_ITALIC, and SPIKE_TYPESET_CJK, or run just fixtures-fonts)".to_string()
         })?;
-        let packed = spike_epub::pack(epub_path)?;
-        let loaded = open_chapter(epub_path, href, &packed.href)?;
+        let packed = spike_epub::reading_index(std::path::Path::new(epub_path))?;
+        let loaded = open_chapter(epub_path, href, &packed.spine[0])?;
         let mut setter = Typesetter::open_at(
             &faces.latin,
             faces.latin_index,
@@ -223,6 +223,29 @@ impl Session {
 
     pub fn spine(&self) -> &[String] {
         &self.spine
+    }
+
+    /// Only a committed page turn at a chapter boundary may leave the current document.
+    pub fn neighbor(&self, delta: i32) -> Option<usize> {
+        if delta == 0 || self.page != turned_page(self.page, self.page_count(), delta) {
+            return None;
+        }
+        let current = self.spine.iter().position(|item| item == &self.href)?;
+        let next = current.checked_add_signed(delta.signum() as isize)?;
+        (next < self.spine.len()).then_some(next)
+    }
+
+    pub fn open_neighbor(&mut self, delta: i32) -> Result<bool, String> {
+        let Some(next) = self.neighbor(delta) else {
+            return Ok(false);
+        };
+        let href = self.spine[next].clone();
+        self.open_href(&href, 0)?;
+        if delta < 0 {
+            self.show_page(self.page_count() - 1);
+            self.hold(self.layout.sentence_on_page(self.page));
+        }
+        Ok(true)
     }
 
     pub fn plain(&self) -> &str {

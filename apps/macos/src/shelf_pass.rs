@@ -34,9 +34,10 @@ struct Pass {
     path: String,
     /// Which painted tile this flight belongs to. `None` is a file open.
     tile: Option<form::CoverFrom>,
-    /// Columns of the shelf picture. Leaving sets both open, matching `launch`.
+    /// Columns of the shelf picture. Returning follows the quiet launch shelf.
     sidebar: bool,
     chat: bool,
+    immersive: bool,
 }
 
 impl Default for Pass {
@@ -52,7 +53,8 @@ impl Default for Pass {
             path: String::new(),
             tile: None,
             sidebar: true,
-            chat: true,
+            chat: false,
+            immersive: false,
         }
     }
 }
@@ -71,6 +73,7 @@ pub(crate) fn reset() {
 
 pub(crate) fn intend_reading(path: &str, tile: Option<form::CoverFrom>) {
     with_pass(|pass| {
+        pass.immersive = form::immersive_on();
         let settled_here = pass.span_ms == 0
             && pass.seat == Seat::Reading
             && (pass.to - 1.0).abs() < 1e-3
@@ -103,9 +106,9 @@ pub(crate) fn intend_reading(path: &str, tile: Option<form::CoverFrom>) {
 
 pub(crate) fn intend_shelf() {
     with_pass(|pass| {
-        // Leaving opens the launch shelf, with both columns shown.
+        pass.immersive = form::immersive_on();
         pass.sidebar = true;
-        pass.chat = true;
+        pass.chat = false;
         let from = progress_of(pass);
         if pass.span_ms == 0 && pass.seat == Seat::Shelf && from < 1e-3 {
             return;
@@ -350,6 +353,9 @@ pub(crate) fn shelf_card(width: f64, height: f64, top: f64) -> Rect {
 }
 
 pub(crate) fn reading_card(width: f64, height: f64, top: f64) -> Rect {
+    if with_pass(|pass| pass.immersive) {
+        return form::immersive_frame(width, height).card;
+    }
     form::reading_frame(width, height, top, 0.0, form::margin_shown()).card
 }
 

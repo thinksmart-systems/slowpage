@@ -327,12 +327,17 @@ pub fn content_top(window_h: f64, content_h: f64, content_y: f64, stage_h: f64) 
 /// Card content width after the live sidebar, the live chat panel, the insets, and the pads.
 pub fn content_width(window_w: f32, sidebar_w: f32, chat_w: f32) -> f32 {
     let card = window_w - sidebar_w - chat_w - INSET as f32 * 2.0;
+    card_content_width(card)
+}
+
+/// A placed card already excludes the window insets.
+pub fn card_content_width(card: f32) -> f32 {
     (card - CARD_PAD_X * 2.0).max(0.0)
 }
 
 /// The 320-point chat panel fits beside a two-column shelf.
 pub fn chat_fits(window_w: f32, sidebar_w: f32) -> bool {
-    content_width(window_w, sidebar_w, CHAT_W as f32) + 0.5 >= TWO_COLUMN_CONTENT
+    content_width(window_w, sidebar_w, CHAT_W as f32) >= TWO_COLUMN_CONTENT
 }
 
 /// One section label: the margin above it, the line box, and the margin below it.
@@ -379,6 +384,17 @@ pub struct ContinueLayout {
     pub gap: f32,
 }
 
+impl ContinueLayout {
+    pub fn text_width(&self) -> f32 {
+        (self.card_w - CONTINUE_PAD * 2.0 - self.cover_w - CONTINUE_INNER_GAP).max(0.0)
+    }
+
+    pub fn compact(&self) -> bool {
+        // Leave seven full-width characters for the badge and location together.
+        self.text_width() < 7.0 * CONTINUE_META_SIZE
+    }
+}
+
 /// Continue cards share the row, then the count drops. The cover stays 52 by 78.
 pub fn continue_layout(content_w: f32, available: u32) -> ContinueLayout {
     let content_w = if content_w.is_finite() {
@@ -396,11 +412,13 @@ pub fn continue_layout(content_w: f32, available: u32) -> ContinueLayout {
             gap: 0.0,
         };
     }
-    let card_min = CONTINUE_PAD * 2.0 + CONTINUE_COVER_W + CONTINUE_INNER_GAP + CONTINUE_TITLE_SIZE;
+    // At minimum width two cards fit with 35 pt each for the numeric progress.
+    // A third must leave at least the same space, including during live resize.
+    let card_min = (TWO_COLUMN_CONTENT - CONTINUE_GAP) / 2.0;
     let mut cards = wanted;
     while cards > 1 {
         let need = cards as f32 * card_min + (cards - 1) as f32 * CONTINUE_GAP;
-        if need <= content_w + 0.5 {
+        if need <= content_w {
             break;
         }
         cards -= 1;
@@ -501,6 +519,34 @@ mod tests {
         let narrow = continue_layout(TWO_COLUMN_CONTENT, 3);
         assert_eq!(narrow.cards, 2);
         assert!((narrow.cover_w - 52.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn a_third_book_never_squeezes_out_the_progress_or_a_shelf_column() {
+        for half_points in 1156..=6880 {
+            let width = half_points as f32 / 2.0;
+            for sidebar in [0.0, SIDEBAR_W as f32] {
+                let chat = if chat_fits(width, sidebar) {
+                    CHAT_W as f32
+                } else {
+                    0.0
+                };
+                let content = content_width(width, sidebar, chat);
+                let grid = spike_library::shelf_grid(content);
+                assert!(
+                    grid.columns >= 2 && spike_library::row_width(grid) <= content + 0.01,
+                    "{width}"
+                );
+                let row = continue_layout(content, 3);
+                assert!(row.cards >= 2 && row.text_width() >= 35.0, "{width}");
+                assert!(
+                    row.card_w * row.cards as f32 + row.gap * (row.cards - 1) as f32
+                        <= content + 0.01
+                );
+            }
+        }
+        assert!(continue_layout(TWO_COLUMN_CONTENT, 3).compact());
+        assert!(!continue_layout(808.0, 3).compact());
     }
 
     #[test]

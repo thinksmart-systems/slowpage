@@ -28,6 +28,12 @@ pub(crate) struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub library_folder: Option<String>,
+    #[serde(
+        default,
+        rename = "librarySources",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub sources: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<StoredPlace>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

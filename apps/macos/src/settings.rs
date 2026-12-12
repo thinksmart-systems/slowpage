@@ -629,20 +629,8 @@ fn parse_hex(text: &str) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok()
 }
 
-pub fn library_folder(path: &Path) -> Option<PathBuf> {
-    let folder = PathBuf::from(read_settings(path).library_folder?);
-    if folder.is_dir() {
-        Some(folder)
-    } else {
-        None
-    }
-}
-
-pub fn store_library_folder(path: &Path, folder: &Path) -> Result<(), String> {
-    let mut settings = read_settings(path);
-    settings.library_folder = Some(folder.display().to_string());
-    write_settings(path, &settings)
-}
+mod sources;
+pub(crate) use sources::{load_sources, remember_source};
 
 pub fn store_bold(path: &Path, on: bool) -> Result<(), String> {
     let mut settings = read_settings(path);

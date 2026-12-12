@@ -796,6 +796,7 @@ fn mix_rect(from: Rect, to: Rect, u: f64) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::form::expanded_shelf;
     use crate::visit::PlaceFile;
 
     struct Reset;
@@ -1552,7 +1553,7 @@ mod tests {
         assert!(!sidebar_moving());
         assert_reading_edge(closed, 0.0);
 
-        let shown = crate::form::launch();
+        let shown = expanded_shelf();
         let hidden = crate::form::step(shown, crate::form::Command::ToggleSidebar);
         follow_sidebar(true, false);
         assert_eq!(side_lock().span_ms, EASE_MS);
@@ -1644,7 +1645,7 @@ mod tests {
         let hidden = present(1440.0, 900.0, 0.0, current());
         assert_reading_edge(hidden, 0.0);
         assert_page_is_card(hidden);
-        let shelf = crate::form::step(crate::form::launch(), crate::form::Command::ToggleSidebar);
+        let shelf = crate::form::step(expanded_shelf(), crate::form::Command::ToggleSidebar);
         follow_sidebar(true, false);
         assert!(!sidebar_moving());
         assert_library_edge(&place_library(shelf), 0.0);
@@ -1758,10 +1759,7 @@ mod tests {
         let done = place_reading(true, false);
         let done_side = done.sidebar.expect("sidebar");
         assert!((done_side.w - crate::tokens::SIDEBAR_W).abs() < 0.05);
-        assert_library_edge(
-            &place_library(crate::form::launch()),
-            crate::tokens::SIDEBAR_W,
-        );
+        assert_library_edge(&place_library(expanded_shelf()), crate::tokens::SIDEBAR_W);
     }
 
     fn place_shelf(form: crate::form::Form, width: f64) -> crate::form::Placement {
@@ -1802,7 +1800,7 @@ mod tests {
         let _reset = MotionReset;
         quiet_reading();
         settle(false, true);
-        let shown = crate::form::launch();
+        let shown = expanded_shelf();
         let hidden = crate::form::commit_chat(shown, false, true);
         assert!(matches!(
             hidden,
@@ -1843,7 +1841,7 @@ mod tests {
         let _reset = MotionReset;
         quiet_reading();
         settle(false, true);
-        let shown = crate::form::launch();
+        let shown = expanded_shelf();
         let hidden = crate::form::commit_chat(shown, false, true);
         advance_chat(80);
         let mid_w = crate::tokens::CHAT_W * (1.0 - ease_u(80, EASE_MS));
@@ -1890,7 +1888,7 @@ mod tests {
         quiet_reading();
         crate::material::force_reduce_motion(Some(true));
         settle(false, true);
-        let shown = crate::form::launch();
+        let shown = expanded_shelf();
         let hidden = crate::form::commit_chat(shown, false, true);
         assert_eq!(chat_lock().span_ms, 0);
         assert!(!chat_moving());
@@ -1906,7 +1904,7 @@ mod tests {
         let _reset = MotionReset;
         quiet_reading();
         settle(false, true);
-        let shown = crate::form::launch();
+        let shown = expanded_shelf();
         assert!(!crate::tokens::chat_fits(
             crate::tokens::MIN_WINDOW_W as f32,
             crate::tokens::SIDEBAR_W as f32

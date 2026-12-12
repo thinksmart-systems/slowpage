@@ -1,3 +1,4 @@
+use objc2_foundation::{NSDate, NSTimeZone};
 use spike_library::{plate_color, Book, Catalog, OpenKind};
 
 use crate::form::{CoverCard, LibraryCounts, LibraryIn, SelectId, SourceIn};
@@ -320,21 +321,22 @@ pub fn register_agent_controls(
 }
 
 pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord]) -> LibraryIn {
+    let mut paths = std::collections::HashSet::new();
     let ready: Vec<&Book> = catalog
         .books()
         .iter()
-        .filter(|book| book.open_command().is_some())
+        .filter(|book| book_path(book).is_some_and(|path| paths.insert(path)))
         .collect();
     let counts = LibraryCounts {
         all: ready.len() as u32,
         reading: ready
             .iter()
-            .filter(|book| record_for(book, history).is_some_and(|row| !finished(row)))
+            .filter(|book| record_for(book, history).is_some_and(|row| !finished(book, row)))
             .count() as u32,
         want: 0,
         done: ready
             .iter()
-            .filter(|book| record_for(book, history).is_some_and(finished))
+            .filter(|book| record_for(book, history).is_some_and(|row| finished(book, row)))
             .count() as u32,
         pdf: ready
             .iter()
@@ -365,10 +367,12 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
             .cmp(&source_rank(&right.label))
             .then_with(|| left.label.cmp(&right.label))
     });
+    paths.clear();
     let mut shown: Vec<&Book> = catalog
         .books()
         .iter()
         .filter(|book| shown_in(book, &selected, record_for(book, history)))
+        .filter(|book| book_path(book).is_none_or(|path| paths.insert(path)))
         .collect();
     shown.sort_by(|left, right| {
         let left_at = opened_key(left, history);
@@ -383,7 +387,9 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         .collect::<Vec<_>>();
     let continue_reading = covers
         .iter()
-        .filter(|card| card.page.is_some())
+        .zip(&shown)
+        .filter(|(_, book)| matches_selection(book, &SelectId::Reading, record_for(book, history)))
+        .map(|(card, _)| card)
         .cloned()
         .collect();
     let ready_shown = shown
@@ -458,17 +464,19 @@ fn matches_selection(book: &Book, selected: &SelectId, record: Option<&ReadingRe
         SelectId::Pdf => book
             .open_command()
             .is_some_and(|command| command.kind() == OpenKind::Pdf),
-        SelectId::Reading => record.is_some_and(|row| !finished(row)),
-        SelectId::Done => record.is_some_and(finished),
+        SelectId::Reading => record.is_some_and(|row| !finished(book, row)),
+        SelectId::Done => record.is_some_and(|row| finished(book, row)),
         SelectId::Source(label) => book.source().label() == label,
         SelectId::Want | SelectId::Notes | SelectId::AddSource | SelectId::Settings => false,
     }
 }
 
-fn finished(record: &ReadingRecord) -> bool {
-    record
-        .total
-        .is_some_and(|total| total > 0 && record.page >= total)
+fn finished(book: &Book, record: &ReadingRecord) -> bool {
+    book.open_command()
+        .is_some_and(|cmd| cmd.kind() == OpenKind::Pdf)
+        && record
+            .total
+            .is_some_and(|total| total > 0 && record.page >= total)
 }
 
 fn opened_key(book: &Book, history: &[ReadingRecord]) -> i64 {
@@ -520,22 +528,30 @@ fn card(book: &Book, history: &[ReadingRecord]) -> CoverCard {
         cover: book.cover().map(|file| file.as_path().to_path_buf()),
         open_path: book_path(book),
         pdf,
-        percent: record.and_then(percent),
+        // EPUB layout counts only the active chapter. Marked fixture rows carry explicit book totals.
+        percent: record
+            .filter(|row| pdf || row.mark.is_some())
+            .and_then(percent),
         page: record.map(|row| row.page),
-        position: position_line(record),
+        position: position_line(record, pdf),
         opened: opened_line(record),
-        plate: plate_rgb.is_some() || book.cover().is_none() || pdf,
+        plate: plate_rgb.is_some() || book.cover().is_none(),
         plate_rgb,
         unavailable: book.unavailable_label().map(str::to_string),
     }
 }
 
 fn read_plate_color(cover: &spike_library::CoverFile) -> Option<u32> {
+    // Only the generated form library uses private PNG markers.
+    // Avoid reading every real cover on each library projection.
+    if std::env::var("SUPERREADER_FORM_FIXTURE").as_deref() != Ok("1") {
+        return None;
+    }
     let bytes = std::fs::read(cover.as_path()).ok()?;
     plate_color(&bytes)
 }
 
-fn position_line(record: Option<&ReadingRecord>) -> String {
+fn position_line(record: Option<&ReadingRecord>, pdf: bool) -> String {
     let Some(record) = record else {
         return String::new();
     };
@@ -543,6 +559,7 @@ fn position_line(record: Option<&ReadingRecord>) -> String {
         return mark.to_string();
     }
     match record.total {
+        Some(total) if total > 0 && !pdf => format!("本章第 {} / {total} 页", record.page),
         Some(total) if total > 0 => format!("第 {} / {total} 页", record.page),
         _ => format!("第 {} 页", record.page),
     }
@@ -566,14 +583,23 @@ fn opened_line(record: Option<&ReadingRecord>) -> String {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|stamp| stamp.as_millis() as i64)
         .unwrap_or(0);
-    if now <= 0 {
+    local_opened_line(record.opened_at, now, &NSTimeZone::localTimeZone())
+}
+
+fn local_opened_line(opened: i64, now: i64, zone: &NSTimeZone) -> String {
+    if opened > now || now <= 0 {
         return String::new();
     }
-    let day = 86_400_000;
-    let opened_day = record.opened_at.div_euclid(day);
-    let today = now.div_euclid(day);
+    // Offsets can differ across a daylight-saving boundary.
+    let local_seconds = |ms: i64| {
+        let instant = NSDate::dateWithTimeIntervalSince1970(ms as f64 / 1000.0);
+        ms.div_euclid(1000) + zone.secondsFromGMTForDate(&instant) as i64
+    };
+    let local = local_seconds(opened);
+    let opened_day = local.div_euclid(86_400);
+    let today = local_seconds(now).div_euclid(86_400);
     if opened_day == today {
-        let secs = record.opened_at.div_euclid(1000).rem_euclid(86_400);
+        let secs = local.rem_euclid(86_400);
         return format!("今天 {:02}:{:02}", secs / 3600, (secs % 3600) / 60);
     }
     if opened_day + 1 == today {
@@ -705,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn continue_reading_follows_last_opened_and_percent_needs_a_total() {
+    fn chapter_ends_stay_in_continue_reading_but_finished_pdfs_leave() {
         let apple = std::env::temp_dir().join(format!("spike-shelf-apple-{}", std::process::id()));
         let calibre =
             std::env::temp_dir().join(format!("spike-shelf-calibre-{}", std::process::id()));
@@ -766,12 +792,18 @@ mod tests {
         assert_eq!(shelf.sources[0].label, "Apple Books");
         assert_eq!(shelf.sources[0].count, 3);
         assert_eq!(shelf.sources[1].label, "calibre");
-        assert_eq!(shelf.continue_reading.len(), 2);
-        assert_eq!(shelf.continue_reading[0].title, "Field Guide");
-        assert_eq!(shelf.continue_reading[0].percent, Some(100));
-        assert_eq!(shelf.continue_reading[1].title, "Plain Essay");
-        assert_eq!(shelf.continue_reading[1].percent, None);
-        assert_eq!(shelf.continue_reading[1].page, Some(3));
+        assert_eq!(shelf.continue_reading.len(), 1);
+        assert_eq!(shelf.continue_reading[0].title, "Plain Essay");
+        assert_eq!(shelf.continue_reading[0].percent, None);
+        assert_eq!(shelf.continue_reading[0].page, Some(3));
+        let mut chapter_end = history.clone();
+        let row = chapter_end.iter_mut().find(|row| row.page == 3).unwrap();
+        row.total = Some(3);
+        let at_end = project(&union, SelectId::AllBooks, &chapter_end);
+        assert_eq!((at_end.counts.done, at_end.counts.reading), (1, 1));
+        assert_eq!(at_end.continue_reading.len(), 1);
+        assert_eq!(at_end.continue_reading[0].position, "本章第 3 / 3 页");
+        assert_eq!(at_end.continue_reading[0].percent, None);
         let pdf = project(&union, SelectId::Pdf, &history);
         assert_eq!(pdf.book_count, pdf.counts.pdf);
         assert_eq!(pdf.covers.len(), 1);
@@ -811,6 +843,21 @@ mod tests {
     }
 
     #[test]
+    fn continue_reading_uses_the_local_calendar_at_midnight() {
+        let east = NSTimeZone::timeZoneForSecondsFromGMT(8 * 3600);
+        let west = NSTimeZone::timeZoneForSecondsFromGMT(-8 * 3600);
+        let midnight = 1_797_004_800_000;
+        let now = midnight + 60_000;
+        assert_eq!(local_opened_line(midnight, now, &east), "今天 00:00");
+        assert_eq!(local_opened_line(midnight - 60_000, now, &east), "昨天");
+        assert_eq!(
+            local_opened_line(midnight - 60_000, now, &west),
+            "今天 07:59"
+        );
+        assert!(local_opened_line(now + 1, now, &east).is_empty());
+    }
+
+    #[test]
     fn a_title_or_author_query_filters_the_shelf_and_clears() {
         let root = std::env::temp_dir().join(format!("spike-shelf-search-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -844,7 +891,7 @@ mod tests {
                 .open_path
                 .clone()
         };
-        assert_eq!(crate::form::SEARCH_PLACEHOLDER, "搜索书名、作者、笔记");
+        assert_eq!(crate::form::SEARCH_PLACEHOLDER, "搜索书名、作者");
         assert!(all.covers.len() > 4);
         assert_eq!(searched(all.clone(), "   "), all);
 

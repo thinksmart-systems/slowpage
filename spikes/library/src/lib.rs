@@ -11,6 +11,7 @@ mod calibre_write;
 pub mod column;
 mod cover;
 mod disk;
+mod folder;
 pub mod margin;
 mod plate;
 mod shelf_grid;
@@ -105,6 +106,17 @@ impl Import {
 
     fn apple(scope: Scope) -> Self {
         match apple::Cursor::open(&scope) {
+            Err(Notice::NoLibrary) => {
+                let folder = scope
+                    .override_root
+                    .as_deref()
+                    .and_then(|root| folder::scan(root, &scope.support));
+                Self::ready(
+                    folder.unwrap_or_else(|| {
+                        Catalog::from_parts(Vec::new(), Some(Notice::NoLibrary))
+                    }),
+                )
+            }
             Ok(cursor) => Self {
                 source: ImportSource::Apple(cursor),
             },

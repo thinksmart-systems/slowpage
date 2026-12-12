@@ -1,3 +1,4 @@
+mod chapter;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -835,6 +836,10 @@ impl State {
             .typeset_raster_frame()
             .map(|frame| frame.w)
             .unwrap_or(0.0);
+        // The finger recognizer only needs to know whether a turn exists.
+        // Leave painting and page numbers in chapter-local coordinates.
+        let prior = u32::from(session.neighbor(-1).is_some());
+        let next = u32::from(session.neighbor(1).is_some());
         let effect = crate::visit::offer_while_reading(
             &mut self.typeset_swipe,
             crate::visit::WheelTick {
@@ -843,8 +848,8 @@ impl State {
                 dx,
                 dy,
             },
-            page,
-            pages,
+            page + prior,
+            pages + prior + next,
             crate::ease::current(),
         );
         let token = self.typeset_swipe.commit_token().unwrap_or(0);
@@ -856,6 +861,17 @@ impl State {
             .typeset_motion
             .as_ref()
             .is_some_and(|motion| !motion.ease);
+        if let crate::visit::WheelMove::Commit(delta) = effect {
+            if !committing && !key_slide && session.neighbor(delta).is_some() {
+                spike_library::column::arm_nav(spike_library::column::NavIntent::Trackpad);
+                if self.turn_chapter_edge(delta) {
+                    return;
+                }
+                self.typeset_swipe.retire(token);
+                self.typeset_drag = 0.0;
+                return;
+            }
+        }
         let decision = crate::visit::typeset_wheel(
             effect,
             token,
@@ -1556,12 +1572,11 @@ impl State {
 
     fn reading_excerpt(&mut self) -> String {
         if self.mode == Mode::Typeset {
-            let (plain, offset) = self
+            return self
                 .typeset
                 .as_ref()
-                .map(|session| (session.plain().to_string(), session.held()))
+                .map(|session| excerpt_window(session.plain(), session.held()))
                 .unwrap_or_default();
-            return excerpt_window(&plain, offset);
         }
         let place = self.visit_place();
         if place.href.is_empty() {
@@ -2624,6 +2639,13 @@ impl State {
             let opened_typeset = if debug {
                 match crate::typeset_page::Session::open(&book.path, &href) {
                     Ok(mut session) => {
+                        if !href.is_empty()
+                            && crate::visit::spine_key(&href)
+                                != crate::visit::spine_key(session.href())
+                        {
+                            offset = 0;
+                            page = 1;
+                        }
                         if offset > 0 {
                             let local = session.local_offset(offset);
                             session.show_sentence(local);
@@ -2632,6 +2654,10 @@ impl State {
                             session.hold(0);
                         }
                         let shown = session.page().saturating_add(1);
+                        page = shown;
+                        if session.href() != href {
+                            replaced_href = session.href().to_owned();
+                        }
                         self.web_pages = session.page_count() as usize;
                         self.epub_page = session.page() as usize;
                         self.page_total = Some(session.page_count());
@@ -3621,7 +3647,13 @@ impl State {
                 web.set_footer(&left, &right);
             }
         }
-        let margin_order = self.web.as_ref().map(|web| web.spine()).unwrap_or_default();
+        let margin_order = self
+            .typeset
+            .as_ref()
+            .map(|book| book.spine().to_vec())
+            .or_else(|| self.web.as_ref().map(|web| web.spine()))
+            .unwrap_or_default();
+        let chapter = margin_order.iter().position(|href| href == &margin_spine);
         let margin_excerpt = self.reading_excerpt();
         let mut status = json!({
             "title": title,
@@ -3638,6 +3670,8 @@ impl State {
             "trim": self.trim_id,
             "page": shown_page,
             "pages": shown_pages,
+            "can_back": shown_page>1 || chapter.is_some_and(|i|i>0),
+            "can_next": shown_page<shown_pages || chapter.is_some_and(|i|i+1<margin_order.len()),
             "margin_book": margin_book,
             "margin_spine": margin_spine,
             "margin_order": margin_order,
@@ -4139,6 +4173,9 @@ impl State {
                 self.typeset_swipe.note_answer(token, "glide");
             }
         } else if delta != 0 && count > 0 {
+            if self.turn_chapter_edge(delta) {
+                return;
+            }
             if token != 0 {
                 self.typeset_swipe.note_answer(token, "no");
             }
@@ -4438,61 +4475,6 @@ impl State {
             )
         };
         self.write_typeset_place(page, shared, &href);
-    }
-
-    fn typeset_chapter(&mut self, index: usize, offset: u32) {
-        self.typeset_land = None;
-        self.drop_typeset_gesture();
-        let fragment = std::mem::take(&mut self.typeset_fragment);
-        let href = self
-            .typeset
-            .as_ref()
-            .and_then(|session| session.spine().get(index).cloned());
-        let Some(href) = href else {
-            return;
-        };
-        let opened = self
-            .typeset
-            .as_mut()
-            .and_then(|session| session.open_href(&href, offset).ok());
-        if opened.is_none() {
-            eprintln!("typeset chapter did not open: {href}");
-            let (page, sentence, shown) = {
-                let Some(session) = self.typeset.as_ref() else {
-                    return;
-                };
-                (
-                    session.page().saturating_add(1),
-                    session.held(),
-                    session.href().to_string(),
-                )
-            };
-            let shared = self.typeset_shared(sentence);
-            self.write_typeset_place(page, shared, &shown);
-            return;
-        }
-        if offset == 0 && !fragment.is_empty() {
-            if let Some(session) = self.typeset.as_mut() {
-                if let Some(sentence) = session.anchor_sentence(&fragment) {
-                    session.show_sentence(sentence);
-                }
-            }
-        }
-        let (page, sentence, shown) = {
-            let Some(session) = self.typeset.as_ref() else {
-                return;
-            };
-            (
-                session.page().saturating_add(1),
-                session.held(),
-                session.href().to_string(),
-            )
-        };
-        self.clear_selection();
-        self.sync_typeset_counts();
-        let shared = self.typeset_shared(sentence);
-        self.write_typeset_place(page, shared, &shown);
-        self.paint_typeset_hits();
     }
 
     fn typeset_jump(&mut self, href: &str, offset: u32) {

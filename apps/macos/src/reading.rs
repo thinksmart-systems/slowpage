@@ -716,46 +716,8 @@ fn approach_chrome(current: f32, target: f32) -> f32 {
     }
 }
 
-/// The book is on screen. The library is not.
-pub fn reader_shown(book_open: bool, on_library: bool) -> bool {
-    book_open && !on_library
-}
-
-/// An open PDF has no web view. The reading clock still uses that book.
-pub fn reading_clock_open(web: bool, pdf: bool) -> bool {
-    web || pdf
-}
-
-/// The glyph-run page is a reader too. The clock stays on while it is showing.
-pub fn reading_surface_open(web: bool, pdf: bool, typeset: bool) -> bool {
-    reading_clock_open(web, pdf) || typeset
-}
-
-/// The first status for a shell book. The open-time title is the other path.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ReadingChrome {
-    pub title_opacity: f32,
-    pub chrome_shared: bool,
-}
-
-pub fn enter_reading_chrome(
-    shell: bool,
-    reading: bool,
-    lights: f32,
-    opened_title: f32,
-) -> ReadingChrome {
-    if shell && reading {
-        ReadingChrome {
-            title_opacity: lights,
-            chrome_shared: true,
-        }
-    } else {
-        ReadingChrome {
-            title_opacity: opened_title,
-            chrome_shared: false,
-        }
-    }
-}
+mod surface;
+pub use surface::*;
 
 fn fade_down(elapsed: u32, delay: u32, over: u32) -> f32 {
     let value = if elapsed <= delay {
@@ -1848,12 +1810,12 @@ const SCRIPT: &str = r#"
       page: column().page
     }));
   }, true);
-  window.spikeSeekLast = function () {
+  window.spikeSeekLast = function (arrival) {
     const w = pageWidth();
     const pages = Math.max(1, Math.round(Math.max(root.scrollWidth, w) / w));
     seek((pages - 1) * w);
     settled = column().page;
-    post({ kind: "seek" });
+    post(arrival ? { kind: "turn", arrived: true } : { kind: "seek" });
   };
   let edgeX = 0;
   let edgeY = 0;
@@ -2089,7 +2051,7 @@ const SCRIPT: &str = r#"
     }
     requestAnimationFrame(frame);
   }
-  window.spikeFollowEnd = function (delta, token) {
+  window.spikeFollowEnd = function (delta, token, adjacent) {
     if (window.__spikeEase || easeCut) {
       if (!easeCut) {
         easeCut = 1;
@@ -2122,6 +2084,7 @@ const SCRIPT: &str = r#"
     const box = column();
     const blocked = !delta || (delta > 0 && box.page >= box.pages) || (delta < 0 && box.page <= 1);
     if (blocked) {
+      if (delta && adjacent) post({ kind: "turn", edge: delta < 0 ? "prev" : "next", frames: [], sentence: 0 });
       if (delta && from === 0) {
         followGen++;
         easeOut(delta < 0 ? -1 : 1);

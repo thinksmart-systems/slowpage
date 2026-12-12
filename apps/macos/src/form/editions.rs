@@ -52,11 +52,15 @@ fn render(index: usize) -> Option<ImageSrc> {
         4 => {
             for i in 0..9 {
                 for j in 0..8 {
+                    let radius = (i * j + 4) % 13;
+                    if radius == 0 {
+                        continue;
+                    }
                     body += &format!(
                         r#"<circle cx="{}" cy="{}" r="{}"/>"#,
                         30 + 30 * i,
                         18 + j * 27,
-                        (i * j + 4) % 13
+                        radius
                     );
                 }
             }

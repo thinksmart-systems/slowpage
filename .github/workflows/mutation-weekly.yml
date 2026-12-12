@@ -39,6 +39,12 @@ jobs:
       - name: Install cargo-mutants
         uses: taiki-e/install-action@cargo-mutants
 
+      - name: Fetch typesetter test fixtures
+        if: inputs.mutate_file == '' || startsWith(inputs.mutate_file, 'crates/superreader-typeset/')
+        run: |
+          bash scripts/fixtures-fonts.sh
+          bash scripts/fixtures-epubs.sh
+
       - name: Run cargo mutants
         env:
           MUTATE_FILE: ${{ inputs.mutate_file }}

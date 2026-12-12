@@ -18,9 +18,11 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [workspace.lints.rust]
+unsafe_code = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+unwrap_used = "deny"

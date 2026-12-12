@@ -26,7 +26,10 @@ fn main() {
                 _ => PixelScale::Retina1x,
             };
             match sample(engine, &spike_report::gpt3_path(), scale, started) {
-                Ok(body) => println!("{}", serde_json::to_string(&body).unwrap()),
+                Ok(body) => println!(
+                    "{}",
+                    serde_json::to_string(&body).expect("serialize PDF measurement JSON")
+                ),
                 Err(err) => {
                     eprintln!("{err}");
                     std::process::exit(1);
@@ -34,7 +37,10 @@ fn main() {
             }
         }
         Some("epub") => match epub_sample() {
-            Ok(body) => println!("{}", serde_json::to_string(&body).unwrap()),
+            Ok(body) => println!(
+                "{}",
+                serde_json::to_string(&body).expect("serialize EPUB measurement JSON")
+            ),
             Err(err) => {
                 eprintln!("{err}");
                 std::process::exit(1);
@@ -109,8 +115,9 @@ fn campaign() {
         }
     }
     let path = "/tmp/superreader-spike/pdf-summary.json";
-    std::fs::write(path, serde_json::to_string_pretty(&summaries).unwrap()).unwrap();
-    println!("{}", serde_json::to_string_pretty(&summaries).unwrap());
+    let json = serde_json::to_string_pretty(&summaries).expect("serialize PDF summary JSON");
+    std::fs::write(path, &json).expect("write PDF summary JSON");
+    println!("{json}");
     eprintln!("wrote {path}");
 }
 

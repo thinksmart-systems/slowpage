@@ -11,6 +11,9 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 superreader-typeset = { path = "../crates/superreader-typeset" }
 
+# Standalone workspace so root `cargo test --workspace` stays unaffected.
+[workspace]
+
 [[bin]]
 name = "typeset_parse"
 path = "fuzz_targets/typeset_parse.rs"

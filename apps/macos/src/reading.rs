@@ -343,10 +343,8 @@ pub const PAGE_OVERRIDES: &[(&str, &str)] = &[
 pub const DEFAULT_TRIM: &str = "paperback";
 
 pub fn trim(id: &str) -> &'static Trim {
-    TRIMS
-        .iter()
-        .find(|item| item.id == id)
-        .unwrap_or_else(|| TRIMS.iter().find(|item| item.id == DEFAULT_TRIM).unwrap())
+    let find = |key| TRIMS.iter().find(|item| item.id == key);
+    find(id).or_else(|| find(DEFAULT_TRIM)).unwrap_or(&TRIMS[0])
 }
 
 pub fn page_ratio(declared: Option<(f64, f64)>, item: &Trim) -> (f64, f64, &'static str) {

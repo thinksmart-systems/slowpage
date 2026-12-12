@@ -522,6 +522,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Install Rust 1.98.1
         run: rustup toolchain install 1.98.1 && rustup default 1.98.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -534,15 +536,22 @@ jobs:
           tool: cargo-machete
       - name: Check Rust source-size ratchet
         working-directory: ${{ github.workspace }}
+        env:
+          SLOWPAGE_QUALITY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash scripts/check-rust-source-size.sh
       - name: Check Rust crate-DAG architecture ratchet
         working-directory: ${{ github.workspace }}
+        env:
+          SLOWPAGE_QUALITY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: bash scripts/check-rust-architecture.sh
       - name: Check unused Rust dependencies (cargo-machete)
         working-directory: ${{ github.workspace }}
         run: |
           cargo machete
           (cd crates/superreader-typeset && cargo machete)
+      - name: Check standalone fuzz targets compile
+        working-directory: ${{ github.workspace }}
+        run: cargo check --manifest-path fuzz/Cargo.toml
 
   formal-check:
     runs-on: ubuntu-latest
@@ -552,7 +561,7 @@ jobs:
         with:
           node-version: "22"
       - name: Install Quint
-        run: npm install -g @informalsystems/quint
+        run: npm install -g @informalsystems/quint@0.35.0
       - name: Typecheck and simulate formal specs
         run: |
           quint typecheck formal/settings_persistence.qnt

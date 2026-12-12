@@ -178,4 +178,11 @@ if sh "$ip_repo/scripts/lint-bold-word-starts.sh" >/dev/null 2>"$work/ip-freq.er
 fi
 grep -F -q "frequency or period input" "$work/ip-freq.err"
 
+# Positive case: all-zero git push `before` SHA falls back cleanly to HEAD.
+SLOWPAGE_QUALITY_BASE_REF="0000000000000000000000000000000000000000" \
+    bash "$root/scripts/check-rust-source-size.sh" >/dev/null
+SLOWPAGE_QUALITY_BASE_REF="0000000000000000000000000000000000000000" \
+    SLOWPAGE_QUALITY_SKIP_CARGO=1 \
+    bash "$root/scripts/check-rust-architecture.sh" >/dev/null
+
 echo "test-governance-scripts: ok"

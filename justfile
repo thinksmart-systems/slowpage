@@ -81,14 +81,15 @@ test-governance:
 formal-check:
     #!/usr/bin/env bash
     set -euo pipefail
-    if command -v quint >/dev/null 2>&1; then
-        quint typecheck formal/settings_persistence.qnt
-        quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
-    else
-        echo "quint is not installed; skipping formal model check."
-        echo "Install Quint (https://quint-lang.org): npm i -g @informalsystems/quint"
-        echo "Spec present at: formal/settings_persistence.qnt"
+    if ! command -v quint >/dev/null 2>&1; then
+        echo "error: quint is not installed (install with: npm install -g @informalsystems/quint@0.35.0)" >&2
+        exit 1
     fi
+    quint typecheck formal/settings_persistence.qnt
+    quint run formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+
+fuzz-check:
+    cargo check --manifest-path fuzz/Cargo.toml
 
 unused-deps:
     #!/usr/bin/env bash

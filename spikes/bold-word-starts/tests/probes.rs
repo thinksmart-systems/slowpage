@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use spike_bold_word_starts::{bold_prefix_len, words, LetterRun, BOLD_WORD_STARTS_LABEL};
 
 fn count(token: &str) -> usize {

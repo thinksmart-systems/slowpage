@@ -44,21 +44,25 @@ jobs:
           MUTATE_FILE: ${{ inputs.mutate_file }}
         run: |
           set -euo pipefail
-          mkdir -p mutants.out
+          out_root="$(pwd)/mutants.out"
+          mkdir -p "$out_root"
           status=0
 
           run_mutants() {
-            local manifest="$1"
+            local workdir="$1"
             local package_flag="$2"
             local file="$3"
             local out_dir="$4"
-            echo "::group::cargo mutants ($file)"
+            echo "::group::cargo mutants ($workdir :: $file)"
             set +e
-            if [ -n "$package_flag" ]; then
-              cargo mutants --manifest-path "$manifest" -p "$package_flag" --file "$file" --output "$out_dir" --no-shuffle
-            else
-              cargo mutants --manifest-path "$manifest" --file "$file" --output "$out_dir" --no-shuffle
-            fi
+            (
+              cd "$workdir"
+              if [ -n "$package_flag" ]; then
+                cargo mutants -p "$package_flag" --file "$file" --output "$out_dir" --no-shuffle --timeout 120 -- --locked
+              else
+                cargo mutants --file "$file" --output "$out_dir" --no-shuffle --timeout 120 -- --locked
+              fi
+            )
             local rc=$?
             set -e
             echo "::endgroup::"
@@ -70,18 +74,19 @@ jobs:
           if [ -n "$MUTATE_FILE" ]; then
             case "$MUTATE_FILE" in
               crates/superreader-typeset/*)
-                run_mutants "crates/superreader-typeset/Cargo.toml" "" "$MUTATE_FILE" "mutants.out/custom"
+                rel="${MUTATE_FILE#crates/superreader-typeset/}"
+                run_mutants "crates/superreader-typeset" "" "$rel" "$out_root/custom"
                 ;;
               spikes/bold-word-starts/*)
-                run_mutants "Cargo.toml" "spike-bold-word-starts" "$MUTATE_FILE" "mutants.out/custom"
+                run_mutants "." "spike-bold-word-starts" "$MUTATE_FILE" "$out_root/custom"
                 ;;
               *)
-                run_mutants "Cargo.toml" "" "$MUTATE_FILE" "mutants.out/custom"
+                run_mutants "." "" "$MUTATE_FILE" "$out_root/custom"
                 ;;
             esac
           else
-            run_mutants "crates/superreader-typeset/Cargo.toml" "" "crates/superreader-typeset/src/kp.rs" "mutants.out/superreader-typeset"
-            run_mutants "Cargo.toml" "spike-bold-word-starts" "spikes/bold-word-starts/src/lib.rs" "mutants.out/bold-word-starts"
+            run_mutants "crates/superreader-typeset" "" "src/kp.rs" "$out_root/superreader-typeset"
+            run_mutants "." "spike-bold-word-starts" "spikes/bold-word-starts/src/lib.rs" "$out_root/bold-word-starts"
           fi
 
           exit "$status"

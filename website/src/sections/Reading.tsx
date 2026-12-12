@@ -1,0 +1,294 @@
+import { createEffect, createMemo, createSignal, For, onSettled, Show } from 'solid-js'
+import { books } from '../books'
+import { IconArrowUp } from '../components/Icons'
+import { en, say } from '../i18n'
+import { createSwipePager } from '../utils/motion'
+import { placeNotes, selectedPassage, type Note, type Passage } from '../utils/anchors'
+import { TypographySection } from './TypographySection'
+import '../styles/reader.css'
+
+type Draft = Passage & { body: string; id?: number }
+
+export function Reading(props: { selected?: string; select: (id: string) => void }) {
+  const book = () => books.find(b => b.id === props.selected) ?? books[en() ? 1 : 2]
+  const chinese = () => book().id === 'zhao'
+  const [positions, setPositions] = createSignal<Record<string, number>>({})
+  const index = () => positions()[book().id] ?? 0
+  const page = () => book().pages[index()]
+  const key = () => book().id + index()
+  const [size, setSize] = createSignal(1)
+  const [list, setList] = createSignal(false)
+  const [contents, setContents] = createSignal(false)
+  const [panel, setPanel] = createSignal(false)
+  const [open, setOpen] = createSignal<number>()
+  const [selection, setSelection] = createSignal<Passage>()
+  const [saved, setSaved] = createSignal<Record<string, Note[]>>({})
+  const [drafts, setDrafts] = createSignal<Record<string, Draft>>({})
+  const [markers, setMarkers] = createSignal<Record<number, number>>({})
+  let nextId = 1
+  let sheet!: HTMLElement
+  let prose!: HTMLDivElement
+
+  const example = createMemo(() => {
+    const { text, quote, note } = page()
+    return { id: 0, start: text.indexOf(quote), quote, body: note[en() ? 1 : 0] }
+  })
+  const notes = createMemo(() => [...(saved()[key()] ?? []), example()])
+  const current = () => notes().find(n => n.id === open())
+  const draft = () => drafts()[key()]
+  const pager = createSwipePager({
+    pageIndex: index,
+    pageCount: () => book().pages.length,
+    width: () => sheet.clientWidth,
+    onTurn: jump,
+  })
+
+  function close() {
+    setContents(false)
+    setSelection(undefined)
+    setOpen(undefined)
+    setPanel(false)
+    window.getSelection()?.removeAllRanges()
+  }
+  function jump(i: number) {
+    close()
+    setPositions(p => ({ ...p, [book().id]: i }))
+  }
+  function openBook(id: string) {
+    close()
+    props.select(id)
+  }
+  function showNote(id: number) {
+    close()
+    setOpen(id)
+  }
+  function write(passage: Passage, editing?: Note) {
+    setDrafts(prev => ({ ...prev, [key()]: { ...passage, id: editing?.id, body: editing?.body ?? '' } }))
+    setSelection(undefined)
+    setOpen(editing?.id)
+    setPanel(true)
+    requestAnimationFrame(() => sheet.querySelector('input')?.focus({ preventScroll: true }))
+  }
+  function cancel() {
+    setDrafts(prev => {
+      const copy = { ...prev }
+      delete copy[key()]
+      return copy
+    })
+  }
+  function update(id: number, note?: Note) {
+    const others = (saved()[key()] ?? []).filter(n => n.id !== id)
+    setSaved(prev => ({ ...prev, [key()]: note ? [note, ...others] : others }))
+    if (draft()?.id === id || note) cancel()
+    setOpen(note?.id)
+  }
+  function save() {
+    const d = draft()
+    if (!d?.body.trim()) return
+    const id = d.id ?? nextId++
+    update(id, { ...d, id, body: d.body.trim() })
+  }
+
+  // Both navigation links enter this same reader, also on a direct fragment URL.
+  onSettled(() => {
+    function navigate(hash: string) {
+      if (hash === '#marginalia') showNote(notes()[0].id)
+      if (hash === '#typography') close()
+    }
+    const follow = () => navigate(location.hash)
+    const click = (event: MouseEvent) => {
+      const link = (event.target as Element)?.closest<HTMLAnchorElement>('a[href^="#"]')
+      if (link && !event.metaKey && !event.ctrlKey) navigate(link.hash)
+    }
+    const select = () => {
+      if (!prose.contains(window.getSelection()?.anchorNode ?? null)) {
+        if (document.activeElement?.className !== 'annotate') setSelection(undefined)
+        return
+      }
+      const passage = selectedPassage(prose, page().text)
+      if (passage) setOpen(undefined)
+      setSelection(passage)
+    }
+    follow()
+    if (location.hash === '#marginalia' || location.hash === '#typography') {
+      document.getElementById('typography')?.scrollIntoView({ behavior: 'instant' })
+    }
+    window.addEventListener('hashchange', follow)
+    document.addEventListener('click', click)
+    document.addEventListener('selectionchange', select)
+    return () => {
+      window.removeEventListener('hashchange', follow)
+      document.removeEventListener('click', click)
+      document.removeEventListener('selectionchange', select)
+      CSS.highlights?.delete('passage')
+    }
+  })
+
+  createEffect(
+    () => [notes(), panel() ? draft() ?? current() : current(), size(), panel()] as const,
+    ([items, active]) => {
+      const layout = () => setMarkers(placeNotes(prose, items, active))
+      const observer = new ResizeObserver(layout)
+      observer.observe(prose)
+      observer.observe(prose.parentElement!)
+      document.fonts.addEventListener('loadingdone', layout)
+      return () => {
+        document.fonts.removeEventListener('loadingdone', layout)
+        observer.disconnect()
+      }
+    },
+  )
+
+  return <>
+    <section class="wrap chapter" id="typography">
+      <div id="marginalia" />
+      <div class="chapter-top">
+        <h2><b>01</b>{say('试读一页', 'Try a page')}</h2>
+        <div class="settings">
+          <div class="options">
+            <button lang="zh-CN" aria-pressed={chinese() ? 'true' : 'false'} onClick={() => openBook('zhao')}>中文</button>
+            <button lang="en" aria-pressed={!chinese() ? 'true' : 'false'} onClick={() => { if (chinese()) openBook('pride') }}>English</button>
+          </div>
+          <div class="sizes">
+            <For each={['A−','A','A+']}>{(label, i) =>
+              <button aria-pressed={size() === i() ? 'true' : 'false'} aria-label={say(['小号','标准','大号'][i()],['Small','Default','Large'][i()])}
+                onClick={() => setSize(i())}>{label}</button>
+            }</For>
+          </div>
+        </div>
+      </div>
+      <div class="stage">
+        <article ref={el => sheet = el} class="sheet" data-panel={panel() ? 'true' : 'false'} tabindex="0" aria-label={say('翻页试读','Reading sample')}
+          onKeyDown={e => {
+            if (e.isComposing) return
+            if (e.key === 'Escape') { close(); sheet.focus({ preventScroll: true }); return }
+            if (e.target instanceof HTMLInputElement || e.shiftKey) return
+            if (e.key === 'ArrowLeft') pager.triggerTurn(-1)
+            if (e.key === 'ArrowRight') pager.triggerTurn(1)
+          }}>
+          <div class="sheet-page">
+            <div class="titlebar">
+              <i aria-hidden="true" />
+              <button aria-label={say('目录', 'Contents')} aria-expanded={contents() ? 'true' : 'false'}
+                onClick={() => setContents(!contents())}>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" aria-hidden="true">
+                  <path d="M6 4h8M6 8h8M6 12h8M2 4h1.5M2 8h1.5M2 12h1.5"/>
+                </svg>
+              </button>
+              <a href="#library">{say('返回','Back')}</a>
+              <strong>{book().title}</strong>
+            </div>
+            <Show when={contents()}>
+              <div class="contents">
+                <For each={book().pages}>{(sample, i) =>
+                  <button onClick={() => jump(i())}>{i()+1}　{sample.text}</button>
+                }</For>
+              </div>
+            </Show>
+            <div class="paper" {...pager.handlers}>
+              <div ref={el => prose = el} class="prose" lang={chinese() ? 'zh-Hant' : 'en'} data-size={size()}
+                style={{ transform: 'translateX(' + pager.offsetX() + 'px)' }}>
+                <For each={page().text.split('\n')}>{line => <p>{line}</p>}</For>
+              </div>
+              <Show when={!panel()}>
+                <For each={notes()}>{n => <button class="marker" hidden={markers()[n.id] === undefined}
+                  style={{top: markers()[n.id] + 'px'}} aria-expanded={open() === n.id ? 'true' : 'false'}
+                  aria-label={open() === n.id ? say('收起批注','Hide note') : say('查看批注','View note')}
+                  onClick={() => open() === n.id ? close() : showNote(n.id)} />}</For>
+                <Show when={current()}>{item =>
+                  <div class="peek" style={{ '--anchor': (markers()[item().id] ?? 0) + 'px' }}>
+                    <p>{item().quote}</p><p>{item().body}</p>
+                    <div>
+                      <button onClick={() => setPanel(true)}>{say('全部批注','All notes')}</button>
+                      <button onClick={close}>{say('收起','Close')}</button>
+                    </div>
+                  </div>
+                }</Show>
+              </Show>
+            </div>
+            <Show when={selection()}>{passage =>
+              <button class="annotate" onMouseDown={e => e.preventDefault()}
+                onClick={() => write(passage())}>{say('写批注','Write a note')}</button>
+            }</Show>
+            <For each={[-1, 1] as const}>{step =>
+              <button class="edge" data-step={step} hidden={!book().pages[index()+step]}
+                aria-label={step === 1 ? say('下一页','Next page') : say('上一页','Previous page')}
+                onClick={() => pager.triggerTurn(step)}>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" aria-hidden="true">
+                  <path d="M5.875 3.75 L10.125 8 L5.875 12.25" />
+                </svg>
+              </button>
+            }</For>
+            <div class="progress">
+              <span aria-live="polite">{index()+1}/{book().pages.length}{say(' 页','')}</span>
+              <span>{say('试读还剩' + (book().pages.length - index() - 1) + '页', index() === 0 ? '1 page left in sample' : 'End of sample')}</span>
+            </div>
+          </div>
+          <Show when={panel()}>
+            <aside class="notebook">
+              <div><strong>{say('批注','Notes')}</strong><button onClick={close}>{say('收起','Close')}</button></div>
+              <div class="entries" style={{ "--first": (markers()[notes()[0].id] ?? 0) + "px" }}>
+                <For each={notes()}>{n =>
+                  <div class="entry" data-active={n.id === open() ? 'true' : 'false'}>
+                    <button onClick={() => setOpen(n.id)}>
+                      <span>{n.quote}</span>{n.body}
+                    </button>
+                    <Show when={n.id !== 0} fallback={<small>{say('示例批注','Sample note')}</small>}>
+                      <button onClick={() => write(n,n)}>{say('编辑','Edit')}</button>
+                      <button onClick={() => update(n.id)}>{say('删除','Delete')}</button>
+                    </Show>
+                  </div>
+                }</For>
+              </div>
+              <div class="composer">
+                <Show when={draft()} fallback={<span>{say('选中原文后写笔记','Select a passage to write a note')}</span>}>
+                  <span>{draft()?.quote}</span>
+                  <input aria-label={say('笔记','Note')} maxlength={500}
+                    placeholder={say('写笔记，按回车保存','Write a note and press Return')}
+                    value={draft()?.body ?? ''}
+                    onInput={e => {
+                      const body = e.currentTarget.value
+                      setDrafts(prev => ({ ...prev, [key()]: { ...prev[key()], body } }))
+                    }}
+                    onKeyDown={e => { if (e.key === 'Enter' && !e.isComposing) save() }} />
+                  <button onClick={cancel}>{say('取消','Cancel')}</button>
+                  <button onClick={save} disabled={!draft()?.body.trim()}>{say('保存','Save')}</button>
+                </Show>
+              </div>
+            </aside>
+          </Show>
+        </article>
+      </div>
+      <div class="reader-guide">
+        <button aria-expanded={panel() || current() ? 'true' : 'false'}
+          onClick={() => panel() || current() ? close() : showNote(notes()[0].id)}>
+          {say('页边批注','Marginalia')}<IconArrowUp class="out" />
+        </button>
+        <p>{say('移到页边翻页，选中原文写批注。试读笔记仅在本页保留。','Turn at the edges. Select text to write a note. Notes last until you reload.')}</p>
+      </div>
+      <TypographySection />
+    </section>
+
+    <section class="wrap chapter" id="library">
+      <div class="chapter-top">
+        <h2><b>02</b>{say('书库', 'Library')}</h2>
+        <div class="options">
+          <button aria-pressed={!list() ? 'true' : 'false'} onClick={() => setList(false)}>{say('书衣','Jackets')}</button>
+          <button aria-pressed={list() ? 'true' : 'false'} onClick={() => setList(true)}>{say('列表','List')}</button>
+        </div>
+      </div>
+      <div class={list() ? 'catalog' : 'jackets'}>
+        <For each={books}>{(b, i) =>
+          <a href="#typography" aria-label={say('试读 ', 'Read ') + b.title} onClick={() => openBook(b.id)}
+            style={{ '--cover': b.paper }}>
+            <span class="number">0{i()+1}</span><strong>{b.title}</strong>
+            <span>{b.author}</span><img alt="" loading="lazy" width="300" height="240" src={'/books/' + b.id + '.svg'} />
+            <IconArrowUp class="out" />
+          </a>
+        }</For>
+      </div>
+      <p class="sources">{say('在 Mac 上，直接从 Apple Books、calibre 和本地文件夹读取书籍。数字书衣保留原文件和封面。',
+        'Read from Apple Books, calibre and local folders on your Mac. Digital jackets leave the original files and covers untouched.')}</p>
+    </section>
+  </>
+}

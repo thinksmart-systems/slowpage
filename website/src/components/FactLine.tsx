@@ -11,7 +11,7 @@ export function FactLine(props: { items: readonly (string | null | undefined)[] 
       {(item, i) => (
         <>
           {i() > 0 ? ' · ' : ''}
-          <span class="whitespace-nowrap">{item}</span>
+          <span class="nowrap">{item}</span>
         </>
       )}
     </For>

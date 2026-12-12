@@ -1,0 +1,123 @@
+/* Immersive reader. Keep page controls out of the line measure.
+   Geometry and reveal rules follow apps/macos/src/form/quiet.rs. */
+#typography { position: relative }
+#marginalia { position: absolute; inset: 0 0 auto; height: 1px }
+.stage { background: #efefed; padding: 3cqw 7cqw }
+.sheet {
+  position: relative; container-type: inline-size; display: flex; background: #ebebed;
+  border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px #0002, 0 12px 30px #1d16111c;
+  font: 400 13px/1.54 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+}
+.sheet button { min-height: 28px; font-weight: 500 }
+.sheet button:hover { color: #2a5d97 }
+.sheet button:focus-visible { outline: 2px solid #3975b5; outline-offset: -2px }
+.sheet-page {
+  flex: 1; min-width: 0; min-height: clamp(515px,55cqw,720px);
+  position: relative; display: flex; flex-direction: column; background: white;
+}
+.titlebar, .progress, .notebook > div:first-child, .peek > div, .reader-guide, .reader-guide button {
+  display: flex; align-items: center;
+}
+.titlebar, .progress { height: 48px; flex: none; position: relative; user-select: none }
+.titlebar { padding-left: 84px; gap: 24px; opacity: 0; transition: opacity 150ms ease-out; font-weight: 500 }
+.titlebar:hover, .titlebar:has(:focus-visible), .sheet-page:has(.contents) .titlebar,
+.sheet[data-panel=true] .titlebar { opacity: 1 }
+.titlebar i { position: absolute; width: 12px; height: 12px; background: #ff6059; border-radius: 50%; left: 14px; box-shadow: 20px 0 #ffbd44, 40px 0 #29c941 }
+.titlebar button { width: 28px; display: grid; place-items: center; border-radius: 7px }
+.titlebar button:hover { background: #f5f5f6 }
+.titlebar strong { position: absolute; left: 50%; transform: translateX(-50%); font-size: 14px; font-weight: 500 }
+.contents, .peek, .annotate {
+  position: absolute; z-index: 3; width: 226px; padding: 14px 16px 8px;
+  background: white; border-radius: 12px; box-shadow: 0 0 0 1px #0000000d, 0 4px 16px #0002;
+  animation: emerge 150ms ease-out;
+}
+@keyframes emerge { from { opacity: 0; transform: translateY(-3px) } }
+.contents { top: 44px; left: 22px; padding: 6px }
+.contents button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: 100%; padding: 6px 10px; border-radius: 6px; text-align: left }
+.contents button:hover { background: #f5f5f6 }
+.paper {
+  --measure: min(calc(100% - 120px), clamp(425px,41cqw,530px));
+  position: relative; flex: 1; display: grid; place-items: center; padding-block: 24px;
+  touch-action: pan-y pinch-zoom;
+}
+.prose {
+  --type: clamp(18px,1.7cqw,23px);
+  width: var(--measure); font: 400 var(--type)/1.74 var(--serif); color: #1c1915;
+  text-align: justify; line-break: strict; user-select: text; -webkit-user-select: text;
+}
+.prose:lang(en) { --type: clamp(19px,1.85cqw,24px); line-height: 1.54; hyphens: auto }
+.prose[data-size="0"] { font-size: calc(.86 * var(--type)) }
+.prose[data-size="2"] { font-size: calc(1.16 * var(--type)) }
+.prose p { text-indent: 2em }
+.prose:lang(en) p { text-indent: 1.4em }
+.prose::highlight(passage) { background: #ffeebd }
+.sheet .edge { position: absolute; top: 64px; bottom: 64px; width: 34px; opacity: 0; color: #55555b; transition: opacity 150ms ease-out }
+.edge[data-step="1"] { right: 0 }
+.edge[data-step="-1"] { left: 0; rotate: 180deg }
+.edge svg { width: 19px; margin: auto }
+.sheet .edge:hover, .edge:focus-visible { opacity: .88; color: #55555b }
+.sheet .edge:active { opacity: .55 }
+.progress { height: 36px; justify-content: center; color: #73737b; font-variant-numeric: tabular-nums; font-size: 12px }
+.progress span + span { position: absolute; right: 24px; opacity: 0; transition: opacity 150ms ease-out }
+.progress:hover span + span { opacity: 1 }
+.marker {
+  position: absolute; left: calc((100% + var(--measure))/2 + 2px); translate: 0 -50%;
+  width: 24px; opacity: .58; transition: opacity 150ms ease-out;
+}
+.sheet .marker { min-height: 24px }
+.marker::before { content: ""; width: 3px; height: 15px; display: block; margin: auto; border-radius: 2px; background: #986d45 }
+.marker:hover, .marker[aria-expanded=true] { opacity: 1 }
+.peek {
+  left: min(calc((100% + var(--measure))/2 + 28px),100% - 238px);
+  top: clamp(8px, var(--anchor) + 14px, 100% - 198px);
+}
+.peek p, .entry span, .composer span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 12px; line-height: 18px; color: #69696f; overflow-wrap: anywhere }
+.peek p + p { margin: 10px 0 6px; -webkit-line-clamp: 4; font-size: 13px; line-height: 20px; color: var(--ink) }
+.peek > div, .notebook > div:first-child { justify-content: space-between }
+.annotate { bottom: 48px; right: 46px; width: auto; padding: 7px 12px }
+.sheet[data-panel=true] .sheet-page { margin: 6px 0 6px 6px; border-radius: 12px }
+.notebook {
+  width: 240px; display: flex; flex-direction: column; padding: 8px 16px 16px;
+  animation: emerge 160ms ease-out; background: #ebebed; z-index: 4;
+}
+.entries { flex: 1; min-height: 0; height: 0; overflow: auto; margin-block: 18px }
+.entry, .composer { background: white; padding: 12px; border-radius: 10px; margin-bottom: 8px }
+.entry[data-active=true] { box-shadow: inset 3px 0 #986d45 }
+.entry button:first-child { display: block; width: 100%; text-align: left; overflow-wrap: anywhere; font-weight: 400 }
+.entry span { margin-bottom: 7px }
+.entry small { display: block; color: #68686e; margin-top: 8px }
+.composer { margin-bottom: 0 }
+.composer input { font: inherit; width: 100%; border: none; padding: 6px 0; margin-block: 6px }
+.notebook button + button { margin-left: 16px }
+.reader-guide { margin-top: .7em; gap: 1.6em; font-size: .88rem }
+.reader-guide button { gap: .35em; white-space: nowrap }
+.reader-guide p { color: var(--muted); font-weight: 400 }
+#typography .typesetting { margin-top: 0; font-size: .88rem }
+@container (max-width: 1000px) {
+  .stage { padding: 3cqw }
+}
+@container (max-width: 817px) {
+  .notebook { position: absolute; inset: 0 0 0 auto; box-shadow: -5px 0 18px #0001 }
+  .sheet[data-panel=true] .sheet-page { margin-right: 6px }
+}
+@container (max-width: 620px) {
+  .titlebar strong { left: auto; right: 12px; transform: none; font-size: 12px; max-width: calc(100% - 158px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+  .titlebar { padding-left: 60px; gap: 8px }
+  .titlebar i { width: 9px; height: 9px; left: 12px; box-shadow: 15px 0 #ffbd44,30px 0 #29c941 }
+  .paper { --measure: calc(100% - 68px); padding-block: 6px }
+  .sheet .edge { width: 21px }
+  .marker { left: calc(100% - 28px); z-index: 1 }
+  .prose { --type: 16px }
+  .prose:lang(en) { --type: 17px }
+  .progress span + span { display: none }
+  .reader-guide { display: block; font-size: 14px }
+  .reader-guide p { margin-bottom: 8px }
+  .stage { margin-inline: -2cqw }
+  .annotate { right: 14px }
+}
+@media (hover:none) { .sheet .edge { opacity: .6 } }
+.entries .entry:first-child { margin-top: clamp(0px, var(--first) - 22px, 45%) }
+.sheet[data-panel=true] .titlebar { border-radius: 12px 12px 0 0 }
+@container (max-width: 520px) {
+  .sheet[data-panel=true] .titlebar > :not(i) { visibility: hidden }
+}

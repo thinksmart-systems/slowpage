@@ -37,7 +37,7 @@ let requested = false
 
 /** The latest published release, refreshed once from GitHub. */
 export function useRelease() {
-  if (!requested && typeof fetch !== 'undefined') {
+  if (!requested && typeof window !== 'undefined') {
     requested = true
     fetch('https://api.github.com/repos/thinksmart-systems/slowpage/releases/latest', {
       headers: { accept: 'application/vnd.github+json' },

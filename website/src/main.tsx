@@ -8,5 +8,6 @@ const root = document.getElementById('root')
 if (root) {
   root.replaceChildren()
   render(() => <App />, root)
+  root.dataset.ready = 'true'
 }
-installAnalytics()
+if (location.hostname === 'slowpage.app') installAnalytics()

@@ -1,77 +1,34 @@
-import { ALAN_URL, ISSUES_URL, M3_URL, RELEASES_URL, REPO_URL, t } from '../i18n'
-
-const linkClass = 'transition-colors hover:text-[var(--sp-ink)]'
+import { ALAN_URL, BETA_RELEASE_URL, ISSUES_URL, M3_URL, REPO_URL, say } from '../i18n'
+import { useDownloadLink, useReleaseVersion } from '../release'
+import { Brand, Download } from './HeroSection'
+import { IconArrowUp } from '../components/Icons'
 
 export function Footer() {
-  return (
-    <footer class="bg-[var(--sp-surface-studio)] px-5 pb-12 sm:px-8">
-      <div class="mx-auto max-w-[1120px] border-t border-black/[0.08] pt-6 text-left">
-        <div class="flex flex-col gap-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
-          <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[var(--sp-ink-secondary)]">
-            <span class="flex items-center gap-2 whitespace-nowrap">
-              <img src="/slowpage-icon.png" alt="" width="18" height="18" class="size-4.5" />
-              <span class="font-semibold text-[var(--sp-ink)]">Slowpage</span>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span class="whitespace-nowrap">{t.footerTagline}</span>
-            <span aria-hidden="true">·</span>
-            <a href={ALAN_URL} target="_blank" rel="noopener noreferrer" class={`whitespace-nowrap ${linkClass}`}>
-              {t.poweredByAlan}
-            </a>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-5 text-[12px] text-[var(--sp-ink-secondary)]">
-            <a href={RELEASES_URL} target="_blank" rel="noopener noreferrer" data-track="download_click" class={linkClass}>
-              {t.footerDownload}
-            </a>
-            <a href={REPO_URL} target="_blank" rel="noopener noreferrer" data-track="github_click" class={linkClass}>
-              GitHub
-            </a>
-            <a href={ISSUES_URL} target="_blank" rel="noopener noreferrer" class={linkClass}>
-              {t.footerFeedback}
-            </a>
-            <a href={`${REPO_URL}/blob/main/LICENSE-MIT`} target="_blank" rel="noopener noreferrer" class={linkClass}>
-              {t.footerLicense}
-            </a>
-          </div>
-        </div>
-
-        <div class="flex flex-col gap-2 border-t border-black/[0.05] pt-4 text-[12px] leading-relaxed text-[var(--sp-ink-secondary)] sm:flex-row sm:items-start sm:justify-between">
-          <div class="max-w-[640px]">
-            <p class="m-0">{t.footerPrivacy}</p>
-            <p class="m-0 mt-1">
-              {t.footerCredits}{' '}
-              <a
-                href="https://github.com/realmorrisliu/solid-liquid-glass"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-black/20 underline-offset-2 hover:text-[var(--sp-ink)]"
-              >
-                solid-liquid-glass
-              </a>{' '}
-              (
-              <a
-                href="https://github.com/bilalgursen/liquid-glass"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-black/20 underline-offset-2 hover:text-[var(--sp-ink)]"
-              >
-                bilalgursen/liquid-glass
-              </a>
-              )
-            </p>
-          </div>
-          <nav aria-label={t.footerFamily} class="flex items-center gap-3 whitespace-nowrap">
-            <span>{t.footerFamily}</span>
-            <a href={ALAN_URL} target="_blank" rel="noopener noreferrer" class={`text-[var(--sp-ink-secondary)] ${linkClass}`}>
-              Alan
-            </a>
-            <a href={M3_URL} target="_blank" rel="noopener noreferrer" class={`text-[var(--sp-ink-secondary)] ${linkClass}`}>
-              M3
-            </a>
-          </nav>
+  const download = useDownloadLink()
+  const version = useReleaseVersion()
+  return <>
+    <section id="download" class="closing" aria-label={say('下载', 'Download')}>
+      <div class="wrap">
+        <Brand />
+        <div class="release">
+          <Download />
+          <p>{version()}{download.size() && ' · ' + download.size()}</p>
+          <a href={BETA_RELEASE_URL} data-track="github_click">Beta<IconArrowUp class="out" /></a>
+          <a href={REPO_URL} data-track="github_click">GitHub<IconArrowUp class="out" /></a>
         </div>
       </div>
+    </section>
+    <footer class="wrap">
+      <div>
+        <strong>Slowpage</strong>
+        <a href={REPO_URL + '/releases'} data-track="download_click">{say('全部版本', 'All releases')}</a>
+        <a href={ISSUES_URL}>{say('反馈建议', 'Feedback')}</a>
+        <a href={ALAN_URL}>Alan</a>
+        <a href={M3_URL}>M3</a>
+      </div>
+      <p>{say('本站展示新版设计，已发布版本的界面可能有所不同。','This site previews a redesign. Released builds may look different.')}</p>
+      <p>{say('本站使用 PostHog 统计匿名访问和下载点击，不录屏，不建立个人档案。','PostHog counts anonymous visits and download clicks. No recordings or personal profiles.')}</p>
+      <p><a href={REPO_URL + '/blob/main/LICENSE-MIT'}>MIT</a> / <a href={REPO_URL + '/blob/main/LICENSE-APACHE'}>Apache-2.0</a> · <a href="https://iconmcp.com/licence">IconMCP</a></p>
     </footer>
-  )
+  </>
 }

@@ -6322,8 +6322,8 @@ mod tests {
             panic!("card");
         };
         assert!((rect.x - (220.0 + INSET)).abs() < 0.5);
-        let content = crate::tokens::content_width(rect.w as f32, 0.0, 0.0);
-        let grid = spike_library::shelf_grid(content);
+        let card_content_width = rect.w as f32 - crate::tokens::CARD_PAD_X * 2.0;
+        let grid = spike_library::shelf_grid(card_content_width);
         assert_eq!(grid.columns, 2);
         assert!((grid.cover_w - 112.0).abs() < 0.5);
         let nodes = layout_nodes(&placed, &library);

@@ -602,7 +602,7 @@ fn line_metrics(
 }
 
 pub(crate) fn line_content_start(items: &[Item], start_break: isize, end_break: usize) -> usize {
-    let mut start = if start_break == PARAGRAPH_START {
+    let start = if start_break == PARAGRAPH_START {
         0
     } else {
         let at = start_break as usize;
@@ -612,10 +612,11 @@ pub(crate) fn line_content_start(items: &[Item], start_break: isize, end_break: 
             0
         }
     };
-    while start < items.len() && !starts_with_content(&items[start]) {
-        start += 1;
-    }
-    start.min(end_break + 1)
+    items[start..]
+        .iter()
+        .position(starts_with_content)
+        .map_or(items.len(), |offset| start + offset)
+        .min(end_break + 1)
 }
 
 #[cfg(test)]
@@ -713,6 +714,62 @@ mod tests {
         items.push(Item::glue(0.0, 1000.0, 0.0));
         items.push(Item::forced());
         items
+    }
+
+    #[test]
+    fn line_metrics_discard_edge_glue_and_include_chosen_hyphen_width() {
+        let items = [
+            Item::glue(11.0, 13.0, 7.0),
+            Item::penalty(17.0, 50.0, true),
+            Item::penalty(19.0, MAX_COST, false),
+            Item::box_(20.0),
+            Item::glue(4.0, 6.0, 2.0),
+            Item::box_(10.0),
+            Item::penalty(2.0, 50.0, true),
+            Item::glue(13.0, 7.0, 3.0),
+            Item::box_(16.0),
+            Item::glue(5.0, 8.0, 4.0),
+            Item::box_(20.0),
+            Item::glue(99.0, 100.0, 40.0),
+            Item::box_(17.0),
+            Item::forced(),
+        ];
+        assert_eq!(
+            adjustment_ratios(&items, &[39.0, 39.0, 17.0], &[0, 6, 11, 13]),
+            vec![0.5, -0.5, 0.0]
+        );
+        assert_eq!(line_content_start(&items, PARAGRAPH_START, 0), 1);
+        let sums = prefix_sums(&items);
+        let next = next_content(&items);
+        for (start_break, end, start, expected) in [
+            (PARAGRAPH_START, 6, 2, [36.0, 6.0, 2.0, 4.0]),
+            (6, 11, 8, [41.0, 8.0, 4.0, 46.0]),
+            (11, 13, 12, [17.0, 0.0, 0.0, 142.0]),
+        ] {
+            assert_eq!(line_content_start(&items, start_break, end), start);
+            let m = line_metrics(&sums, &items, &next, start_break, end);
+            assert_eq!([m.actual, m.stretch, m.shrink, m.start_offset], expected);
+        }
+        let floor = suffix_floor(&items, &sums, false);
+        assert_eq!(
+            floor,
+            [
+                f64::INFINITY,
+                24.0,
+                f64::INFINITY,
+                f64::INFINITY,
+                38.0,
+                f64::INFINITY,
+                62.0,
+                f64::INFINITY,
+                f64::INFINITY,
+                83.0,
+                f64::INFINITY,
+                159.0,
+                f64::INFINITY,
+                f64::INFINITY
+            ]
+        );
     }
 
     #[test]

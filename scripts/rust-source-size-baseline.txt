@@ -8,7 +8,7 @@ apps/macos/src/material.rs 1234
 apps/macos/src/reading.rs 4450
 apps/macos/src/settings.rs 5724
 apps/macos/src/stage.rs 5859
-apps/macos/src/visit.rs 6708
+apps/macos/src/visit.rs 6576
 apps/macos/src/web.rs 1835
 crates/superreader-typeset/src/compose.rs 2227
 spikes/library/src/column.rs 2315

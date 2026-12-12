@@ -238,7 +238,7 @@ fn first_visit(
 }
 
 // For a short Chinese passage prefer a sentence boundary over a ragged
-// two-line break. Leave longer paragraphs and mixed Latin text to the font.
+// two-line break. Balance a short last line without inserting line breaks.
 fn measure_for_passage(body: &str, font: f32, width: f32) -> f32 {
     let Some((first, second)) = body.split_once(['。', '！', '？']) else {
         return width;
@@ -249,14 +249,22 @@ fn measure_for_passage(body: &str, font: f32, width: f32) -> f32 {
     let left = text_width(first, font) + font;
     let right = text_width(second, font);
     if left + right > width && left >= right && right >= left * 0.55 && left <= width {
-        left
-    } else {
-        width
+        return left;
     }
+    let columns = (width / font).floor() as usize;
+    let count = body.chars().count();
+    let lines = count.div_ceil(columns.max(1));
+    if (2..=4).contains(&lines) && count - (lines - 1) * columns < columns / 2 {
+        // One spare cell lets punctuation stay with the preceding character.
+        return ((count.div_ceil(lines) + 1) as f32 * font).min(width);
+    }
+    width
 }
 
 #[test]
 fn short_sentences_can_each_occupy_one_line_without_changing_the_excerpt() {
+    let paragraph = format!("{}。{}。", "春".repeat(37), "雨".repeat(18));
+    assert_eq!(measure_for_passage(&paragraph, 24.0, 624.0), 480.0);
     let text = "第一句說到這裏。第二句接著說。";
     assert_eq!(measure_for_passage(text, 20.0, 240.0), 160.0);
     assert_eq!(measure_for_passage(text, 20.0, 320.0), 320.0);

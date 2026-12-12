@@ -142,7 +142,11 @@ pub(super) fn inactive() -> AccessibilityState {
     }
 }
 
-pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement {
+pub(super) fn card_header(
+    library: &LibraryIn,
+    placed: &Placement,
+    modes_by_title: bool,
+) -> AnyElement {
     let reserve = gallery::search_width(placed);
     let collection = library.selected == SelectId::AllBooks && !library.covers.is_empty();
     let title = if collection {
@@ -187,6 +191,13 @@ pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement
                 )),
         );
     }
+    if modes_by_title {
+        if let Some(browse) = use_context::<gallery::Browse>() {
+            row = row
+                .child(view().flex_1().min_w(px(0.)))
+                .child(gallery::controls(browse, true));
+        }
+    }
     view()
         .w_full()
         .h(px(t::TITLE_ROW_H))
@@ -199,11 +210,27 @@ pub(super) fn card_header(library: &LibraryIn, placed: &Placement) -> AnyElement
         .into_element()
 }
 
+const MODES_W: f32 = t::SEG_PAD * 2. + gallery::MODE_COUNT * t::SEG_BTN_W;
+
+fn toolbar_left(placed: &Placement) -> f32 {
+    if placed.sidebar.is_none() {
+        t::chrome_row(placed.chrome).toggle_x + t::TOGGLE_SIZE + t::TOOLBAR_GAP
+    } else {
+        t::TOOLBAR_PX
+    }
+}
+
+// Reserve a padded Home button and all three gaps, even while sort is folded.
+pub(super) fn modes_by_title(placed: &Placement) -> bool {
+    let CardBox::Placed { rect, .. } = placed.card;
+    let available = rect.w as f32 - toolbar_left(placed) - toolbar_right(placed);
+    available < 56. + 3. * t::TOOLBAR_GAP + gallery::OPEN_W + MODES_W
+}
+
 fn navigation_limits(left: f32, right: f32) -> Option<(f32, f32)> {
-    let modes = t::SEG_PAD * 2. + gallery::MODE_COUNT * t::SEG_BTN_W;
     let half = masthead::WIDTH * 0.5;
     let min = left + half + 10.;
-    let max = right - modes - t::TOOLBAR_GAP - gallery::OPEN_W - half - 10.;
+    let max = right - MODES_W - t::TOOLBAR_GAP - gallery::OPEN_W - half - 10.;
     (min <= max).then_some((min, max))
 }
 
@@ -211,13 +238,10 @@ pub(super) fn card_toolbar(
     placed: &Placement,
     query: Signal<String>,
     filtering: bool,
-    library: &LibraryIn,
+    full: bool,
+    modes_by_title: bool,
 ) -> AnyElement {
-    let leading = if placed.sidebar.is_none() {
-        t::chrome_row(placed.chrome).toggle_x + t::TOGGLE_SIZE + t::TOOLBAR_GAP
-    } else {
-        t::TOOLBAR_PX
-    };
+    let leading = toolbar_left(placed);
     let mut bar = view()
         .h(px(t::TOOLBAR_H))
         .pl(px(leading))
@@ -269,13 +293,11 @@ pub(super) fn card_toolbar(
             .into_element();
     }
     bar = bar.child(view().flex_1().min_w(px(0.0)));
-    if placed.face == CardFace::Grid
-        && !library.covers.is_empty()
-        && library.selected != SelectId::Notes
-    {
-        bar = bar
-            .child(gallery::controls(browse, false))
-            .child(gallery::controls(browse, true));
+    if full {
+        bar = bar.child(gallery::controls(browse, false));
+        if !modes_by_title {
+            bar = bar.child(gallery::controls(browse, true));
+        }
     }
     bar.into_element()
 }

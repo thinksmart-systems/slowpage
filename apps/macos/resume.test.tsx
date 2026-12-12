@@ -117,3 +117,29 @@ test("opening both panels preserves the collection and Alan waits for explicit a
   await app.press("对话");
   expect(content()).not.toContain("阅读对话");
 }, 30000);
+
+test("the narrow shelf keeps all three views clear of expanded sorting", async () => {
+  const app = await open(".", { platform: "macos", width: 898, height: 640 });
+  await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.press("书库");
+  await app.press("侧边栏");
+  await app.press("对话");
+  await app.waitFor("text:阅读对话");
+  const mode = "id:shelf-view.editions";
+  expect(app.texts()).toContain("高亮与笔记");
+  expect(app.layout(mode)!.clipped).toBe(false);
+  await app.press("侧边栏");
+  await app.setViewport(678, 640);
+  const before = app.layout(mode)!;
+  await app.press("id:shelf-sort");
+  const sort = app.layout("id:shelf-sort")!;
+  const after = app.layout(mode)!;
+  expect(after.y).toBeGreaterThan(sort.y + sort.height);
+  expect(after.x).toBe(before.x);
+  expect(after.clipped).toBe(false);
+  await app.press("id:shelf-order.author");
+  await app.press(mode);
+  expect(app.texts()).toContain("slowpage editions");
+  expect(app.texts()).not.toContain("高亮与笔记");
+  expect(app.texts()).toContain("阅读对话");
+}, 30000);

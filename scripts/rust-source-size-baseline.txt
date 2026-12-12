@@ -2,7 +2,7 @@
 # Keep sorted by path. A file may only stay equal to this maximum or shrink with this entry tightened.
 apps/macos/src/chrome.rs 2477
 apps/macos/src/ease.rs 2130
-apps/macos/src/form.rs 7067
+apps/macos/src/form.rs 7064
 apps/macos/src/lib.rs 2209
 apps/macos/src/material.rs 1213
 apps/macos/src/reading.rs 4410

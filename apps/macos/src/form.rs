@@ -4721,13 +4721,10 @@ fn card_face(
         .w(px(rect.w as f32))
         .h(px(rect.h as f32));
     let filtering = !query.get().trim().is_empty();
+    let modes_by_title = full && !filtering && library::modes_by_title(placed);
     if !matches!(face, CardFace::Page) {
-        body = body.child(library::card_toolbar(
-            placed,
-            query.clone(),
-            filtering,
-            library,
-        ));
+        let toolbar = library::card_toolbar(placed, query, filtering, full, modes_by_title);
+        body = body.child(toolbar);
     }
     let mut column = view()
         .flex_1()
@@ -4742,7 +4739,7 @@ fn card_face(
         column = column.child(
             view()
                 .px(px(if full { pad } else { 0.0 }))
-                .child(library::card_header(library, placed)),
+                .child(library::card_header(library, placed, modes_by_title)),
         );
     }
     if let Some(notice) = &library.notice {

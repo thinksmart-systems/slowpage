@@ -3,12 +3,12 @@
 apps/macos/src/chrome.rs 2477
 apps/macos/src/ease.rs 2130
 apps/macos/src/form.rs 7064
-apps/macos/src/lib.rs 2209
+apps/macos/src/lib.rs 2196
 apps/macos/src/material.rs 1213
 apps/macos/src/reading.rs 4410
 apps/macos/src/settings.rs 5660
 apps/macos/src/stage.rs 5791
-apps/macos/src/visit.rs 6699
+apps/macos/src/visit.rs 6567
 apps/macos/src/web.rs 1801
 crates/superreader-typeset/src/compose.rs 2227
 spikes/library/src/column.rs 2315

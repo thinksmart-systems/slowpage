@@ -237,7 +237,10 @@ jobs:
           support_dir="$(mktemp -d)"
           trap 'rm -rf "$support_dir"' EXIT
           SUPERREADER_SUPPORT_DIR="$support_dir" nsh test shell.test.tsx
-      - name: Resume, next book preferences and note return (NSH)
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Resume, next book preferences and note return (NSH)
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: python3 scripts/test-resume.py
       - if: needs.changes.outputs.nsh == 'true'
         name: Headless access-denied UI tree test (shell.access.test.tsx)

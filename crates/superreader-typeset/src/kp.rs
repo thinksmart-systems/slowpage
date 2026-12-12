@@ -780,6 +780,63 @@ mod tests {
     }
 
     #[test]
+    fn a_line_with_no_glue_can_fit_exactly() {
+        let items = [
+            Item::box_(10.0),
+            Item::glue(5.0, 3.0, 4.0),
+            Item::box_(2.0),
+            Item::glue(1.0, 1.0, 8.0),
+            Item::box_(10.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [10.0; 8];
+        let expected = vec![0, 1, 6];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected), [0.0, -0.375]);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn a_later_break_at_the_shrink_limit_must_remain_reachable() {
+        let items = [
+            Item::box_(10.0),
+            Item::glue(3.0, 5.0, 8.0),
+            Item::box_(3.0),
+            Item::glue(3.0, 8.0, 8.0),
+            Item::box_(8.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [8.0; 8];
+        let expected = vec![0, 3, 6];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected), [-1.0, 0.0]);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
+    fn pruning_the_next_line_uses_its_own_start_offset() {
+        let items = [
+            Item::box_(9.0),
+            Item::glue(3.0, 6.0, 4.0),
+            Item::box_(12.0),
+            Item::glue(1.0, 7.0, 6.0),
+            Item::box_(2.0),
+            Item::glue(0.0, 1000.0, 0.0),
+            Item::forced(),
+        ];
+        let widths = [9.0; 8];
+        let expected = vec![0, 1, 6];
+        let opts = BreakOpts::product();
+        assert_eq!(break_lines(&items, &widths, opts), Ok(expected.clone()));
+        assert_eq!(adjustment_ratios(&items, &widths, &expected), [0.0, -1.0]);
+        assert_same(&items, &widths, opts);
+    }
+
+    #[test]
     fn equal_demerits_keep_the_first_candidate_for_a_state() {
         let space = Item::glue(2.0, 4.0, 2.0);
         let items = [

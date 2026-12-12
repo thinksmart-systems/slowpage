@@ -149,6 +149,7 @@ impl StoredChatRow {
     }
 }
 
+#[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn read_settings(path: &Path) -> SettingsFile {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -179,14 +180,20 @@ fn temp_sibling_path(path: &Path) -> PathBuf {
         .and_then(|n| n.to_str())
         .unwrap_or("settings.json");
     let tmp_name = format!(".{name}.tmp.{pid}.{seq}");
-    match path.parent() {
+    let tmp_path = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
         _ => PathBuf::from(tmp_name),
-    }
+    };
+    debug_assert_ne!(
+        tmp_path, path,
+        "temp sibling path must never alias target settings path"
+    );
+    tmp_path
 }
 
 /// Atomically persists `settings` to `path` via a sibling temp file,
 /// `File::sync_all`, and `std::fs::rename`.
+#[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn write_settings(path: &Path, settings: &SettingsFile) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         if !dir.as_os_str().is_empty() {
@@ -278,6 +285,49 @@ mod tests {
         let settings = read_settings(&path);
         assert!(settings.trim.is_none());
         assert!(settings.history.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crash_orphan_temps_and_rename_failure_preserve_integrity() {
+        let dir =
+            std::env::temp_dir().join(format!("slowpage-settings-fault-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Seed a committed snapshot plus a simulated power-loss orphan temp file.
+        let path = dir.join("settings.json");
+        let mut initial = SettingsFile::default();
+        initial.trim = Some("paperback".into());
+        write_settings(&path, &initial).unwrap();
+        std::fs::write(dir.join(".settings.json.tmp.99999.0"), "{torn half-write").unwrap();
+
+        assert_eq!(read_settings(&path).trim.as_deref(), Some("paperback"));
+        initial.bold_word_starts = Some(true);
+        write_settings(&path, &initial).unwrap();
+        let reloaded = read_settings(&path);
+        assert_eq!(reloaded.trim.as_deref(), Some("paperback"));
+        assert_eq!(reloaded.bold_word_starts, Some(true));
+
+        // Force rename() failure via a directory at the target path and verify temp cleanup.
+        let blocked = dir.join("blocked.json");
+        std::fs::create_dir_all(&blocked).unwrap();
+        assert!(write_settings(&blocked, &initial).is_err());
+        assert!(
+            blocked.is_dir(),
+            "failed rename must leave the target alone"
+        );
+        let stray_for_blocked = std::fs::read_dir(&dir).unwrap().any(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".blocked.json.tmp.")
+        });
+        assert!(
+            !stray_for_blocked,
+            "failed rename must remove its temp file"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

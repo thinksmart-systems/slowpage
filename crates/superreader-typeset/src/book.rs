@@ -27,23 +27,32 @@ fn chapter_numbers_are_not_partial_file_names() {
 
 pub fn load_chapter(epub_path: &str, href_suffix: &str) -> Result<LoadedChapter, TypesetError> {
     let epub = Epub::open(epub_path).map_err(|err| TypesetError::Epub(err.to_string()))?;
-    let mut found = None;
+    // Some editions prefix filenames with a generated identifier. Keep
+    // suffix lookup for them, but never let 11.xhtml win over 1.xhtml.
+    let mut suffix = None;
+    let mut ambiguous = false;
+    let mut exact = None;
     for entry in epub.spine().iter() {
         let Some(manifest) = entry.manifest_entry() else {
             continue;
         };
         let href = manifest.href().as_str().to_string();
         if chapter_matches(&href, href_suffix) {
-            let xhtml = manifest
-                .read_str()
-                .map_err(|err| TypesetError::Epub(err.to_string()))?;
-            found = Some((href, xhtml));
+            exact = Some((href, manifest));
             break;
         }
+        if !href_suffix.is_empty() && href.ends_with(href_suffix) {
+            ambiguous |= suffix.is_some();
+            suffix = Some((href, manifest));
+        }
     }
-    let Some((href, xhtml)) = found else {
+    let found = exact.or(if ambiguous { None } else { suffix });
+    let Some((href, manifest)) = found else {
         return Err(TypesetError::Epub(format!("spine has no {href_suffix}")));
     };
+    let xhtml = manifest
+        .read_str()
+        .map_err(|err| TypesetError::Epub(err.to_string()))?;
     let mut stylesheet = String::new();
     for raw in link_hrefs(&xhtml) {
         let joined = join_href(&href, &raw);

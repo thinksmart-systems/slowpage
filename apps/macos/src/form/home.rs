@@ -237,6 +237,35 @@ fn first_visit(
         .into_element()
 }
 
+// For a short Chinese passage prefer a sentence boundary over a ragged
+// two-line break. Leave longer paragraphs and mixed Latin text to the font.
+fn measure_for_passage(body: &str, font: f32, width: f32) -> f32 {
+    let Some((first, second)) = body.split_once(['。', '！', '？']) else {
+        return width;
+    };
+    if body.chars().any(|c| c.is_ascii_alphanumeric()) {
+        return width;
+    }
+    let left = text_width(first, font) + font;
+    let right = text_width(second, font);
+    if left + right > width && left >= right && right >= left * 0.55 && left <= width {
+        left
+    } else {
+        width
+    }
+}
+
+#[test]
+fn short_sentences_can_each_occupy_one_line_without_changing_the_excerpt() {
+    let text = "第一句說到這裏。第二句接著說。";
+    assert_eq!(measure_for_passage(text, 20.0, 240.0), 160.0);
+    assert_eq!(measure_for_passage(text, 20.0, 320.0), 320.0);
+    assert_eq!(
+        measure_for_passage("第一句很長很長。短。", 20.0, 180.0),
+        180.0
+    );
+}
+
 pub(super) fn screen(
     size: Window,
     library: &LibraryIn,
@@ -306,7 +335,7 @@ pub(super) fn screen(
         "Georgia"
     };
     let prose = text(excerpt.text.clone())
-        .w(px(width))
+        .w(px(measure_for_passage(&excerpt.text, font, width)))
         .text_center()
         .font_family(SharedString::from(text_face))
         .text_color(ink())
@@ -324,6 +353,9 @@ pub(super) fn screen(
         .child(
             view()
                 .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
                 .max_h(px(leading * lines as f32))
                 .overflow_hidden()
                 .child(prose),
@@ -343,14 +375,16 @@ pub(super) fn screen(
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(18.0));
+        .justify_center()
+        .gap(px(if compact { 24.0 } else { 58.0 }));
     for (index, (other, _)) in books
         .iter()
         .enumerate()
         .filter(|(_, (_, r))| r.path != excerpt.path)
     {
+        let max_width = (width - if compact { 24.0 } else { 58.0 }) / 2.0;
         let card = view()
-            .flex_1()
+            .max_w(px(max_width))
             .min_w(px(0.0))
             .h(px(64.0))
             .flex()
@@ -364,7 +398,7 @@ pub(super) fn screen(
             .child(cover_art(other, 32.0, 48.0))
             .child(
                 view()
-                    .flex_1()
+                    .max_w(px(max_width - 60.0))
                     .min_w(px(0.0))
                     .flex()
                     .flex_col()

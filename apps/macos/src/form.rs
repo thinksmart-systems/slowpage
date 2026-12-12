@@ -1829,10 +1829,10 @@ fn push_composer(nodes: &mut Vec<serde_json::Value>, chat: Rect, library: &Libra
         [composer_w, composer_h],
         chat_box,
         false,
-        "问问 Alan…",
+        "问 Alan…",
         false,
     ));
-    let placeholder = "问问 Alan…";
+    let placeholder = "问 Alan…";
     nodes.push(layout_node(
         "composer.placeholder",
         "text",
@@ -3272,7 +3272,7 @@ fn column_tabs(
         .items_center()
         .gap(px(12.0));
     for (label, next_mode) in [
-        ("批注", spike_library::column::Mode::Notes),
+        ("笔记", spike_library::column::Mode::Notes),
         ("书签", spike_library::column::Mode::Marks),
         ("搜索", spike_library::column::Mode::Find),
     ] {
@@ -3699,7 +3699,7 @@ pub(crate) fn margin_column_open(form: Form) -> bool {
     )
 }
 
-/// What the 批注 button does to the form and the drafts. Hiding the column
+/// What the 笔记 button does to the form and the drafts. Hiding the column
 /// ends composition. The text stays.
 pub(crate) fn press_margin_toggle(
     form: Form,
@@ -3915,7 +3915,7 @@ fn margin_note_input(
         .role(AccessibilityRole::Textbox)
         .label("新建笔记，选中原文后按回车保存")
         .placeholder(if note.get().new_note.passage.is_some() {
-            "写笔记，按回车保存"
+            "写下你的想法…"
         } else {
             "选中原文后写笔记"
         })
@@ -4182,7 +4182,7 @@ fn margin_card(
                 column = column
                     .child(
                         line!(
-                            "回复这条批注",
+                            "回复这条笔记",
                             crate::tokens::BODY_SIZE,
                             crate::tokens::NAME_WEIGHT,
                             ink(),
@@ -4429,7 +4429,7 @@ fn margin_toggle(
         .items_center()
         .justify_center()
         .accessible(true)
-        .label("批注")
+        .label("页边笔记")
         .test_id("slowpage.anchor.margin")
         .on_press(move || {
             let (next, released) = press_margin_toggle(form.get(), &note.get());

@@ -169,9 +169,9 @@ pub(super) fn controls(
                 .accessible(true)
                 .role(AccessibilityRole::Button)
                 .label(if selected {
-                    "收起批注"
+                    "收起笔记"
                 } else {
-                    "查看批注"
+                    "查看笔记"
                 })
                 .opacity(if selected { 1.0 } else { 0.58 })
                 .hover(|style| style.opacity(1.0))
@@ -234,7 +234,7 @@ pub(super) fn controls(
                             .flex()
                             .flex_row()
                             .justify_between()
-                            .child(margin_action("全部批注", move || {
+                            .child(margin_action("本页笔记", move || {
                                 apply_immersive(&form, true, true, &expand);
                             }))
                             .child(margin_action("收起", move || {
@@ -255,7 +255,7 @@ pub(super) fn controls(
                 .rounded(px(12.0))
                 .bg(rgb(crate::tokens::CARD).to_hsla())
                 .shadow(crate::tokens::card_shadows())
-                .child(margin_action("写批注", move || {
+                .child(margin_action("写笔记", move || {
                     apply_immersive(&form, true, true, &stage);
                 })),
         );

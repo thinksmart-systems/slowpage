@@ -233,7 +233,7 @@ pub(super) fn composer(book: &str) -> AnyElement {
         .child(view().flex_1().min_w(px(0.0)))
         .child(submit_btn);
     remember_font(
-        "问问 Alan…",
+        "问 Alan…",
         crate::tokens::BODY_SIZE,
         crate::tokens::BODY_WEIGHT,
     );
@@ -254,9 +254,9 @@ pub(super) fn composer(book: &str) -> AnyElement {
                 .text_size(px(crate::tokens::BODY_SIZE))
                 .text_color(ink())
                 .placeholder_color(icon_ink())
-                .placeholder("问问 Alan…")
+                .placeholder("问 Alan…")
                 .accessible(true)
-                .label("问问 Alan…")
+                .label("问 Alan…")
                 .value(move || talk.draft.get())
                 .on_change(move |text: &str| talk.draft.set(text.to_owned()))
                 .submit_behavior(SubmitBehavior::Submit)

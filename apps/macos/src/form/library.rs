@@ -94,7 +94,7 @@ pub(super) fn filter_bar(query: Signal<String>) -> AnyElement {
 
 pub(super) fn empty_message(id: &SelectId, filtering: bool) -> AnyElement {
     let (title, hint) = match id {
-        SelectId::Notes => ("在书中查看批注", "打开书籍，在原文旁查看或编辑笔记。"),
+        SelectId::Notes => ("在书中查看笔记", "打开书籍，在原文旁查看或编辑笔记。"),
         SelectId::Want => ("想读书单暂不可用", "你可以在「全部书籍」中浏览已导入的书。"),
         SelectId::Settings => ("阅读设置", "在「View」菜单中调整版式和词首加粗。"),
         _ if filtering => ("没有匹配的书籍", "试试其他书名或作者，或清除搜索。"),

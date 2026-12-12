@@ -522,7 +522,7 @@ def read_font_notes():
         "书架": (15, 600),
         "Alan": (16, 600),
         "阅读对话": (11.5, 400),
-        "问问 Alan…": (13, 400),
+        "问 Alan…": (13, 400),
         "最近阅读": (12.5, 400),
     }
     found = {}
@@ -1869,7 +1869,7 @@ def clear_layout_files():
 
 
 def placeholder_seen(names):
-    if "问问 Alan…" in names:
+    if "问 Alan…" in names:
         return True
     path = Path("/tmp/superreader-spike/fonts.json")
     if not path.is_file():
@@ -1879,7 +1879,7 @@ def placeholder_seen(names):
     except json.JSONDecodeError:
         return False
     return any(
-        isinstance(note, dict) and note.get("label") == "问问 Alan…" for note in notes
+        isinstance(note, dict) and note.get("label") == "问 Alan…" for note in notes
     )
 
 

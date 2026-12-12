@@ -71,7 +71,7 @@ def library_journey(api, out, pid, metrics, ipc):
         return results
     if not step("library-grid", "网格", lambda n: ordered(n, titles[::-1], "cover.0") and presentation("grid")):
         return results
-    if not step("library-talk", "对话", lambda names: {"Alan", "阅读对话", "问问 Alan…", "下一本"}.issubset(names)):
+    if not step("library-talk", "对话", lambda names: {"Alan", "阅读对话", "问 Alan…", "下一本"}.issubset(names)):
         return results
     if not step("library-collapse", "对话", library):
         return results

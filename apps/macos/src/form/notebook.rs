@@ -47,12 +47,12 @@ pub(super) fn list(
             Ok(loaded) => loaded,
             Err(error) => {
                 tracing::warn!(%error,"Could not read notes");
-                return text("批注暂时无法读取").into_element();
+                return text("笔记暂时无法读取").into_element();
             }
         };
         if entries.is_empty() {
             if !query.trim().is_empty() {
-                return text("没有匹配的批注").into_element();
+                return text("没有匹配的笔记").into_element();
             }
             return library::empty_message(&SelectId::Notes, false);
         }
@@ -115,7 +115,7 @@ pub(super) fn list(
             );
         }
         if more {
-            list = list.child(home::button("更多批注", false, move || {
+            list = list.child(home::button("更多笔记", false, move || {
                 count.set(limit + 30)
             }));
         }

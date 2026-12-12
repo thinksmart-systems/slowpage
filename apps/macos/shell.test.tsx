@@ -195,7 +195,7 @@ test("notes and reading settings explain where the actions live", async () => {
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
   await app.press("高亮与笔记");
-  expect(app.texts().join("\n")).toContain("在书中查看批注");
+  expect(app.texts().join("\n")).toContain("在书中查看笔记");
   await app.press("设置");
   const settings = app.texts().join("\n");
   expect(settings).toContain("阅读设置");

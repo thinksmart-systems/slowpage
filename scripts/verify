@@ -5654,7 +5654,12 @@ tell application "System Events"
   end tell
 end tell
 '''
-    proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    try:
+        proc = subprocess.run(["osascript", "-e", script], capture_output=True,
+                              text=True, timeout=12)
+    except subprocess.TimeoutExpired:
+        text, error = ax_swift_dump(pid)
+        return ax_content_names(text), text or error
     if proc.returncode != 0:
         return [], (proc.stderr or proc.stdout or "osascript failed").strip()
     text = proc.stdout
@@ -9694,16 +9699,21 @@ def run_reading_chrome(out, session_id):
                     "SUPERREADER_VERIFY_SESSION": session_id,
                 }
             ),
-            lambda names: "Pride and Prejudice" in names and "人间词话" in names,
+            lambda names: any(n.startswith("继续阅读 Pride and Prejudice ") for n in names)
+            and "人间词话" in names,
             45,
         )
         if not state["alive"]:
             return reading_chrome_blocked("spike-shell exited before the library was up")
-        if not click_named(state["pid"], "Pride and Prejudice"):
+        # The conversation scope also contains a static label with this title.
+        # Press the complete, uniquely named resume button for the same book.
+        action = next((name for name in state["names"]
+                       if name.startswith("继续阅读 Pride and Prejudice ")), None)
+        if not action or not click_named(state["pid"], action):
             return reading_chrome_blocked("System Events did not press Pride and Prejudice")
         absorb_chrome(samples, "entry", 1.0)
         if not any(sample.get("reading") is True for sample in samples):
-            (out / "reading-entry-ax.txt").write_text(ax_names(state["pid"])[1])
+            (out / "reading-entry-ax.txt").write_text(ax_swift_dump(state["pid"])[0])
             return reading_chrome_blocked("the library press did not open a book")
         shots["reading-chrome-shot-entry"] = snap_reading(
             out, window_tool, state["pid"], "reading-chrome-entry.png"

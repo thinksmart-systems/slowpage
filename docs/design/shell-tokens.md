@@ -95,7 +95,7 @@ An icon and a label in one row share that row's vertical center. A pair on one b
 | CSS | Value | Rust |
 | --- | --- | --- |
 | `.ag-head` | height 48, gap 6, pad from `.agent` 16 | `CHAT_HEAD_H` is `CHROME_H` (48), `CHAT_HEAD_GAP`, `CHAT_PAD_X` |
-| Alan mark | Orange S, 18 points | `AVATAR` |
+| Alan mark | Orange three-page mark, 18 points | `AVATAR` |
 | `.ag-name` / `.ag-sub` | 16px / 600 and 11.5px / 400, gap 6 | `ALAN_SIZE`, `NAME_WEIGHT`, `SUB_SIZE`, `NAME_GAP` |
 | header icons | compose `edit`, panel `sidebar-right`, 18px | `PANEL_ICON` |
 | `.conv` | gap 14, padding-top 12 | `CONV_GAP`, `CONV_PT` |

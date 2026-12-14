@@ -70,7 +70,7 @@ The chat panel exists only in Full. It is 320 points wide and sits on the gray b
 
 The header pairs the orange page mark with **Alan** and **阅读对话**. Before a message is sent the panel shows the scoped book and describes what will be shared. When there is no scoped book, only conversation context is offered. **下一本** opens the choice of preferences and does not send anything. The composer says **问问 Alan…**.
 
-Closing the panel keeps the current conversation in memory. It stays separate from passage annotations.
+Closing the panel keeps the current conversation in memory. It stays separate from passage annotations. The 2026-12-14 `alan9` FileServer + `alan-app-sdk` integration contract lives in `docs/design/north-star.md` and `docs/design/alan-integration.md`.
 
 Hiding the chat panel widens the card. The card stays inset 6 points from the base. Hiding the chat panel does not enter immersive reading.
 

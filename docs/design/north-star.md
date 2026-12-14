@@ -71,15 +71,15 @@ Where we differ, on purpose:
 
 ## Agents and alan
 
-Other agents, alan included, reach the library and the notes through a `superreader` command that prints JSON, plus a skill. An MCP server is a thin wrapper later, and only for clients that cannot run a terminal.
+Picked on 2026-12-14. This decision supersedes the 2026-11-17 in-process `EmbeddedAlan` (`alan-os-host`) decision and retires the split between an ad-hoc `superreader` CLI and an embedded runtime. The full protocol and lifecycle specification lives in `docs/design/alan-integration.md`.
 
-alan's bash runs under a macOS Seatbelt sandbox that denies writes outside mounted directories. A `superreader` write is applied by the running SuperReader app. The command does not open the database itself.
+- **Zero heavy Alan dependencies**: Slowpage never links `alan-os-host`, `alan-kernel`, `alan-agent-engine`, `alan-llm`, or `alan-service-manager`.
+- **Export side (`/mnt/slowpage` pure `aP` FileServer)**: Slowpage exposes its library, active reading page, and SQLite annotations over a Unix domain socket (`slowpage.ap.sock`) speaking Alan's wire-shaped `aP` protocol.
+  - Read-only views (`OpenMode::Read` only; write/create/remove structurally rejected with `ErrorCode::NoAccess`): `/mnt/slowpage/library/books.json`, `/mnt/slowpage/books/<id>/meta.json`, `/mnt/slowpage/books/<id>/annotations/index.json`, `/mnt/slowpage/books/<id>/annotations/<aid>/note.json`, and `/mnt/slowpage/current/page`.
+  - Controlled write surface: `/mnt/slowpage/books/<id>/annotations/<aid>/replies` accepts commit-on-clunk validated JSON replies (`author`, `body`, optional `alan_rollout_id`). Slowpage's `annotations.sqlite` remains the single writer and sole owner of annotations and threads; no external agent or CLI opens the database file directly.
+- **Attach side (thin `aP` client via `alan-app-sdk`)**: For inline `@alan` marginalia and library chat, Slowpage uses the thin `alan-app-sdk` client to lazy-spawn a lifecycle-bound `alan host serve` child process (`system alan` in `PATH`, falling back to bundled `Contents/Resources/bin/alan`; no ambient daemon). That instance shares the user's global Alan `Connection Service` and `Host Store` while isolating Slowpage's own `memfs` and `rollouts` state directory, and mounts `slowpage.ap.sock` at `/mnt/slowpage`.
 
-Picked on 2026-11-17. This decision supersedes the 2026-11-03 decision of no linking, a one-shot alan process, and a full reply. SuperReader owns the library, the SQLite annotations, tantivy, the comment threads, and the comment UI. SuperReader embeds alan in-process through the facade in [alan pull request 1109](https://github.com/thinksmart-systems/alan/pull/1109). That facade is `alan_os_host::embed` in crate `alan-os-host`. The types are `EmbeddedAlan` and `EmbeddedConfig::isolated`. `LlmSource::Factory` takes a host-supplied `LlmClientFactory`. SuperReader registers its app tools through `EmbeddedConfig::with_tools`, which takes a `ToolRegistry`. A reply is `EmbedEvent::TextDelta` from `EmbedEventStream::next_event`. `RootAgentClient::event_stream` opens that stream. SuperReader's SQLite owns the conversation history. Each ask sends that thread as context. The annotation id and the thread id live in SuperReader.
-
-The reading form shows highlights, notes, and agent responses in an annotation margin. The library form's chat panel is a separate region. The margin's contents are the hard requirement in the next section. Which margin facts are approved is the annotation margin section of `docs/design/shell/spec.md`. The spike still keeps a stable anchor that a comment thread can hang on. Shell slices do not embed alan.
-
-`EmbedEventStream::next_event` is on public alan. SuperReader integrates after shell slices S3 and S4. This repository does not start that work now.
+The reading form shows highlights, notes, and agent responses in an annotation margin. The library form's chat panel is a separate region. The margin's contents are the hard requirement in the next section. Which margin facts are approved is the annotation margin section of `docs/design/shell/spec.md`. The spike still keeps a stable anchor that a comment thread can hang on. Shell slices do not spawn Alan.
 
 ## Annotation margin (hard requirement, 2026-11-10)
 
@@ -135,7 +135,8 @@ Until S3, the spike centers the page in the area from the bar's right edge to th
 - 2026-11-03. No night mode, and no theme switching.
 - 2026-11-03. Single-page reading only. The spread in the disliked reference is out.
 - 2026-11-03. alan is a one-shot process with piped stdin and a whole stdout reply. The comment path does not link alan into the reader, and it does not speak alan's socket protocol. Superseded on 2026-11-17.
-- 2026-11-17. SuperReader embeds alan in-process, as written in Agents and alan. This supersedes the 2026-11-03 decision above. Integration waits for shell slices S3 and S4.
+- 2026-11-17. SuperReader embeds alan in-process, as written in Agents and alan. This supersedes the 2026-11-03 decision above. Integration waits for shell slices S3 and S4. Superseded on 2026-12-14.
+- 2026-12-14. Slowpage adopts the Plan 9 / `alan9` architecture instead of in-process `EmbeddedAlan` (`alan-os-host`) and retires the ad-hoc `superreader` CLI split. Slowpage links zero heavy Alan crates; it exports a headless `/mnt/slowpage` `aP` FileServer over Unix socket (`slowpage.ap.sock`) with structurally read-only library/reading/note views and a validated commit-on-clunk `replies` write surface backed by Slowpage's single-writer `annotations.sqlite` (storing `alan_rollout_id` references), and attaches to a lazy-spawned, lifecycle-bound `alan host serve` (`system alan` -> bundled `Contents/Resources/bin/alan`) via thin `alan-app-sdk` sharing global `Connection Service` + `Host Store` with isolated Slowpage `memfs`/`rollouts`. Specification in `docs/design/alan-integration.md`.
 - 2026-11-03. PDF rendering is pdfium, because the later-page median stays under 16.7 ms and the glyph boxes are complete.
 - 2026-11-03. EPUB pages use the system WKWebView, because it keeps the publisher CSS and a selection that survives reload. UNDER RE-EVALUATION (2026-11-10). Morris wants to consider a fully native, pure-Rust EPUB implementation on NSH, for cross-platform reach and full control of layout. Research is in progress. PDF via pdfium-render is unchanged.
 - 2026-11-10. PDF still ships `libpdfium.dylib` through pdfium-render. The WebKit EPUB page is the part under re-evaluation, so a pure-Rust reader is open again for EPUB only.

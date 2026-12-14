@@ -15,6 +15,7 @@ mod folder;
 pub mod margin;
 mod plate;
 mod shelf_grid;
+pub mod slowpage_fs;
 mod snapshot;
 
 pub use plate::{plate_color, png_center_rgb};
@@ -288,6 +289,11 @@ impl SourceName {
 pub struct BookId(String);
 
 impl BookId {
+    /// Returns the opaque string representation of this book identifier.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub(crate) fn apple(asset_id: &str) -> Self {
         Self(format!("apple:{asset_id}"))
     }

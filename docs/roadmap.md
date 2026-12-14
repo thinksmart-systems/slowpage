@@ -155,9 +155,9 @@ The reading form shows a highlight, a note, and an agent response in the annotat
 
 ## @alan
 
-Picked on 2026-11-17. This decision supersedes the 2026-11-03 one-shot process. The full decision is in `docs/design/north-star.md`. SuperReader embeds alan in-process through `alan_os_host::embed` in [alan pull request 1109](https://github.com/thinksmart-systems/alan/pull/1109). A reply is `EmbedEvent::TextDelta` from `EmbedEventStream::next_event`. SuperReader's SQLite owns the thread. Each ask sends that thread as context.
+Picked on 2026-12-14, superseding the 2026-11-17 in-process `EmbeddedAlan` (`alan-os-host`) decision. Slowpage links zero heavy Alan crates: it exports a headless `/mnt/slowpage` `aP` FileServer over Unix socket (`slowpage.ap.sock`) backed by single-writer `annotations.sqlite` (storing `alan_rollout_id` references on `@alan` replies) and attaches to a lazy-spawned, lifecycle-bound `alan host serve` child process via thin `alan-app-sdk` (`system alan` -> bundled `Contents/Resources/bin/alan`). The full specification is in `docs/design/alan-integration.md` and `docs/design/north-star.md`.
 
-Morris paused that start on 2026-11-25 at 16:37 Asia/Shanghai, in the Mochi chat, through widget t425u. The pause has no resume date. The reader-first section is the order. This repository does not start the prototype, the embed, or a model call in the near term.
+Morris paused UI integration on 2026-11-25 at 16:37 Asia/Shanghai, in the Mochi chat, through widget t425u. The reader-first section remains the UI order; shell slices do not spawn Alan until S3 and S4 land.
 
 ## Distribution
 

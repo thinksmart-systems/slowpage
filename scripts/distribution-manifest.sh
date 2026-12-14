@@ -23,7 +23,7 @@ done
 test "${#targets[@]}" -gt 0
 jq -n --arg channel "$channel" --arg version "$VERSION" --arg tag "$tag" \
   --arg url "https://github.com/${GITHUB_REPOSITORY:?}/releases/download/$tag/$name" \
-  --arg digest "$digest" --argjson size "$(stat -f %z "$name")" \
+  --arg digest "$digest" --argjson size "$(wc -c < "$name" | tr -d "[:space:]")" \
   '{schema_version:1, product:"slowpage", channel:$channel, version:$version,
     tag:$tag, installation:"manual-dmg", targets:(
        reduce $ARGS.positional[] as $target ({}; .[$target] = {

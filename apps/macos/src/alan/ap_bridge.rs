@@ -31,8 +31,12 @@ impl SlowpageApFileServer {
         }
     }
 
-    /// Returns the number of stored replies currently attached to `(book_id, note_id)`.
-    pub(crate) fn reply_count(&self, book_id: &str, note_id: i64) -> Result<usize, ErrorCode> {
+    /// Returns all stored replies currently attached to `(book_id, note_id)`.
+    pub(crate) fn list_replies(
+        &self,
+        book_id: &str,
+        note_id: i64,
+    ) -> Result<Vec<ReplyRecord>, ErrorCode> {
         let mut session = self.fs.new_session();
         let fid = LocalFid(1);
         let names = vec![
@@ -75,8 +79,7 @@ impl SlowpageApFileServer {
             raw.extend_from_slice(&data);
         }
         let _ = session.dispatch(LocalRequest::Clunk { fid });
-        let replies: Vec<ReplyRecord> = serde_json::from_slice(&raw).map_err(|_| ErrorCode::Io)?;
-        Ok(replies.len())
+        serde_json::from_slice(&raw).map_err(|_| ErrorCode::Io)
     }
 
     /// Commits a validated `@alan` reply (with optional `alan_rollout_id` provenance)

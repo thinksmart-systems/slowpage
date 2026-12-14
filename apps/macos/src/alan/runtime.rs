@@ -36,7 +36,9 @@ pub(crate) struct MarginAskRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MarginAskResult {
     pub reply_body: String,
-    pub alan_rollout_id: String,
+    /// Actual Alan rollout identifier when reported by the persisted rollout;
+    /// `None` if unavailable rather than a synthesized boot-derived tag.
+    pub alan_rollout_id: Option<String>,
 }
 
 /// Resolves the bundled fallback `Contents/Resources/bin/alan` binary relative
@@ -266,9 +268,13 @@ pub(crate) fn ask_margin_note(
         .set_current_page(request.current_page.clone())
         .map_err(|_| ())?;
     let server = Arc::new(SlowpageApFileServer::new(fs_handle));
-    let before_count = server
-        .reply_count(&request.book_id, request.note_id)
-        .map_err(|_| ())?;
+    let before_max_id = server
+        .list_replies(&request.book_id, request.note_id)
+        .map_err(|_| ())?
+        .iter()
+        .map(|reply| reply.id)
+        .max()
+        .unwrap_or(0);
     let config = build_runtime_config(&request.support_dir, Some(def_dir.path()), false);
 
     let prompt = format!(
@@ -299,7 +305,6 @@ pub(crate) fn ask_margin_note(
         .map_err(|_| ())?
         .map_err(|_| ())?;
 
-        let rollout_id = format!("alan-boot-{}", instance.ready_info().boot_id);
         let client = instance.client();
         let reply = tokio::time::timeout(Duration::from_secs(75), async {
             let mut events = client.event_stream().await.map_err(|_| ())?;
@@ -312,34 +317,60 @@ pub(crate) fn ask_margin_note(
             let _ = tokio::time::timeout(Duration::from_secs(2), client.interrupt(None)).await;
         }
         let _ = tokio::time::timeout(Duration::from_secs(5), instance.shutdown()).await;
-        let answer = reply.map_err(|_| ())??;
-        Ok::<(String, String), ()>((answer, rollout_id))
+        reply.map_err(|_| ())?
     });
 
     runtime.shutdown_timeout(Duration::from_secs(2));
-    let (reply_body, alan_rollout_id) = turn_outcome?;
+    let reply_body = turn_outcome?;
 
-    // Persist the validated reply through `/mnt/slowpage/.../replies` unless the
-    // agent already committed a reply to this thread during the turn.
-    let after_count = server
-        .reply_count(&request.book_id, request.note_id)
-        .map_err(|_| ())?;
-    if after_count == before_count {
-        server
-            .append_validated_reply(
-                &request.book_id,
-                request.note_id,
-                Some("@alan".to_string()),
-                reply_body.clone(),
-                Some(alan_rollout_id.clone()),
-            )
-            .map_err(|_| ())?;
-    }
+    let alan_rollout_id = persist_margin_reply_if_missing(
+        &server,
+        &request.book_id,
+        request.note_id,
+        before_max_id,
+        &reply_body,
+        None,
+    )?;
 
     Ok(MarginAskResult {
         reply_body,
         alan_rollout_id,
     })
+}
+
+/// Persists `reply_body` via `/mnt/slowpage/.../replies` unless an identical
+/// completed `@alan` reply (matching trimmed body and, when provided, rollout
+/// identifier) was already committed after `before_max_id`.
+fn persist_margin_reply_if_missing(
+    server: &SlowpageApFileServer,
+    book_id: &str,
+    note_id: i64,
+    before_max_id: i64,
+    reply_body: &str,
+    rollout_id: Option<&str>,
+) -> Result<Option<String>, ()> {
+    let expected_body = reply_body.trim();
+    let expected_rollout = rollout_id.map(str::trim).filter(|s| !s.is_empty());
+    let replies = server.list_replies(book_id, note_id).map_err(|_| ())?;
+    if let Some(existing) = replies.iter().find(|reply| {
+        reply.id > before_max_id
+            && reply.author == "@alan"
+            && reply.body.trim() == expected_body
+            && expected_rollout
+                .is_none_or(|wanted| reply.alan_rollout_id.as_deref() == Some(wanted))
+    }) {
+        return Ok(existing.alan_rollout_id.clone());
+    }
+    server
+        .append_validated_reply(
+            book_id,
+            note_id,
+            Some("@alan".to_string()),
+            reply_body.to_string(),
+            expected_rollout.map(ToOwned::to_owned),
+        )
+        .map_err(|_| ())?;
+    Ok(expected_rollout.map(ToOwned::to_owned))
 }
 
 async fn collect_turn_stream(
@@ -593,5 +624,84 @@ mod tests {
 
             handle.shutdown().await.expect("shutdown export server");
         });
+    }
+
+    #[test]
+    fn persist_margin_reply_deduplicates_by_content_not_thread_length_and_omits_fake_rollout() {
+        let dir = TempDir::new().expect("tempdir");
+        let db_path = dir.path().join("annotations.sqlite");
+        let notes = Notes::open(&db_path).expect("open Notes");
+        let note_id = notes
+            .insert(&NewNote {
+                book: "/books/demo.epub".into(),
+                page: 5,
+                spine: "ch1.xhtml".into(),
+                start: 10,
+                end: 25,
+                passage: "Invert, always invert.".into(),
+                body: "@alan explain".into(),
+                author: "Morris".into(),
+                quads: vec![],
+                text_right: 300.0,
+            })
+            .expect("insert note");
+        drop(notes);
+
+        let fs_handle = SlowpageFs::open(&db_path).expect("open SlowpageFs");
+        fs_handle
+            .set_books(vec![BookEntry {
+                id: "calibre:1".into(),
+                notes_key: "/books/demo.epub".into(),
+                title: "Demo Book".into(),
+                author: Some("Author".into()),
+                source: "calibre".into(),
+                kind: Some("epub".into()),
+                ready: true,
+                unavailable: None,
+            }])
+            .expect("set books");
+        let server = SlowpageApFileServer::new(fs_handle);
+
+        // Concurrent/intermediate reply increases thread length during the turn.
+        server
+            .append_validated_reply(
+                "calibre:1",
+                note_id,
+                Some("Morris".into()),
+                "Follow-up clarification".into(),
+                None,
+            )
+            .expect("append concurrent reply");
+
+        // Final answer must STILL be persisted even though thread length increased,
+        // and alan_rollout_id stays None when unavailable (no fake boot tag).
+        let stored_rollout = persist_margin_reply_if_missing(
+            &server,
+            "calibre:1",
+            note_id,
+            0,
+            "Final explanation.",
+            None,
+        )
+        .expect("persist final reply");
+        assert_eq!(stored_rollout, None);
+
+        // Re-running with the same completed answer deduplicates instead of duplicating.
+        let dedup_rollout = persist_margin_reply_if_missing(
+            &server,
+            "calibre:1",
+            note_id,
+            0,
+            "Final explanation.",
+            None,
+        )
+        .expect("deduplicate reply");
+        assert_eq!(dedup_rollout, None);
+
+        let replies = server.list_replies("calibre:1", note_id).expect("list");
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[1].author, "@alan");
+        assert_eq!(replies[1].body, "Final explanation.");
+        assert_eq!(replies[1].alan_rollout_id, None);
     }
 }

@@ -9,6 +9,7 @@ trap 'rm -rf "$work"' EXIT
 cat > "$work/otool" << 'EOF'
 #!/bin/bash
 file="$1"
+if [ "$file" = "-L" ]; then sed -n "/Python.framework/p" "$2"; exit 0; fi
 if [ "$file" = "-l" ]; then
   file="$2"
 fi
@@ -164,4 +165,28 @@ if [ "$actual" != "09bc5f61f3837b9d114c587985105c85d4c110926bc9259eb5357c43fff85
   exit 1
 fi
 
+
+make_app "$work/py.app" "UUID-READER" "  /Library/Frameworks/Python.framework/Versions/3.9/Python"
+if "$check" "$work/py.app" "$reader" 2>"$work/py.err"; then exit 1; fi
+grep -Fq "depends on Python" "$work/py.err"
+touch "$work/good.app/Contents/Resources/bootstrap.py"
+if "$check" "$work/good.app" "$reader" 2>"$work/py.err"; then exit 1; fi
+grep -Fq "Bundled Python" "$work/py.err"
+
+# The manual catalog describes the published DMG without enabling app updates.
+(
+  cd "$work"
+  export VERSION=0.2.0 BUNDLE_NAME=Slowpage GITHUB_REPOSITORY=thinksmart-systems/slowpage
+  mkdir -p dist/Slowpage.app/Contents/MacOS
+  printf "#!/bin/sh\necho arm64 x86_64\n" > "$work/lipo"
+  chmod +x "$work/lipo"
+  echo 'disk image' >dist/Slowpage-0.2.0.dmg
+  (cd dist && shasum -a 256 Slowpage-0.2.0.dmg >Slowpage-0.2.0.dmg.sha256)
+  "$root/scripts/distribution-manifest.sh" v0.2.0 >catalog
+  jq -e '.schema_version==1 and .product=="slowpage" and .channel=="stable"
+    and .installation=="manual-dmg" and (.targets | length>0)
+    and all(.targets[]; .size==11 and (.sha256|length)==64 and (.url|endswith("/v0.2.0/Slowpage-0.2.0.dmg")))' catalog >/dev/null
+  echo 'modified' >>dist/Slowpage-0.2.0.dmg
+  if "$root/scripts/distribution-manifest.sh" v0.2.0 >/dev/null 2>&1; then exit 1; fi
+)
 echo "check-reader-bundle ok"

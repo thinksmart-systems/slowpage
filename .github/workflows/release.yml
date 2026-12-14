@@ -308,7 +308,9 @@ jobs:
         run: |
           set -euo pipefail
           dmg_name="${BUNDLE_NAME}-${VERSION}.dmg"
+          scripts/distribution-manifest.sh "v$VERSION" > dist/distribution.json
           assets=(
+            "dist/distribution.json"
             "dist/${dmg_name}"
             "dist/${dmg_name}.sha256"
             "dist/signing-proof.txt"

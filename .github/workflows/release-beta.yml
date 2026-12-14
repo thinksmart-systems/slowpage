@@ -306,7 +306,9 @@ jobs:
           COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
         run: |
           set -euo pipefail
+          scripts/distribution-manifest.sh beta > dist/distribution.json
           assets=(
+            "dist/distribution.json"
             "dist/${BUNDLE_NAME}-${VERSION}.dmg"
             "dist/${BUNDLE_NAME}-${VERSION}.dmg.sha256"
             "dist/signing-proof.txt"

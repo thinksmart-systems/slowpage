@@ -4884,6 +4884,8 @@ dependencies = [
  "nsh-core",
  "png",
  "rusqlite",
+ "serde",
+ "serde_json",
  "spike-epub",
  "tempfile",
  "unidecode",

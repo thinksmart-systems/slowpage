@@ -1,7 +1,10 @@
 //! Recommendations are requested explicitly. No call is made from page turns,
 //! launch, hover or selection. Only opaque book numbers can open local files.
+mod ap_bridge;
 mod runtime;
 use crate::form::CoverCard;
+#[allow(unused_imports)]
+pub(crate) use runtime::{ask_margin_note, MarginAskRequest, MarginAskResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};

@@ -606,3 +606,217 @@ fn unix_socket_server_handles_ro_enforcement_and_reply_roundtrip() {
     handle.shutdown();
     assert!(!sock_path.exists(), "shutdown must remove unix socket");
 }
+
+#[test]
+fn bind_rejects_active_socket_and_cleans_up_stale_socket() {
+    let (dir, _db, fs, _first_id, _second_id) = seed_store();
+    let sock_path = dir.path().join(DEFAULT_AP_SOCKET_NAME);
+    let listener = SlowpageApListener::bind(&sock_path, fs.clone()).expect("bind first");
+    let handle = listener.spawn().expect("spawn first");
+
+    // Second bind against a live listener must fail with AddrInUse without unlinking it.
+    let err = match SlowpageApListener::bind(&sock_path, fs.clone()) {
+        Ok(_) => panic!("second bind on active socket must fail"),
+        Err(err) => err,
+    };
+    assert_eq!(err.kind(), std::io::ErrorKind::AddrInUse);
+    assert!(sock_path.exists(), "live socket must remain intact");
+
+    // First listener still accepts connections cleanly.
+    let _live = UnixStream::connect(&sock_path).expect("first listener still live");
+    drop(_live);
+    handle.shutdown();
+
+    // Create a stale socket file (bound then dropped without unlink) and confirm bind reclaims it.
+    {
+        let _stale = std::os::unix::net::UnixListener::bind(&sock_path).expect("bind stale");
+    }
+    assert!(sock_path.exists());
+    let reclaimed = SlowpageApListener::bind(&sock_path, fs)
+        .expect("reclaim stale socket")
+        .spawn()
+        .expect("spawn reclaimed");
+    reclaimed.shutdown();
+    assert!(!sock_path.exists());
+}
+
+#[test]
+fn shutdown_closes_active_client_connections_and_releases_exclusive_locks() {
+    let (dir, _db, fs, first_id, _second_id) = seed_store();
+    let sock_path = dir.path().join(DEFAULT_AP_SOCKET_NAME);
+    let handle = SlowpageApListener::bind(&sock_path, fs.clone())
+        .expect("bind socket")
+        .spawn()
+        .expect("spawn listener");
+
+    // Keep an idle client connected while holding WriteExclusive on replies.
+    let stream = UnixStream::connect(handle.socket_path()).expect("connect");
+    let mut writer = stream.try_clone().expect("clone");
+    let mut reader = BufReader::new(stream);
+    let aid_str = first_id.to_string();
+
+    let mut rpc = |tag: u64, req: Request| -> Result<Response, ErrorCode> {
+        write_tagged_request_frame(&mut writer, tag, &req).expect("write");
+        let line = read_frame_line(&mut reader)
+            .expect("read")
+            .expect("response");
+        let (_, res) = decode_tagged_response_frame(&line).expect("decode");
+        res
+    };
+
+    rpc(
+        1,
+        Request::Walk {
+            fid: Fid::ROOT,
+            newfid: Fid(1),
+            names: vec![
+                "books".to_string(),
+                "calibre:42".to_string(),
+                "annotations".to_string(),
+                aid_str.clone(),
+                "replies".to_string(),
+            ],
+        },
+    )
+    .expect("walk");
+    rpc(
+        2,
+        Request::Open {
+            fid: Fid(1),
+            mode: OpenMode::WriteExclusive,
+        },
+    )
+    .expect("open write_exclusive");
+
+    // Shut down the server while the client still holds the socket open.
+    handle.shutdown();
+
+    // The server must have dropped the client's session and released the exclusive lock.
+    let mut next_session = fs.new_session();
+    next_session
+        .dispatch(Request::Walk {
+            fid: Fid::ROOT,
+            newfid: Fid(10),
+            names: vec![
+                "books".to_string(),
+                "calibre:42".to_string(),
+                "annotations".to_string(),
+                aid_str,
+                "replies".to_string(),
+            ],
+        })
+        .expect("walk after shutdown");
+    next_session
+        .dispatch(Request::Open {
+            fid: Fid(10),
+            mode: OpenMode::WriteExclusive,
+        })
+        .expect("exclusive lock must be released on shutdown");
+    next_session
+        .dispatch(Request::Write {
+            fid: Fid(10),
+            offset: 0,
+            data: br#"{"body":"After shutdown"}"#.to_vec(),
+        })
+        .expect("write");
+    next_session
+        .dispatch(Request::Clunk { fid: Fid(10) })
+        .expect("clunk");
+
+    drop(writer);
+    drop(reader);
+}
+
+#[test]
+fn large_views_chunk_safely_within_wire_frame_limit() {
+    let (dir, _db, fs, _first_id, _second_id) = seed_store();
+    // Seed a catalog whose JSON exceeds 250 KiB so an unchunked Read would exceed 1 MiB JSON array.
+    let padding = "A".repeat(200);
+    let large_books: Vec<BookEntry> = (0..1_200)
+        .map(|i| BookEntry {
+            id: format!("calibre:{i}"),
+            notes_key: format!("/books/book-{i}.epub"),
+            title: format!("Book {i} {padding}"),
+            author: Some("Author".to_string()),
+            source: "calibre".to_string(),
+            kind: Some("epub".to_string()),
+            ready: true,
+            unavailable: None,
+        })
+        .collect();
+    fs.set_books(large_books).expect("set large books");
+
+    let sock_path = dir.path().join(DEFAULT_AP_SOCKET_NAME);
+    let handle = SlowpageApListener::bind(&sock_path, fs)
+        .expect("bind")
+        .spawn()
+        .expect("spawn");
+
+    let stream = UnixStream::connect(handle.socket_path()).expect("connect");
+    let mut writer = stream.try_clone().expect("clone");
+    let mut reader = BufReader::new(stream);
+    let mut rpc = |tag: u64, req: Request| -> Result<Response, ErrorCode> {
+        write_tagged_request_frame(&mut writer, tag, &req).expect("write");
+        let line = read_frame_line(&mut reader)
+            .expect("read")
+            .expect("response");
+        let (_, res) = decode_tagged_response_frame(&line).expect("decode");
+        res
+    };
+
+    rpc(
+        1,
+        Request::Walk {
+            fid: Fid::ROOT,
+            newfid: Fid(1),
+            names: vec!["library".to_string(), "books.json".to_string()],
+        },
+    )
+    .expect("walk books.json");
+    rpc(
+        2,
+        Request::Open {
+            fid: Fid(1),
+            mode: OpenMode::Read,
+        },
+    )
+    .expect("open read");
+
+    let mut collected = Vec::new();
+    let mut offset = 0u64;
+    let mut chunks = 0usize;
+    let mut tag = 3u64;
+    loop {
+        let Response::Read { data } = rpc(
+            tag,
+            Request::Read {
+                fid: Fid(1),
+                offset,
+                count: u32::MAX,
+            },
+        )
+        .expect("chunked read must fit wire frame") else {
+            panic!("expected read response");
+        };
+        tag += 1;
+        if data.is_empty() {
+            break;
+        }
+        assert!(data.len() <= super::MAX_READ_CHUNK_BYTES);
+        chunks += 1;
+        offset += data.len() as u64;
+        collected.extend_from_slice(&data);
+    }
+    rpc(tag, Request::Clunk { fid: Fid(1) }).expect("clunk");
+
+    assert!(
+        chunks >= 2,
+        "large catalog must span multiple bounded chunks"
+    );
+    let parsed: Vec<Value> = serde_json::from_slice(&collected).expect("valid full json");
+    assert_eq!(parsed.len(), 1_200);
+
+    drop(writer);
+    drop(reader);
+    handle.shutdown();
+}

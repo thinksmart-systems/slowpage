@@ -40,6 +40,10 @@ pub const MAX_ROLLOUT_ID_BYTES: usize = 256;
 /// Maximum buffered write size per open fid before `clunk`.
 pub const MAX_WRITE_BUFFER_BYTES: usize = 128 * 1024;
 
+/// Maximum bytes returned by a single `Read` response so JSON-encoded byte
+/// arrays (up to 4 bytes per element) always fit inside [`wire::MAX_WIRE_FRAME_BYTES`].
+pub const MAX_READ_CHUNK_BYTES: usize = 200 * 1024;
+
 /// Book entry exposed under `/library/books.json` and `/books/<id>/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BookEntry {

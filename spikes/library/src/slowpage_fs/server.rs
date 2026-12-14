@@ -15,7 +15,7 @@ use serde::Serialize;
 use super::wire::{ErrorCode, Fid, FileKind, Offset, OpenMode, Qid, Request, Response, Stat};
 use super::{
     is_safe_segment, BookEntry, CurrentPage, ReplyPayload, ReplyRecord, ValidatedReply,
-    MAX_WRITE_BUFFER_BYTES,
+    MAX_READ_CHUNK_BYTES, MAX_WRITE_BUFFER_BYTES,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -737,7 +737,8 @@ impl SlowpageSession {
         if start >= bytes.len() {
             return Ok(Response::Read { data: Vec::new() });
         }
-        let end = start.saturating_add(count as usize).min(bytes.len());
+        let chunk = (count as usize).min(MAX_READ_CHUNK_BYTES);
+        let end = start.saturating_add(chunk).min(bytes.len());
         Ok(Response::Read {
             data: bytes[start..end].to_vec(),
         })

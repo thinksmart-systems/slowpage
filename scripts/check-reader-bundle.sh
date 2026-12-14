@@ -42,6 +42,20 @@ fi
 
 listing="$(mktemp)"
 trap 'rm -f "$listing"' EXIT
+# Keep the shipping reader and embedded libraries independent of Python.
+find "$app/Contents" -type f \( -name '*.py' -o -name '*.pyc' -o -iname 'python*' -o -iname 'libpython*' \) -print > "$listing"
+if [ -s "$listing" ]; then
+  echo "Bundled Python runtime or script in reader" >&2
+  exit 1
+fi
+{
+  otool -L "$exe"
+  find "$app/Contents" -type f -name '*.dylib' -exec otool -L {} +
+} > "$listing"
+if grep -Eiq '^[[:space:]]+.*(Python\.framework/|/libpython[^/ ]*\.dylib)' "$listing"; then
+  echo "Reader depends on Python" >&2
+  exit 1
+fi
 # A Mach-O path makes strings walk only the sections it understands, and the
 # reader literals live outside those. A pipe is not seekable, so the scan is raw.
 cat "$exe" | strings > "$listing"

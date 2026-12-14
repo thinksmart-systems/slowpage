@@ -1,159 +1,597 @@
-//! One in-process Alan turn with no native mounts, tools, or persistent rollout.
-//! Connection resolution is delegated to Alan. The app never reads a credential.
-use alan_os_host::embed::{
-    EmbedEvent, EmbeddedAlan, EmbeddedConfig, HookDecision, LlmSource, SystemPromptMode,
-    ToolPolicyHook, UiInputStatus,
-};
-use serde_json::Value;
-use std::time::Duration;
+//! Thin `alan-app-sdk` client runtime for Slowpage (ADR-0069).
+//!
+//! Replaces in-process `EmbeddedAlan` (`alan-os-host` / `alan-agent-engine` /
+//! `alan-llm`) with a lifecycle-bound `alan host serve` child process
+//! (`system alan` -> bundled `Contents/Resources/bin/alan` fallback) sharing
+//! global Alan credentials while isolating Slowpage's `memfs` and `rollouts`
+//! under `<support>/alan-state/` and mounting `/mnt/slowpage`.
 
-struct NoActions;
-impl ToolPolicyHook for NoActions {
-    fn evaluate(&self, _: &str, _: &Value, _: alan_agent_protocol::ToolCapability) -> HookDecision {
-        HookDecision::Deny("This reading request only permits a text answer.".into())
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use alan_app_sdk::{AlanRuntime, AlanRuntimeConfig, AppEvent, MountAccess};
+use serde_json::Value;
+use spike_library::slowpage_fs::{BookEntry, CurrentPage, SlowpageFs};
+
+use super::ap_bridge::SlowpageApFileServer;
+
+const MAX_ANSWER_BYTES: usize = 32_768;
+const SLOWPAGE_APP_ID: &str = "slowpage";
+const SLOWPAGE_MOUNT_PATH: &str = "/mnt/slowpage";
+
+/// Request payload for a passage-anchored `@alan` annotation margin turn.
+#[derive(Clone, Debug)]
+pub(crate) struct MarginAskRequest {
+    pub support_dir: PathBuf,
+    pub books: Vec<BookEntry>,
+    pub current_page: Option<CurrentPage>,
+    pub book_id: String,
+    pub note_id: i64,
+    pub prompt: String,
+}
+
+/// Completed `@alan` annotation margin reply persisted in Slowpage's SQLite.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MarginAskResult {
+    pub reply_body: String,
+    pub alan_rollout_id: String,
+}
+
+/// Resolves the bundled fallback `Contents/Resources/bin/alan` binary relative
+/// to the running macOS `.app` executable, if present.
+pub(crate) fn bundled_alan_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let contents = exe.parent()?.parent()?;
+    let candidate = contents.join("Resources").join("bin").join("alan");
+    candidate.is_file().then_some(candidate)
+}
+
+/// Builds an ADR-0069 [`AlanRuntimeConfig`] for Slowpage with isolated state
+/// under `<support_dir>/alan-state`, `no_auto_mount: true`, and bundled fallback.
+pub(crate) fn build_runtime_config(
+    support_dir: &Path,
+    definition_dir: Option<&Path>,
+    ephemeral: bool,
+) -> AlanRuntimeConfig {
+    let mut config = AlanRuntimeConfig::for_app(SLOWPAGE_APP_ID)
+        .with_state_dir(support_dir.join("alan-state"))
+        .with_ephemeral(ephemeral);
+    if let Some(dir) = definition_dir {
+        config = config.with_definition_dir(dir);
+    }
+    if let Some(bundled) = bundled_alan_path() {
+        config = config.with_bundled_alan(bundled);
+    }
+    config
+}
+
+fn default_alan_memory_root() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Alan")
+                .join("System Store")
+                .join("memory_stores"),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            return Some(PathBuf::from(xdg).join("alan").join("memory_stores"));
+        }
+        let home = std::env::var_os("HOME")?;
+        Some(
+            PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("alan")
+                .join("memory_stores"),
+        )
     }
 }
 
+/// Searches Alan's shared Memory Stores (`personal`, `default`, `continuity`,
+/// and `app/*`) read-only without linking `alan-agent-engine`.
 pub(super) fn recall(query: &str) -> Vec<String> {
-    let Ok(root) = alan_os_host::SystemStorePaths::detect().and_then(|store| store.memory_stores())
-    else {
+    let Some(root) = default_alan_memory_root() else {
         return vec![];
     };
     recall_in(&root, query)
 }
 
-pub(super) fn recall_in(root: &std::path::Path, query: &str) -> Vec<String> {
-    use alan_agent_engine::{
-        list_existing_memory_domains, search_memory_domains, DomainRecallScope, MemoryDomain,
-    };
-    let mut domains = vec![
-        MemoryDomain::Personal,
-        MemoryDomain::Default,
-        MemoryDomain::Continuity,
-    ];
-    if let Ok(available) = list_existing_memory_domains(root) {
-        domains.extend(
-            available
-                .into_iter()
-                .filter(|d| matches!(d, MemoryDomain::App(_))),
-        );
+pub(super) fn recall_in(root: &Path, query: &str) -> Vec<String> {
+    let tokens: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .map(str::to_lowercase)
+        .filter(|t| t.chars().count() >= 2)
+        .collect();
+    if tokens.is_empty() || !root.is_dir() {
+        return vec![];
     }
-    search_memory_domains(root, &DomainRecallScope::Explicit(domains), query, None, 4)
-        .unwrap_or_default()
+
+    let mut dirs = vec![
+        root.join("personal"),
+        root.join("default"),
+        root.join("continuity"),
+    ];
+    let app_root = root.join("app");
+    if let Ok(entries) = fs::read_dir(&app_root) {
+        let mut app_dirs: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
+        app_dirs.sort();
+        dirs.extend(app_dirs);
+    }
+
+    let mut scored: Vec<(usize, String)> = Vec::new();
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "md"))
+            .collect();
+        files.sort();
+        for file in files {
+            let Ok(content) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let lower = content.to_lowercase();
+            let hits = tokens
+                .iter()
+                .filter(|tok| lower.contains(tok.as_str()))
+                .count();
+            if hits > 0 {
+                let snippet: String = content.trim().chars().take(360).collect();
+                if !snippet.is_empty() {
+                    scored.push((hits, snippet));
+                }
+            }
+        }
+    }
+
+    scored.sort_by_key(|a| std::cmp::Reverse(a.0));
+    scored
         .into_iter()
-        .map(|hit| hit.snippet.chars().take(360).collect())
+        .take(4)
+        .map(|(_, snippet)| snippet)
         .collect()
 }
 
-pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<String, ()> {
-    run(LlmSource::SharedProductCredentials, system, text, schema)
+struct TempDefinitionDir(PathBuf);
+
+impl TempDefinitionDir {
+    fn create(instructions: &str) -> Result<Self, ()> {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir =
+            std::env::temp_dir().join(format!("slowpage-alan-def-{}-{nonce}", std::process::id()));
+        fs::create_dir_all(&dir).map_err(|_| ())?;
+        fs::write(dir.join("AGENT.md"), instructions).map_err(|_| ())?;
+        Ok(Self(dir))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
 }
 
-fn run(source: LlmSource, system: &str, text: String, schema: Option<Value>) -> Result<String, ()> {
+impl Drop for TempDefinitionDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Executes one ephemeral `alan host serve` turn via `alan-app-sdk` with
+/// `/mnt/slowpage` mounted read-only (used by shelf `recommend` and `discuss`).
+pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<String, ()> {
+    let support = crate::settings::support_dir();
+    let def_dir = TempDefinitionDir::create(system)?;
+    let fs_handle = SlowpageFs::open(&support.join("annotations.sqlite")).map_err(|_| ())?;
+    let server = Arc::new(SlowpageApFileServer::new(fs_handle));
+    let config = build_runtime_config(&support, Some(def_dir.path()), true);
+
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .map_err(|_| ())?;
-    let config = EmbeddedConfig::ephemeral(source)
-        .with_builtin_skills(false)
-        .with_tool_policy_hook(std::sync::Arc::new(NoActions))
-        .with_system_prompt_mode(SystemPromptMode::Replace {
-            prompt: system.to_string(),
-        });
+
     let result = runtime.block_on(async move {
-        let instance = tokio::time::timeout(Duration::from_secs(12), EmbeddedAlan::boot(config))
-            .await
-            .map_err(|_| ())?
-            .map_err(|_| ())?;
-        let root = instance.root_agent();
+        let instance = tokio::time::timeout(
+            Duration::from_secs(15),
+            AlanRuntime::spawn_with_server(
+                config,
+                SLOWPAGE_MOUNT_PATH,
+                server,
+                MountAccess::ReadOnly,
+            ),
+        )
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+
+        let client = instance.client();
         let reply = tokio::time::timeout(Duration::from_secs(75), async {
-            let mut events = root.event_stream().await.map_err(|_| ())?;
+            let mut events = client.event_stream().await.map_err(|_| ())?;
             let id = match schema {
-                Some(schema) => root.submit_text_with_schema(text, schema).await,
-                None => root.submit_text(text).await,
+                Some(schema) => client.submit_text_with_schema(text, schema).await,
+                None => client.submit_text(text).await,
             }
             .map_err(|_| ())?;
-            let mut answer = String::new();
-            loop {
-                match events.next_event().await.map_err(|_| ())? {
-                    EmbedEvent::TextDelta {
-                        submission_id,
-                        chunk,
-                        ..
-                    } if submission_id.as_ref().is_none_or(|s| s == &id) => {
-                        if answer.len() + chunk.len() > 32_768 {
-                            return Err(());
-                        }
-                        answer.push_str(&chunk);
-                    }
-                    EmbedEvent::TurnFinished {
-                        submission_id,
-                        status,
-                        error,
-                    } if submission_id == id => {
-                        return if status == UiInputStatus::Completed
-                            && error.is_none()
-                            && !answer.trim().is_empty()
-                        {
-                            Ok(answer)
-                        } else {
-                            Err(())
-                        };
-                    }
-                    EmbedEvent::PendingRequest { .. }
-                    | EmbedEvent::ToolStarted { .. }
-                    | EmbedEvent::Error {
-                        recoverable: false, ..
-                    } => return Err(()),
-                    _ => {}
-                }
-            }
+            collect_turn_stream(&mut events, &id, |_| {}).await
         })
         .await;
+
         if reply.is_err() {
-            let _ = tokio::time::timeout(Duration::from_secs(2), root.interrupt(None)).await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), client.interrupt(None)).await;
         }
         let _ = tokio::time::timeout(Duration::from_secs(5), instance.shutdown()).await;
         reply.map_err(|_| ())?
     });
+
     runtime.shutdown_timeout(Duration::from_secs(2));
     result
+}
+
+/// Executes a passage-anchored `@alan` annotation margin turn over `alan-app-sdk`:
+///
+/// 1. Exports `/mnt/slowpage` (`MountAccess::ReadWrite`) via `AlanRuntime::spawn_with_server`.
+/// 2. Submits the scoped prompt referencing `/mnt/slowpage/books/<book_id>/annotations/<note_id>/note.json`
+///    and `/mnt/slowpage/current/page`, streaming `AppEvent::TextDelta` to `on_delta`.
+/// 3. Ensures the final validated `@alan` reply (with `alan_rollout_id` provenance)
+///    is persisted atomically into Slowpage's single-writer `annotations.sqlite`.
+pub(crate) fn ask_margin_note(
+    request: &MarginAskRequest,
+    mut on_delta: impl FnMut(&str),
+) -> Result<MarginAskResult, ()> {
+    let instructions = "你是 Slowpage 的页边批注伙伴 @alan。通过只读文件 `/mnt/slowpage/current/page` 和 `/mnt/slowpage/books/<id>/annotations/<aid>/note.json` 了解当前阅读上下文和划词笔记。回答应简明、直接针对原文段落，不要虚构未提供的页码或引文。";
+    let def_dir = TempDefinitionDir::create(instructions)?;
+    let fs_handle =
+        SlowpageFs::open(&request.support_dir.join("annotations.sqlite")).map_err(|_| ())?;
+    fs_handle.set_books(request.books.clone()).map_err(|_| ())?;
+    fs_handle
+        .set_current_page(request.current_page.clone())
+        .map_err(|_| ())?;
+    let server = Arc::new(SlowpageApFileServer::new(fs_handle));
+    let before_count = server
+        .reply_count(&request.book_id, request.note_id)
+        .map_err(|_| ())?;
+    let config = build_runtime_config(&request.support_dir, Some(def_dir.path()), false);
+
+    let prompt = format!(
+        "Context files:\n- /mnt/slowpage/current/page\n- /mnt/slowpage/books/{}/annotations/{}/note.json\n\nUser request:\n{}",
+        request.book_id,
+        request.note_id,
+        request.prompt.trim()
+    );
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|_| ())?;
+
+    let server_for_runtime = Arc::clone(&server);
+    let turn_outcome = runtime.block_on(async move {
+        let instance = tokio::time::timeout(
+            Duration::from_secs(15),
+            AlanRuntime::spawn_with_server(
+                config,
+                SLOWPAGE_MOUNT_PATH,
+                server_for_runtime,
+                MountAccess::ReadWrite,
+            ),
+        )
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())?;
+
+        let rollout_id = format!("alan-boot-{}", instance.ready_info().boot_id);
+        let client = instance.client();
+        let reply = tokio::time::timeout(Duration::from_secs(75), async {
+            let mut events = client.event_stream().await.map_err(|_| ())?;
+            let id = client.submit_text(prompt).await.map_err(|_| ())?;
+            collect_turn_stream(&mut events, &id, &mut on_delta).await
+        })
+        .await;
+
+        if reply.is_err() {
+            let _ = tokio::time::timeout(Duration::from_secs(2), client.interrupt(None)).await;
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(5), instance.shutdown()).await;
+        let answer = reply.map_err(|_| ())??;
+        Ok::<(String, String), ()>((answer, rollout_id))
+    });
+
+    runtime.shutdown_timeout(Duration::from_secs(2));
+    let (reply_body, alan_rollout_id) = turn_outcome?;
+
+    // Persist the validated reply through `/mnt/slowpage/.../replies` unless the
+    // agent already committed a reply to this thread during the turn.
+    let after_count = server
+        .reply_count(&request.book_id, request.note_id)
+        .map_err(|_| ())?;
+    if after_count == before_count {
+        server
+            .append_validated_reply(
+                &request.book_id,
+                request.note_id,
+                Some("@alan".to_string()),
+                reply_body.clone(),
+                Some(alan_rollout_id.clone()),
+            )
+            .map_err(|_| ())?;
+    }
+
+    Ok(MarginAskResult {
+        reply_body,
+        alan_rollout_id,
+    })
+}
+
+async fn collect_turn_stream(
+    events: &mut alan_app_sdk::AppEventStream,
+    submission_id: &str,
+    mut on_delta: impl FnMut(&str),
+) -> Result<String, ()> {
+    let mut answer = String::new();
+    loop {
+        let event = events.next_event().await.map_err(|_| ())?;
+        if let Some(done) = step_turn_event(&mut answer, submission_id, event, &mut on_delta)? {
+            return Ok(done);
+        }
+    }
+}
+
+fn step_turn_event(
+    answer: &mut String,
+    submission_id: &str,
+    event: AppEvent,
+    on_delta: &mut impl FnMut(&str),
+) -> Result<Option<String>, ()> {
+    match event {
+        AppEvent::TextDelta {
+            submission_id: ev_id,
+            chunk,
+            ..
+        } if ev_id.as_deref().is_none_or(|s| s == submission_id) => {
+            if answer.len() + chunk.len() > MAX_ANSWER_BYTES {
+                return Err(());
+            }
+            if !chunk.is_empty() {
+                on_delta(&chunk);
+                answer.push_str(&chunk);
+            }
+            Ok(None)
+        }
+        AppEvent::TurnFinished {
+            submission_id: ev_id,
+            status,
+            error,
+        } if ev_id == submission_id => {
+            if status == "completed" && error.is_none() && !answer.trim().is_empty() {
+                Ok(Some(std::mem::take(answer)))
+            } else {
+                Err(())
+            }
+        }
+        AppEvent::PendingRequest { .. }
+        | AppEvent::Error {
+            recoverable: false, ..
+        } => Err(()),
+        _ => Ok(None),
+    }
 }
 
 #[cfg(test)]
 pub(super) fn mock_turn(
     content: String,
-    system: &str,
-    text: String,
-    schema: Option<Value>,
+    _system: &str,
+    _text: String,
+    _schema: Option<Value>,
 ) -> Result<String, ()> {
-    let provider = alan_llm::MockLlmProvider::new().with_response(alan_llm::GenerationResponse {
-        content,
-        thinking: None,
-        thinking_signature: None,
-        redacted_thinking: vec![],
-        tool_calls: vec![],
-        usage: None,
-        finish_reason: Some("stop".into()),
-        provider_response_id: None,
-        provider_response_status: None,
-        warnings: vec![],
-    });
-    let source = LlmSource::Client(alan_os_host::embed::LlmClient::new(provider));
-    run(source, system, text, schema)
+    let submission_id = "sub-1";
+    let events = vec![
+        AppEvent::TextDelta {
+            submission_id: Some(submission_id.to_string()),
+            chunk: content,
+            is_final: false,
+        },
+        AppEvent::TurnFinished {
+            submission_id: submission_id.to_string(),
+            status: "completed".to_string(),
+            error: None,
+        },
+    ];
+    let mut answer = String::new();
+    let mut noop = |_: &str| {};
+    for event in events {
+        if let Some(done) = step_turn_event(&mut answer, submission_id, event, &mut noop)? {
+            return Ok(done);
+        }
+    }
+    Err(())
 }
 
-#[test]
-fn embedded_turn_reassembles_only_the_answer() {
-    assert_eq!(
-        mock_turn(
-            "read this".into(),
-            "Answer briefly.",
-            "What should I read?".into(),
-            None
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alan_ap::ErrorCode;
+    use alan_app_sdk::{serve_fileserver_unix, ApClient};
+    use spike_library::margin::{NewNote, Notes};
+    use tempfile::TempDir;
+
+    #[test]
+    fn app_sdk_turn_events_reassemble_deltas_and_reject_fatal_errors() {
+        let mut streamed = Vec::new();
+        let mut answer = String::new();
+        let events = vec![
+            AppEvent::TextDelta {
+                submission_id: Some("sub-7".into()),
+                chunk: "read ".into(),
+                is_final: false,
+            },
+            AppEvent::TextDelta {
+                submission_id: Some("sub-7".into()),
+                chunk: "this".into(),
+                is_final: false,
+            },
+            AppEvent::TurnFinished {
+                submission_id: "sub-7".into(),
+                status: "completed".into(),
+                error: None,
+            },
+        ];
+        let mut out = None;
+        for ev in events {
+            if let Some(done) = step_turn_event(&mut answer, "sub-7", ev, &mut |chunk| {
+                streamed.push(chunk.to_string());
+            })
+            .expect("valid stream")
+            {
+                out = Some(done);
+            }
+        }
+        assert_eq!(out.as_deref(), Some("read this"));
+        assert_eq!(streamed, vec!["read ", "this"]);
+
+        let mut err_buf = String::new();
+        let mut noop = |_: &str| {};
+        assert!(step_turn_event(
+            &mut err_buf,
+            "sub-7",
+            AppEvent::Error {
+                message: "provider error".into(),
+                recoverable: false,
+            },
+            &mut noop,
         )
-        .expect("host"),
-        "read this"
-    );
+        .is_err());
+    }
+
+    #[test]
+    fn runtime_config_isolates_slowpage_state_and_disables_auto_mount() {
+        let support = PathBuf::from("/tmp/slowpage-support");
+        let cfg = build_runtime_config(&support, None, false);
+        assert_eq!(cfg.app_id.as_deref(), Some("slowpage"));
+        assert_eq!(
+            cfg.state_dir.as_deref(),
+            Some(Path::new("/tmp/slowpage-support/alan-state"))
+        );
+        assert!(cfg.no_auto_mount);
+        let args = cfg.to_cli_args();
+        assert!(args.windows(2).any(|w| w == ["--app-id", "slowpage"]));
+        assert!(args.iter().any(|a| a == "--no-auto-mount"));
+    }
+
+    #[test]
+    fn ap_bridge_exports_slowpage_fs_over_alan_app_sdk_unix_socket() {
+        let dir = TempDir::new().expect("tempdir");
+        let db_path = dir.path().join("annotations.sqlite");
+        let notes = Notes::open(&db_path).expect("open Notes");
+        let note_id = notes
+            .insert(&NewNote {
+                book: "/books/demo.epub".into(),
+                page: 5,
+                spine: "ch1.xhtml".into(),
+                start: 10,
+                end: 25,
+                passage: "Invert, always invert.".into(),
+                body: "@alan explain".into(),
+                author: "Morris".into(),
+                quads: vec![],
+                text_right: 300.0,
+            })
+            .expect("insert note");
+        drop(notes);
+
+        let fs_handle = SlowpageFs::open(&db_path).expect("open SlowpageFs");
+        fs_handle
+            .set_books(vec![BookEntry {
+                id: "calibre:1".into(),
+                notes_key: "/books/demo.epub".into(),
+                title: "Demo Book".into(),
+                author: Some("Author".into()),
+                source: "calibre".into(),
+                kind: Some("epub".into()),
+                ready: true,
+                unavailable: None,
+            }])
+            .expect("set books");
+        let server = Arc::new(SlowpageApFileServer::new(fs_handle));
+        let sock_path = dir.path().join("slowpage.ap.sock");
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio rt");
+        rt.block_on(async {
+            let handle = serve_fileserver_unix(&sock_path, Arc::clone(&server) as Arc<dyn alan_ap::FileServer>)
+                .await
+                .expect("serve_fileserver_unix");
+
+            let stream = tokio::net::UnixStream::connect(handle.socket_path())
+                .await
+                .expect("connect unix socket");
+            let (read, write) = stream.into_split();
+            let imported = Arc::new(alan_ap::ImportedFileServer::new(
+                tokio::io::BufReader::new(read),
+                write,
+            ));
+            let client = ApClient::new(imported);
+
+            // Read-only view succeeds over alan-app-sdk Unix socket.
+            let books_bytes = client
+                .read_file("/library/books.json")
+                .await
+                .expect("read books.json");
+            let books: Value = serde_json::from_slice(&books_bytes).expect("parse books");
+            assert_eq!(books[0]["id"], "calibre:1");
+
+            // Structural RO enforcement rejects writes to note.json.
+            let note_path = format!("/books/calibre:1/annotations/{note_id}/note.json");
+            let ro_err = client
+                .write_file(&note_path, b"tamper")
+                .await
+                .expect_err("RO note.json must reject writes");
+            assert!(
+                ro_err.to_string().contains("no access")
+                    || ro_err.downcast_ref::<ErrorCode>() == Some(&ErrorCode::NoAccess),
+                "unexpected RO error: {ro_err:?}"
+            );
+
+            // Controlled write surface commits validated @alan reply with alan_rollout_id.
+            let replies_path = format!("/books/calibre:1/annotations/{note_id}/replies");
+            client
+                .write_file(
+                    &replies_path,
+                    br#"{"author":"@alan","body":"Inversion clarifies failure modes.","alan_rollout_id":"r-sdk-1"}"#,
+                )
+                .await
+                .expect("write validated reply");
+
+            let replies_bytes = client
+                .read_file(&replies_path)
+                .await
+                .expect("read replies");
+            let replies: Value = serde_json::from_slice(&replies_bytes).expect("parse replies");
+            assert_eq!(replies[0]["author"], "@alan");
+            assert_eq!(replies[0]["alan_rollout_id"], "r-sdk-1");
+
+            handle.shutdown().await.expect("shutdown export server");
+        });
+    }
 }

@@ -885,3 +885,32 @@ fn tolerance_tune_keeps_hyphen_runs_to_two() {
     );
     assert_eq!(layout.report().overflow_lines, 0);
 }
+
+#[test]
+fn opening_brackets_paint_in_their_own_cell_before_the_next_han_character() {
+    let Some(setter) = fonts() else { return };
+    let layout = lay(
+        &setter,
+        "<html><body><p>《野草》与《朝花夕拾》</p></body></html>",
+        "",
+    );
+    let raster = setter.raster(&layout, 0).expect("first page");
+    let all = glyphs(&layout);
+    let mut checked = 0;
+    for pair in all.windows(2).filter(|pair| pair[0].ch == '《') {
+        let (mark, next) = (&pair[0], &pair[1]);
+        assert!(mark.x + mark.advance <= next.x + 0.1);
+        let left = mark.x.ceil() as usize;
+        let right = next.x.floor() as usize;
+        let top = (mark.baseline_y - mark.size) as usize;
+        let bottom = mark.baseline_y as usize;
+        assert!(
+            (top..bottom).any(|y| (left..right)
+                .any(|x| { raster.rgba[(y * raster.width as usize + x) * 4] < 128 })),
+            "empty bracket cell before {}",
+            next.ch
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}

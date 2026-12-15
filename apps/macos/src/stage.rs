@@ -1,5 +1,7 @@
 mod chapter;
 mod excerpt;
+mod pdf_position;
+pub(crate) use pdf_position::pdf_index_at;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ffi::CStr;
@@ -388,7 +390,7 @@ define_class!(
                 };
                 let here = found.map(|(page, _)| page).unwrap_or(1);
                 let hit = found.map(|(_, hit)| hit);
-                // Open loads at most 80 page sizes. A link may name a later page.
+                // A link may name a page beyond the measured prefix.
                 let pages = state
                     .pdf
                     .as_ref()
@@ -671,7 +673,10 @@ impl State {
             Mode::Typeset => ("typeset", self.web_pages, self.epub_page + 1),
             Mode::Pdfium | Mode::Hayro => (
                 "pdf",
-                self.pdf.as_ref().map(|pdf| pdf.sizes.len()).unwrap_or(0),
+                self.pdf
+                    .as_ref()
+                    .map(|pdf| pdf.doc.page_count())
+                    .unwrap_or(0),
                 self.current_page() + 1,
             ),
             Mode::Text | Mode::Blitz => ("other", 0, 0),
@@ -1083,10 +1088,19 @@ impl State {
         if self.scale == scale {
             return;
         }
-        self.scale = scale;
+        let fitted = self.fits_card();
         if let Some(pdf) = self.pdf.as_mut() {
+            if fitted {
+                self.offset = pdf_position::rescale(
+                    &pdf.sizes,
+                    self.offset,
+                    self.scale.display(),
+                    scale.display(),
+                );
+            }
             pdf.cache.clear();
         }
+        self.scale = scale;
         self.publish();
     }
 
@@ -1519,7 +1533,7 @@ impl State {
                         json!({
                             "start": hit.start,
                             "end": hit.end,
-                            "current": current.is_some_and(|(_, start, end)| hit.start == start && hit.end == end),
+                            "current": current == Some((hit.page, hit.start, hit.end)),
                         })
                     })
                     .collect::<Vec<_>>()
@@ -1678,7 +1692,7 @@ impl State {
         true
     }
 
-    /// Open measures at most 80 pages. A link can land past that, and the
+    /// A jump can land beyond the initially measured pages, and the
     /// next turn needs the following page's size or it stays put.
     fn ensure_forward_size(&mut self) {
         let Some(pdf) = self.pdf.as_ref() else {
@@ -2187,6 +2201,11 @@ impl State {
             );
             CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
         }
+        // Keep both ends of a jump while it animates, plus immediate neighbors.
+        if let Some(pdf) = self.pdf.as_mut() {
+            pdf.cache
+                .retain(|&(i, _), _| i.abs_diff(from) <= 1 || Some(i) == incoming);
+        }
         self.paint_pdf_page(ctx, from, x - shift, y, dw, dh);
         if let Some((next, (nx, ny, ndw, ndh))) = next_page {
             let step = if forward { dw } else { -dw };
@@ -2460,8 +2479,8 @@ impl State {
         };
         self.page_total = Some(doc.page_count() as u32);
         let outline = crate::visit::outline_marks(&doc.outline());
-        let count = doc.page_count().min(80);
-        let sizes: Vec<_> = (0..count).map(|i| doc.page_size_pt(i)).collect();
+        let (page, sizes) =
+            pdf_position::opening_pages(doc.page_count(), page, |i| doc.page_size_pt(i));
         if sizes.is_empty() || sizes.iter().all(|(w, h)| *w < 1.0 || *h < 1.0) {
             self.pdf = None;
             return false;
@@ -2665,6 +2684,7 @@ impl State {
             return false;
         }
         if matches!(self.mode, Mode::Pdfium | Mode::Hayro) {
+            page = self.current_page() as u32 + 1;
             self.pdf_saved_page = page;
             self.pdf_saved_offset = 0;
         }
@@ -3474,7 +3494,7 @@ impl State {
                 )
             }
             Mode::Pdfium | Mode::Hayro => {
-                let pages = self.pdf.as_ref().map(|p| p.sizes.len()).unwrap_or(0);
+                let pages = self.pdf.as_ref().map(|p| p.doc.page_count()).unwrap_or(0);
                 let current = self.current_page().saturating_add(1);
                 shown_page = current as u32;
                 shown_pages = pages as u32;
@@ -4622,9 +4642,7 @@ impl State {
                         (
                             hit.start,
                             hit.end,
-                            current.is_some_and(|(_, start, end)| {
-                                hit.start == start && hit.end == end
-                            }),
+                            current == Some((hit.page, hit.start, hit.end)),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -4688,18 +4706,6 @@ impl State {
         };
         pdf_index_at(self.offset, &pdf.sizes, self.scale.display() as f64)
     }
-}
-
-pub(crate) fn pdf_index_at(offset: f64, sizes: &[(f32, f32)], display: f64) -> usize {
-    let mut y = 0.0;
-    for (index, (_, ph)) in sizes.iter().enumerate() {
-        let dh = *ph as f64 * display;
-        if offset < y + dh {
-            return index;
-        }
-        y += dh + 16.0;
-    }
-    0
 }
 
 fn pdf_origin_of(product: bool) -> (f64, f64) {
@@ -5388,16 +5394,7 @@ fn boxes_overlap(a: &spike_report::Quad, b: &spike_report::Quad) -> bool {
 }
 
 pub(crate) fn page_offset(sizes: &[(f32, f32)], page: u32, scale: PixelScale) -> f64 {
-    let display = scale.display() as f64;
-    let index = page.saturating_sub(1) as usize;
-    let mut y = 0.0;
-    for (i, (_, height)) in sizes.iter().enumerate() {
-        if i == index {
-            return y;
-        }
-        y += *height as f64 * display + 16.0;
-    }
-    0.0
+    pdf_position::offset_for_page(sizes, page, f64::from(scale.display()))
 }
 
 fn book_kind_from_env() -> &'static str {

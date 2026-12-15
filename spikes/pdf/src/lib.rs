@@ -129,10 +129,10 @@ impl Document {
 
     pub fn page_size_pt(&self, index: usize) -> (f32, f32) {
         match self {
-            Document::Pdfium(doc) => {
-                let page = doc.doc.pages().get(index as i32).expect("page");
-                (page.width().value, page.height().value)
-            }
+            Document::Pdfium(doc) => match doc.doc.pages().page_size(index as i32) {
+                Ok(size) => (size.width().value, size.height().value),
+                Err(_) => (0., 0.),
+            },
             Document::Hayro(doc) => doc.pdf.pages()[index].render_dimensions(),
         }
     }

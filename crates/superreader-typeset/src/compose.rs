@@ -10,8 +10,8 @@ use std::collections::HashSet;
 use std::time::Instant;
 use tiny_skia::Pixmap;
 
-const OPEN: &str = "「『（〈《【〔〖〘〚“‘";
-const CLOSE: &str = "」』）〉》】〕〗〙〛”’。、，．！？；：｡､";
+mod punctuation;
+use punctuation::{cjk_char, ink_x, is_ambiguous_quote, is_close, is_open};
 
 pub struct Typesetter {
     faces: Faces,
@@ -143,7 +143,7 @@ impl Typesetter {
                     &mut pixmap,
                     glyph.font.0 as u8,
                     glyph.glyph_id,
-                    glyph.x,
+                    ink_x(glyph),
                     glyph.baseline_y,
                     glyph.size,
                     glyph.x_scale,
@@ -190,7 +190,7 @@ impl Typesetter {
                     &mut pixmap,
                     glyph.font.0 as u8,
                     glyph.glyph_id,
-                    (glyph.x - min_x) * scale,
+                    (ink_x(glyph) - min_x) * scale,
                     (glyph.baseline_y - min_y) * scale,
                     glyph.size * scale,
                     glyph.x_scale,
@@ -1520,7 +1520,9 @@ fn push_cjk(atoms: &mut Vec<Atom>, rec: &Rec, index: usize, recs: &[Rec], allow:
         } else if index > 0 {
             atoms.push(box_atom(aki, Vec::new()));
         }
-        atoms.push(box_atom(aki, vec![glyph_of(rec, 0.0)]));
+        let mut opening = glyph_of(rec, 0.0);
+        opening.advance = aki as f32;
+        atoms.push(box_atom(aki, vec![opening]));
     } else if is_close(rec.ch) {
         atoms.push(box_atom(aki, vec![glyph_of(rec, 0.0)]));
         let next_ok = index + 1 == recs.len() || !is_open(recs[index + 1].ch);
@@ -2162,30 +2164,6 @@ fn neighbor_is_cjk(recs: &[Rec], index: usize, forward: bool) -> bool {
         }
         return recs[cursor].cjk;
     }
-}
-
-fn is_ambiguous_quote(ch: char) -> bool {
-    matches!(ch, '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}')
-}
-
-fn cjk_char(ch: char, cjk_book: bool) -> bool {
-    if is_ambiguous_quote(ch) {
-        return false;
-    }
-    if is_open(ch) || is_close(ch) {
-        return cjk_book;
-    }
-    matches!(ch,
-        '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}' | '\u{AC00}'..='\u{D7AF}' | '\u{F900}'..='\u{FAFF}' | '\u{FF00}'..='\u{FFEF}'
-    )
-}
-
-fn is_open(ch: char) -> bool {
-    OPEN.contains(ch)
-}
-
-fn is_close(ch: char) -> bool {
-    CLOSE.contains(ch)
 }
 
 #[cfg(test)]

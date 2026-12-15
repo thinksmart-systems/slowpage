@@ -4,6 +4,9 @@
 //! Bookmarks live in the same SQLite file as notes. A search walks units the
 //! caller feeds one at a time. A keystroke does not scan the book.
 
+mod search;
+pub use search::{hits_in, Hit, IndexKind};
+
 use std::cell::Cell;
 use std::path::Path;
 
@@ -16,12 +19,6 @@ pub enum Mode {
     Notes,
     Marks,
     Find,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IndexKind {
-    Chars,
-    Utf16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,16 +44,6 @@ pub struct Bookmark {
     pub href: String,
     pub offset: u32,
     pub label: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Hit {
-    pub page: u32,
-    pub href: String,
-    pub start: u32,
-    pub end: u32,
-    pub kind: IndexKind,
-    pub snippet: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -967,53 +954,6 @@ pub fn find_line(column: &Column) -> FindLine {
         ),
         retry: false,
     }
-}
-
-pub fn hits_in(text: &str, query: &str, page: u32, href: &str, kind: IndexKind) -> Vec<Hit> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Vec::new();
-    }
-    let mut hits = Vec::new();
-    let mut from = 0;
-    while let Some(at) = text[from..].find(query) {
-        let byte = from + at;
-        let prefix = &text[..byte];
-        let start_chars = prefix.chars().count() as u32;
-        let start_utf16 = prefix.encode_utf16().count() as u32;
-        let (start, end) = match kind {
-            IndexKind::Chars => (start_chars, start_chars + query.chars().count() as u32),
-            IndexKind::Utf16 => (
-                start_utf16,
-                start_utf16 + query.encode_utf16().count() as u32,
-            ),
-        };
-        hits.push(Hit {
-            page,
-            href: href.to_string(),
-            start,
-            end,
-            kind,
-            snippet: snippet(text, byte, query.len()),
-        });
-        let next = byte + query.len();
-        if next <= from {
-            break;
-        }
-        from = next;
-    }
-    hits
-}
-
-fn snippet(text: &str, byte: usize, query_len: usize) -> String {
-    let start = text[..byte].chars().rev().take(12).count();
-    let prefix_chars = text[..byte].chars().count();
-    let from = prefix_chars - start;
-    let query_chars = text[byte..byte + query_len].chars().count();
-    let take = from + query_chars + 12;
-    let mut out: String = text.chars().skip(from).take(take).collect();
-    out = out.replace(['\n', '\r', '\t'], " ");
-    out
 }
 
 /// The first bookmark or search jump fills an empty return slot.

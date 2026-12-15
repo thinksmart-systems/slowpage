@@ -60,7 +60,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nsh_base::text_view::text_view;
-use nsh_core::desktop::{MenuRole, TitleBarOptions, TitleBarStyle, WindowAttributes};
+use nsh_core::desktop::{MenuRole, WindowAttributes};
 use nsh_core::element::desktop::{set_application_menu, MenuItem};
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::platform::Os;
@@ -218,11 +218,8 @@ pub fn SpikeApp() -> impl IntoElement {
 }
 
 fn main_window_attributes() -> WindowAttributes {
-    let mut title_bar = TitleBarOptions::default();
-    title_bar.style = TitleBarStyle::Hidden;
-    title_bar.height = Some(px(chrome::TOP as f32));
     let mut attributes = WindowAttributes::default();
-    attributes.title_bar = Some(title_bar);
+    attributes.title_bar = Some(tokens::title_bar());
     attributes.transparent = Some(true);
     if launches_full() {
         attributes.min_size = Some(Some(crate::tokens::window_min()));

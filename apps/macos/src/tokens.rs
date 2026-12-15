@@ -2,6 +2,7 @@
 //! Paint reads these constants. A second copy of a size does not belong in a view.
 
 use nsh_core::color::rgba;
+use nsh_core::desktop::{TitleBarOptions, TitleBarStyle};
 use nsh_core::prelude::*;
 use nsh_core::BoxShadow;
 
@@ -121,13 +122,26 @@ pub const SEG_RADIUS: f32 = 16.0;
 /// Keep the traffic-light reservation across fades. Full screen uses the
 /// same outer gutter as the trailing controls, without a second set of lights.
 pub const TRAFFIC_INSET: f64 = 17.;
+pub const TRAFFIC_DIAMETER: f64 = 14.;
 pub const READER_CELL: f32 = SEG_PAD + SEG_BTN_W;
 pub fn leading_edge(fullscreen: bool) -> f64 {
     if fullscreen {
         16.
     } else {
-        2. * TRAFFIC_INSET + 2. * 23. + 14.
+        2. * TRAFFIC_INSET + 2. * 23. + TRAFFIC_DIAMETER
     }
+}
+
+pub fn title_bar() -> TitleBarOptions {
+    // NSH reapplies the windowed offset on resize and full-screen exit.
+    let mut bar = TitleBarOptions::default();
+    bar.style = TitleBarStyle::Hidden;
+    bar.height = Some(px(CHROME_H));
+    bar.controls_offset = Some(point(
+        px(TRAFFIC_INSET as f32),
+        px(chrome_top(TRAFFIC_DIAMETER as f32)),
+    ));
+    bar
 }
 
 pub const SEG_BTN_W: f32 = 32.0;
@@ -413,6 +427,17 @@ pub fn chip_shadows() -> Vec<BoxShadow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_lights_share_the_reader_axis_and_leave_equal_gutters() {
+        let bar = title_bar();
+        let offset = bar.controls_offset.unwrap();
+        let diameter = TRAFFIC_DIAMETER as f32;
+        assert_eq!(offset.y.0 + diameter / 2., chrome_center());
+        assert_eq!(bar.height.unwrap().0, CHROME_H);
+        let green_right = offset.x.0 + 2. * 23. + diameter;
+        assert_eq!(leading_edge(false) as f32 - green_right, offset.x.0);
+    }
 
     #[test]
     fn window_study_uses_five_covers_and_six_percent_gutters() {

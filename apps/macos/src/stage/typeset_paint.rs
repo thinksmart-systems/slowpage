@@ -165,7 +165,10 @@ impl State {
                                 &[font.as_ref() as &AnyObject, ink.as_ref() as &AnyObject],
                             );
                             NSString::from_str(&name.to_uppercase()).drawInRect_withAttributes(
-                                NSRect::new(NSPoint::new(left, y - 28.), NSSize::new(measure, 17.)),
+                                NSRect::new(
+                                    NSPoint::new(left, y - if scroll { 39. } else { 37. }),
+                                    NSSize::new(measure, 17.),
+                                ),
                                 Some(&attrs),
                             );
                         }

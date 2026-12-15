@@ -359,14 +359,11 @@ fn folio(
 ) -> nsh_core::element::View {
     let scroll = controls.prefs.get().mode == crate::layout::Mode::Scroll;
     let (span, spread) = controls.span.get();
-    let wide = width >= 480. && (scroll || spread);
     let extent = span.min(width - 44.).max(0.);
-    // Measure both sides together. Page numbers and percentages may change
-    // width while dragging, but the track must stay on the text column axis.
     let caption = if scroll {
         text_width(&left.get(), 12.)
             .ceil()
-            .clamp(42., if wide { 126. } else { 72. })
+            .min((extent * 0.3).min(126.))
     } else {
         0.
     };
@@ -419,7 +416,7 @@ fn folio(
             .items_center()
             .justify_center()
             .rounded(px(8.))
-            .px(px(6.))
+            .px(px(9.))
             .hover(|s| s.bg(wash(0.06)))
             .accessible(true)
             .role(AccessibilityRole::Button)
@@ -507,26 +504,15 @@ fn folio(
         .child(
             view()
                 .absolute()
-                .top(px(10.))
-                .left(move || px((rail - 8.) * current()))
-                .size(px(8.))
+                .top(px(10.5))
+                .left(move || px(rail * current() - 7.))
+                .size(px(7.))
                 .opacity(move || if over.get() { 1.0_f32 } else { 0.92_f32 })
                 .rounded(px(4.))
                 .bg(accent)
                 .pointer_events(PointerEvents::None),
         );
-    let slot = || {
-        view()
-            .w(px(side))
-            .h(px(28.))
-            .flex()
-            .flex_row()
-            .items_center()
-    };
-    let outer = wide && (spread || scroll);
-    let leading = if outer { slot() } else { slot().justify_end() };
-    let trailing = if outer { slot().justify_end() } else { slot() };
-    view()
+    let bar = view()
         .h(px(FOOTER_H))
         .w_full()
         .flex()
@@ -534,50 +520,52 @@ fn folio(
         .items_center()
         .justify_center()
         .pl(px(start))
-        .pr(px(end))
-        .gap(px(14.))
-        .child(leading.child(trigger))
+        .pr(px(end));
+    let label = text(move || right.get())
+        .text_size(px(12.))
+        .text_color(quiet());
+    if !spread && !scroll {
+        // Center the entire group, including the page button's hover insets.
+        return bar.gap(px(15.)).child(trigger).child(track).child(label);
+    }
+    let slot = |w| view().w(px(w)).h(px(28.)).flex().flex_row().items_center();
+    let gap = if scroll { 20. } else { 0. };
+    bar.gap(px(gap))
+        .child(slot(side).child(trigger))
         .child(track)
         .child(
-            trailing.px(px(6.)).child(
-                text(move || right.get())
-                    .text_size(px(12.))
-                    .text_color(quiet()),
-            ),
+            slot((extent - side - rail - 2. * gap).max(0.))
+                .justify_end()
+                .child(label),
         )
 }
 
+// Return the leading slot and rail widths. The scroll rail fills the space
+// between the chapter and percentage. Only facing pages center the rail.
 fn footer_columns(width: f32, extent: f32, spread: bool, scroll: bool, caption: f32) -> (f32, f32) {
-    // Include the six-point hover inset on both sides of the visible text.
-    let wide = width >= 480. && (spread || scroll);
-    let span = if wide { extent + 12. } else { width - 16. };
-    let rail = if wide && scroll {
-        span - 2. * (caption + 12. + 14.)
-    } else {
-        (width * 0.14).clamp(110., 202.).min(span - 248.)
+    if scroll {
+        let side = caption + 18.;
+        let percent = 20.;
+        return (side, (extent - side - 40. - percent).max(1.));
     }
-    .max(42.)
-    .floor();
-    let side = ((span - rail) / 2. - 14.).max(0.);
-    (if wide { side } else { side.min(118.) }, rail)
+    // The reference viewport includes a 26 pt surround on either side.
+    let rail = ((width + 52.) * 0.14)
+        .clamp(110., 202.)
+        .min((width - 254.).max(42.));
+    (if spread { (extent - rail) / 2. } else { 0. }, rail)
 }
 
 #[test]
-fn footer_rail_is_centered_and_fits_the_reader() {
+fn footer_tracks_follow_the_reading_layout() {
+    let (side, rail) = footer_columns(1308., 1074., true, false, 0.);
+    assert!((117. + side + rail / 2. - 654.).abs() < 0.01);
+    let (_, rail) = footer_columns(1308., 570., false, false, 0.);
+    assert!((rail - 190.4).abs() < 0.01);
+    let (side, rail) = footer_columns(1308., 608., false, true, 36.);
+    assert_eq!(350. + side + 20., 424.);
+    assert_eq!(350. + side + 20. + rail, 918.);
     for width in [318., 480., 640., 1308.] {
-        for (spread, scroll, caption) in [
-            (false, false, 0.),
-            (true, false, 0.),
-            (false, true, 42.),
-            (false, true, 126.),
-        ] {
-            let extent = (width - 52_f32).min(608.);
-            let (side, rail) = footer_columns(width, extent, spread, scroll, caption);
-            let total = 2. * side + rail + 28.;
-            assert!(rail >= 42. && total <= width);
-            if width >= 480. && (spread || scroll) {
-                assert!((total - 12. - extent).abs() < 0.01);
-            }
-        }
+        let (_, rail) = footer_columns(width, width - 52., false, false, 0.);
+        assert!(rail >= 42. && rail + 254. <= width);
     }
 }

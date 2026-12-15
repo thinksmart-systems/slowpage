@@ -1,6 +1,7 @@
 pub(super) struct Prepared {
     pub(super) starts: HashSet<usize>,
     pub(super) scroll: bool,
+    pub(super) paged: bool,
     pub(super) blocks: Vec<Block>,
     pub(super) cjk: bool,
     pub(super) trailing_anchors: Vec<String>,
@@ -15,6 +16,7 @@ pub(super) fn prepare(xhtml: &str, stylesheet: &str, font_size: Option<f32>) -> 
     Prepared {
         starts: HashSet::new(),
         scroll: false,
+        paged: false,
         blocks: parsed.blocks,
         cjk,
         trailing_anchors: parsed.trailing_anchors,
@@ -30,6 +32,29 @@ pub(super) struct Frame {
     pub(super) measure: f32,
     pub(super) width: f32,
     pub(super) height: f32,
+}
+
+impl Frame {
+    // Keep at least two lines of a paragraph together on either side of
+    // a page break. On very short pages prefer making forward progress.
+    pub(super) fn strands_line(
+        &self,
+        cursor: f32,
+        leading: f32,
+        line: usize,
+        total: usize,
+    ) -> bool {
+        let room = self.bottom - cursor;
+        let capacity = self.bottom - self.top;
+        if total < 2 || capacity < 2. * leading {
+            return false;
+        }
+        if line == 0 {
+            return room < 2. * leading
+                || (total == 3 && room < 3. * leading && capacity >= 3. * leading);
+        }
+        line >= 2 && total - line == 2 && room < 2. * leading
+    }
 }
 
 pub(super) fn frame_for(cjk: bool, measure: Option<f32>, page: Option<(f32, f32)>) -> Frame {
@@ -107,6 +132,7 @@ impl Typesetter {
         let size = input.font_size.unwrap_or(19.);
         let leading = (size * if prepared.cjk { 1.78 } else { 1.57 }).round();
         prepared.scroll = scroll;
+        prepared.paged = !scroll;
         for (i, block) in prepared.blocks.iter_mut().enumerate() {
             let mut pieces = block.chunks.iter().filter_map(|chunk| match chunk {
                 Chunk::Text(p) => Some(p),
@@ -128,14 +154,20 @@ impl Typesetter {
                 let paint = &mut block.paint;
                 paint.size = size * if scroll { 2. } else { 1.6 };
                 paint.leading = paint.size * 1.35;
-                paint.margin_top = if spread { size * 0.4 } else { size * 1.85 };
+                paint.margin_top = if spread {
+                    size * 0.4
+                } else if scroll {
+                    size * 2.08
+                } else {
+                    size * 1.45
+                };
                 paint.margin_bottom = paint.size
                     * if scroll {
                         1.6
                     } else if spread {
                         1.35
                     } else {
-                        1.05
+                        1.08
                     };
                 paint.indent = 0.;
                 paint.align = if spread { Align::Center } else { Align::Left };
@@ -156,8 +188,12 @@ impl Typesetter {
         frame.left = frame.width * 0.045;
         frame.measure = (frame.width - 2. * frame.left).max(1.);
         if !scroll && frame.height >= leading * 4. {
-            let rows = ((frame.height - 60.) / leading).floor().max(1.);
-            frame.top = ((frame.height - rows * leading) / 2.).floor();
+            // The native frame excludes 48 pt of chrome and a 54 pt folio.
+            // Reserve the remaining 12 + 2 pt and 14 pt at each text edge.
+            let rows = ((frame.height - 42.) / leading).floor().max(1.);
+            let slack = frame.height - rows * leading;
+            // Shift the line box to account for the ink above its baseline.
+            frame.top = (slack / 2.).floor() + 5. + (leading * 0.26).min(12.);
             frame.bottom = frame.top + rows * leading;
         }
         Ok(self.layout_prepared(&prepared, frame, input.tune, input.bold_word_starts))
@@ -234,6 +270,18 @@ impl ChapterLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn avoid_single_lines_on_either_side_of_a_page_break() {
+        let f = reader_frame(570., 690.);
+        let at = |room: f32| f.bottom - room * 34.;
+        assert!(f.strands_line(at(1.), 34., 0, 5));
+        assert!(f.strands_line(at(1.), 34., 2, 4));
+        assert!(f.strands_line(at(2.), 34., 0, 3));
+        assert!(!f.strands_line(at(2.), 34., 0, 4));
+        assert!(!f.strands_line(at(1.), 34., 0, 1));
+        assert!(!f.strands_line(at(1.), 34., 1, 3));
+    }
+
     #[test]
     fn reading_column_stays_centered_and_caps_long_lines() {
         for (width, height) in [(280., 430.), (500., 750.), (1600., 1200.)] {

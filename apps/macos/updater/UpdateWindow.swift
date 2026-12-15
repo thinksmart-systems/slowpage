@@ -111,7 +111,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
         render("正在检查更新…", "当前版本 \(current)  ·  \(source.title)")
         run { [self] in
             guard let (version, asset) = try await check(source, current: current) else {
-                render("没有更新的\(source.title)", "当前版本 \(current)", "完成") { [weak self] in self?.close() }
+                render("暂无可用更新", "当前版本 \(current)  ·  \(source.title)", "完成") { [weak self] in self?.close() }
                 return
             }
             let size = ByteCountFormatter.string(fromByteCount: asset.size, countStyle: .file)

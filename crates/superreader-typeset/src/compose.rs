@@ -98,10 +98,7 @@ impl Typesetter {
         let hyphen = Hyphenator::load();
         let mut shape_ms = 0.0;
         let mut break_ms = 0.0;
-        let mut pages = vec![Page {
-            heading_bottom: None,
-            lines: Vec::new(),
-        }];
+        let mut pages = vec![Page::default()];
         let mut cursor = frame.top;
         let mut gaps = Vec::new();
         let mut hyphenated = 0u32;
@@ -112,10 +109,7 @@ impl Typesetter {
         for (index, block) in prepared.blocks.iter().enumerate() {
             if prepared.starts.contains(&index) && pages.last().is_some_and(|p| !p.lines.is_empty())
             {
-                pages.push(Page {
-                    heading_bottom: None,
-                    lines: Vec::new(),
-                });
+                pages.push(Page::default());
                 cursor = frame.top;
             }
             let shape_at = Instant::now();
@@ -158,16 +152,15 @@ impl Typesetter {
                         span.paragraph_last = true;
                     }
                 }
-                for span in spans {
-                    let leading = block.paint.leading.max(block.paint.size);
+                let leading = block.paint.leading.max(block.paint.size);
+                let lines = spans.len();
+                for (line, span) in spans.into_iter().enumerate() {
                     if cursor > frame.top + 0.5
-                        && cursor + leading > frame.bottom
+                        && (cursor + leading > frame.bottom
+                            || (prepared.paged && frame.strands_line(cursor, leading, line, lines)))
                         && pages.last().is_some_and(|page| !page.lines.is_empty())
                     {
-                        pages.push(Page {
-                            heading_bottom: None,
-                            lines: Vec::new(),
-                        });
+                        pages.push(Page::default());
                         cursor = frame.top;
                     }
                     let baseline = cursor + block.paint.size * 0.8;
@@ -265,6 +258,7 @@ pub struct ChapterLayout {
     text: ChapterText,
 }
 
+#[derive(Default)]
 struct Page {
     heading_bottom: Option<f32>,
     lines: Vec<Line>,

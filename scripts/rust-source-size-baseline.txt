@@ -9,7 +9,7 @@ apps/macos/src/settings.rs 5660
 apps/macos/src/stage.rs 5536
 apps/macos/src/visit.rs 6551
 apps/macos/src/web.rs 1801
-crates/superreader-typeset/src/compose.rs 2079
+crates/superreader-typeset/src/compose.rs 2073
 spikes/library/src/column.rs 2255
 spikes/library/src/margin.rs 3626
 spikes/library/src/tests.rs 1486

@@ -183,7 +183,7 @@ impl Session {
         }
         let y = self.layout.line_band(index)?.0;
         let bottom = self.layout.heading_bottom(index)?;
-        Some((y, bottom + self.flow?.size * 1.1))
+        Some((y, bottom + self.flow?.size * 0.5))
     }
     pub fn text_span(&self) -> f32 {
         self.page_size().0 - self.leaf_size().0 * 0.09
@@ -202,7 +202,7 @@ impl Session {
         let (start, pages) = self.chapter_pages();
         let last = (start + self.columns() - 1).min(pages);
         let label = if self.columns() == 1 {
-            format!("本篇  {start} / {pages} 页")
+            format!("本篇　{start} / {pages} 页")
         } else if start == last {
             format!("{start} / {pages}")
         } else {

@@ -1,22 +1,18 @@
 # App shell
 
-This is the layout reference for the Slowpage window. Morris approved it on 2026-11-11. Every later shell change builds this form. The sequence of slices is in `docs/roadmap.md`.
+## Home and Library
 
-The library form's right region is the chat panel. The reading form's right region is the annotation margin. Those are different regions.
+Use the approved December 12 Window-04 study for the native window and the [brand master](../brand-and-website.md) for the final three-page mark. The December 15 decision removes the Library sidebar in all states. Reading retains its own contents and annotation controls.
 
-## Pictures
+- [Original covers](window-04-library.png) are the default.
+- [Slowpage Editions](window-04-editions.png) changes the presentation without rewriting a book.
+- [Text index](window-04-index.png) aligns row numbers, titles, authors, reading locations and arrows.
 
-![Approved library form, version B](approved-full-form.png)
+Empty Home centers only the mark, wordmark and **打开一本书**. Hover reveals the entire glass track. Activate anywhere on the track to slide the black arrow to the right and open the file picker. Reduce Motion skips the slide. Reduce Transparency uses a solid track. Apple Books import and recovery stay at the upper right without shifting the primary action.
 
-`approved-full-form.png` is the approved library form. Morris picked this text-row sidebar and rejected the icon rail.
+The Library fills the available window with white paper. The heading has a raised two-digit minimum count. Sorting sits above the rule. View, search and more actions stay in the toolbar. **更多** contains collections, notes, settings, sources and on-demand chat. Empty Library uses the index rows for Apple Books, calibre and folder import.
 
-![Rejected icon rail](rejected-icon-rail.png)
-
-`rejected-icon-rail.png` is the rejected alternative. Do not build it.
-
-![Region sketch, full form](sketch-full.png)
-
-`sketch-full.png` shows the full form's regions. The left column is the sidebar. The middle is the card. The right column is the chat panel.
+## Reading
 
 ![Region sketch, page and panel](sketch-page-panel.png)
 
@@ -26,21 +22,7 @@ The library form's right region is the chat panel. The reading form's right regi
 
 `sketch-page.png` shows immersive reading. The card meets the window edges.
 
-![Floating card reference](floating-card-ref.png)
-
-`floating-card-ref.png` is the floating-card reference. A light gray field holds one white card. No rule separates the side column from the card.
-
-The older shots in this folder, `bar-window.png`, `bar-lights.png`, `bar-fullscreen.png`, and `bar-window-main.png`, record the 2026-11-10 bar. They are not the approved shell.
-
-## Window
-
-The base is a light gray field in the macOS vibrancy style. The gray has no approved hex value. Match the field in `floating-card-ref.png` and in `approved-full-form.png`.
-
-The shell draws no divider between the sidebar and the card, between the card and the right region, or across those boundaries. A hairline there fails the shell.
-
-## Card
-
-One white card fills the area between the sidebar and the right region. The card is `#ffffff`. The corner radius is 12 points. The card is inset 6 points from the base on every side, including a side that meets the window because the sidebar or the right region is hidden. A soft shadow sits under the card. The shadow has no approved blur radius. Match the approved picture.
+In Page and panel the reading page is a white card with a 12 point radius, a 6 point inset and a soft shadow. The base uses light gray macOS vibrancy. The annotation margin shares that base.
 
 Immersive reading sets the inset to 0 and the corner radius to 0. The card meets every window edge. The gray field is not visible, including at the corners. Immersive reading draws no shadow.
 
@@ -50,11 +32,9 @@ The page box keeps its trim, the footer on the text measure, and the absence of 
 
 ## Forms
 
-The 2026-12-12 reading review changes the default columns and book entry. Earlier approvals and screenshots describe the expanded library. The separate passage-first home and personalized suggestions are design targets.
-
 | Form | When | Sidebar | Card | Right region | Inset |
 | --- | --- | --- | --- | --- | --- |
-| Full | Launch, and any time no book is open | Shown | Library | Optional chat panel | 6 points |
+| Full | Launch, and any time no book is open | None | Home or Library | Optional chat panel | 0 |
 | Page and panel | Annotation tools requested | Hidden | The page | Annotation margin | 6 points |
 | Immersive | Opening a book | Hidden | The page | Hidden | 0 |
 
@@ -132,19 +112,17 @@ A shell change does not invent an unset item. Pull request 29's connector is not
 
 ## Commands
 
-Launch opens Home unless the user opens a file. The first visit to a stocked library starts with the sidebar and conversation closed. Source setup keeps the sidebar open. Opening a book from the collection remembers the sidebar for the trip back.
+Launch opens Home unless the user opens a file. Switching to Library preserves the window and shows the same toolbar in an empty or populated collection.
 
 Opening a book from a cover, **继续阅读** or a file enters Immersive. The back control and the 28 point mode button follow the shared title fade. Command-[ and Back return directly to the library.
 
-Choosing **全部书籍** closes the book and returns to Full. The sidebar is shown, chat is closed and the card shows the library.
+Choosing **全部书籍** from a book returns to Library.
 
 Control-Command-I, written ⌃⌘I, the View menu item, and the window button toggle immersive reading while a book is open. They enter it when it is off, and they leave it when it is on. With no book open, the shortcut and the menu do nothing, and the button is not on screen. The button is a 28 point control, one slot to the left of the panel toggle. The pictures drew that toggle 6 points from the window edge. The live toggle's right inset is 16 points, so the button keeps a 6 point gap from the live toggle and does not move it. On a 1440 point window with the chrome top at 0, the button's left edge is 1362 and its top is 10, the same top as the panel toggle. The glyph is the IconMCP editor maximize outline at 16 points. The gray plate is the existing row wash at 0.07, and it is drawn only when the card has landed on the immersive frame. The seat does not move. In the settled immersive frame the button and its material share the title fade. The top 56 points reveal them. When fully hidden the button ignores pointer input. The menu and shortcut remain available. `docs/nsh.md` keeps the toolbar off, and checklist item 8 says this row is not an AppKit toolbar, so the shell does not install that toolbar.
 
-The card moves over 160 ms on the page glide's cosine, `(1 - cos(π · t / 160)) / 2`. The inset goes from 6 points to the window edge. The radius goes from 12 to 0. The native card fades the existing 0.5 point spread at 0.07 alpha, and that spread is gone at the immersive end. The two blur layers stay on the library card. A wide margin retreats with the card. A narrow margin slides off the right, and the page box does not shrink. The page keeps the frame and origin it left, and it refits once when the motion lands. A resize, fullscreen, or a cross of 818 during the motion keeps that frame and the layout key. The page refits when the motion lands. A return that finds the margin preference changed keeps the card on the rectangle it has reached, and the page keeps that departing frame until the return lands. The PDF bitmap is fitted to that frame and clipped to the moving card. The EPUB webview stays on that frame until the motion lands, so WebKit refits once. The webview is not masked to the shrinking card. The motion does not turn the page. A second toggle, or Escape, returns from the current rectangle. The return lasts the remaining distance times 160 ms, and it is never longer than 160 ms. Asking for the goal already in progress does not restart the clock. The command drops a held finger, a flying page, and the one queued page, and it does not write. A click or a swipe during the motion does not turn a page and does not write. An EPUB wheel uses that same gate. `spikeFollowEnd` answers `no` while the trip flag is set, and a lift already in flight does not seek after that flag clears. A key still turns. S4 is not done. The Mac window, `nsh test`, WebKit, and a real library were not run.
+The card moves over 160 ms on the page glide's cosine, `(1 - cos(π · t / 160)) / 2`. The inset goes from 6 points to the window edge. The radius goes from 12 to 0. The native card fades the existing 0.5 point spread at 0.07 alpha, and that spread is gone at the immersive end. A wide margin retreats with the card. A narrow margin slides off the right, and the page box does not shrink. The page keeps the frame and origin it left, and it refits once when the motion lands. A resize, fullscreen, or a cross of 818 during the motion keeps that frame and the layout key. The page refits when the motion lands. A return that finds the margin preference changed keeps the card on the rectangle it has reached, and the page keeps that departing frame until the return lands. The PDF bitmap is fitted to that frame and clipped to the moving card. The EPUB webview stays on that frame until the motion lands, so WebKit refits once. The webview is not masked to the shrinking card. The motion does not turn the page. A second toggle, or Escape, returns from the current rectangle. The return lasts the remaining distance times 160 ms, and it is never longer than 160 ms. Asking for the goal already in progress does not restart the clock. The command drops a held finger, a flying page, and the one queued page, and it does not write. A click or a swipe during the motion does not turn a page and does not write. An EPUB wheel uses that same gate. `spikeFollowEnd` answers `no` while the trip flag is set, and a lift already in flight does not seek after that flag clears. A key still turns. S4 is not done. The Mac window, `nsh test`, WebKit, and a real library were not run.
 
-Escape leaves immersive reading and does not enter it. Leaving returns to Page and panel. The sidebar stays hidden and the annotation margin is shown. The 6 point inset returns when the card lands. While the card is still away from Page and panel, Escape keeps the book. After the card has landed there, Escape, Command-[, and the back button leave the book and return to Full. Full is the library card. That check is in `docs/design/reading-interactions.md`.
-
-The sidebar toggle in Full hides or shows the sidebar. The card keeps the library. The chat panel does not change. The inset stays 6 points. Hiding the sidebar does not open a book.
+Escape leaves immersive reading and does not enter it. Leaving returns to Page and panel. The sidebar stays hidden and the annotation margin is shown. The 6 point inset returns when the card lands. While the card is still away from Page and panel, Escape keeps the book. After the card has landed there, Escape, Command-[, and the back button leave the book and return to Full. Full shows Library. That check is in `docs/design/reading-interactions.md`.
 
 The sidebar toggle in Page and panel hides or shows the sidebar. The page stays open. The annotation margin does not change. Showing the sidebar does not open the chat panel.
 
@@ -158,11 +136,11 @@ The panel toggle leaves with the margin. It is absent once the card has landed i
 
 When the sidebar is shown, its toggle sits on the sidebar's top row, and the toolbar does not repeat it. When the sidebar is hidden and immersive reading is off, that toggle is the toolbar contents control. Insert it only after the traffic lights are shown, 26 points after the zoom button, centered on that button. Inserting it while the lights are faded parks it on the minimize button.
 
-When the chat panel is hidden in Full, its toggle sits in the toolbar. When the panel is shown, the toggle sits on the panel header, and the toolbar does not repeat it.
+Open chat from **更多** and close it from the chat header.
 
-## Sidebar
+## Reading sidebar
 
-The sidebar is version B. It is 220 points wide. The width does not follow the window size. The rows are text rows. The rejected picture's icon rail is not a collapse state of this sidebar.
+The optional reading sidebar is 220 points wide.
 
 The top row holds the traffic lights and the sidebar toggle. The 2026-11-10 centering measurement sizes that row's left inset. The 220 point sidebar width stays fixed.
 
@@ -183,44 +161,20 @@ The selected row has a soft gray rounded highlight and a short orange rule at it
 
 Icons on the rows come from IconMCP. The parameters are outline, stroke 1.25, and radius 2. A selected row uses the solid variant. The colored dots on **书单** are dots, not icons.
 
-## Library card
+## Collection and resume behavior
 
-The window buttons, orange page mark, lowercase slowpage wordmark and navigation occupy one horizontal band. **续读** and **书库** share the center of the window. Leave room to drag between groups. When space is tight, hide the mark before it can collide with navigation. The library keeps navigation on the window centerline where it fits, then moves it away from adjacent controls. A smaller Home action takes its place in restricted space and during search. The wordmark moves into the sidebar when it opens. The reader has no masthead.
+The window buttons, orange page mark, lowercase slowpage wordmark and navigation occupy one horizontal band. **续读** and **书库** share the center of the window. Leave room to drag between groups. When space is tight, hide the mark before it can collide with navigation. The library keeps navigation on the window centerline where it fits, then moves it away from adjacent controls. A smaller Home action takes its place in restricted space and during search. The reader has no masthead.
 
 Home opens with a passage from a saved position. A leading folio and book details occupy roughly 27% of the text area. Below 850 points they move above the passage. A rule separates up to two other books from the main text. Selecting a book changes the excerpt in place. **继续阅读** opens it. The short display copy preserves the original wording. The complete saved passage remains available to assistive technology. A collection without saved passages offers books directly. An empty collection offers import.
 
-The library opens with chat closed and shows each file once. The earlier reference image with a separate **继续阅读** strip is historical. Returning to Home keeps the chosen passage. **下一本** is an explicit action. A page boundary never starts a recommendation.
+The library opens with chat closed and shows each file once. Returning to Home keeps the chosen passage. **下一本** is an explicit action. A page boundary never starts a recommendation.
 
 With both panels closed the inset and the main surface are the same white. The header gives the selection and book count. Search sits opposite the title when the sidebar is folded and the card has at least 530 points. Otherwise, the sidebar holds the field. The sort button shows the current order. Activating it reveals **最近**, **书名** and **作者** in place. Selecting an order folds it back without moving navigation. When the measured toolbar cannot fit Home, expanded sorting and the view selector together, the selector moves beside the title. **网格**, **书衣** and **列表** share this order for the lifetime of the window. Filtering, sorting, or changing the view returns to the top. An ordinary trip into a book and back keeps the filter and view. Sorting never rearranges Home.
 
-The grid fits each embedded image or PDF preview inside a 2 by 3 box without cropping or overprinting it. Aim for 142 to 168 points per cover on a wide shelf and 128 to 168 on a smaller shelf, allowing two 112-point covers in the narrowest window. Allow two lines for the title followed by the author and stored position when available. The optional jacket view uses sixteen original motifs, four ink combinations, twelve light and six dark paper colors, and two positions for the title. Title and author determine the design, independent of sort, filter or path. The image cache is shared across books and allocated lazily. It leaves the source file, metadata and cover cache intact. The text index uses row numbers and aligns positions and recent dates on wide windows. An EPUB page count belongs to a chapter. It cannot establish whole-book completion or percentage. No calibre writes.
-
-An empty `Catalog` still uses this card. The card offers Apple Books, calibre, and adding a folder as peers. None is a primary button. That empty state replaces the centered shelf buttons.
-
-Choosing **设置** shows settings in the card and stays in Full. The settings page is outside this spec.
+The grid fits each embedded image or PDF preview inside a 2 by 3 box without cropping or overprinting it. Aim for 142 to 168 points per cover on a wide shelf and 128 to 168 on a smaller shelf, allowing two 112-point covers in the narrowest window. Allow two lines for the title followed by the author and stored position when available. The optional jacket view uses sixteen original motifs, four ink combinations, twelve light and six dark paper colors, and two positions for the title. Title and author determine the design, independent of sort, filter or path. The image cache is shared across books and allocated lazily. It leaves the source file, metadata and cover cache intact. The text index aligns authors and positions on wide windows. An EPUB page count belongs to a chapter. It cannot establish whole-book completion or percentage. No calibre writes.
 
 ## Icons
 
 IconMCP is the only icon library. Outline, stroke 1.25, and radius 2. Solid is for a selected or active state only. The shell rasterizes each SVG at runtime with resvg, as `docs/design/north-star.md` describes.
 
 The sidebar toggle uses the list glyph already shipped for the contents control.
-
-## What S1 removes
-
-S1 removes three temporary paths. It does not repair them.
-
-- The Open button on an empty window.
-- The `open -a` and Finder Open With checks. S1 does not make those checks pass.
-- The bare shelf screen in `apps/macos/src/onboarding.rs`. That screen is a white window with **Drop a book to open it**, **Import from Apple Books**, **calibre library**, and **Folder** centered in it.
-
-`spikes/library` stays. `Catalog` is the store S2 draws. The checks in `.cursor/skills/verify-slowpage/features/library-shelf.md` describe the bare shelf. S1 deletes those checks with the screen. It does not retarget them at the new card.
-
-## Slices
-
-Each slice is a thin cut of this form. The order is fixed.
-
-1. S1 builds the gray base, the 220 point sidebar, the white card, and the chat panel frame, including empty states. It replaces the bare shelf window and removes the three paths above.
-2. S2 fills the card with the chosen collection view from `Catalog`.
-3. S3 builds Page and panel with the existing reader. The sidebar hides, the page is in the card, and the right region is the annotation margin. S3 waits on the items the annotation margin section still marks unset. The interaction checks are in `docs/design/reading-interactions.md`.
-4. S4 builds immersive reading.
-5. S5 polishes motion, upgrades the window base to `NSVisualEffectView` (`BehindWindow`, `NSAppearanceNameAqua`), upgrades floating reading HUD controls, `source_menu`, and the `< 818pt` covering drawer backdrop to macOS 26 `NSGlassEffectView` / `NSGlassEffectContainerView` (with `NSVisualEffectView` fallback on pre-Tahoe macOS while keeping `#FFFFFF` cards and paper opaque), and adds `Reduce Motion` / `Reduce Transparency` support (2026-11-24 decision). Night mode and a theme switch stay out, under the 2026-11-03 rule. Light and dark join S5 only if a later decision revises that rule.

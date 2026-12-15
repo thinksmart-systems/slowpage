@@ -1,8 +1,6 @@
-# Full-form tokens
+# Window measures
 
-The approved B mockup stylesheet is the source for these numbers. `apps/macos/src/tokens.rs` is the only place the shell reads them. The window in that stylesheet is 1440 by 900 points.
-
-The card in the stylesheet starts at the sidebar's right edge. The shell keeps a 6 point inset on every side of the card. `shell-card-inset` measures that gap, and `b-rows.png` shows the stylesheet's flush card. The inset stays.
+Use [Window-04](shell/spec.md) and the current brand master. The implementation reads `apps/macos/src/tokens.rs`. The 6 point card inset and 220 point side column belong to Page and panel only.
 
 ## Window
 
@@ -19,7 +17,7 @@ The card in the stylesheet starts at the sidebar's right edge. The shell keeps a
 | `.card` fill | `#fff` | `CARD` |
 | `.card` shadow | 0.5px ring, 1px/2px, 6px/20px | `card_shadows` |
 
-## Sidebar
+## Reading sidebar
 
 | CSS | Value | Rust |
 | --- | --- | --- |
@@ -41,54 +39,17 @@ The card in the stylesheet starts at the sidebar's right edge. The shell keeps a
 | `.side-foot` | height 31, gap 8, 13px `#6E6E73` | `FOOT_H`, `FOOT_GAP`, `BODY_SIZE`, `ICON` |
 | settings glyph | IconMCP `sliders` | row icon `sliders` |
 
-An empty **书单** group still shows its label. The headless check `shell-sidebar` reads that label. The fixture fills the three lists from the mockup when `SUPERREADER_FORM_FIXTURE=1`.
+## Library
 
-## Card header and shelf
+The minimum window is 578 × 528 points. The toolbar is 48 points high. The traffic-light center, brand, destination switcher and tools share one axis. Use measured traffic-light clearance. The book title and count align at the top. Search opens on demand in a separate input so typing preserves IME composition.
 
-| CSS | Value | Rust |
-| --- | --- | --- |
-| Window navigation | 132 by 32, active segment 63 by 26, wordmark 19, orange `#FF4D00` | `form/masthead.rs` |
-| `.card-tb` | height 40 in the stylesheet, pad 12, gap 6 | `TOOLBAR_H` is `CHROME_H - 2 * INSET` (36), `TOOLBAR_PX`, `TOOLBAR_GAP` |
-| `.ctl` | height 28, pad 8, gap 5, 12.5px `#6E6E73` | `TOOL_H`, `TOOL_PX`, `TOOL_GAP`, `TOOL_SIZE`, `ICON` |
-| sort / chevron | 15px, 11px | `SORT_ICON`, `CHEVRON_ICON` |
-| `.vseg` | pad 2, radius 14, button 28 by 22, radius 11 | `SEG_PAD`, `SEG_RADIUS`, `SEG_BTN_W`, `SEG_BTN_H`, `SEG_BTN_RADIUS` |
-| `.vseg` track | `rgba(0,0,0,.05)` | `SEG_ALPHA` |
-| `.vseg .on` shadow | 0.5px ring and 1px/2px | `seg_shadows` |
-| Body | Top 32, sides 40–120 | shelf_pad, CARD_PAD_TOP |
-| Collection heading | 39-point type, row 62 | H1_SIZE, TITLE_ROW_H |
-| Count | 13 points, regular | COUNT_SIZE, COUNT_WEIGHT |
-| Books | Top 36, column gap 42, caption 96, row gap 22 | SHELF_TOP, shelf_grid |
-| Cover | Original proportions within a 2:3 box, corner radius 2 | SHELF_RADIUS |
-| Title and author | Title 16 on 21, author 12.5 on 17 | SHELF_TITLE_SIZE, SHELF_META_SIZE |
+Content margins are 6% of available width, rounded to a point with a 40 point minimum. The heading starts 56 points below the toolbar, uses 52 point semibold type and a 15 point monospaced count. The heading row is 88 points tall. Below 720 points wide the title uses 34 points. Below 640 points tall the top gap contracts to 24 and the shelf gap to 20.
 
-The collection uses a 40-point inset on each side up to a card width of 888 points. Each margin takes 20 percent of the additional width until it reaches 120 points. The header, scroll content, and cover positions use the same inset.
-
-For the shelf, use the greatest column count that leaves 142 points per book once five such books fit. Below that, aim for 128 points and compress the last two columns down to 112 at the minimum. Keep 42 points between covers. At a content width of 808 points, five covers measure 128 by 192. At 648 points, four measure 130.5 by 195.75. At 266 points, two measure 112 by 168.
-
-The library minimum is 578 by 528. Its width includes a 220-point sidebar, two 6-point insets, two 40-point margins, and 266 points for two books. Its height accommodates the complete first row including the caption.
+The first cover starts 48 points below the rule. Five 2:3 covers share the standard desktop row with 30 point gaps. The grid adapts at compact and extra wide sizes. `spikes/library/src/shelf_grid.rs` drives rendering, hit testing, opening transitions and layout measurements. The index uses 92 point rows beginning at the rule.
 
 ## Alignment grid
 
-NSH centers the traffic lights in the hidden title bar. That bar is `CHROME_H` (48), so the chrome center is `CHROME_H / 2` (24) at every window size. `chrome_center` and `chrome_top` are the only vertical origins for that row.
-
-`chrome_row` takes one live input: whether the three traffic-light frames are visible, the measured bar, and the content view's top inset. A button counts as visible only when it is shown and its frame sits in the title-bar band. A fullscreen window parks the buttons outside that band, so the lights are hidden. The toggle's left edge is then `SIDE_PAD_X`, the same pad as the sidebar rows. While the lights are visible and the bar is wider than 8 points, the toggle's left edge is the measured bar. The header height is the inset plus the pad, the toggle, and the pad again. `SIDE_PAD_X` equals `TOGGLE_TOP`, so a hidden-light header stays 48 points tall when the inset is zero. A real inset in the title-bar band, and only when the layout is as tall as the window, moves the sidebar header, the library card, and the chat panel down together. `layout.json` records `lights`, `traffic_bar`, and `content_top`.
-
-The same center is the vertical middle of the sidebar top row (`TOP_ROW_H = CHROME_H`), the sidebar toggle (`TOGGLE_TOP = chrome_top(TOGGLE_SIZE)`), the chat header (`CHAT_HEAD_H = CHROME_H`), and the card toolbar. The card starts at `INSET` (6), so the toolbar height is `CHROME_H - 2 * INSET` (36) and its middle is `INSET + TOOLBAR_H / 2`, which is the light center. The stylesheet's 52-point rows and 40-point toolbar are the mockup; the shell does not use them, because they sit 2 points below the lights at every size.
-
-Horizontal edges share one pad:
-
-| Edge | Token |
-| --- | --- |
-| Sidebar rows, group labels, and the settings row | `SIDE_PAD_X` (10). A group label does not add `LABEL_PX` on top of that pad. |
-| Card content: shelf header, section labels, continue cards, shelf grid | `CARD_PAD_X` (40), measured from the card's left |
-| Chat header contents | `CHAT_PAD_X` (16), measured from the chat panel's left |
-| Card to the sidebar, the chat panel, and the window | `INSET` (6) |
-
-An icon and a label in one row share that row's vertical center. A pair on one baseline (the shelf title and its count, the chat name and its subtitle) shares the bottom of the line box. Repeated gaps stay on their tokens: the shelf column gap is 42, the shelf row gap is `SHELF_ROW_GAP` (28), and the continue gap is `CONTINUE_GAP` (16). The source menu clears the settings stack `SIDE_PAD_BOTTOM + ROW_H`, not a copy of the old 52-point row.
-
-`layout.json` records `chrome_center`, `inset`, `sidebar_pad_x`, `card_pad_x`, `chat_pad_x`, `window_corner`, `composer_inset`, `composer_pad`, `lights`, `traffic_bar`, and `content_top` with the frames. `shell-clip` checks those centers, edges, and gaps within 0.5 points at the minimum window, at 1440 by 900, and at full screen. While `lights` is false, the sidebar toggle's left edge is `sidebar_pad_x` and no chrome control sits on `traffic_bar`. The search field, the shelf title, and the first cover stay inside the visible window. Consecutive fullscreen frames of the same window size must not move those boxes, and the windowed frames after a return must match the frames from before. Measured traffic-light frames from `chrome.json` are included when that file is the same window.
-
-`WINDOW_CORNER` is `CARD_RADIUS + INSET` (18). It is the macOS window corner. The gray sidebar and the gray chat panel are the window base, so they meet the window edge. The pinned settings row and the composer card stay outside that corner. The library card keeps the 6-point inset on every side. Its own 12-point radius keeps the painted corner inside the window.
+The title, rule, first cover and index number share the leading gutter. The rule and final column share the trailing gutter. Center the switcher in the window where it fits. At narrower widths, hide the wordmark first and keep navigation clear of the system buttons. Chat takes 320 points on request from 678 points wide. Its composer stays inside the window corners.
 
 ## Chat
 

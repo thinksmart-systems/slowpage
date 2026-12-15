@@ -7,7 +7,7 @@ description: Records the approved Slowpage interface direction and requires agen
 
 Follow the design docs. This skill records the direction that is already approved. It does not invent a new look.
 
-The interface authority is the [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/). The product look is Apple Books, flat and minimal. The window base stays the light gray macOS vibrancy field in `docs/design/shell/spec.md`. Sidebar group labels stay small and gray, as that spec says. The card stays opaque white.
+Follow [Apple Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines/) for controls and interaction. Window-04 defines the Swiss editorial layout on macOS. Use the final orange three-page mark. Home and Library have no sidebar, floating card or gray surround. Keep reading controls independent.
 
 ## Read these first
 
@@ -15,7 +15,8 @@ Read these files before you change UI.
 
 - `docs/design/north-star.md`
 - `docs/design/shell/spec.md`
-- `docs/design/shell/approved-full-form.png`
+- `docs/design/shell/window-04-library.png`, `window-04-editions.png`, `window-04-index.png`
+- `docs/design/brand-and-website.md`
 - `docs/design/shell-tokens.md`
 - `docs/design/reading-interactions.md`
 - `CONTRIBUTING.md` Icons section
@@ -43,7 +44,7 @@ Do not add any of these.
 
 `docs/design/north-star.md` already forbids theme switching and night mode.
 
-Keep a shadow or a gradient that a design doc or `docs/design/shell/approved-full-form.png` already shows. Do not add one those sources do not show. The window field in that picture is lighter at the top than at the bottom.
+Keep a shadow or a gradient that a design doc or `docs/design/shell/window-04-library.png` already shows. Do not add one those sources do not show.
 
 ## Adaptive layout
 
@@ -51,13 +52,13 @@ No control, label, or page may clip or overflow its container.
 
 Do not size the window for one resolution only. Check the minimum that the design doc names for that form, a 1440 by 900 window, and full screen. `docs/design/shell-tokens.md` names the library minimum as 578 by 528. That number is not the reading window's minimum.
 
-A measure that a design doc fixes stays fixed. The sidebar width, the chat panel width, and the card inset are examples. Content that the docs say adapts must adapt.
+A measure that a design doc fixes stays fixed. The reading inset and chat width are examples. Content that the docs say adapts must adapt.
 
 ## Alignment
 
-Toolbar items share the traffic lights' vertical center. Sidebar, shelf, and chat edges and paddings sit on one grid. The design tokens define that grid. Icons and labels in a row share a vertical center or a text baseline. Repeated spacings are equal.
+Toolbar items share the traffic lights' vertical center. Shelf and chat edges and paddings sit on one grid. The design tokens define that grid. Icons and labels in a row share a vertical center or a text baseline. Repeated spacings are equal.
 
-The sidebar top-row inset is the traffic-light measurement in `docs/design/shell/spec.md`. Read it again when that spec says to. It is not a token. The other edges and paddings sit on the token grid.
+The reading sidebar top-row inset is the traffic-light measurement in `docs/design/shell/spec.md`. Read it again when that spec says to. It is not a token. The other edges and paddings sit on the token grid.
 
 The tolerance is 0.5 points. Automated bounding-box checks enforce it at the minimum window, at 1440 by 900, and at full screen. Visual review uses zoomed-in crops.
 
@@ -77,12 +78,12 @@ A trackpad swipe follows the finger, and the reader can cancel that swipe. Arrow
 
 1. Write the plan before you write UI code. Name each layout choice and each token. Name the design doc it comes from.
 2. Implement that plan.
-3. Compare real screenshots of the result with the approved mockup before you claim the change is done. The library mockup is `docs/design/shell/approved-full-form.png`. A reading interaction follows the completion standard in `docs/design/reading-interactions.md`. A run that did not happen stays not run, and it is not a pass.
+3. Compare real screenshots of the result with the approved mockup before you claim the change is done. The library mockup is `docs/design/shell/window-04-library.png`. A reading interaction follows the completion standard in `docs/design/reading-interactions.md`. A run that did not happen stays not run, and it is not a pass.
 
 ## Borrowed rules, and the override
 
 This file keeps two ideas from Anthropic's frontend-design skill. That skill is Apache-2.0. The upstream file is https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md. The anti-slop list in `Do not add` borrows four bans from that skill. The bans are identical rounded cards, decorative gradients, decorative shadows, and all-caps eyebrows. Process borrows the other idea. Plan first, then compare screenshots with the approved mockup. The IconMCP rule, the night-mode ban, and the system-font rule are Slowpage's.
 
-That same skill tells you to be distinctive, to avoid system fonts, and to take a bold aesthetic risk. Do not follow those three instructions. Slowpage uses system fonts and a quiet Apple-native design. The design docs win.
+That same skill tells you to be distinctive, to avoid system fonts, and to take a bold aesthetic risk. Do not follow those three instructions. Follow the approved Swiss composition and native macOS controls. The design docs win.
 
 `.cursor/skills/apple-design/SKILL.md` is vendored for its principles. Use the principles. Do not copy its web or CSS snippets. Slowpage is native AppKit through NSH, in Rust. When that skill and this file disagree, this file and the design docs win. A shadow, a gradient, or a night mode that this file, the design docs, and the approved picture do not show stays out.

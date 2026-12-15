@@ -102,33 +102,13 @@ The paper is Books-white `#ffffff`. There is no night mode. A dark window appear
 
 Attribution for IconMCP and each set in use is in `assets/icons/NOTICE`.
 
-## App shell (2026-11-11)
+## App shell
 
-Morris approved the shell on 2026-11-11, and it comes before any other feature. The layout reference is `docs/design/shell/spec.md`. The slices are S1 through S5, in that order, in the spec and in `docs/roadmap.md`.
-
-The window base is a light gray macOS vibrancy field. No divider sits between the sidebar, the card, and the right region.
-
-One white card fills the area between the sidebar and the right region. The radius is 12 points. The inset is 6 points on every side, with a soft shadow. Immersive reading sets the inset to 0, hides the gray field, and takes the card to the window edges.
-
-Full is the launch form. The sidebar is shown, the card is the library, and the right region is the chat panel. The chat panel is 320 points wide, open at launch, and sits on the gray base. Page and panel is the reading form. Opening a book hides the sidebar, puts the page in the card, and replaces the chat panel with the annotation margin. Immersive reading shows the card edge to edge.
-
-The annotation margin anchors each highlight, note, and agent response to the line it refers to, aligned with that line, and the notes move with the page. Asking about a selection adds one of those notes. The bottom input and the card rules are the 2026-11-10 hard requirement above. Which margin facts are approved is the annotation margin section of `docs/design/shell/spec.md`. The shell draws the approved column, cover, and control. It draws a stored note when that page has a line. Return in the existing bottom input saves a local note. There is still no edit or reply control, and the shell does not call an agent. S3 is not done.
-
-The sidebar is the version B text rows, 220 points wide. The icon rail is rejected. The traffic lights and the sidebar toggle share the top row.
-
-S1 removes the empty-window Open button, the `open -a` and Open With checks, and the bare shelf screen. It does not repair them. `spikes/library` stays.
+[Window-04](shell/spec.md) defines the native controls and Swiss editorial layout. Home and Library use edge-to-edge white paper without a sidebar. Library has a single collection and optional chat. The reading window has independent contents and annotation controls. Use the [brand master](brand-and-website.md) for the orange three-page mark and lowercase wordmark.
 
 ## Reading interactions (2026-11-17)
 
 Morris confirmed the reading-form interaction rule on 2026-11-17. S3, S4, and every slice after them get every interaction detail right. The checklist and the performance floors are in `docs/design/reading-interactions.md`. An item merges on the necessary cloud checks and an independent review. A GUI run, `nsh test`, or a Mac recording that did not happen stays not run, and it is not a pass.
-
-## Left bar measurement (2026-11-10)
-
-Until S1, the spike sizes the whole left bar from the traffic lights. `.cursor/skills/verify-slowpage/features/sidebar.md` scores that bar. The measured width is the zoom button's right edge plus the close button's left edge, after those frames are converted to window coordinates. The left gap is the close button's left edge. The right gap is that width minus the zoom button's right edge. The two gaps differ by at most 0.5 points. The width is read from AppKit after layout. It is not a hardcoded estimate. A resize does not change it. Read the buttons again when the window is created, when the toolbar style changes, when immersive reading starts or ends, and when the window enters or leaves full screen.
-
-The shell sidebar is 220 points wide. The same measurement sizes only the top row's left inset, and those two inset gaps differ by at most 0.5 points.
-
-Until S3, the spike centers the page in the area from the bar's right edge to the window's right edge. The book title stays centered on the full window. The toolbar title sits in the middle of the window, and the toolbar controls stay in a group just after the traffic lights. The shell puts the open book's page in the card. Below 818 points a shown margin covers the right side and the page box stays. At and above 818 a shown margin is the 240 point column and the page fits the card beside it. The gap that lines a card up with its line stays unset in `docs/design/shell/spec.md`.
 
 ## Decision log
 
@@ -155,12 +135,11 @@ Until S3, the spike centers the page in the area from the bar's right edge to th
 - 2026-11-03. The page box has a fixed ratio, centered and scaled uniformly. The choices are 32开 at 130 by 184 mm, paperback at 129 by 198 mm, and US Trade at 140 by 216 mm. A fixed-layout EPUB viewport and a PDF page box ignore that setting. Changing the trim repaginates a reflowable book and keeps the text anchor.
 - 2026-11-03. Default trim is paperback, picked by Morris. 32开 and US Trade stay in the menu. A missing settings file opens at the paperback ratio.
 - 2026-11-04. The reading window is the page. Traffic lights and the book title fade in at the top. The footer sits in the page's bottom margin, on the measure. Full screen scales the page with the type. The lights are the system buttons on an empty unified toolbar, so they match the current macOS window.
-- 2026-11-10. The left bar has a fixed width that centers the traffic lights. The width is the zoom button's right edge plus the close button's left edge, read from AppKit after layout. A resize does not change it. The 2026-11-11 shell keeps this measurement for the sidebar's top-row inset.
+- 2026-11-10. The left bar has a fixed width that centers the traffic lights. The width is the zoom button's right edge plus the close button's left edge, read from AppKit after layout. A resize does not change it. The reader uses this measurement for its contents control.
 - 2026-11-10. The reading-form right panel is the annotation margin in Annotation margin (hard requirement, 2026-11-10). Pull request 14's card, type size, connector, and drawer picks are in `docs/design/shell/spec.md`.
-- 2026-11-11. The app shell lands before any other feature. The layout reference is `docs/design/shell/spec.md`. Full shows the library and the chat panel. Page and panel shows the page and the annotation margin. Immersive reading shows the card edge to edge. Shell slices still do not embed alan.
 - 2026-11-20. Mochi conveyed Morris's choice at 15:49 Asia/Shanghai. The annotation margin section of `docs/design/shell/spec.md` records it. Items that section still marks unset stay unset. S3, S4, and checklist item 10 are not done.
 - 2026-11-20. Mochi conveyed Morris's choice at 16:03 Asia/Shanghai, after the open drawer, the threshold, and the state frames. The same section records it. The shell uses that layout. The margin has no note cards. A trackpad lift starts the 160 ms slide. Checklist item 3's finger-following animation stays open. S3, S4, and checklist item 10 are not done.
-- 2026-11-11. The sidebar is 220 points of text rows. Morris rejected the icon rail.
+- 2026-12-15. Home and Library have no sidebar, including first launch and import. The optional contents sidebar belongs only to the reader.
 - 2026-11-17. Reading-form interactions follow `docs/design/reading-interactions.md`. An item merges on the necessary cloud checks and an independent review. A run that did not happen stays not run, and it is not a pass.
 - 2026-11-20. Morris chose that an EPUB turn blocked at the first or last page of the open chapter eases back to that same column. The ease is at most 24 CSS pixels and at most 6 percent of the column width, over the existing 160 ms turn. The page number and the stored sentence stay. A contents choice, an in-book link, and a return still change chapters. PDF paging is unchanged. Checklist item 3 is not done. The page script has no reduce-motion switch, and this choice does not add one.
 - 2026-11-20. On the shell reading window the traffic lights and the book title share one alpha. The pointer in the top 56 points shows them. Leaving that band holds them for 400 ms, then fades them by a 0.25 step. A key, Space, a trackpad swipe, and an edge click do not show them. Losing the window key hides them. Opening another book sets the reading identity before the first status and cuts the fade. A real size change drops the pending delay on the next pump. The lights crossing half alpha does not. The measured button frames and the fullscreen reparent coordinates stay. Checklist item 8 is not done. NSH stays at 0.5.1, and the AppKit toolbar stays off.

@@ -93,8 +93,23 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
         action.frame = NSRect(x: 328, y: 18, width: 112, height: 32)
         cancel.keyEquivalent = "\u{1b}"
         cancel.action = #selector(close)
-        [mark, name, channel, rule, title, amount, progress].forEach { $0.autoresizingMask = [.minYMargin] }
-        [mark, name, channel, rule, title, detail, amount, progress, manual, cancel, action].forEach { body.addSubview($0) }
+        let selector: NSView
+        if #available(macOS 26.0, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            action.bezelStyle = .glass
+            cancel.bezelStyle = .glass
+            let glass = NSGlassEffectView(frame: channel.frame)
+            glass.cornerRadius = glass.bounds.height / 2
+            channel.frame = glass.bounds.insetBy(dx: 3, dy: 3)
+            channel.autoresizingMask = [.width, .height]
+            let group = NSView(frame: glass.bounds)
+            group.addSubview(channel)
+            glass.contentView = group
+            selector = glass
+        } else {
+            selector = channel
+        }
+        [mark, name, selector, rule, title, amount, progress].forEach { $0.autoresizingMask = [.minYMargin] }
+        [mark, name, selector, rule, title, detail, amount, progress, manual, cancel, action].forEach { body.addSubview($0) }
     }
     func show() {
         window.center()

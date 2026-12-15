@@ -83,7 +83,7 @@ impl Next {
         self.generation.update(|id| *id = id.wrapping_add(1));
         self.state.set(ResultState::Idle);
     }
-    fn close(&self) {
+    pub(super) fn close(&self) {
         self.clear();
         self.active.set(false);
         self.question.set(String::new());
@@ -106,7 +106,11 @@ fn option(title: &'static str, selected: bool) -> nsh_core::element::View {
         } else {
             transparent_black()
         })
-        .hover(|style| style.bg(wash(0.065)))
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .hover(move |style| style.bg(wash(if selected { 0.13 } else { 0.06 })))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
         .active(|s| s.opacity(0.7))
         .child(
             text(title)
@@ -371,6 +375,9 @@ pub(super) fn screen(
                 .bg(wash(0.045))
                 .text_size(px(15.0))
                 .text_color(ink())
+                .accessible(true)
+                .label("选书偏好")
+                .focus_visible(masthead::focus_ring)
                 .placeholder("最近在想什么？也可以留空")
                 .value(move || question.get())
                 .on_change(move |s: &str| question.set(s.into()));

@@ -37,6 +37,7 @@ pub(super) fn search_field(query: Signal<String>) -> AnyElement {
         .h(px(t::SEARCH_H))
         .rounded(px(t::SEARCH_RADIUS))
         .bg(wash(t::SEARCH_ALPHA))
+        .focus_within(masthead::focus_ring)
         .px(px(t::SEARCH_PAD_X))
         .flex()
         .flex_row()
@@ -47,7 +48,7 @@ pub(super) fn search_field(query: Signal<String>) -> AnyElement {
         .into_element()
 }
 
-/// Keep the current filter visible and reversible even with the sidebar folded.
+/// Keep the current query and clear action beside the heading.
 pub(super) fn filter_bar(query: Signal<String>) -> AnyElement {
     let clear = view()
         .h(px(t::TOOL_H))
@@ -56,7 +57,12 @@ pub(super) fn filter_bar(query: Signal<String>) -> AnyElement {
         .flex_shrink(0.0)
         .flex()
         .justify_center()
+        .items_center()
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
         .bg(wash(t::ROW_ON_ALPHA))
+        .hover(|s| s.bg(wash(0.13)))
+        .active(|s| s.opacity(0.62))
         .child(line!(
             "清除搜索",
             t::TOOL_SIZE,
@@ -127,14 +133,6 @@ pub(super) fn empty_message(id: &SelectId, filtering: bool) -> AnyElement {
         .into_element()
 }
 
-pub(super) fn toolbar_right(placed: &Placement) -> f32 {
-    if placed.chat.is_some() {
-        t::TOOLBAR_PX
-    } else {
-        t::CHAT_PAD_X + t::TOGGLE_SIZE + t::TOOLBAR_GAP - t::INSET as f32
-    }
-}
-
 pub(super) fn inactive() -> AccessibilityState {
     AccessibilityState {
         disabled: true,
@@ -142,164 +140,508 @@ pub(super) fn inactive() -> AccessibilityState {
     }
 }
 
-pub(super) fn card_header(
-    library: &LibraryIn,
+pub(super) fn surface(
     placed: &Placement,
-    modes_by_title: bool,
+    library: &LibraryIn,
+    query: Signal<String>,
+    list: bool,
+    on_peer: impl Fn(Peer) + Clone + 'static,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
-    let reserve = gallery::search_width(placed);
-    let collection = library.selected == SelectId::AllBooks && !library.covers.is_empty();
-    let title = if collection {
-        "书库".into()
+    let CardBox::Placed { rect, .. } = placed.card;
+    let mut page = view()
+        .absolute()
+        .left(px(rect.x as f32))
+        .top(px(rect.y as f32))
+        .w(px(rect.w as f32))
+        .h(px(rect.h as f32))
+        .bg(rgb(t::CARD).to_hsla())
+        .overflow_hidden()
+        .flex()
+        .flex_col();
+    let Some(browse) = use_context::<gallery::Browse>() else {
+        return page.into_element();
+    };
+    let pad = t::shelf_pad(rect.w as f32);
+    let filtering = !query.get().trim().is_empty();
+    let stocked = placed.face == CardFace::Grid && library.selected != SelectId::Notes;
+    page = page.child(toolbar(placed, query, browse, stocked)).child(
+        view()
+            .w_full()
+            .px(px(pad))
+            .pt(px(t::shelf_heading_pad(rect.h as f32)))
+            .flex_shrink(0.)
+            .child(heading(library, browse, stocked, query, rect.w as f32)),
+    );
+    let inset = |child| view().px(px(pad)).w_full().child(child).into_element();
+    let content = match placed.face {
+        CardFace::EmptyPeers => inset(sources(on_peer, rect.w >= 500.)),
+        CardFace::Grid if library.selected == SelectId::Notes => view()
+            .flex_1()
+            .px(px(pad))
+            .child(notebook::list(library, &query.get(), on_open))
+            .into_element(),
+        CardFace::Grid if library.covers.is_empty() => empty_message(&library.selected, filtering),
+        CardFace::Grid => gallery::viewport(library, rect, list, on_open),
+        CardFace::Placeholder => empty_message(&library.selected, false),
+        CardFace::Page => return view().into_element(),
+    };
+    page = page.child(content);
+    if let Some(message) = &library.notice {
+        page = page.child(
+            view()
+                .absolute()
+                .bottom(px(18.))
+                .left(px(pad))
+                .right(px(pad))
+                .bg(rgb(t::CARD).to_hsla())
+                .py(px(6.))
+                .child(
+                    text(message.clone())
+                        .text_size(px(t::BODY_SIZE))
+                        .text_color(icon_ink())
+                        .number_of_lines(2)
+                        .accessible(true)
+                        .label(message.clone()),
+                ),
+        );
+    }
+    page.into_element()
+}
+
+pub(super) fn title_size(width: f32) -> f32 {
+    if width < 720. {
+        34.
+    } else {
+        52.
+    }
+}
+
+fn heading(
+    library: &LibraryIn,
+    browse: gallery::Browse,
+    stocked: bool,
+    query: Signal<String>,
+    width: f32,
+) -> AnyElement {
+    let all = library.selected == SelectId::AllBooks;
+    let title = if all {
+        "书库".to_owned()
     } else {
         selected_title(&library.selected)
     };
+    let size = title_size(width);
+    remember_font(&title, size, FontWeight::SEMIBOLD);
     let mut row = view()
+        .w_full()
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(14.0))
-        .pr(px(if reserve > 0.0 { reserve + 14.0 } else { 0.0 }))
+        .gap(px(12.))
         .child(
-            view().min_w(px(0.)).flex_shrink(1.).child(
+            view().flex_shrink(1.).min_w(px(0.)).child(
                 text(title)
-                    .accessible(true)
-                    .label(selected_title(&library.selected))
-                    .text_size(px(t::H1_SIZE))
-                    .font_weight(t::H1_WEIGHT)
+                    .text_size(px(size))
+                    .line_height(px(size * 1.25))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink())
-                    .line_height(px(t::H1_SIZE * 1.28))
-                    .truncate(),
+                    .truncate()
+                    .accessible(true)
+                    .label(selected_title(&library.selected)),
             ),
         );
-    if !matches!(
-        library.selected,
-        SelectId::Notes | SelectId::Settings | SelectId::Want
-    ) {
-        let label = format!("{} 本", library.book_count);
-        remember_font(&label, t::COUNT_SIZE, t::COUNT_WEIGHT);
+    if all || (stocked && library.selected != SelectId::Want) {
+        let count = format!("{:02}", library.book_count);
+        remember_font(&count, 15., FontWeight::NORMAL);
         row = row.child(
-            view()
-                .pb(px(if collection { 19. } else { 0. }))
-                .flex_shrink(0.0)
-                .child(line!(
-                    label,
-                    t::COUNT_SIZE,
-                    t::COUNT_WEIGHT,
-                    icon_ink(),
-                    0.0
-                )),
+            view().pb(px(size * 0.67)).child(
+                text(count)
+                    .text_size(px(15.))
+                    .font_family(SharedString::from("Menlo"))
+                    .text_color(ink())
+                    .accessible(true)
+                    .label(format!("{} 本", library.book_count)),
+            ),
         );
     }
-    if modes_by_title {
-        if let Some(browse) = use_context::<gallery::Browse>() {
-            row = row
-                .child(view().flex_1().min_w(px(0.)))
-                .child(gallery::controls(browse, true));
-        }
+    row = row.child(view().flex_1().min_w(px(0.)));
+    if !query.get().trim().is_empty() {
+        row = row.child(filter_bar(query));
+    } else if stocked {
+        row = row.child(
+            view()
+                .pt(px(size * 0.5))
+                .child(gallery::controls(browse, false)),
+        );
     }
     view()
         .w_full()
         .h(px(t::TITLE_ROW_H))
-        .flex_shrink(0.0)
         .flex()
         .flex_col()
         .child(row)
         .child(view().flex_1())
-        .child(view().w_full().h(px(1.0)).bg(wash(0.23)))
+        .child(view().w_full().h(px(1.)).bg(wash(0.55)))
         .into_element()
 }
 
-const MODES_W: f32 = t::SEG_PAD * 2. + gallery::MODE_COUNT * t::SEG_BTN_W;
-
-fn toolbar_left(placed: &Placement) -> f32 {
-    if placed.sidebar.is_none() {
-        t::chrome_row(placed.chrome).toggle_x + t::TOGGLE_SIZE + t::TOOLBAR_GAP
-    } else {
-        t::TOOLBAR_PX
-    }
+fn tool(
+    label: &'static str,
+    expanded: bool,
+    icon: AnyElement,
+    press: impl Fn() + 'static,
+) -> AnyElement {
+    view()
+        .size(px(30.))
+        .rounded(px(15.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(label)
+        .accessibility_state(AccessibilityState {
+            expanded: Some(expanded),
+            has_popup: label == "更多",
+            ..Default::default()
+        })
+        .bg(wash(if expanded { 0.1 } else { 0. }))
+        .tooltip(text(match (label, expanded) {
+            ("搜索书库", true) => "关闭搜索  Esc",
+            ("搜索书库", false) => "搜索书库  ⌘F",
+            (_, true) => "收起菜单  Esc",
+            _ => label,
+        }))
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .hover(move |s| s.bg(wash(if expanded { 0.13 } else { 0.06 })))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
+        .active(|s| s.opacity(0.55))
+        .on_press(press)
+        .child(icon)
+        .into_element()
 }
 
-// Reserve a padded Home button and all three gaps, even while sort is folded.
-pub(super) fn modes_by_title(placed: &Placement) -> bool {
-    let CardBox::Placed { rect, .. } = placed.card;
-    let available = rect.w as f32 - toolbar_left(placed) - toolbar_right(placed);
-    available < 56. + 3. * t::TOOLBAR_GAP + gallery::OPEN_W + MODES_W
-}
+pub(super) const VIEW_TRAILING: f32 = 82.;
 
-fn navigation_limits(left: f32, right: f32) -> Option<(f32, f32)> {
-    let half = masthead::WIDTH * 0.5;
-    let min = left + half + 10.;
-    let max = right - MODES_W - t::TOOLBAR_GAP - gallery::OPEN_W - half - 10.;
-    (min <= max).then_some((min, max))
-}
-
-pub(super) fn card_toolbar(
+fn toolbar(
     placed: &Placement,
     query: Signal<String>,
-    filtering: bool,
-    full: bool,
-    modes_by_title: bool,
+    browse: gallery::Browse,
+    stocked: bool,
 ) -> AnyElement {
-    let leading = toolbar_left(placed);
-    let mut bar = view()
-        .h(px(t::TOOLBAR_H))
-        .pl(px(leading))
-        .pr(px(toolbar_right(placed)))
-        .gap(px(t::TOOLBAR_GAP))
-        .flex()
-        .flex_row()
-        .items_center();
-    let Some(browse) = use_context::<gallery::Browse>() else {
-        return bar.into_element();
-    };
     let CardBox::Placed { rect, .. } = placed.card;
     let width = rect.w as f32;
-    // Reserve the full expanded sort strip so choosing a key never moves navigation.
-    let limits = navigation_limits(leading, width - toolbar_right(placed));
-    let window_right = placed
+    let leading = t::chrome_row(placed.chrome).toggle_x + 8.;
+    let mut bar = view()
+        .w_full()
+        .h(px(t::TOOLBAR_H))
+        .flex_shrink(0.)
+        .pl(px(leading))
+        .pr(px(12.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(10.));
+    let Some(home) = use_context::<home::Home>() else {
+        return bar.into_element();
+    };
+    let go = move || {
+        browse.tools.set(false);
+        browse.sorting.set(false);
+        query.set(String::new());
+        browse.selected.set(SelectId::AllBooks);
+        home.focus_search.set(false);
+        home.shown.set(true);
+    };
+    let center = placed
         .chat
-        .map_or(rect.x + rect.w + INSET, |panel| panel.x + panel.w);
-    let center = limits
-        .filter(|_| !filtering)
-        .map(|(min, max)| ((window_right * 0.5 - rect.x) as f32).clamp(min, max));
-    if let Some(home) = use_context::<home::Home>() {
-        let reset = query;
-        let show = move || {
-            browse.sorting.set(false);
-            reset.set(String::new());
-            browse.selected.set(SelectId::AllBooks);
-            home.focus_search.set(false);
-            home.shown.set(true);
-        };
-        if let Some(axis) = center {
-            if placed.sidebar.is_none() && axis - masthead::WIDTH / 2. - leading > 112. {
-                bar = bar.child(masthead::brand(17.));
-            }
-            bar = bar.child(masthead::switcher(
-                axis,
-                (t::TOOLBAR_H - 32.) * 0.5,
-                false,
-                show,
-            ));
+        .map_or(width / 2., |chat| ((chat.x + chat.w) / 2.) as f32);
+    let cap = width - (if stocked { 180. } else { 84. }) - masthead::WIDTH / 2.;
+    if cap >= leading + masthead::WIDTH / 2. {
+        let axis = center.min(cap);
+        if axis - masthead::WIDTH / 2. > leading + 120. {
+            bar = bar.child(masthead::brand(19.));
+        }
+        bar = bar.child(masthead::switcher(
+            axis,
+            (t::TOOLBAR_H - 32.) / 2.,
+            false,
+            go,
+        ));
+    } else {
+        bar = bar.child(home::button("首页", false, go));
+    }
+    bar = bar.child(view().flex_1().min_w(px(0.)));
+    if stocked {
+        bar = bar.child(gallery::controls(browse, true));
+    }
+    let actions = view()
+        .flex()
+        .flex_row()
+        .items_center()
+        .rounded(px(16.))
+        .bg(wash(0.04));
+    let actions = if crate::material::glass_runtime() && !crate::material::reduce_transparency() {
+        actions.glass_effect(crate::material::glass())
+    } else {
+        actions
+    };
+    let actions = actions
+        .child(tool(
+            "搜索书库",
+            home.focus_search.get(),
+            glyph_box("search", false, 16., None),
+            move || {
+                browse.tools.set(false);
+                browse.sorting.set(false);
+                home.focus_search.set(!home.focus_search.get_untracked());
+                query.set(String::new());
+            },
+        ))
+        .child(tool(
+            "更多",
+            browse.tools.get(),
+            text("…")
+                .text_size(px(16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(ink())
+                .into_element(),
+            move || {
+                browse.sorting.set(false);
+                browse.tools.set(!browse.tools.get_untracked());
+            },
+        ));
+    bar.child(actions).into_element()
+}
+
+pub(super) fn tools(
+    placed: &Placement,
+    browse: gallery::Browse,
+    form: Signal<Form>,
+    stage: Option<ElementRef>,
+    peer: impl Fn(Peer) + Clone + 'static,
+) -> AnyElement {
+    let CardBox::Placed { rect, .. } = placed.card;
+    let close = move || browse.tools.set(false);
+    let mut menu = view()
+        .absolute()
+        .top(px(rect.y as f32 + t::TOOLBAR_H))
+        .left(px((rect.x + rect.w) as f32 - 244.))
+        .w(px(232.))
+        .p(px(8.))
+        .rounded(px(14.))
+        .bg(rgb(t::CARD).to_hsla())
+        .shadow(t::card_shadows())
+        .flex()
+        .flex_col()
+        .gap(px(2.));
+    let mut items = scroll()
+        .w_full()
+        .max_h(px((rect.h as f32 - 134.).max(120.)))
+        .scrollable(true)
+        .flex()
+        .flex_col();
+    for row in &placed.rows {
+        let label = row.label.clone();
+        if row.id == SelectId::AddSource {
+            continue;
+        }
+        if matches!(row.id, SelectId::Source(_)) {
+            items = items.child(
+                view().px(px(10.)).py(px(5.)).child(
+                    text(format!("{}  ·  {}", label, row.count.unwrap_or_default()))
+                        .text_size(px(12.))
+                        .text_color(icon_ink()),
+                ),
+            );
+            continue;
+        }
+        let id = row.id.clone();
+        let key = crate::shelf::select_id_value(&id);
+        let mut choice = view()
+            .w_full()
+            .h(px(29.))
+            .px(px(10.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(8.))
+            .rounded(px(6.))
+            .focusable(true)
+            .transition_colors()
+            .duration(masthead::feedback_ms())
+            .hover(|s| s.bg(wash(0.09)))
+            .active(|s| s.opacity(0.62))
+            .focus_visible(masthead::focus_ring)
+            .child(row_mark(row))
+            .child(text(label.clone()).text_size(px(13.)).text_color(ink()));
+        if row.selected {
+            choice = choice.bg(wash(0.05));
+        }
+        if let Some(tabs) = nsh_ui_sdk::use_part::<nsh_ui_sdk::TabsParts>("library-section") {
+            choice = tabs.bind_trigger_with_test_id(choice, key, label);
         } else {
-            bar = bar.child(home::button("首页", false, show));
+            choice = choice.accessible(true).label(label);
         }
+        items = items.child(choice.on_press(move || {
+            close();
+            browse.selected.set(id.clone());
+        }));
     }
-    if filtering {
-        return bar
-            .child(view().flex_1().min_w(px(0.0)))
-            .child(filter_bar(query))
-            .into_element();
+    menu = menu
+        .child(items)
+        .child(view().h(px(1.)).w_full().bg(wash(0.14)));
+    let mut actions = view()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .child(text("添加来源").text_size(px(12.)).text_color(icon_ink()));
+    if placed.chat.is_none() {
+        let fits = t::chat_fits(rect.w as f32);
+        actions = actions.child(
+            view()
+                .h(px(28.))
+                .px(px(5.))
+                .rounded(px(6.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .accessible(true)
+                .label("对话")
+                .role(AccessibilityRole::Button)
+                .tooltip(text(if fits {
+                    "打开阅读对话"
+                } else {
+                    "放宽窗口以显示对话"
+                }))
+                .accessibility_state(AccessibilityState {
+                    disabled: !fits,
+                    ..Default::default()
+                })
+                .disabled(!fits)
+                .focusable(fits)
+                .focus_visible(masthead::focus_ring)
+                .hover(|s| s.bg(wash(0.06)))
+                .active(|s| s.opacity(0.6))
+                .on_press(move || {
+                    if !fits {
+                        return;
+                    }
+                    close();
+                    form.set(commit_chat(form.get_untracked(), true, fits));
+                    if let Some(stage) = &stage {
+                        stage.command("chat", serde_json::json!(null));
+                    }
+                })
+                .child(text("与 Alan 对话").text_size(px(12.)).text_color(if fits {
+                    ink()
+                } else {
+                    quiet()
+                })),
+        );
     }
-    bar = bar.child(view().flex_1().min_w(px(0.0)));
-    if full {
-        bar = bar.child(gallery::controls(browse, false));
-        if !modes_by_title {
-            bar = bar.child(gallery::controls(browse, true));
-        }
+    menu = menu.child(actions.h(px(28.)));
+    if importing() {
+        return tools_layer(menu.child(import_status()), close);
     }
-    bar.into_element()
+    let mut sources = view().flex().flex_row().items_center().justify_between();
+    for (label, _, source) in SOURCES {
+        let choose = peer.clone();
+        sources = sources.child(
+            view()
+                .h(px(28.))
+                .px(px(4.))
+                .rounded(px(6.))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(label)
+                .focusable(true)
+                .focus_visible(masthead::focus_ring)
+                .hover(|s| s.bg(wash(0.06)))
+                .active(|s| s.opacity(0.6))
+                .on_press(move || {
+                    close();
+                    choose(source);
+                })
+                .child(text(label).text_size(px(12.)).text_color(ink())),
+        );
+    }
+    tools_layer(menu.child(sources), close)
+}
+
+fn importing() -> bool {
+    use_context::<home::Home>().is_some_and(|home| home.pending.get())
+}
+
+fn import_status() -> AnyElement {
+    view()
+        .h(px(28.))
+        .flex()
+        .items_center()
+        .accessible(true)
+        .label("正在整理书籍…")
+        .accessibility_state(AccessibilityState {
+            busy: true,
+            ..Default::default()
+        })
+        .child(
+            text("正在整理书籍…")
+                .text_size(px(13.))
+                .text_color(icon_ink()),
+        )
+        .into_element()
+}
+
+fn tools_layer(menu: nsh_core::element::View, close: impl Fn() + 'static) -> AnyElement {
+    view()
+        .absolute()
+        .inset(px(0.))
+        .child(view().absolute().inset(px(0.)).on_press(close))
+        .child(menu)
+        .into_element()
+}
+
+fn sources(peer: impl Fn(Peer) + Clone + 'static, wide: bool) -> AnyElement {
+    if importing() {
+        return import_status();
+    }
+    let mut rows = view().w_full().flex().flex_col();
+    for (i, (name, _, source)) in SOURCES.into_iter().enumerate() {
+        let choose = peer.clone();
+        let hint = match source {
+            Peer::AppleBooks => "导入已下载的图书",
+            Peer::Calibre => "从本机书库导入",
+            Peer::AddFolder => "EPUB / PDF",
+        };
+        rows = rows.child(gallery::index_row(
+            view()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(name)
+                .focusable(true)
+                .focus_visible(masthead::focus_ring)
+                .hover(|s| s.bg(wash(0.03)))
+                .active(|s| s.opacity(0.58))
+                .transition_colors()
+                .duration(masthead::feedback_ms())
+                .on_press(move || choose(source)),
+            i,
+            name,
+            hint,
+            None,
+            wide,
+        ));
+    }
+    rows.into_element()
 }
 
 pub(super) fn coverless(card: &CoverCard) -> bool {

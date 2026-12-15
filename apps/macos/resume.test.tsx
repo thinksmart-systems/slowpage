@@ -35,10 +35,11 @@ test("notes are private until requested, searchable, and reopen their own book",
   await app.waitFor("text:The first saved line.", {timeout: 20000});
   await app.press("书库");
   expect(app.texts().join("|")).not.toContain("高亮与笔记");
-  await app.press("侧边栏");
+  await app.press("更多");
   await app.press("高亮与笔记");
   await app.waitFor("text:Private sample");
   expect(app.texts().join("\n")).not.toContain("Never show");
+  await app.press("搜索书库");
   await app.type("text:搜索书名、作者", "Private");
   await app.waitFor("text:Original example");
   await app.press("回到原文，Field Guide   ·   第 1 页");
@@ -50,7 +51,7 @@ test("library sort survives filters and leaves the Home passage alone", async ()
   const app = await open(".", { platform: "macos", width: 578, height: 528 });
   await app.waitFor("text:The first saved line.", {timeout: 20000});
   await app.press("书库");
-  await app.waitFor("text:3 本");
+  await app.waitFor("text:03");
   const titles = () => app.texts().filter((t, i, all) =>
     ["Field Guide", "Folder Book", "Plain Essay"].includes(t) && all[i + 2] !== t
   ).join("|");
@@ -66,11 +67,12 @@ test("library sort survives filters and leaves the Home passage alone", async ()
   await app.press("id:shelf-sort");
   await app.press("id:shelf-order.author");
   expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
+  await app.press("搜索书库");
   await app.type("text:搜索书名、作者", "Field");
   expect(titles()).toBe("Field Guide");
   await app.press("清除搜索");
   expect(titles()).toBe("Folder Book|Field Guide|Plain Essay");
-  await app.press("侧边栏");
+  await app.press("更多");
   await app.press("id:library-section.pdf");
   expect(titles()).toBe("Field Guide");
   await app.press("首页");
@@ -87,26 +89,26 @@ test("search from Home opens one searchable collection and preserves the chosen 
   await app.press("id:resume-book.book-1");
   await app.waitFor("text:第二本书的原文。");
   await app.press("搜索书库");
-  await app.waitFor("text:3 本");
+  await app.waitFor("text:03");
   await app.type("text:搜索书名、作者", "Plain");
-  await app.waitFor("text:1 本");
+  await app.waitFor("text:01");
   await app.press("首页");
   await app.waitFor("text:第二本书的原文。");
   await app.press("书库");
-  await app.waitFor("text:3 本");
+  await app.waitFor("text:03");
 }, 30000);
 
-test("opening both panels preserves the collection and Alan waits for explicit action", async () => {
+test("opening chat from tools preserves the collection and Alan waits for explicit action", async () => {
   const app = await open(".", { platform: "macos", width: 1200, height: 800 });
   await app.waitFor("text:The first saved line.", {timeout: 20000});
   await app.press("书库");
   await app.press("id:shelf-view.editions");
-  await app.press("侧边栏");
+  await app.press("更多");
   await app.press("对话");
   const content = () => app.texts().join("|");
   expect(content()).toContain("阅读对话");
   expect(content()).toContain("slowpage editions");
-  expect(content()).toContain("高亮与笔记");
+  expect(content()).not.toContain("高亮与笔记");
   expect(content()).not.toContain("Private sample");
   expect(content()).not.toContain("Alan 正在思考");
   await app.press("下一本");
@@ -122,19 +124,18 @@ test("the narrow shelf keeps all three views clear of expanded sorting", async (
   const app = await open(".", { platform: "macos", width: 898, height: 640 });
   await app.waitFor("text:The first saved line.", {timeout: 20000});
   await app.press("书库");
-  await app.press("侧边栏");
+  await app.press("更多");
   await app.press("对话");
   await app.waitFor("text:阅读对话");
   const mode = "id:shelf-view.editions";
-  expect(app.texts()).toContain("高亮与笔记");
+  expect(app.texts()).not.toContain("高亮与笔记");
   expect(app.layout(mode)!.clipped).toBe(false);
-  await app.press("侧边栏");
   await app.setViewport(678, 640);
   const before = app.layout(mode)!;
   await app.press("id:shelf-sort");
   const sort = app.layout("id:shelf-sort")!;
   const after = app.layout(mode)!;
-  expect(after.y).toBeGreaterThan(sort.y + sort.height);
+  expect(sort.y).toBeGreaterThan(after.y + after.height);
   expect(after.x).toBe(before.x);
   expect(after.clipped).toBe(false);
   await app.press("id:shelf-order.author");

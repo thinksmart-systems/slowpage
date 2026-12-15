@@ -11,6 +11,7 @@ pub(super) struct Browse {
     pub selected: Signal<SelectId>,
     order: Signal<String>,
     mode: Signal<String>,
+    pub(super) tools: Signal<bool>,
     pub(super) sorting: Signal<bool>,
 }
 
@@ -19,6 +20,7 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
         selected,
         order: signal("recent".into()),
         mode: signal("grid".into()),
+        tools: signal(false),
         sorting: signal(false),
     };
     provide_context(browse);
@@ -34,6 +36,7 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
             return;
         }
         if previous.replace(Some(next)).is_some() {
+            browse.tools.set(false);
             browse.sorting.set(false);
             restore_shelf_scroll(0.0);
             SHELF_SCROLL.with(|slot| {
@@ -45,37 +48,76 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
     });
 }
 
+pub(crate) fn search_action() -> impl Fn() {
+    let browse = use_context::<Browse>().expect("library installed");
+    let home = use_context::<home::Home>().expect("home installed");
+    let next = use_context::<next::Next>();
+    move || {
+        if next.is_some_and(|nav| nav.active.get_untracked()) {
+            return;
+        }
+        browse.tools.set(false);
+        browse.sorting.set(false);
+        if home.shown.get_untracked() {
+            home.browse(true, true);
+        } else if home.focus_search.get_untracked() {
+            if let Some(input) = nsh_ui_sdk::use_part::<nsh_ui_sdk::InputParts>("library-search") {
+                input.focus();
+            }
+        } else {
+            home.focus_search.set(true);
+        }
+    }
+}
+
+pub(crate) fn dismiss_action(query: Signal<String>) -> impl Fn() -> bool + Copy {
+    let browse = use_context::<Browse>().expect("library installed");
+    let home = use_context::<home::Home>().expect("home installed");
+    let next = use_context::<next::Next>();
+    move || {
+        if let Some(nav) = next.filter(|nav| nav.active.get_untracked()) {
+            nav.close();
+            return true;
+        }
+        if home.shown.get_untracked() {
+            return false;
+        }
+        for (open, search) in [
+            (browse.tools, false),
+            (browse.sorting, false),
+            (home.focus_search, true),
+        ] {
+            if open.get_untracked() {
+                open.set(false);
+                if search {
+                    query.set(String::new());
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
 pub(super) fn standalone(placed: &Placement) -> bool {
     placed.sidebar.is_none() && placed.chat.is_none() && placed.face != CardFace::Page
 }
 
-pub(super) fn search_width(placed: &Placement) -> f32 {
-    let CardBox::Placed { rect, .. } = placed.card;
-    if placed.sidebar.is_some() || placed.face == CardFace::Page || rect.w < 530.0 {
-        return 0.0;
-    }
-    (t::card_content_width(rect.w as f32) * 0.32).clamp(168.0, 228.0)
-}
-
-// Mount the native input independently of the results so editing and IME
-// composition survive every keystroke. Only one search field exists at a time.
 pub(super) fn header_search(placed: &Placement, query: Signal<String>) -> Option<AnyElement> {
-    let width = search_width(placed);
-    if width == 0.0 {
+    let home = use_context::<home::Home>()?;
+    if !home.focus_search.get() && query.get_untracked().is_empty() {
         return None;
     }
     let CardBox::Placed { rect, .. } = placed.card;
-    let y = rect.y as f32
-        + t::chrome_row(placed.chrome).toolbar_h
-        + t::CARD_PAD_TOP
-        + (t::H1_SIZE * 1.35 - t::SEARCH_H) * 0.5;
+    let pad = t::shelf_pad(rect.w as f32);
+    let width = (t::card_content_width(rect.w as f32) - 120.).clamp(140., 228.);
     Some(
         view()
             .absolute()
-            .top(px(y))
-            .left(px((rect.x + rect.w) as f32
-                - t::shelf_pad(rect.w as f32)
-                - width))
+            .top(px(rect.y as f32
+                + t::TOOLBAR_H
+                + if rect.h < 640. { 0. } else { 10. }))
+            .left(px((rect.x + rect.w) as f32 - pad - width))
             .w(px(width))
             .child(search_field(query))
             .into_element(),
@@ -86,7 +128,7 @@ const ORDER: &[(&str, &str)] = &[("recent", "最近"), ("title", "书名"), ("au
 const MODE: &[(&str, &str)] = &[("grid", "网格"), ("editions", "书衣"), ("list", "列表")];
 pub(super) const MODE_COUNT: f32 = MODE.len() as f32;
 const ORDER_ITEM: f32 = 34.;
-const ORDER_W: f32 = 74.;
+const ORDER_W: f32 = 96.;
 pub(super) const OPEN_W: f32 = 28. + ORDER_ITEM * ORDER.len() as f32;
 
 fn sort_trigger(browse: Browse, current: &str) -> AnyElement {
@@ -105,6 +147,8 @@ fn sort_trigger(browse: Browse, current: &str) -> AnyElement {
         .items_center()
         .justify_center()
         .gap(px(t::TOOL_GAP))
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
         .hover(|s| s.bg(wash(0.055)))
         .active(|s| s.opacity(0.6))
         .child(glyph_box("sort-desc", false, t::SORT_ICON, Some("565655")));
@@ -113,7 +157,13 @@ fn sort_trigger(browse: Browse, current: &str) -> AnyElement {
         .find(|(key, _)| *key == current)
         .map_or("最近", |item| item.1);
     if !expanded {
-        button = button.child(text(name).text_size(px(t::TOOL_SIZE)).text_color(ink()));
+        let order_label = if name == "最近" {
+            "最近阅读"
+        } else {
+            name
+        };
+        remember_font(order_label, 14., FontWeight::NORMAL);
+        button = button.child(text(order_label).text_size(px(14.)).text_color(ink()));
     }
     parts
         .bind_trigger_with_test_id(
@@ -157,6 +207,9 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
             .p(px(t::SEG_PAD))
             .rounded(px(t::SEG_RADIUS))
             .bg(wash(t::SEG_ALPHA));
+        if crate::material::glass_runtime() && !crate::material::reduce_transparency() {
+            group = group.glass_effect(crate::material::glass());
+        }
     }
     let current = value.get();
     let trigger = if mode {
@@ -183,7 +236,11 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
             .items_center()
             .justify_center()
             .rounded(px(if mode { t::SEG_BTN_RADIUS } else { 8.0 }))
-            .active(|s| s.opacity(0.66));
+            .focusable(true)
+            .focus_visible(masthead::focus_ring)
+            .active(|s| s.opacity(0.66))
+            .transition_colors()
+            .duration(masthead::feedback_ms());
         if active {
             item = if mode {
                 item.bg(rgb(t::CARD).to_hsla()).shadow(t::seg_shadows())
@@ -291,10 +348,20 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
         .filter(|_| card.unavailable.is_none())
     {
         item.role(AccessibilityRole::Button)
+            .focusable(true)
+            .focus_visible(masthead::focus_ring)
             .active(|s| s.opacity(0.72))
             .on_press(move || open(path.clone(), CoverFrom::Shelf))
     } else {
-        item.accessibility_state(library::inactive())
+        item.role(AccessibilityRole::Button)
+            .disabled(true)
+            .accessibility_state(library::inactive())
+            .opacity(0.62)
+            .tooltip(text(
+                card.unavailable
+                    .clone()
+                    .unwrap_or_else(|| "此书暂时无法打开".into()),
+            ))
     }
 }
 
@@ -351,12 +418,15 @@ pub(super) fn cover_tile(
     if !info.is_empty() {
         lines = lines.child(caption(info, false, 1));
     }
-    let mut art = view().w_full().h(px(grid.cover_h)).flex_shrink(0.0);
-    if card.unavailable.is_none() {
-        art = art.hover(|s| s.opacity(0.91));
+    let art = view().w_full().h(px(grid.cover_h)).flex_shrink(0.0);
+    let mut tile = target(card, open);
+    if card.unavailable.is_none() && card.open_path.is_some() {
+        tile = tile
+            .hover(|s| s.opacity(0.9))
+            .transition_opacity()
+            .duration(masthead::feedback_ms());
     }
-    target(card, open)
-        .w(px(grid.cover_w))
+    tile.w(px(grid.cover_w))
         .flex()
         .flex_col()
         .child(art.child(if has_jackets() {
@@ -369,71 +439,109 @@ pub(super) fn cover_tile(
 }
 
 pub(super) const ROW_H: f32 = 92.0;
-pub(super) const THUMB: f32 = 44.0;
+pub(super) fn index_row(
+    item: nsh_core::element::View,
+    index: usize,
+    title: &str,
+    author: &str,
+    detail: Option<&str>,
+    wide: bool,
+) -> AnyElement {
+    let mut row = item
+        .w_full()
+        .h(px(ROW_H))
+        .flex()
+        .flex_row()
+        .items_center()
+        .child(
+            view().w(px(if wide { 50. } else { 34. })).child(
+                text(format!("{:02}", index + 1))
+                    .font_family(SharedString::from("Menlo"))
+                    .text_size(px(13.))
+                    .text_color(ink()),
+            ),
+        );
+    let mut name = view()
+        .flex_1()
+        .min_w(px(0.))
+        .pr(px(12.))
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            text(title.to_owned())
+                .text_size(px(if wide { 28. } else { 18. }))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ink())
+                .truncate()
+                .accessible(true)
+                .label(title.to_owned()),
+        );
+    if wide {
+        row = row
+            .child(name)
+            .child(
+                view()
+                    .w(px(190.))
+                    .pr(px(10.))
+                    .child(caption(author.to_owned(), false, 1)),
+            );
+        if let Some(detail) = detail {
+            row = row.child(
+                view()
+                    .w(px(115.))
+                    .child(caption(detail.to_owned(), false, 2)),
+            );
+        }
+    } else {
+        for line in [author, detail.unwrap_or_default()]
+            .into_iter()
+            .filter(|x| !x.is_empty())
+        {
+            name = name.child(caption(line.to_owned(), false, 1));
+        }
+        row = row.child(name);
+    }
+    row.child(
+        view()
+            .size(px(22.))
+            .rotate(deg(90.))
+            .child(glyph_box("arrow-up", false, 22., None)),
+    )
+    .child(
+        view()
+            .absolute()
+            .left(px(0.))
+            .right(px(0.))
+            .bottom(px(0.))
+            .h(px(1.))
+            .bg(wash(0.17)),
+    )
+    .into_element()
+}
+
 fn list(
     library: &LibraryIn,
     width: f32,
     open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
-    let wide = width >= 540.0;
-    let mut rows = view().w_full().flex().flex_col().pt(px(t::SHELF_TOP));
-    for (index, card) in library.covers.iter().enumerate() {
-        let mut row = target(card, open.clone())
-            .w_full()
-            .h(px(ROW_H))
-            .flex()
-            .flex_row()
-            .gap(px(16.0))
-            .items_center()
-            .rounded(px(8.0));
-        if card.unavailable.is_none() {
-            row = row.hover(|s| s.bg(wash(0.035)));
+    let mut rows = view().w_full().flex().flex_col();
+    for (i, card) in library.covers.iter().enumerate() {
+        let mut item = target(card, open.clone());
+        if card.unavailable.is_none() && card.open_path.is_some() {
+            item = item
+                .hover(|s| s.bg(wash(0.04)))
+                .transition_colors()
+                .duration(masthead::feedback_ms());
         }
-        let mut name = view()
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .flex_col()
-            .gap(px(3.0))
-            .child(caption(card.title.clone(), true, if wide { 2 } else { 1 }));
-        if !card.author.is_empty() {
-            name = name.child(caption(card.author.clone(), false, 1));
-        }
-        let info = detail(card);
-        if !wide && !info.is_empty() {
-            name = name.child(caption(info.clone(), false, 1));
-        }
-        row = row
-            .child(
-                view().w(px(THUMB)).child(
-                    text(format!("{:02}", index + 1))
-                        .font_family(SharedString::from("Menlo"))
-                        .text_size(px(13.))
-                        .text_color(icon_ink()),
-                ),
-            )
-            .child(name);
-        if wide {
-            row = row
-                .child(view().w(px(150.0)).child(caption(info, false, 2)))
-                .child(
-                    view()
-                        .w(px(100.0))
-                        .child(caption(card.opened.clone(), false, 1)),
-                );
-        }
-        if index > 0 {
-            row = row.child(
-                view()
-                    .absolute()
-                    .left(px(THUMB + 16.0))
-                    .right(px(0.0))
-                    .top(px(0.0))
-                    .h(px(1.0))
-                    .bg(wash(0.055)),
-            );
-        }
-        rows = rows.child(row);
+        rows = rows.child(index_row(
+            item,
+            i,
+            &card.title,
+            &card.author,
+            Some(&detail(card)),
+            width >= 730.,
+        ));
     }
     rows.into_element()
 }
@@ -486,7 +594,7 @@ fn book_grid(
         .flex()
         .flex_col()
         .w_full()
-        .pt(px(crate::tokens::SHELF_TOP));
+        .pt(px(crate::tokens::shelf_top(rect.h as f32)));
     let grid = spike_library::shelf_grid(width);
     write_geometry(
         &grid,
@@ -540,7 +648,7 @@ fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, car
         "last_title": last_title.unwrap_or(""),
         "content_w": t::card_content_width(card_width),
         "chrome_center": crate::tokens::chrome_center(),
-        "inset": INSET,
+        "inset": 0.0,
         "card_pad_x": t::shelf_pad(card_width),
     });
     let dir = crate::verify_session::ipc_dir();
@@ -576,5 +684,56 @@ fn sdk_browse_controls_are_independent_and_reject_unknown_modes() {
         );
         assert_eq!(browse.order.get_untracked(), "author");
         assert_eq!(browse.mode.get_untracked(), "list");
+    });
+}
+
+#[test]
+fn shortcuts_dismiss_only_the_frontmost_library_control() {
+    use nsh_ui_sdk::testing::AgentCoreHarness;
+    let (mut harness, (search, dismiss, browse, home, nav, query)) =
+        AgentCoreHarness::mount_with(|| {
+            let query = signal(String::new());
+            home::install(signal((0, String::new())), signal(false), signal(launch()));
+            next::install(signal(Vec::new()));
+            install(signal(SelectId::AllBooks), query);
+            let home = use_context::<home::Home>().unwrap();
+            let browse = use_context::<Browse>().unwrap();
+            let nav = use_context::<next::Next>().unwrap();
+            (
+                view(),
+                (
+                    search_action(),
+                    dismiss_action(query),
+                    browse,
+                    home,
+                    nav,
+                    query,
+                ),
+            )
+        });
+    harness.with_agent(move |_| {
+        home.shown.set(true);
+        nav.active.set(true);
+        search();
+        assert!(home.shown.get_untracked());
+        assert!(dismiss());
+        assert!(!nav.active.get_untracked());
+        assert!(!dismiss());
+        search();
+        assert!(!home.shown.get_untracked());
+        assert!(home.focus_search.get_untracked());
+        query.set("Pride".into());
+        browse.tools.set(true);
+        assert!(dismiss());
+        assert!(!browse.tools.get_untracked());
+        assert_eq!(query.get_untracked(), "Pride");
+        browse.sorting.set(true);
+        assert!(dismiss());
+        assert!(!browse.sorting.get_untracked());
+        assert!(home.focus_search.get_untracked());
+        assert!(dismiss());
+        assert!(!home.focus_search.get_untracked());
+        assert!(query.get_untracked().is_empty());
+        assert!(!dismiss());
     });
 }

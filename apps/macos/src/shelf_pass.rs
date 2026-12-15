@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 
 use crate::form::{self, Rect};
-use crate::tokens::{self, CHAT_W, INSET, SIDEBAR_W};
+use crate::tokens::{self, CHAT_W};
 
 const TRIP_MS: f64 = 160.0;
 /// The shelf grid is gone once progress reaches this.
@@ -35,7 +35,6 @@ struct Pass {
     /// Which painted tile this flight belongs to. `None` is a file open.
     tile: Option<form::CoverFrom>,
     /// Columns of the shelf picture. Returning follows the quiet launch shelf.
-    sidebar: bool,
     chat: bool,
     immersive: bool,
 }
@@ -52,7 +51,6 @@ impl Default for Pass {
             seat: Seat::Shelf,
             path: String::new(),
             tile: None,
-            sidebar: true,
             chat: false,
             immersive: false,
         }
@@ -311,22 +309,16 @@ pub(crate) fn flight(
 
 /// The shelf columns the open trip is drawn from.
 pub(crate) fn note_shelf(form: form::Form) {
-    let form::Form::Full { sidebar, chat } = form else {
+    let form::Form::Full { chat } = form else {
         return;
     };
     with_pass(|pass| {
-        pass.sidebar = sidebar == form::Presence::Shown;
         pass.chat = chat == form::Presence::Shown;
     });
 }
 
 pub(crate) fn shelf_form() -> form::Form {
     with_pass(|pass| form::Form::Full {
-        sidebar: if pass.sidebar {
-            form::Presence::Shown
-        } else {
-            form::Presence::Hidden
-        },
         chat: if pass.chat {
             form::Presence::Shown
         } else {
@@ -337,19 +329,12 @@ pub(crate) fn shelf_form() -> form::Form {
 
 pub(crate) fn shelf_card(width: f64, height: f64, top: f64) -> Rect {
     let top = top.max(0.0);
-    let (sidebar, chat_on) = with_pass(|pass| (pass.sidebar, pass.chat));
-    let sidebar_w = if sidebar { SIDEBAR_W } else { 0.0 };
-    let chat = if chat_on && tokens::chat_fits(width as f32, sidebar_w as f32) {
+    let chat = if with_pass(|pass| pass.chat) && tokens::chat_fits(width as f32) {
         CHAT_W
     } else {
-        0.0
+        0.
     };
-    Rect {
-        x: sidebar_w + INSET,
-        y: top + INSET,
-        w: (width - sidebar_w - chat - INSET * 2.0).max(1.0),
-        h: (height - top - INSET * 2.0).max(1.0),
-    }
+    form::library_rect(width, height, top, chat)
 }
 
 pub(crate) fn reading_card(width: f64, height: f64, top: f64) -> Rect {
@@ -806,7 +791,6 @@ mod tests {
             reset();
             crate::ease::settle(false, false);
             crate::form::publish_reading_sidebar(crate::form::Form::Full {
-                sidebar: crate::form::Presence::Shown,
                 chat: crate::form::Presence::Shown,
             });
         }
@@ -1015,10 +999,7 @@ mod tests {
         let origin = crate::form::drawn_cover(form, window, chrome, &library, "cover.0")
             .expect("painted cover");
         assert!(
-            (origin.x
-                - (INSET + f64::from(tokens::shelf_pad((window.width - INSET * 2.0) as f32))))
-            .abs()
-                < 0.01,
+            (origin.x - f64::from(tokens::shelf_pad(window.width as f32))).abs() < 0.01,
             "{}",
             origin.x
         );

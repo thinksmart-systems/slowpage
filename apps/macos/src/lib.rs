@@ -65,9 +65,6 @@ use nsh_core::element::desktop::{set_application_menu, MenuItem};
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
-use nsh_platform_macos::objc2::MainThreadMarker;
-use nsh_platform_macos::objc2_app_kit::NSModalResponseOK;
-use nsh_platform_macos::objc2_app_kit::NSOpenPanel;
 
 /// Control-Command-I. `cmd` stays Command in the menu parser and in the key parser.
 const IMMERSIVE_KEY: &str = "ctrl+cmd+i";
@@ -124,39 +121,21 @@ fn attach_pdf_covers(mut catalog: Catalog) -> Catalog {
     catalog
 }
 
-fn choose_folder() -> Option<PathBuf> {
-    let mtm = MainThreadMarker::new().expect("main");
-    let panel = NSOpenPanel::openPanel(mtm);
-    panel.setCanChooseDirectories(true);
-    panel.setCanChooseFiles(false);
-    panel.setAllowsMultipleSelection(false);
-    if panel.runModal() != NSModalResponseOK {
-        return None;
-    }
-    let urls = panel.URLs();
-    let path = urls
-        .firstObject()?
-        .path()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    if path.is_empty() {
-        return None;
-    }
-    let folder = PathBuf::from(path);
-    Some(folder)
-}
-
 fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, imports: &Imports) {
-    let Some(folder) = choose_folder() else {
-        return;
-    };
-    stream_import(
-        owner,
-        *catalog,
-        imports.clone(),
-        root_scope(folder.clone()),
-        SourceName::Folder(folder.display().to_string()),
-    );
+    // NSH callbacks run on its engine thread. Let the platform present the panel.
+    let catalog = *catalog;
+    let imports = imports.clone();
+    owner.run(|| {
+        spawn(async move {
+            let Ok(Some(paths)) = pick_paths(OpenDialog::folders()).await else {
+                return;
+            };
+            if let Some(folder) = paths.into_iter().next() {
+                let source = SourceName::Folder(folder.display().to_string());
+                stream_import(owner, catalog, imports, root_scope(folder), source);
+            }
+        });
+    });
 }
 
 fn launch_title() -> Option<String> {
@@ -370,37 +349,26 @@ fn ShellRoot() -> impl IntoElement {
     let shell_chrome = signal(form::chrome_off());
     let bars_row = signal(shell_on);
     let search_query = signal(String::new());
+    let history = signal(settings::load_history(&settings::path()));
+    form::next::install(history);
     form::gallery::install(shell_selected, search_query);
     let zoom_scale = signal("retina-1x".to_string());
     let dropped = stage.clone();
-    on_key("1", {
-        let stage = stage.clone();
-        move |_| stage.command("pdf", json!("pdfium"))
-    });
-    on_key("2", {
-        let stage = stage.clone();
-        move |_| stage.command("pdf", json!("hayro"))
-    });
-    on_key("3", {
-        let stage = stage.clone();
-        move |_| stage.command("epub", json!("webkit"))
-    });
-    on_key("4", {
-        let stage = stage.clone();
-        move |_| stage.command("epub", json!("blitz"))
-    });
-    on_key("5", {
-        let stage = stage.clone();
-        move |_| stage.command("epub", json!("text"))
-    });
-    on_key("8", {
-        let stage = stage.clone();
-        move |_| stage.command("book", json!("pride"))
-    });
-    on_key("9", {
-        let stage = stage.clone();
-        move |_| stage.command("book", json!("zhaohua"))
-    });
+    // Number keys select sample books and engines only in the forced spike.
+    if reader_forcing_launch() && !in_app_bundle() {
+        for (key, command, value) in [
+            ("1", "pdf", "pdfium"),
+            ("2", "pdf", "hayro"),
+            ("3", "epub", "webkit"),
+            ("4", "epub", "blitz"),
+            ("5", "epub", "text"),
+            ("8", "book", "pride"),
+            ("9", "book", "zhaohua"),
+        ] {
+            let stage = stage.clone();
+            on_key(key, move |_| stage.command(command, json!(value)));
+        }
+    }
     on_key("mod+minus", {
         let stage = stage.clone();
         let zoom_scale = zoom_scale.clone();
@@ -451,6 +419,7 @@ fn ShellRoot() -> impl IntoElement {
     };
     // Older than the leave binding, so it wins only while a field is focused.
     // It passes the key on. A new-note field still receives Escape.
+    let dismiss_library = form::gallery::dismiss_action(search_query);
     on_key_with(
         "escape",
         KeyOptions {
@@ -465,6 +434,10 @@ fn ShellRoot() -> impl IntoElement {
             let stage = stage.clone();
             move |_| {
                 form::clear_find_escape();
+                if visit.get_untracked().surface == visit::Surface::Library && dismiss_library() {
+                    form::hold_find_escape();
+                    return;
+                }
                 if column.get().mode == spike_library::column::Mode::Find {
                     let closed = spike_library::column::close_find(&column.get());
                     let ink = spike_library::column::restore_after_find(
@@ -494,7 +467,9 @@ fn ShellRoot() -> impl IntoElement {
         let stage = stage.clone();
         let margin_note = margin_note.clone();
         move |_| {
-            if form::take_find_escape() {
+            if form::take_find_escape()
+                || (visit.get_untracked().surface == visit::Surface::Library && dismiss_library())
+            {
                 return;
             }
             if shell_form.get() == form::Form::Immersive && margin_hold.get().selected.is_some() {
@@ -530,6 +505,7 @@ fn ShellRoot() -> impl IntoElement {
         pass_through: false,
         ..KeyOptions::default()
     };
+    let search_library = form::gallery::search_action();
     on_key_with("mod+f", find_keys(), {
         let column = column.clone();
         let note = margin_note.clone();
@@ -538,7 +514,8 @@ fn ShellRoot() -> impl IntoElement {
         let stage = stage.clone();
         let visit = visit.clone();
         move |_| {
-            if visit.get().surface != visit::Surface::Reading {
+            if visit.get().surface == visit::Surface::Library {
+                search_library();
                 return;
             }
             let (next, ink) =
@@ -593,8 +570,6 @@ fn ShellRoot() -> impl IntoElement {
             form::Peer::AddFolder => apply_chosen(app_owner, &catalog, &imports),
         }
     };
-    let history = signal(settings::load_history(&settings::path()));
-    form::next::install(history);
     let source_menu = signal(false);
     let reading_query = signal(String::new());
     let shell_library = signal(shelf::project(
@@ -1488,17 +1463,19 @@ pub(crate) fn cover_title(library: &form::LibraryIn, path: &str) -> Option<Strin
 }
 
 fn choose_book(arrival: Signal<(u64, String)>) {
-    spawn(async move {
-        let dialog = OpenDialog::files().filter(FileFilter::new("Books", ["epub", "pdf"]));
-        if let Ok(Some(paths)) = pick_paths(dialog).await {
-            if let Some(path) = paths.into_iter().find_map(|path| {
-                let text = path.display().to_string();
-                books::parse_book(&text).map(|_| text)
-            }) {
-                deliver(&arrival, Path::new(&path));
-            }
+    spawn(pick_book(arrival));
+}
+
+async fn pick_book(arrival: Signal<(u64, String)>) {
+    let dialog = OpenDialog::files().filter(FileFilter::new("Books", ["epub", "pdf"]));
+    if let Ok(Some(paths)) = pick_paths(dialog).await {
+        if let Some(path) = paths.into_iter().find_map(|path| {
+            let text = path.display().to_string();
+            books::parse_book(&text).map(|_| text)
+        }) {
+            deliver(&arrival, Path::new(&path));
         }
-    });
+    }
 }
 
 fn reading_menu(

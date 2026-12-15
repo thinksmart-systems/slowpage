@@ -36,7 +36,7 @@ impl Presence {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
-    Full { sidebar: Presence, chat: Presence },
+    Full { chat: Presence },
     PageAndPanel { sidebar: Presence, margin: Presence },
     Immersive,
 }
@@ -51,7 +51,6 @@ pub enum Command {
 
 pub fn launch() -> Form {
     Form::Full {
-        sidebar: Presence::Shown,
         chat: Presence::Hidden,
     }
 }
@@ -72,14 +71,8 @@ pub fn step(form: Form, command: Command) -> Form {
         }
         (Form::Immersive, _) => Form::Immersive,
         (_, Command::ToggleImmersive | Command::LeaveImmersive) => form,
-        (Form::Full { sidebar, chat }, Command::ToggleSidebar) => Form::Full {
-            sidebar: sidebar.flip(),
-            chat,
-        },
-        (Form::Full { sidebar, chat }, Command::TogglePanel) => Form::Full {
-            sidebar,
-            chat: chat.flip(),
-        },
+        (Form::Full { .. }, Command::ToggleSidebar) => form,
+        (Form::Full { chat }, Command::TogglePanel) => Form::Full { chat: chat.flip() },
         (Form::PageAndPanel { sidebar, margin }, Command::ToggleSidebar) => Form::PageAndPanel {
             sidebar: sidebar.flip(),
             margin,
@@ -384,8 +377,8 @@ pub fn publish_reading_sidebar(form: Form) {
 
 pub fn sidebar_open(form: Form) -> bool {
     match form {
-        Form::Full { sidebar, .. } | Form::PageAndPanel { sidebar, .. } => sidebar.shown(),
-        Form::Immersive => false,
+        Form::PageAndPanel { sidebar, .. } => sidebar.shown(),
+        Form::Full { .. } | Form::Immersive => false,
     }
 }
 
@@ -667,8 +660,8 @@ fn reading_sidebar_column(shown: bool) -> f64 {
     sidebar_column(shown)
 }
 
-fn chat_column(shown: bool, sidebar_w: f64, window_w: f64) -> f64 {
-    let fits = crate::tokens::chat_fits(window_w as f32, sidebar_w as f32);
+fn chat_column(shown: bool, window_w: f64) -> f64 {
+    let fits = crate::tokens::chat_fits(window_w as f32);
     if crate::shelf_pass::moving() || !fits {
         return if shown && fits { CHAT_W } else { 0.0 };
     }
@@ -692,12 +685,8 @@ fn reading_back_x(sidebar_w: f64, clear_x: f64) -> f64 {
 fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
     let window = input.window;
     let row = crate::tokens::chrome_row(input.chrome);
-    let (sidebar_w, chat_w, inset, radius, shadow, gray) = match input.form {
-        Form::Full { sidebar, chat } => {
-            let sidebar_w = sidebar_column(sidebar.shown());
-            let chat_w = chat_column(chat.shown(), sidebar_w, window.width);
-            (sidebar_w, chat_w, INSET, RADIUS, true, true)
-        }
+    let chat_w = match input.form {
+        Form::Full { chat } => chat_column(chat.shown(), window.width),
         Form::PageAndPanel { sidebar, margin } => {
             let sidebar_w = reading_sidebar_column(sidebar.shown());
             let frame = reading_frame(
@@ -740,31 +729,21 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
         }
     };
     let top = f64::from(input.chrome.top.max(0.0));
-    let rect = Rect {
-        x: sidebar_w + inset,
-        y: top + inset,
-        w: (window.width - sidebar_w - chat_w - inset * 2.0).max(1.0),
-        h: (window.height - top - inset * 2.0).max(1.0),
-    };
-    let face = match input.form {
-        Form::Full { .. } => {
-            if matches!(library.selected, SelectId::Settings) {
-                CardFace::Placeholder
-            } else if library.empty {
-                CardFace::EmptyPeers
-            } else {
-                CardFace::Grid
-            }
-        }
-        _ => CardFace::Page,
+    let rect = library_rect(window.width, window.height, top, chat_w);
+    let face = if matches!(library.selected, SelectId::Settings) {
+        CardFace::Placeholder
+    } else if library.empty && library.selected == SelectId::AllBooks {
+        CardFace::EmptyPeers
+    } else {
+        CardFace::Grid
     };
     Placement {
-        gray,
-        sidebar: sidebar_rect(sidebar_w, window),
+        gray: false,
+        sidebar: None,
         card: CardBox::Placed {
             rect,
-            radius,
-            shadow,
+            radius: 0.,
+            shadow: false,
         },
         chat: if chat_w > 0.0 {
             Some(Rect {
@@ -780,6 +759,15 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
         face,
         rows: rows(library),
         groups: groups(),
+    }
+}
+
+pub(crate) fn library_rect(width: f64, height: f64, top: f64, chat: f64) -> Rect {
+    Rect {
+        x: 0.,
+        y: top,
+        w: (width - chat).max(1.),
+        h: (height - top).max(1.),
     }
 }
 
@@ -1178,9 +1166,9 @@ fn painted_covers(
     let row = crate::tokens::chrome_row(chrome);
     let y = rect.y as f32
         + row.toolbar_h
-        + crate::tokens::CARD_PAD_TOP
+        + crate::tokens::shelf_heading_pad(rect.h as f32)
         + crate::tokens::TITLE_ROW_H
-        + crate::tokens::SHELF_TOP;
+        + crate::tokens::shelf_top(rect.h as f32);
     let grid = spike_library::shelf_grid(content_w);
     let columns = grid.columns.max(1);
     let row_h = grid.cover_h + grid.caption_h;
@@ -1393,9 +1381,9 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
     let window_w = if let Some(chat) = placed.chat {
         (chat.x + chat.w) as f32
     } else {
-        (rect.x + rect.w + INSET) as f32
+        (rect.x + rect.w) as f32
     };
-    let window_h = (rect.y + rect.h + INSET) as f32;
+    let window_h = (rect.y + rect.h) as f32;
     let window = [0.0_f32, 0.0, window_w, window_h];
     let content_w = crate::tokens::card_content_width(rect.w as f32);
     let origin_x = rect.x as f32 + crate::tokens::shelf_pad(rect.w as f32);
@@ -1411,108 +1399,6 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
         false,
     )];
     let chrome = crate::tokens::chrome_row(placed.chrome);
-    if let Some(side) = placed.sidebar {
-        let side_frame = [side.x as f32, side.y as f32, side.w as f32, side.h as f32];
-        nodes.push(layout_node(
-            "sidebar",
-            "container",
-            side_frame,
-            [side.w as f32, side.h as f32],
-            window,
-            false,
-            "",
-            false,
-        ));
-        let search_w = (side.w as f32 - crate::tokens::SIDE_PAD_X * 2.0).max(0.0);
-        nodes.push(layout_node(
-            "sidebar.search",
-            "container",
-            [
-                side.x as f32 + crate::tokens::SIDE_PAD_X,
-                side.y as f32 + chrome.height,
-                search_w,
-                crate::tokens::SEARCH_H,
-            ],
-            [search_w, crate::tokens::SEARCH_H],
-            side_frame,
-            false,
-            "搜索",
-            false,
-        ));
-        let row_w = (side.w as f32 - crate::tokens::SIDE_PAD_X * 2.0).max(0.0);
-        let scroll_top = chrome.height + crate::tokens::SEARCH_MB + crate::tokens::SEARCH_H;
-        let settings_h = crate::tokens::ROW_H + crate::tokens::SIDE_PAD_BOTTOM;
-        let settings_y = (side.h as f32 - settings_h).max(scroll_top);
-        let viewport = [
-            side.x as f32,
-            scroll_top,
-            side.w as f32,
-            (settings_y - scroll_top).max(0.0),
-        ];
-        let mut y = scroll_top;
-        let mut index = 0u32;
-        for label in &placed.groups {
-            let label_h =
-                crate::tokens::LABEL_MT + crate::tokens::LABEL_SIZE + crate::tokens::LABEL_MB;
-            if let Some(frame) =
-                clip_frame([crate::tokens::SIDE_PAD_X, y, row_w, label_h], viewport)
-            {
-                nodes.push(layout_node(
-                    &format!("sidebar.group.{index}"),
-                    "text",
-                    frame,
-                    [
-                        text_width(label, crate::tokens::LABEL_SIZE),
-                        crate::tokens::LABEL_SIZE,
-                    ],
-                    viewport,
-                    true,
-                    label,
-                    true,
-                ));
-            }
-            y += label_h;
-            for row in placed.rows.iter().filter(|row| row.group == *label) {
-                let raw = [crate::tokens::SIDE_PAD_X, y, row_w, crate::tokens::ROW_H];
-                if let Some(frame) = clip_frame(raw, viewport) {
-                    nodes.push(layout_node(
-                        &format!("sidebar.row.{index}"),
-                        "sidebar-row",
-                        frame,
-                        [row_w, crate::tokens::ROW_H],
-                        viewport,
-                        true,
-                        &row.label,
-                        true,
-                    ));
-                    if (frame[3] - crate::tokens::ROW_H).abs() < 0.5 {
-                        push_row_pair(&mut nodes, &format!("sidebar.row.{index}"), frame, row);
-                    }
-                }
-                y += crate::tokens::ROW_H;
-                index += 1;
-            }
-        }
-        if let Some(settings) = placed.rows.iter().find(|row| row.id == SelectId::Settings) {
-            let frame = [
-                crate::tokens::SIDE_PAD_X,
-                settings_y,
-                row_w,
-                crate::tokens::ROW_H,
-            ];
-            nodes.push(layout_node(
-                "sidebar.settings",
-                "sidebar-row",
-                frame,
-                [row_w, crate::tokens::ROW_H],
-                side_frame,
-                true,
-                &settings.label,
-                false,
-            ));
-            push_row_pair(&mut nodes, "sidebar.settings", frame, settings);
-        }
-    }
     if let Some(chat) = placed.chat {
         nodes.push(layout_node(
             "chat",
@@ -1529,9 +1415,9 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
     let grid = spike_library::shelf_grid(content_w);
     let row_w = spike_library::row_width(grid);
     let header_y = rect.y as f32 + chrome.toolbar_h;
-    let y = header_y + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H;
+    let y = header_y + crate::tokens::shelf_heading_pad(rect.h as f32) + crate::tokens::TITLE_ROW_H;
     let scroll_top = y;
-    let scroll_bottom = rect.y as f32 + rect.h as f32 - crate::tokens::CARD_RADIUS as f32;
+    let scroll_bottom = rect.y as f32 + rect.h as f32;
     if scroll_bottom > scroll_top && !library.covers.is_empty() {
         note_shelf_hit([origin_x, scroll_top, content_w, scroll_bottom - scroll_top]);
     } else {
@@ -1635,66 +1521,6 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
         library.book_count,
     );
     nodes
-}
-
-fn row_icon_size(row: &SideRow) -> f32 {
-    if row.dot.is_some() {
-        crate::tokens::DOT
-    } else if row.badge.is_some() {
-        crate::tokens::SOURCE_BADGE
-    } else if row.icon == "plus" {
-        crate::tokens::ADD_ICON
-    } else if row.id == SelectId::Settings {
-        crate::tokens::SETTINGS_ICON
-    } else {
-        crate::tokens::ROW_ICON
-    }
-}
-
-fn push_row_pair(nodes: &mut Vec<serde_json::Value>, id: &str, frame: [f32; 4], row: &SideRow) {
-    let icon = row_icon_size(row);
-    let icon_frame = [
-        frame[0] + crate::tokens::ROW_PAD_L + (crate::tokens::ROW_ICON_SLOT - icon) / 2.0,
-        frame[1] + (crate::tokens::ROW_H - icon) / 2.0,
-        icon,
-        icon,
-    ];
-    nodes.push(layout_node(
-        &format!("{id}.icon"),
-        "icon",
-        icon_frame,
-        [icon, icon],
-        frame,
-        false,
-        row.icon,
-        true,
-    ));
-    let line = crate::tokens::BODY_SIZE * 1.2;
-    let label_x =
-        frame[0] + crate::tokens::ROW_PAD_L + crate::tokens::ROW_ICON_SLOT + crate::tokens::ROW_GAP;
-    let label_w = (frame[2]
-        - crate::tokens::ROW_PAD_L
-        - crate::tokens::ROW_ICON_SLOT
-        - crate::tokens::ROW_GAP
-        - crate::tokens::ROW_PAD_R
-        - 24.0)
-        .max(0.0);
-    let label_frame = [
-        label_x,
-        frame[1] + (crate::tokens::ROW_H - line) / 2.0,
-        label_w,
-        line,
-    ];
-    nodes.push(layout_node(
-        &format!("{id}.label"),
-        "text",
-        label_frame,
-        [text_width(&row.label, crate::tokens::BODY_SIZE), line],
-        frame,
-        true,
-        &row.label,
-        true,
-    ));
 }
 
 fn push_chat_boxes(nodes: &mut Vec<serde_json::Value>, chat: Rect, library: &LibraryIn) {
@@ -1908,35 +1734,6 @@ fn push_chrome_boxes(
 ) {
     let card = [rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32];
     let chrome = crate::tokens::chrome_row(placed.chrome);
-    let button = crate::tokens::TOGGLE_SIZE;
-    if let Some(side) = placed.sidebar {
-        nodes.push(layout_node(
-            "sidebar.toggle",
-            "chrome",
-            [
-                side.x as f32 + chrome.toggle_x,
-                side.y as f32 + chrome.toggle_y,
-                button,
-                button,
-            ],
-            [button, button],
-            [side.x as f32, side.y as f32, side.w as f32, side.h as f32],
-            false,
-            "侧边栏",
-            false,
-        ));
-    } else if !matches!(placed.face, CardFace::Page) {
-        nodes.push(layout_node(
-            "sidebar.toggle",
-            "chrome",
-            [chrome.toggle_x, chrome.toggle_y, button, button],
-            [button, button],
-            card,
-            false,
-            "侧边栏",
-            false,
-        ));
-    }
     let toolbar_h = chrome.toolbar_h;
     let toolbar = [rect.x as f32, rect.y as f32, rect.w as f32, toolbar_h];
     nodes.push(layout_node(
@@ -1952,21 +1749,20 @@ fn push_chrome_boxes(
     let sort_w = gallery::OPEN_W;
     let view_w = crate::tokens::SEG_PAD * 2.0 + crate::tokens::SEG_BTN_W * gallery::MODE_COUNT;
     let view_h = crate::tokens::SEG_BTN_H + crate::tokens::SEG_PAD * 2.0;
-    let view_x = rect.x as f32 + rect.w as f32 - library::toolbar_right(placed) - view_w;
-    let sort_x = view_x - crate::tokens::TOOLBAR_GAP - sort_w;
+    let view_x = rect.x as f32 + rect.w as f32 - library::VIEW_TRAILING - view_w;
     nodes.push(layout_node(
-        "toolbar.sort",
+        "toolbar.actions",
         "chrome",
         [
-            sort_x,
-            rect.y as f32 + (toolbar_h - crate::tokens::TOOL_H) / 2.0,
-            sort_w,
-            crate::tokens::TOOL_H,
+            rect.x as f32 + rect.w as f32 - 72.,
+            rect.y as f32 + (toolbar_h - 30.) / 2.,
+            60.,
+            30.,
         ],
-        [sort_w, crate::tokens::TOOL_H],
+        [60., 30.],
         toolbar,
         false,
-        "最近阅读",
+        "更多",
         false,
     ));
     nodes.push(layout_node(
@@ -1986,7 +1782,7 @@ fn push_chrome_boxes(
     ));
     let header = [
         origin_x,
-        header_y + crate::tokens::CARD_PAD_TOP,
+        header_y + crate::tokens::shelf_heading_pad(rect.h as f32),
         content_w,
         crate::tokens::TITLE_ROW_H,
     ];
@@ -2006,14 +1802,33 @@ fn push_chrome_boxes(
         .find(|row| row.selected)
         .map(|row| row.id.clone())
         .unwrap_or(SelectId::AllBooks);
-    let title = selected_title(&selected);
-    let title_h = crate::tokens::H1_SIZE;
-    let count = format!("{book_count} 本");
-    let count_h = crate::tokens::COUNT_SIZE;
+    let title = if selected == SelectId::AllBooks {
+        "书库".to_owned()
+    } else {
+        selected_title(&selected)
+    };
+    let title_h = library::title_size(rect.w as f32);
+    let count = format!("{book_count:02}");
+    let count_h = 15.;
+    nodes.push(layout_node(
+        "shelf.sort",
+        "control",
+        [
+            origin_x + content_w - sort_w,
+            header[1] + title_h * 0.875 - crate::tokens::TOOL_H / 2.,
+            sort_w,
+            crate::tokens::TOOL_H,
+        ],
+        [sort_w, crate::tokens::TOOL_H],
+        header,
+        false,
+        "最近阅读",
+        false,
+    ));
     let count_w = text_width(&count, count_h);
     let title_w =
         text_width(&title, title_h).min((content_w - count_w - crate::tokens::TITLE_GAP).max(0.0));
-    let title_y = header[1] + (crate::tokens::TITLE_ROW_H - title_h) / 2.0;
+    let title_y = header[1] + title_h * 0.125;
     nodes.push(layout_node(
         "shelf.header.title",
         "text",
@@ -2029,7 +1844,7 @@ fn push_chrome_boxes(
         "text",
         [
             origin_x + title_w + crate::tokens::TITLE_GAP,
-            title_y + title_h - count_h,
+            title_y,
             count_w,
             count_h,
         ],
@@ -2113,17 +1928,6 @@ fn light_node(
     ))
 }
 
-fn clip_frame(frame: [f32; 4], view: [f32; 4]) -> Option<[f32; 4]> {
-    let top = frame[1].max(view[1]);
-    let bottom = (frame[1] + frame[3]).min(view[1] + view[3]);
-    let height = bottom - top;
-    if height < 1.0 {
-        None
-    } else {
-        Some([frame[0], top, frame[2], height])
-    }
-}
-
 fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
     let CardBox::Placed { rect, .. } = placed.card else {
         return;
@@ -2131,9 +1935,9 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
     let window_w = if let Some(chat) = placed.chat {
         chat.x + chat.w
     } else {
-        rect.x + rect.w + INSET
+        rect.x + rect.w
     };
-    let window_h = rect.y + rect.h + INSET;
+    let window_h = rect.y + rect.h;
     let mut nodes = layout_nodes(placed, library);
     if list {
         nodes.retain(|node| {
@@ -2146,7 +1950,7 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
         for (i, card) in library.covers.iter().enumerate() {
             let frame = [
                 x as f32,
-                y as f32 + crate::tokens::SHELF_TOP + i as f32 * gallery::ROW_H,
+                y as f32 + i as f32 * gallery::ROW_H,
                 width,
                 gallery::ROW_H,
             ];
@@ -2166,7 +1970,7 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
     let body = serde_json::json!({
         "window": [window_w, window_h],
         "chrome_center": crate::tokens::chrome_center(),
-        "inset": INSET,
+        "inset": if placed.face==CardFace::Page {INSET} else {0.},
         "sidebar_pad_x": crate::tokens::SIDE_PAD_X,
         "card_pad_x": crate::tokens::shelf_pad(rect.w as f32),
         "chat_pad_x": crate::tokens::CHAT_PAD_X,
@@ -2260,6 +2064,7 @@ fn paint(
             talk::pane(Some(rect), form, &library, stage.clone()),
         ));
     }
+    let actions = on_peer.clone();
     // A keystroke invalidates the results, never the active native text input.
     root = root.child(dynamic({
         let placed = placed.clone();
@@ -2290,7 +2095,7 @@ fn paint(
                 }
                 root = root.child(fade_layer(
                     grid,
-                    card_face(
+                    library::surface(
                         &placed,
                         &library,
                         query,
@@ -2321,27 +2126,13 @@ fn paint(
             root
         }
     }));
-    if placed.sidebar.is_none() && !matches!(form.get(), Form::Immersive) {
+    if matches!(form.get(), Form::Full { .. }) && !crate::shelf_pass::moving() {
         if let Some(field) = gallery::header_search(&placed, query) {
             root = root.child(field);
         }
-        root = root.child(sidebar_toggle_button(
-            crate::tokens::chrome_row(placed.chrome),
-            form,
-            stage.clone(),
-            None,
-        ));
-    }
-    if placed.chat.is_none() && matches!(form.get(), Form::Full { .. }) {
-        let sidebar_w = placed.sidebar.map(|side| side.w).unwrap_or(0.0);
-        let fits = crate::tokens::chat_fits(window.width as f32, sidebar_w as f32);
-        root = root.child(panel_toggle_button(
-            form,
-            true,
-            fits,
-            stage,
-            crate::tokens::chrome_row(placed.chrome),
-        ));
+        if let Some(browse) = use_context::<gallery::Browse>().filter(|b| b.tools.get()) {
+            root = root.child(library::tools(&placed, browse, form, stage, actions));
+        }
     }
     root.into_element()
 }
@@ -2513,11 +2304,6 @@ fn source_menu(
     on_peer: impl Fn(Peer) + Clone + 'static,
     stage: Option<ElementRef>,
 ) -> AnyElement {
-    let choices = [
-        ("Apple Books", Peer::AppleBooks),
-        ("calibre", Peer::Calibre),
-        ("添加文件夹", Peer::AddFolder),
-    ];
     let unit = crate::ease::menu_amount();
     let menu_box = source_menu_frame(unit);
     let pad = source_menu_pad(unit) as f32;
@@ -2535,7 +2321,7 @@ fn source_menu(
         crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
     };
     list = list.shadow_lg().p(px(pad)).flex().flex_col().justify_end();
-    for (label, peer) in choices {
+    for (label, _, peer) in SOURCES {
         let menu = menu.clone();
         let on_peer = on_peer.clone();
         let stage = stage.clone();
@@ -2568,24 +2354,11 @@ fn sidebar_top(
     stage: Option<ElementRef>,
     toggle_x: Option<f64>,
 ) -> AnyElement {
-    let mut top = view()
+    view()
         .h(px(row.height))
         .w_full()
-        .child(sidebar_toggle_button(row, form, stage, toggle_x));
-    let x = row.toggle_x + crate::tokens::TOGGLE_SIZE + 10.;
-    if matches!(form.get(), Form::Full { .. }) && x + 96. <= SIDEBAR_W as f32 {
-        top = top.child(
-            view()
-                .absolute()
-                .left(px(x))
-                .top(px(row.toggle_y))
-                .h(px(crate::tokens::TOGGLE_SIZE))
-                .flex()
-                .justify_center()
-                .child(masthead::brand(15.)),
-        );
-    }
-    top.into_element()
+        .child(sidebar_toggle_button(row, form, stage, toggle_x))
+        .into_element()
 }
 
 fn sidebar_toggle_button(
@@ -2629,12 +2402,8 @@ fn sidebar_toggle_button(
 fn panel_command(current: Form, floating: bool) -> Form {
     match current {
         Form::Full {
-            sidebar,
             chat: Presence::Shown,
-        } if floating => Form::Full {
-            sidebar,
-            chat: Presence::Shown,
-        },
+        } if floating => current,
         _ => step(current, Command::TogglePanel),
     }
 }
@@ -2886,7 +2655,7 @@ pub fn apply_find_status(
     spike_library::column::on_scan_publish(column, &scan, here)
 }
 
-/// Back control and the library sidebar while the library card is unmounted.
+/// Back control and the optional contents sidebar while reading.
 /// The root ignores hits, so page clicks reach the native stage.
 pub fn reading_chrome(
     form: Signal<Form>,
@@ -4478,7 +4247,13 @@ fn panel_toggle_button(
         });
     if fits {
         button = button
-            .tooltip(text("与 Alan 对话"))
+            .focusable(true)
+            .focus_visible(masthead::focus_ring)
+            .tooltip(text(if floating {
+                "与 Alan 对话"
+            } else {
+                "收起对话"
+            }))
             .hover(|s| s.bg(wash(0.06)))
             .active(|s| s.opacity(0.6));
     } else {
@@ -4683,93 +4458,12 @@ fn glyph_box(name: &str, solid: bool, size: f32, hex: Option<&str>) -> AnyElemen
         name.to_string()
     };
     let ink = hex.unwrap_or("1D1D1F");
-    let path = crate::icons::glyph_ink(&key, ink).or_else(|| crate::icons::glyph_ink(name, ink));
+    let path = crate::icons::glyph_at_size(&key, ink, size)
+        .or_else(|| crate::icons::glyph_at_size(name, ink, size));
     match path {
         Some(path) => image(path).size(px(size)).into_element(),
         None => view().size(px(size)).into_element(),
     }
-}
-
-fn card_face(
-    placed: &Placement,
-    library: &LibraryIn,
-    query: Signal<String>,
-    list: bool,
-    on_peer: impl Fn(Peer) + Clone + 'static,
-    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
-) -> AnyElement {
-    let CardBox::Placed { rect, radius, .. } = placed.card;
-    let face = placed.face;
-    let pad = crate::tokens::shelf_pad(rect.w as f32);
-    let full =
-        face == CardFace::Grid && library.selected != SelectId::Notes && !library.covers.is_empty();
-    let mut body = view()
-        .flex_1()
-        .rounded(px(radius as f32))
-        .bg(rgb(crate::tokens::CARD).to_hsla())
-        .shadow(if gallery::standalone(placed) {
-            vec![]
-        } else {
-            crate::tokens::card_shadows()
-        })
-        .overflow_hidden()
-        .flex()
-        .flex_col()
-        .absolute()
-        .left(px(rect.x as f32))
-        .top(px(rect.y as f32))
-        .w(px(rect.w as f32))
-        .h(px(rect.h as f32));
-    let filtering = !query.get().trim().is_empty();
-    let modes_by_title = full && !filtering && library::modes_by_title(placed);
-    if !matches!(face, CardFace::Page) {
-        let toolbar = library::card_toolbar(placed, query, filtering, full, modes_by_title);
-        body = body.child(toolbar);
-    }
-    let mut column = view()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .px(px(if full { 0.0 } else { pad }))
-        .pt(px(crate::tokens::CARD_PAD_TOP));
-    if matches!(face, CardFace::Grid) {
-        column = column.pb(px(crate::tokens::CARD_RADIUS as f32));
-    }
-    if !matches!(face, CardFace::Page) {
-        column = column.child(
-            view()
-                .px(px(if full { pad } else { 0.0 }))
-                .child(library::card_header(library, placed, modes_by_title)),
-        );
-    }
-    if let Some(notice) = &library.notice {
-        column = column.child(
-            view().px(px(if full { pad } else { 0.0 })).child(
-                line!(
-                    notice.clone(),
-                    crate::tokens::BODY_SIZE,
-                    crate::tokens::BODY_WEIGHT,
-                    quiet(),
-                    crate::tokens::BODY_TRACK_EM
-                )
-                .accessible(true)
-                .label(notice.clone()),
-            ),
-        );
-    }
-    column = match face {
-        CardFace::EmptyPeers => column.child(empty_peers(on_peer)),
-        CardFace::Grid if library.selected == SelectId::Notes => {
-            column.child(notebook::list(library, &query.get(), on_open))
-        }
-        CardFace::Grid if library.covers.is_empty() => {
-            column.child(library::empty_message(&library.selected, filtering))
-        }
-        CardFace::Grid => column.child(gallery::viewport(library, rect, list, on_open)),
-        CardFace::Placeholder => column.child(library::empty_message(&library.selected, false)),
-        CardFace::Page => column,
-    };
-    body.child(column).into_element()
 }
 
 fn cover_id(card: &CoverCard) -> String {
@@ -4785,7 +4479,11 @@ fn content_origin(rect: Rect, chrome: crate::tokens::ChromeIn) -> (f64, f64) {
     (
         rect.x + f64::from(crate::tokens::shelf_pad(rect.w as f32)),
         rect.y
-            + f64::from(row.toolbar_h + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H),
+            + f64::from(
+                row.toolbar_h
+                    + crate::tokens::shelf_heading_pad(rect.h as f32)
+                    + crate::tokens::TITLE_ROW_H,
+            ),
     )
 }
 
@@ -4910,71 +4608,11 @@ pub enum Peer {
     AddFolder,
 }
 
-fn empty_peers(on_peer: impl Fn(Peer) + Clone + 'static) -> AnyElement {
-    view()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(22.0))
-        .child(
-            text("从这些来源加入书籍")
-                .text_size(px(13.0))
-                .text_color(quiet()),
-        )
-        .child(
-            view()
-                .w_full()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(16.0))
-                .child(peer_tile(
-                    "Apple Books",
-                    "book",
-                    Peer::AppleBooks,
-                    on_peer.clone(),
-                ))
-                .child(peer_tile(
-                    "calibre",
-                    "library",
-                    Peer::Calibre,
-                    on_peer.clone(),
-                ))
-                .child(peer_tile("添加文件夹", "folder", Peer::AddFolder, on_peer)),
-        )
-        .into_element()
-}
-
-fn peer_tile(label: &str, icon: &str, peer: Peer, on_peer: impl Fn(Peer) + 'static) -> AnyElement {
-    view()
-        .w(px(148.0))
-        .h(px(112.0))
-        .rounded(px(12.0))
-        .bg(rgb(0x00F6_F6F8).to_hsla())
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(10.0))
-        .accessible(true)
-        .label(label.to_string())
-        .on_press(move || on_peer(peer))
-        .child(glyph_box(
-            icon,
-            false,
-            crate::tokens::ROW_ICON,
-            Some("6E6E73"),
-        ))
-        .child(
-            text(label.to_string())
-                .text_size(px(13.0))
-                .text_color(ink()),
-        )
-        .into_element()
-}
+const SOURCES: [(&str, &str, Peer); 3] = [
+    ("Apple Books", "book", Peer::AppleBooks),
+    ("calibre", "library", Peer::Calibre),
+    ("添加文件夹", "folder", Peer::AddFolder),
+];
 
 #[cfg(test)]
 mod tests {
@@ -5181,7 +4819,6 @@ mod tests {
         assert_eq!(
             launch(),
             Form::Full {
-                sidebar: Presence::Shown,
                 chat: Presence::Hidden
             }
         );
@@ -5198,8 +4835,8 @@ mod tests {
             },
             &empty_library(),
         );
-        let sidebar = placed.sidebar.expect("sidebar");
-        near(sidebar.w, 220.0);
+        assert!(placed.sidebar.is_none());
+        assert_eq!(step(launch(), Command::ToggleSidebar), launch());
         let chat = placed.chat.expect("chat");
         near(chat.w, 320.0);
         let CardBox::Placed {
@@ -5210,12 +4847,12 @@ mod tests {
         else {
             panic!("card");
         };
-        near(rect.x, 226.0);
-        near(rect.y, 6.0);
-        near(rect.w, 1440.0 - 220.0 - 320.0 - 12.0);
-        near(rect.h, 900.0 - 12.0);
-        near(radius, 12.0);
-        assert!(shadow);
+        near(rect.x, 0.);
+        near(rect.y, 0.);
+        near(rect.w, 1440. - 320.);
+        near(rect.h, 900.);
+        near(radius, 0.);
+        assert!(!shadow);
         assert_eq!(placed.face, CardFace::EmptyPeers);
         assert_eq!(placed.groups, ["书库", "笔记", "书单", "来源"]);
     }
@@ -5236,7 +4873,7 @@ mod tests {
     }
 
     #[test]
-    fn a_minimum_window_hides_chat_and_keeps_two_columns() {
+    fn a_minimum_window_hides_chat_and_fits_three_columns() {
         let mut library = guide_library();
         let mut second = library.covers[0].clone();
         second.title = "第二本".into();
@@ -5264,12 +4901,12 @@ mod tests {
         let CardBox::Placed { rect, .. } = placed.card else {
             panic!("card");
         };
-        assert!((rect.x - (220.0 + INSET)).abs() < 0.5);
+        assert_eq!(rect.x, 0.);
         let content = crate::tokens::card_content_width(rect.w as f32);
-        assert_eq!(content, 266.0);
+        assert_eq!(content, 498.0);
         let grid = spike_library::shelf_grid(content);
-        assert_eq!(grid.columns, 2);
-        assert!((grid.cover_w - 112.0).abs() < 0.5);
+        assert_eq!(grid.columns, 3);
+        near(spike_library::row_width(grid) as f64, content as f64);
         let nodes = layout_nodes(&placed, &library);
         assert!(nodes.iter().any(|node| node["id"] == "shelf.row"));
         for id in ["cover.0", "cover.1", "cover.0.title", "cover.1.title"] {
@@ -5291,36 +4928,14 @@ mod tests {
                 "{node} leaves the window"
             );
         }
-        let settings = nodes.iter().find(|node| node["id"] == "sidebar.settings");
-        let reading = nodes.iter().find(|node| node["label"] == "正在读");
-        let settings = settings.expect("settings row");
-        let reading = reading.expect("正在读");
-        assert!(
-            !frames_overlap(
-                settings["frame"].as_array().unwrap(),
-                reading["frame"].as_array().unwrap()
-            ),
-            "正在读 overlaps 设置"
-        );
-        assert!((rect.h - (crate::tokens::library_min_height() - 2.0 * INSET)).abs() < 0.5);
-    }
-
-    fn frames_overlap(a: &[serde_json::Value], b: &[serde_json::Value]) -> bool {
-        let box_of = |items: &[serde_json::Value]| {
-            (
-                items[0].as_f64().unwrap_or(0.0),
-                items[1].as_f64().unwrap_or(0.0),
-                items[2].as_f64().unwrap_or(0.0),
-                items[3].as_f64().unwrap_or(0.0),
-            )
-        };
-        let (ax, ay, aw, ah) = box_of(a);
-        let (bx, by, bw, bh) = box_of(b);
-        ax < bx + bw - 0.5 && bx < ax + aw - 0.5 && ay < by + bh - 0.5 && by < ay + ah - 0.5
+        assert!(nodes
+            .iter()
+            .all(|node| !node["id"].as_str().unwrap().starts_with("sidebar")));
+        near(rect.h, crate::tokens::library_min_height());
     }
 
     #[test]
-    fn hiding_a_column_keeps_the_six_point_inset() {
+    fn library_fills_the_space_beside_optional_chat() {
         let hidden_side = step(expanded_shelf(), Command::ToggleSidebar);
         let placed = place(
             &PlaceIn {
@@ -5338,8 +4953,8 @@ mod tests {
         let CardBox::Placed { rect, .. } = placed.card else {
             panic!("card");
         };
-        near(rect.x, 6.0);
-        near(rect.w, 1440.0 - 320.0 - 12.0);
+        near(rect.x, 0.);
+        near(rect.w, 1440.0 - 320.0);
         let hidden_chat = launch();
         let placed = place(
             &PlaceIn {
@@ -5357,10 +4972,10 @@ mod tests {
         let CardBox::Placed { rect, .. } = placed.card else {
             panic!("card");
         };
-        near(rect.x, 226.0);
-        near(rect.w, 1440.0 - 220.0 - 12.0);
+        near(rect.x, 0.);
+        near(rect.w, 1440.0);
         let right = window().width - (rect.x + rect.w);
-        near(right, 6.0);
+        near(right, 0.);
     }
 
     #[test]
@@ -5750,7 +5365,10 @@ mod tests {
             CoverFrom::Shelf,
         )
         .expect("open shelf");
-        near(open.x, 226.0 + f64::from(crate::tokens::CARD_PAD_X));
+        near(
+            open.x,
+            f64::from(crate::tokens::shelf_pad(wide.width as f32 - 320.)),
+        );
         let hidden_side = step(expanded_shelf(), Command::ToggleSidebar);
         let tucked = cover_slot(
             wide,
@@ -5761,11 +5379,8 @@ mod tests {
             CoverFrom::Shelf,
         )
         .expect("sidebar closed");
-        near(
-            tucked.x,
-            6.0 + f64::from(crate::tokens::shelf_pad(wide.width as f32 - 332.0)),
-        );
-        assert!(tucked.x < open.x);
+        near(tucked.x, open.x);
+        assert_eq!(tucked, open);
         let hidden_chat = launch();
         let wide_grid = cover_slot(
             wide,
@@ -5778,7 +5393,7 @@ mod tests {
         .expect("chat closed");
         near(
             wide_grid.x,
-            226.0 + f64::from(crate::tokens::shelf_pad(wide.width as f32 - 232.0)),
+            f64::from(crate::tokens::shelf_pad(wide.width as f32)),
         );
         assert!(
             (wide_grid.w - open.w).abs() > 1.0,
@@ -6110,7 +5725,7 @@ mod tests {
         );
         let nodes = layout_nodes(&placed, &library);
         let center = crate::tokens::chrome_center();
-        let mut ids = vec!["sidebar.toggle", "toolbar", "toolbar.sort", "toolbar.view"];
+        let mut ids = vec!["toolbar", "toolbar.view", "toolbar.actions"];
         if placed.chat.is_some() {
             ids.extend([
                 "chat.head",
@@ -6130,8 +5745,7 @@ mod tests {
             let controls = frame_of(&nodes, "toolbar.view");
             assert!(controls[0] + controls[2] + crate::tokens::TOOLBAR_GAP <= toggle_left);
         }
-        let toggle = frame_of(&nodes, "sidebar.toggle");
-        assert!((toggle[0] - 92.0).abs() < 0.01);
+        assert!(nodes.iter().all(|n| n["id"] != "sidebar.toggle"));
         if placed.chat.is_some() {
             let name = frame_of(&nodes, "chat.name");
             let sub = frame_of(&nodes, "chat.sub");
@@ -6165,24 +5779,12 @@ mod tests {
             assert!((attach[1] + attach[3] / 2.0 - (send[1] + send[3] / 2.0)).abs() < 0.01);
             assert!((attach[3] - send[3]).abs() < 0.01);
         }
-        let settings = frame_of(&nodes, "sidebar.settings");
-        let settings_gap = height as f32 - (settings[1] + settings[3]);
-        assert!(
-            (settings_gap - crate::tokens::WINDOW_CORNER).abs() < 0.5,
-            "{settings_gap}"
-        );
-        let search = frame_of(&nodes, "sidebar.search");
-        assert!((search[0] - crate::tokens::SIDE_PAD_X).abs() < 0.01);
-        let row = frame_of(&nodes, "sidebar.row.0");
-        let icon = frame_of(&nodes, "sidebar.row.0.icon");
-        let label = frame_of(&nodes, "sidebar.row.0.label");
-        assert!((row[0] - crate::tokens::SIDE_PAD_X).abs() < 0.01);
-        let row_mid = row[1] + row[3] / 2.0;
-        assert!((icon[1] + icon[3] / 2.0 - row_mid).abs() < 0.5);
-        assert!((label[1] + label[3] / 2.0 - row_mid).abs() < 0.5);
+        let sort = frame_of(&nodes, "shelf.sort");
+        let actions = frame_of(&nodes, "toolbar.actions");
+        assert!(sort[1] > actions[1] + actions[3]);
         let title = frame_of(&nodes, "shelf.header.title");
         let count = frame_of(&nodes, "shelf.header.count");
-        assert!((title[1] + title[3] - (count[1] + count[3])).abs() < 0.01);
+        assert!((title[1] - count[1]).abs() < 0.01 && count[3] < title[3]);
         let header = frame_of(&nodes, "shelf.header");
         let row = frame_of(&nodes, "shelf.row");
         assert!((header[0] - row[0]).abs() < 0.01);
@@ -6237,7 +5839,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_lights_use_the_sidebar_pad() {
+    fn hidden_lights_preserve_library_origin() {
         let placed = place(
             &PlaceIn {
                 form: launch(),
@@ -6254,14 +5856,10 @@ mod tests {
             &empty_library(),
         );
         let nodes = layout_nodes(&placed, &empty_library());
-        let toggle = frame_of(&nodes, "sidebar.toggle");
-        let search = frame_of(&nodes, "sidebar.search");
         let title = frame_of(&nodes, "shelf.header.title");
         let card = frame_of(&nodes, "card");
-        assert!((toggle[0] - crate::tokens::SIDE_PAD_X).abs() < 0.01);
-        assert!((toggle[0] - 78.0).abs() > 1.0);
-        assert!(search[1] >= toggle[1] + toggle[3] - 0.5);
-        assert!(search[1] + search[3] <= 949.0);
+        near(card[0] as f64, 0.);
+        assert!(nodes.iter().all(|n| n["id"] != "sidebar.toggle"));
         assert!(title[1] >= card[1]);
         assert!(title[1] + title[3] <= card[1] + card[3]);
         let dropped = place(

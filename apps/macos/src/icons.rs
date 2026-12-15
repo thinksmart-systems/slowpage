@@ -74,7 +74,14 @@ pub fn glyph_file(name: &str) -> Option<String> {
 /// Nothing is written under Application Support, including when
 /// `SUPERREADER_SUPPORT_DIR` is unset.
 pub fn glyph_ink(name: &str, hex: &str) -> Option<String> {
-    let key = format!("{name}-{hex}");
+    glyph_at_size(name, hex, 24.0)
+}
+
+/// Rasterize at Retina resolution before NSH lays the image out in points.
+/// Keep the existing 48px artwork for toolbar glyphs.
+pub(crate) fn glyph_at_size(name: &str, hex: &str, points: f32) -> Option<String> {
+    let pixels = ((points * 2.0).ceil() as u32).max(48);
+    let key = format!("{name}-{hex}-{pixels}");
     if let Some(hit) = glyph_memory()
         .lock()
         .ok()
@@ -83,7 +90,7 @@ pub fn glyph_ink(name: &str, hex: &str) -> Option<String> {
         return Some(hit);
     }
     let svg = named_svg(name)?;
-    let png = raster_png(&paint_hex(svg, hex), 48).ok()?;
+    let png = raster_png(&paint_hex(svg, hex), pixels).ok()?;
     let src = format!("data:image/png;base64,{}", base64(&png));
     if let Ok(mut map) = glyph_memory().lock() {
         map.insert(key, src.clone());
@@ -218,6 +225,22 @@ fn draw(tree: &resvg::usvg::Tree, px: u32) -> Result<resvg::tiny_skia::Pixmap, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn masthead_does_not_reuse_the_toolbar_bitmap() {
+        let small = glyph_at_size("slowpage", "FF4D00", 15.).unwrap();
+        for points in [42., 62.] {
+            let large = glyph_at_size("slowpage", "FF4D00", points).unwrap();
+            let png = raster_png(
+                &paint_hex(named_svg("slowpage").unwrap(), "FF4D00"),
+                (points * 2.) as u32,
+            )
+            .unwrap();
+            assert_eq!(large, format!("data:image/png;base64,{}", base64(&png)));
+            assert_ne!(large, small);
+        }
+        assert_eq!(glyph_at_size("slowpage", "FF4D00", 15.).unwrap(), small);
+    }
 
     #[test]
     fn each_toolbar_icon_rasterizes_to_ink() {

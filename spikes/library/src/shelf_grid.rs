@@ -1,8 +1,4 @@
-//! Cover grid the shell paints.
-//!
-//! Prefer 128-point covers. Two columns can compress to 112 at minimum width.
-//! The cover stretches from 112 to 168 points to fill the row, at 2:3.
-//! The gaps stay fixed. At a content width of 808 the row is five 128 by 192 covers.
+//! Five columns at standard desktop widths. Additional columns on wide displays.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShelfGrid {
@@ -16,8 +12,8 @@ pub struct ShelfGrid {
 }
 
 pub const COVER_MIN_W: f32 = 112.0;
-pub const COVER_MAX_W: f32 = 168.0;
-pub const COLUMN_GAP: f32 = 42.0;
+pub const COVER_MAX_W: f32 = 240.0;
+pub const COLUMN_GAP: f32 = 30.0;
 pub const ROW_GAP: f32 = 22.0;
 pub const CAPTION_H: f32 = 96.0;
 
@@ -28,15 +24,13 @@ pub fn shelf_grid(content_w: f32) -> ShelfGrid {
     } else {
         0.0
     };
-    let preferred = if usable >= 5.0 * 142.0 + 4.0 * COLUMN_GAP {
-        142.0
-    } else if usable < 2.0 * 128.0 + COLUMN_GAP {
-        COVER_MIN_W
+    let columns = if usable >= 808. {
+        ((usable + COLUMN_GAP) / (COVER_MAX_W + COLUMN_GAP))
+            .ceil()
+            .max(5.) as u32
     } else {
-        128.0
+        (((usable + COLUMN_GAP) / (COVER_MIN_W + COLUMN_GAP)).floor() as u32).clamp(1, 4)
     };
-    let columns = ((usable + COLUMN_GAP) / (preferred + COLUMN_GAP)).floor();
-    let columns = if columns >= 1.0 { columns as u32 } else { 1 };
     let raw = (usable - (columns - 1) as f32 * COLUMN_GAP) / columns as f32;
     let cover_w = if usable < COVER_MIN_W {
         usable
@@ -71,9 +65,9 @@ mod tests {
     fn five_covers_fit_with_room_for_two_title_lines() {
         let grid = shelf_grid(808.0);
         assert_eq!(grid.columns, 5);
-        near(grid.cover_w, 128.0);
-        near(grid.cover_h, 192.0);
-        near(grid.column_gap, 42.0);
+        near(grid.cover_w, 137.6);
+        near(grid.cover_h, 206.4);
+        near(grid.column_gap, 30.0);
         near(grid.row_gap, 22.0);
         near(grid.caption_h, 96.0);
         assert!(grid.scrolls);
@@ -84,25 +78,25 @@ mod tests {
     fn a_wide_shelf_preserves_the_cover_size() {
         let grid = shelf_grid(888.0);
         assert_eq!(grid.columns, 5);
-        near(grid.cover_w, 144.0);
+        near(grid.cover_w, 153.6);
     }
 
     #[test]
     fn the_minimum_shelf_is_two_covers() {
         let grid = shelf_grid(266.0);
         assert_eq!(grid.columns, 2);
-        near(grid.cover_w, 112.0);
-        near(grid.cover_h, 168.0);
-        near(grid.column_gap, 42.0);
+        near(grid.cover_w, 118.0);
+        near(grid.cover_h, 177.0);
+        near(grid.column_gap, 30.0);
         near(row_width(grid), 266.0);
     }
 
     #[test]
-    fn a_1280_window_uses_four_stretched_covers() {
+    fn a_compact_window_uses_four_stretched_covers() {
         let grid = shelf_grid(648.0);
         assert_eq!(grid.columns, 4);
-        near(grid.cover_w, 130.5);
-        near(grid.cover_h, 195.75);
+        near(grid.cover_w, 139.5);
+        near(grid.cover_h, 209.25);
         near(row_width(grid), 648.0);
     }
 

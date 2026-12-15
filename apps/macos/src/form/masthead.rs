@@ -6,6 +6,21 @@ use crate::tokens as t;
 pub(super) const WIDTH: f32 = 132.;
 pub(super) const ORANGE: u32 = 0xff4d00;
 
+// Separate keyboard focus from hover and selection without changing layout.
+pub(super) fn focus_ring(
+    style: nsh_core::element::StyleRefinement,
+) -> nsh_core::element::StyleRefinement {
+    style.ring(px(2.)).ring_color(rgb(0x007aff).to_hsla())
+}
+
+pub(super) fn feedback_ms() -> f32 {
+    if crate::material::reduce_motion() {
+        0.
+    } else {
+        100.
+    }
+}
+
 pub(super) fn brand(size: f32) -> AnyElement {
     view()
         .flex()
@@ -53,15 +68,26 @@ pub(super) fn switcher(
             .items_center()
             .justify_center();
         if active {
-            b = b.bg(wash(0.075)).accessible(true).label(name);
+            b = b
+                .bg(wash(0.075))
+                .accessible(true)
+                .label(name)
+                .accessibility_state(AccessibilityState {
+                    selected: true,
+                    ..Default::default()
+                });
         } else {
             let go = go.clone();
             b = b
                 .accessible(true)
                 .role(AccessibilityRole::Button)
                 .label(label)
+                .focusable(true)
+                .focus_visible(masthead::focus_ring)
                 .hover(|s| s.bg(wash(0.05)))
                 .active(|s| s.opacity(0.65))
+                .transition_colors()
+                .duration(feedback_ms())
                 .on_press(move || go());
         }
         row = row.child(

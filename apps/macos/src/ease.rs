@@ -1470,26 +1470,9 @@ mod tests {
         rect
     }
 
-    fn assert_library_edge(placed: &crate::form::Placement, sidebar_w: f64) {
-        let chat = crate::tokens::CHAT_W;
-        let card = card_of(placed);
-        near(
-            card,
-            sidebar_w + INSET,
-            INSET,
-            1440.0 - sidebar_w - chat - INSET * 2.0,
-            900.0 - INSET * 2.0,
-        );
-        let right = card.x + card.w;
-        assert!((right - (1440.0 - chat - INSET)).abs() < 0.05, "{card:?}");
-        match placed.sidebar {
-            Some(side) => {
-                assert!(sidebar_w > 0.5);
-                near(side, 0.0, 0.0, sidebar_w, 900.0);
-                assert!((card.x - (side.w + INSET)).abs() < 0.05);
-            }
-            None => assert!(sidebar_w <= 0.5, "{sidebar_w}"),
-        }
+    fn assert_library_edge(placed: &crate::form::Placement) {
+        assert!(placed.sidebar.is_none());
+        near(card_of(placed), 0., 0., 1440. - crate::tokens::CHAT_W, 900.);
     }
 
     fn assert_reading_edge(frame: Presented, sidebar_w: f64) {
@@ -1557,19 +1540,18 @@ mod tests {
         let hidden = crate::form::step(shown, crate::form::Command::ToggleSidebar);
         follow_sidebar(true, false);
         assert_eq!(side_lock().span_ms, EASE_MS);
-        assert_library_edge(&place_library(hidden), crate::tokens::SIDEBAR_W);
+        assert_library_edge(&place_library(hidden));
         for elapsed in [40_u32, 80, 120] {
             advance_sidebar(elapsed);
-            let width = crate::tokens::SIDEBAR_W * (1.0 - ease_u(elapsed, EASE_MS));
-            assert_library_edge(&place_library(hidden), width);
+            assert_library_edge(&place_library(hidden));
         }
         advance_sidebar(EASE_MS);
         assert!(!sidebar_moving());
-        assert_library_edge(&place_library(hidden), 0.0);
+        assert_library_edge(&place_library(hidden));
         follow_sidebar(false, true);
-        assert_library_edge(&place_library(shown), 0.0);
+        assert_library_edge(&place_library(shown));
         advance_sidebar(EASE_MS);
-        assert_library_edge(&place_library(shown), crate::tokens::SIDEBAR_W);
+        assert_library_edge(&place_library(shown));
     }
 
     #[test]
@@ -1648,7 +1630,7 @@ mod tests {
         let shelf = crate::form::step(expanded_shelf(), crate::form::Command::ToggleSidebar);
         follow_sidebar(true, false);
         assert!(!sidebar_moving());
-        assert_library_edge(&place_library(shelf), 0.0);
+        assert_library_edge(&place_library(shelf));
     }
 
     #[test]
@@ -1759,7 +1741,7 @@ mod tests {
         let done = place_reading(true, false);
         let done_side = done.sidebar.expect("sidebar");
         assert!((done_side.w - crate::tokens::SIDEBAR_W).abs() < 0.05);
-        assert_library_edge(&place_library(expanded_shelf()), crate::tokens::SIDEBAR_W);
+        assert_library_edge(&place_library(expanded_shelf()));
     }
 
     fn place_shelf(form: crate::form::Form, width: f64) -> crate::form::Placement {
@@ -1778,18 +1760,18 @@ mod tests {
 
     fn assert_chat_edge(placed: &crate::form::Placement, chat_w: f64) {
         let card = card_of(placed);
-        let sidebar = placed.sidebar.expect("sidebar").w;
-        assert!((card.x - (sidebar + INSET)).abs() < 0.05, "{card:?}");
+        assert!(placed.sidebar.is_none());
+        assert_eq!(card.x, 0.);
         let right = card.x + card.w;
         assert!(
-            (right - (1440.0 - chat_w - INSET)).abs() < 0.05,
+            (right - (1440.0 - chat_w)).abs() < 0.05,
             "{card:?} {chat_w}"
         );
         if chat_w > 0.5 {
             let chat = placed.chat.expect("chat");
             assert!((chat.w - chat_w).abs() < 0.05, "{chat:?}");
             assert!((chat.x - (1440.0 - chat_w)).abs() < 0.05, "{chat:?}");
-            assert!((right + INSET - chat.x).abs() < 0.05, "{card:?} {chat:?}");
+            assert!((right - chat.x).abs() < 0.05, "{card:?} {chat:?}");
         } else {
             assert!(placed.chat.is_none(), "{placed:?}");
         }
@@ -1906,8 +1888,7 @@ mod tests {
         settle(false, true);
         let shown = expanded_shelf();
         assert!(!crate::tokens::chat_fits(
-            crate::tokens::MIN_WINDOW_W as f32,
-            crate::tokens::SIDEBAR_W as f32
+            crate::tokens::MIN_WINDOW_W as f32
         ));
         let kept = crate::form::commit_chat(shown, true, false);
         assert_eq!(kept, shown);
@@ -1927,7 +1908,7 @@ mod tests {
         let squeezed = place_shelf(closing, crate::tokens::MIN_WINDOW_W);
         assert!(squeezed.chat.is_none());
         let card = card_of(&squeezed);
-        assert!((card.x + card.w - (crate::tokens::MIN_WINDOW_W - INSET)).abs() < 0.05);
+        assert!((card.x + card.w - crate::tokens::MIN_WINDOW_W).abs() < 0.05);
     }
 
     #[test]

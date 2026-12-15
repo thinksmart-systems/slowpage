@@ -38,10 +38,7 @@ fn parse_select_id(raw: &str) -> Option<SelectId> {
 fn sidebar_shown(current: crate::form::Form) -> bool {
     matches!(
         current,
-        crate::form::Form::Full {
-            sidebar: crate::form::Presence::Shown,
-            ..
-        } | crate::form::Form::PageAndPanel {
+        crate::form::Form::PageAndPanel {
             sidebar: crate::form::Presence::Shown,
             ..
         }
@@ -278,6 +275,9 @@ pub fn register_agent_controls(
                 move |desired| {
                     let cur = untracked(|| sf2.try_get())
                         .ok_or_else(|| "form signal disposed".to_string())?;
+                    if !matches!(cur, crate::form::Form::PageAndPanel { .. }) {
+                        return Err("Sidebar requires an open book".into());
+                    }
                     if sidebar_shown(cur) != desired {
                         sf2.try_set(crate::form::step(cur, crate::form::Command::ToggleSidebar));
                     }
@@ -286,7 +286,7 @@ pub fn register_agent_controls(
             )
             .disabled_fn(move || {
                 untracked(|| sf3.try_get())
-                    .map(|c| matches!(c, crate::form::Form::Immersive))
+                    .map(|c| !matches!(c, crate::form::Form::PageAndPanel { .. }))
                     .unwrap_or(true)
             }),
         );
@@ -441,11 +441,16 @@ fn source_rank(label: &str) -> u8 {
 }
 
 fn notice_text(catalog: &Catalog) -> Option<String> {
-    match catalog.notice_label() {
-        Some("No library") => Some("未找到 Apple Books 资料库".to_string()),
-        Some(label) => Some(label.to_string()),
-        None => None,
-    }
+    use spike_library::Notice;
+    let message = match catalog.notice()? {
+        Notice::Empty => "这个书库中没有图书，可以选择其他来源。",
+        Notice::PermissionDenied => {
+            "没有权限读取书库。请在「隐私与安全」的「文件和文件夹」中允许访问。"
+        }
+        Notice::NoLibrary | Notice::NotALibrary => "未找到书库或可导入的 EPUB、PDF 文件",
+        Notice::CopyFailed | Notice::Unreadable => "无法读取书库，请重试或选择书籍文件夹",
+    };
+    Some(message.into())
 }
 
 fn shown_in(book: &Book, selected: &SelectId, record: Option<&ReadingRecord>) -> bool {

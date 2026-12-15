@@ -1,4 +1,4 @@
-//! Full-form measures from the approved B mockup stylesheet.
+//! Native chrome, Window-04 library and reading measures.
 //! Paint reads these constants. A second copy of a size does not belong in a view.
 
 use nsh_core::color::rgba;
@@ -109,7 +109,7 @@ pub const FOOT_PX: f32 = 8.0;
 pub const SETTINGS_ICON: f32 = 16.0;
 
 /// Card inset on both sides of the title bar, so the toolbar center is the light center.
-pub const TOOLBAR_H: f32 = CHROME_H - (INSET as f32) * 2.0;
+pub const TOOLBAR_H: f32 = CHROME_H;
 pub const TOOLBAR_PX: f32 = 12.0;
 pub const TOOLBAR_GAP: f32 = 6.0;
 pub const TOOL_H: f32 = 28.0;
@@ -131,9 +131,9 @@ pub const CARD_SPREAD: f32 = 0.5;
 pub const CARD_SPREAD_ALPHA: f32 = 0.07;
 
 pub const CARD_PAD_X: f32 = 40.0;
-pub const CARD_PAD_TOP: f32 = 32.0;
-pub const SHELF_TOP: f32 = 36.0;
-pub const TITLE_ROW_H: f32 = 62.0;
+pub const CARD_PAD_TOP: f32 = 56.0;
+pub const SHELF_TOP: f32 = 48.0;
+pub const TITLE_ROW_H: f32 = 88.0;
 pub const TITLE_GAP: f32 = 10.0;
 pub const SECTION_GAP: f32 = 8.0;
 
@@ -141,12 +141,11 @@ pub const SHELF_COVER_W: f32 = 128.0;
 pub const SHELF_COVER_H: f32 = 192.0;
 pub const COVER_LABEL_PX: f32 = 8.0;
 pub const SHELF_RADIUS: f32 = 2.0;
-/// Sidebar, two minimum covers, and the chrome around them. Chat is hidden.
+/// Minimum library window with chat closed.
 pub const MIN_WINDOW_W: f64 = 578.0;
-/// Two 112-point covers and the 42-point gap. The content width of the minimum window.
+/// Minimum content beside the optional conversation panel.
 pub const TWO_COLUMN_CONTENT: f32 = 266.0;
-/// Minimum window plus the 320-point chat panel, with the sidebar shown.
-pub const CHAT_BREAKPOINT: f64 = 898.0;
+pub const CHAT_BREAKPOINT: f64 = 678.0;
 pub const SHELF_TITLE_MT: f32 = 10.0;
 pub const SHELF_META_MT: f32 = 1.0;
 pub const SHELF_META_GAP: f32 = 6.0;
@@ -299,28 +298,37 @@ pub fn content_top(window_h: f64, content_h: f64, content_y: f64, stage_h: f64) 
     }
 }
 
-/// Card content width after the live sidebar, the live chat panel, the insets, and the pads.
-pub fn content_width(window_w: f32, sidebar_w: f32, chat_w: f32) -> f32 {
-    let card = window_w - sidebar_w - chat_w - INSET as f32 * 2.0;
-    card_content_width(card)
+/// Compact windows keep the first row and its captions in view.
+pub fn shelf_heading_pad(height: f32) -> f32 {
+    if height < 640. {
+        24.
+    } else {
+        CARD_PAD_TOP
+    }
+}
+pub fn shelf_top(height: f32) -> f32 {
+    if height < 640. {
+        20.
+    } else {
+        SHELF_TOP
+    }
 }
 
-/// Open up the fore-edge when the management columns fold away.
+/// Window-04 uses six percent gutters.
 pub fn shelf_pad(card: f32) -> f32 {
-    CARD_PAD_X + ((card - 888.0) * 0.20).clamp(0.0, 80.0)
+    (card * 0.06).round().max(CARD_PAD_X)
 }
 
-/// A placed card already excludes the window insets.
+/// The collection uses the full window width left by the optional chat.
 pub fn card_content_width(card: f32) -> f32 {
     (card - shelf_pad(card) * 2.0).max(0.0)
 }
 
 /// The 320-point chat panel fits beside a two-column shelf.
-pub fn chat_fits(window_w: f32, sidebar_w: f32) -> bool {
-    content_width(window_w, sidebar_w, CHAT_W as f32) >= TWO_COLUMN_CONTENT
+pub fn chat_fits(window_w: f32) -> bool {
+    window_w >= CHAT_BREAKPOINT as f32
 }
 
-/// Room for the sidebar, toolbar, and a complete row of books.
 pub fn library_min_height() -> f64 {
     528.0
 }
@@ -395,32 +403,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_mockup_content_width_is_808() {
-        let content = content_width(WINDOW_W as f32, SIDEBAR_W as f32, CHAT_W as f32);
-        assert!((content - 808.0).abs() < 0.1, "{content}");
+    fn window_study_uses_five_covers_and_six_percent_gutters() {
+        for width in [1200., 1280., 1440.] {
+            let content = card_content_width(width);
+            assert!((content - width * 0.88).abs() <= 1.);
+            assert_eq!(spike_library::shelf_grid(content).columns, 5);
+        }
     }
 
     #[test]
     fn the_chat_panel_hides_below_the_two_column_shelf() {
-        assert!(chat_fits(CHAT_BREAKPOINT as f32, SIDEBAR_W as f32));
-        assert!(!chat_fits((CHAT_BREAKPOINT - 1.0) as f32, SIDEBAR_W as f32));
-        assert!(
-            (content_width(MIN_WINDOW_W as f32, SIDEBAR_W as f32, 0.0) - TWO_COLUMN_CONTENT).abs()
-                < 0.1
-        );
+        assert!(chat_fits(CHAT_BREAKPOINT as f32));
+        assert!(!chat_fits((CHAT_BREAKPOINT - 1.0) as f32));
     }
 
     #[test]
     fn a_shelf_always_fits_at_least_two_columns() {
         for half_points in 1156..=6880 {
             let width = half_points as f32 / 2.0;
-            for sidebar in [0.0, SIDEBAR_W as f32] {
-                let chat = if chat_fits(width, sidebar) {
-                    CHAT_W as f32
-                } else {
-                    0.0
-                };
-                let content = content_width(width, sidebar, chat);
+            for chat in [0., if chat_fits(width) { CHAT_W as f32 } else { 0. }] {
+                let content = card_content_width(width - chat);
                 let grid = spike_library::shelf_grid(content);
                 assert!(
                     grid.columns >= 2 && spike_library::row_width(grid) <= content + 0.01,
@@ -432,15 +434,15 @@ mod tests {
 
     #[test]
     fn the_minimum_window_fits_the_full_caption() {
-        let shelf = spike_library::shelf_grid(TWO_COLUMN_CONTENT);
+        let shelf = spike_library::shelf_grid(card_content_width(MIN_WINDOW_W as f32));
+        let h = library_min_height() as f32;
         let stack = TOOLBAR_H
-            + CARD_PAD_TOP
+            + shelf_heading_pad(h)
             + TITLE_ROW_H
-            + SHELF_TOP
+            + shelf_top(h)
             + shelf.cover_h
-            + shelf.caption_h
-            + CARD_RADIUS as f32;
-        assert!(library_min_height() >= f64::from(stack) + INSET * 2.0);
+            + shelf.caption_h;
+        assert!(h >= stack);
     }
 
     #[test]
@@ -461,7 +463,7 @@ mod tests {
         assert!((TOP_ROW_H / 2.0 - center).abs() < 0.01);
         assert!((CHAT_HEAD_H / 2.0 - center).abs() < 0.01);
         assert!((TOGGLE_TOP + TOGGLE_SIZE / 2.0 - center).abs() < 0.01);
-        assert!((INSET as f32 + TOOLBAR_H / 2.0 - center).abs() < 0.01);
+        assert!((TOOLBAR_H / 2.0 - center).abs() < 0.01);
         assert!((library_min_height() - 528.0).abs() < 0.1);
         assert!((WINDOW_CORNER - 18.0).abs() < 0.01);
         assert!((COMPOSER_INSET - WINDOW_CORNER).abs() < 0.01);
@@ -478,7 +480,7 @@ mod tests {
         });
         assert!((shown.toggle_x - 78.0).abs() < 0.01);
         assert!((shown.toggle_y + TOGGLE_SIZE / 2.0 - center).abs() < 0.01);
-        assert!((shown.card_y + shown.toolbar_h / 2.0 - center).abs() < 0.01);
+        assert!((shown.toolbar_h / 2.0 - center).abs() < 0.01);
         let hidden = chrome_row(ChromeIn {
             lights: false,
             bar: 78.0,
@@ -495,7 +497,8 @@ mod tests {
         assert!((dropped.card_y - (20.0 + INSET as f32)).abs() < 0.01);
         assert!((dropped.toggle_y - 30.0).abs() < 0.01);
         assert!(
-            (dropped.toggle_y + TOGGLE_SIZE / 2.0 - (dropped.card_y + dropped.toolbar_h / 2.0))
+            (dropped.toggle_y + TOGGLE_SIZE / 2.0
+                - (dropped.card_y - INSET as f32 + dropped.toolbar_h / 2.0))
                 .abs()
                 < 0.01
         );

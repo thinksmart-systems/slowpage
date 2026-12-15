@@ -77,6 +77,7 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources/pdfium"
 cp "$reader" "$app/Contents/MacOS/$name"
 chmod 755 "$app/Contents/MacOS/$name"
+sed 's/currentColor/#ff4d00/g' "$root/assets/icon/mark.svg" > "$app/Contents/Resources/SlowpageMark.svg"
 mkdir -p "$app/Contents/Helpers"
 xcrun swiftc -O -target arm64-apple-macosx14.0 "$root"/apps/macos/updater/*.swift \
   -o "$app/Contents/Helpers/SlowpageUpdate"

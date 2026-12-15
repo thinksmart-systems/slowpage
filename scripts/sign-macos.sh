@@ -42,6 +42,10 @@ if [ -d "$app/Contents/Frameworks" ]; then
   done < <(find "$app/Contents/Frameworks" -type f -name '*.dylib')
 fi
 
+if [ -f "$app/Contents/Resources/bin/alan" ]; then
+  sign_item "$app/Contents/Resources/bin/alan"
+fi
+
 if [ "$identity" = "-" ]; then
   codesign --force --sign - "$app"
 else

@@ -129,10 +129,16 @@ if grep -q 'spikes/target/release/spike-shell' "$pkg"; then
   exit 1
 fi
 dylib_line="$(line "$sign" 'Contents/Frameworks')"
+alan_sign_line="$(line "$sign" 'Contents/Resources/bin/alan')"
 app_sign_line="$(line "$sign" '--entitlements "$entitlements"')"
 verify_line="$(line "$sign" 'codesign --verify --deep --strict --verbose=2')"
-if [ "$dylib_line" -ge "$app_sign_line" ] || [ "$app_sign_line" -ge "$verify_line" ]; then
-  echo "sign inner libraries, then the app, then verify" >&2
+if [ -z "$alan_sign_line" ] || [ "$dylib_line" -ge "$alan_sign_line" ] || [ "$alan_sign_line" -ge "$app_sign_line" ] || [ "$app_sign_line" -ge "$verify_line" ]; then
+  echo "sign inner libraries and bundled alan, then the app, then verify" >&2
+  exit 1
+fi
+fetch_line="$(line "$pkg" 'fetch-alan-bundle.sh')"
+if [ -z "$fetch_line" ] || [ "$fetch_line" -ge "$check_line" ] || [ "$fetch_line" -ge "$sign_line" ]; then
+  echo "bundled alan must be staged before the bundle check and codesign" >&2
   exit 1
 fi
 dmg_sign_line="$(line "$dmg" 'timestamp "$dmg"')"
@@ -189,4 +195,58 @@ grep -Fq "Bundled Python" "$work/py.err"
   echo 'modified' >>dist/Slowpage-0.2.0.dmg
   if "$root/scripts/distribution-manifest.sh" v0.2.0 >/dev/null 2>&1; then exit 1; fi
 )
+
+# Bundled alan verification & fetch-alan-bundle.sh fail-closed checks.
+make_app "$work/alan.app" "UUID-READER" "Slowpage"
+if SR_REQUIRE_BUNDLED_ALAN=1 "$check" "$work/alan.app" "$reader" 2>"$work/alan-missing.err"; then
+  echo "missing bundled alan was accepted when SR_REQUIRE_BUNDLED_ALAN=1" >&2
+  exit 1
+fi
+grep -Fq "bundled alan binary is missing or not executable" "$work/alan-missing.err"
+
+fetch="$root/scripts/fetch-alan-bundle.sh"
+printf '#!/bin/sh\necho alan-host\n' > "$work/local-alan"
+chmod 0755 "$work/local-alan"
+if command -v sha256sum >/dev/null 2>&1; then
+  local_alan_sha="$(sha256sum "$work/local-alan" | awk '{print $1}')"
+else
+  local_alan_sha="$(shasum -a 256 "$work/local-alan" | awk '{print $1}')"
+fi
+ALAN_BUNDLE_BIN="$work/local-alan" ALAN_BUNDLE_SHA256="$local_alan_sha" \
+  "$fetch" "$work/alan.app/Contents/Resources/bin/alan"
+test -x "$work/alan.app/Contents/Resources/bin/alan"
+SR_REQUIRE_BUNDLED_ALAN=1 "$check" "$work/alan.app" "$reader"
+
+if ALAN_BUNDLE_BIN="$work/local-alan" ALAN_BUNDLE_SHA256="0000000000000000000000000000000000000000000000000000000000000000" \
+  "$fetch" "$work/alan-bad.bin" 2>"$work/alan-bad.err"; then
+  echo "mismatched ALAN_BUNDLE_SHA256 was accepted" >&2
+  exit 1
+fi
+grep -Fq "sha256 mismatch" "$work/alan-bad.err"
+
+# Archive download + .sha256 sidecar verification via local file:// mirror.
+mkdir -p "$work/mirror" "$work/stage"
+cp "$work/local-alan" "$work/stage/alan"
+printf '{"product":"alan-host","version":"0.1.11","target":"aarch64-apple-darwin","binaries":["alan"]}\n' > "$work/stage/manifest.json"
+tar -czf "$work/mirror/alan-host-0.1.11-aarch64-apple-darwin.tar.gz" -C "$work/stage" ./alan ./manifest.json
+(
+  cd "$work/mirror"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum alan-host-0.1.11-aarch64-apple-darwin.tar.gz > alan-host-0.1.11-aarch64-apple-darwin.tar.gz.sha256
+  else
+    shasum -a 256 alan-host-0.1.11-aarch64-apple-darwin.tar.gz > alan-host-0.1.11-aarch64-apple-darwin.tar.gz.sha256
+  fi
+)
+ALAN_BUNDLE_VERSION="0.1.11" ALAN_BUNDLE_TARGET="aarch64-apple-darwin" ALAN_BUNDLE_BASE_URL="file://$work/mirror" \
+  "$fetch" "$work/fetched-alan"
+test -x "$work/fetched-alan"
+
+echo "tamper" >> "$work/mirror/alan-host-0.1.11-aarch64-apple-darwin.tar.gz"
+if ALAN_BUNDLE_VERSION="0.1.11" ALAN_BUNDLE_TARGET="aarch64-apple-darwin" ALAN_BUNDLE_BASE_URL="file://$work/mirror" \
+  "$fetch" "$work/fetched-tampered" 2>"$work/tamper.err"; then
+  echo "tampered archive passed sha256 verification" >&2
+  exit 1
+fi
+grep -Fq "sha256 mismatch" "$work/tamper.err"
+
 echo "check-reader-bundle ok"

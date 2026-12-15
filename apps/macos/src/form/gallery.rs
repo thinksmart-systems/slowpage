@@ -1,6 +1,7 @@
 //! A book occupies one place in the collection. Sort and presentation are
 //! local to this window and never reorder the most-recent history on Home.
 use super::*;
+use crate::sources::cloud::{Downloads, Unavailable};
 use crate::tokens as t;
 use nsh_ui_sdk::{
     use_disclosure_parts, use_tabs_parts, AgentItem, DisclosurePartsConfig, TabsPartsConfig,
@@ -77,6 +78,7 @@ pub(crate) fn dismiss_action(
     let browse = use_context::<Browse>().expect("library installed");
     let home = use_context::<home::Home>().expect("home installed");
     let next = use_context::<next::Next>();
+    let activity = use_context::<crate::sources::Activity>();
     move || {
         if let Some(nav) = next.filter(|nav| nav.active.get_untracked()) {
             nav.close();
@@ -94,6 +96,10 @@ pub(crate) fn dismiss_action(
                 }
                 return true;
             }
+        }
+        if let Some(activity) = activity.filter(|a| a.progress.get_untracked().is_some()) {
+            activity.cancel();
+            return true;
         }
         if !home.pending.get_untracked()
             && !home.dismissed.get_untracked()
@@ -203,6 +209,10 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
     } else {
         let button = sort_trigger(browse, &current);
         if !browse.sorting.get() {
+            if use_context::<crate::sources::Activity>().is_some_and(|a| a.progress.get().is_some())
+            {
+                return button;
+            }
             return view()
                 .w(px(OPEN_W))
                 .flex()
@@ -311,7 +321,13 @@ pub(super) fn arrange(library: &mut LibraryIn) -> bool {
 
 fn detail(card: &CoverCard) -> String {
     if let Some(label) = &card.unavailable {
-        return label.clone();
+        return match label {
+            Unavailable::Other(label) => label.clone(),
+            Unavailable::Cloud(Some(id)) => use_context::<Downloads>()
+                .map_or("iCloud · 点按下载", |d| d.label(id))
+                .into(),
+            Unavailable::Cloud(None) => "请在 Apple Books 中下载".into(),
+        };
     }
     let mut fields = Vec::new();
     if card.pdf {
@@ -338,16 +354,41 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
             .focus_visible(masthead::focus_ring)
             .active(|s| s.opacity(0.72))
             .on_press(move || open(path.clone(), CoverFrom::Shelf))
+    } else if let (Some(Unavailable::Cloud(Some(id))), Some(downloads)) =
+        (&card.unavailable, use_context::<Downloads>())
+    {
+        let id = id.clone();
+        let home = use_context::<home::Home>();
+        let item = item.role(AccessibilityRole::Button).label(format!(
+            "{}，{}",
+            card.title,
+            downloads.label(&id)
+        ));
+        if downloads.busy(&id) {
+            return item.disabled(true).accessibility_state(AccessibilityState {
+                busy: true,
+                ..Default::default()
+            });
+        }
+        let open = std::rc::Rc::new(open);
+        item.focusable(true)
+            .focus_visible(masthead::focus_ring)
+            .active(|s| s.opacity(0.72))
+            .on_press(move || {
+                let open = open.clone();
+                downloads.open(&id, move |path| {
+                    if crate::visit::on_library() && !home.is_some_and(|h| h.shown.get_untracked())
+                    {
+                        open(path, CoverFrom::Shelf);
+                    }
+                });
+            })
     } else {
         item.role(AccessibilityRole::Button)
             .disabled(true)
             .accessibility_state(library::inactive())
             .opacity(0.62)
-            .tooltip(text(
-                card.unavailable
-                    .clone()
-                    .unwrap_or_else(|| "此书暂时无法打开".into()),
-            ))
+            .tooltip(text(detail(card)))
     }
 }
 
@@ -397,7 +438,7 @@ pub(super) fn cover_tile(
         .flex_col()
         .gap(px(2.0))
         .child(caption(card.title.clone(), true, 2));
-    if !card.author.is_empty() {
+    if !card.author.is_empty() && !matches!(card.unavailable, Some(Unavailable::Cloud(_))) {
         lines = lines.child(caption(card.author.clone(), false, 1));
     }
     let info = detail(card);
@@ -406,7 +447,7 @@ pub(super) fn cover_tile(
     }
     let art = view().w_full().h(px(grid.cover_h)).flex_shrink(0.0);
     let mut tile = target(card, open);
-    if card.unavailable.is_none() && card.open_path.is_some() {
+    if card.open_path.is_some() || matches!(card.unavailable, Some(Unavailable::Cloud(Some(_)))) {
         tile = tile
             .hover(|s| s.opacity(0.9))
             .transition_opacity()
@@ -517,7 +558,8 @@ fn list(
     let mut rows = view().w_full().flex().flex_col();
     for (i, card) in library.covers.iter().enumerate() {
         let mut item = target(card, open.clone());
-        if card.unavailable.is_none() && card.open_path.is_some() {
+        if card.open_path.is_some() || matches!(card.unavailable, Some(Unavailable::Cloud(Some(_))))
+        {
             item = item
                 .hover(|s| s.bg(wash(0.04)))
                 .transition_colors()

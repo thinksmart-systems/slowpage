@@ -161,6 +161,10 @@ impl Cursor {
         })
     }
 
+    pub(crate) fn progress(&self) -> (usize, usize) {
+        (self.index, self.rows.len())
+    }
+
     pub(crate) fn step(&mut self) -> ImportStep {
         loop {
             let Some(raw) = self.rows.get(self.index).cloned() else {
@@ -220,6 +224,18 @@ impl Cursor {
                 raw.state,
             );
         };
+        // Legacy providers list ".name.epub.icloud". FileManager expects the
+        // logical URL, and the same URL must still work after materialization.
+        let stored = match stored
+            .file_name()
+            .and_then(OsStr::to_str)
+            .and_then(|n| n.strip_suffix(".icloud"))
+        {
+            Some(name) if !name.is_empty() => {
+                stored.with_file_name(name.strip_prefix('.').unwrap_or(name))
+            }
+            _ => stored,
+        };
         let resolved = if let Some(root) = &self.override_root {
             if stored.is_absolute() {
                 stored
@@ -247,8 +263,30 @@ impl Cursor {
             self.book_roots.clone()
         };
         let availability = from_disk(&resolved, &roots, raw.content_type == 6);
-        let cover = resolve_cover(&resolved, &self.support, &id);
-        self.book(id, title, author, cover, availability, raw.state)
+        let cover = if book_opens(&availability) {
+            resolve_cover(&resolved, &self.support, &id)
+        } else {
+            None
+        };
+        let mut book = self.book(id, title, author, cover, availability, raw.state)?;
+        if book.is_cloud() {
+            let ext = resolved
+                .extension()
+                .and_then(OsStr::to_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            if raw.content_type == 6 || matches!(ext.as_str(), "m4b" | "m4a" | "aax") {
+                book.availability = Availability::Audiobook;
+            } else if matches!(ext.as_str(), "epub" | "pdf")
+                || (ext.is_empty() && raw.content_type == 1)
+            {
+                book.cloud = Some(Box::new(CloudFile {
+                    path: resolved,
+                    roots,
+                }));
+            }
+        }
+        Some(book)
     }
 
     fn book(
@@ -261,11 +299,6 @@ impl Cursor {
         state: Option<i64>,
     ) -> Option<Book> {
         let availability = listed(state, availability)?;
-        let cover = if book_opens(&availability) {
-            cover
-        } else {
-            None
-        };
         Some(Book::new(
             id,
             SourceName::AppleBooks,
@@ -274,6 +307,73 @@ impl Cursor {
             cover,
             availability,
         ))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CloudFile {
+    path: PathBuf,
+    roots: Vec<PathBuf>,
+}
+
+impl Book {
+    pub fn is_cloud(&self) -> bool {
+        self.source == SourceName::AppleBooks && self.availability == Availability::NotDownloaded
+    }
+
+    pub fn is_pdf(&self) -> bool {
+        matches!(self.availability, Availability::Pdf(_))
+            || self.cloud.as_ref().is_some_and(|file| {
+                file.path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+            })
+    }
+
+    pub fn can_download(&self) -> bool {
+        self.is_cloud() && self.cloud.is_some()
+    }
+
+    /// Only for a user-initiated download. Recheck the root on the worker,
+    /// since a file or an ancestor may have been replaced since import.
+    pub fn download_path(&self) -> Option<&Path> {
+        let file = self.cloud.as_ref()?;
+        (self.can_download() && crate::disk::under_roots(&file.path, &file.roots))
+            .then_some(&file.path)
+    }
+
+    pub fn materialized(&self, support: &Path) -> Option<Book> {
+        let file = self.cloud.as_ref()?;
+        let availability = from_disk(&file.path, &file.roots, false);
+        if !book_opens(&availability) {
+            return None;
+        }
+        Some(Book::new(
+            self.id.clone(),
+            self.source.clone(),
+            self.title.clone(),
+            self.author.clone(),
+            resolve_cover(&file.path, support, &self.id),
+            availability,
+        ))
+    }
+}
+
+impl Catalog {
+    /// A refresh or cancellation can replace the row while iCloud is working.
+    pub fn accept_download(&mut self, original: &Book, ready: Book) -> bool {
+        if !original.can_download()
+            || original.id != ready.id
+            || original.source != ready.source
+            || ready.open_command().is_none()
+        {
+            return false;
+        }
+        let Some(row) = self.books.iter_mut().find(|row| **row == *original) else {
+            return false;
+        };
+        *row = ready;
+        true
     }
 }
 
@@ -349,8 +449,12 @@ fn placed(path: &Path) -> Place {
             Place::Absent
         };
     }
-    if path.exists() {
-        return Place::File;
+    if let Ok(metadata) = path.metadata() {
+        return if crate::disk::dataless(&metadata) {
+            Place::Placeholder
+        } else {
+            Place::File
+        };
     }
     if path
         .parent()
@@ -368,5 +472,70 @@ fn drain(mut cursor: Cursor) -> Catalog {
             ImportStep::Book(_) => {}
             ImportStep::Finished(catalog) => return catalog,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_selected_cloud_book_becomes_readable_at_the_same_id() {
+        let root = tempfile::tempdir().expect("library");
+        crate::fixture::write_apple(root.path());
+        let support = tempfile::tempdir().expect("support");
+        let db = rusqlite::Connection::open(root.path().join("BKLibrary-fixture.sqlite"))
+            .expect("fixture db");
+        db.execute_batch("UPDATE ZBKLIBRARYASSET SET ZPATH='.Cloud Copy.epub.icloud' WHERE ZASSETID='cloud-1';
+            INSERT INTO ZBKLIBRARYASSET(ZASSETID, ZTITLE, ZPATH, ZCONTENTTYPE) VALUES('second', 'Second', 'Second.pdf', 3);").expect("cloud rows");
+        fs::write(root.path().join(".Second.pdf.icloud"), b"marker").expect("marker");
+        let mut catalog = crate::open(Scope {
+            support: support.path().into(),
+            override_root: Some(root.path().into()),
+            remembered: None,
+            home: crate::Home::Closed,
+        });
+        let cloud = catalog
+            .books()
+            .iter()
+            .find(|b| b.title() == "Cloud Copy")
+            .expect("cloud")
+            .clone();
+        let second = catalog
+            .books()
+            .iter()
+            .find(|b| b.title() == "Second")
+            .expect("second")
+            .clone();
+        assert!(second.is_pdf() && second.can_download());
+        let path = root.path().join("Cloud Copy.epub");
+        assert_eq!(cloud.download_path(), Some(path.as_path()));
+        assert!(cloud.open_command().is_none() && cloud.cover().is_none());
+        assert!(cloud.materialized(support.path()).is_none());
+        assert_eq!(catalog.import_tally().cloud, 2);
+        assert!(catalog
+            .books()
+            .iter()
+            .all(|b| b.is_cloud() || b.download_path().is_none()));
+        #[cfg(unix)]
+        {
+            let other = support.path().join("Other.epub");
+            fs::write(&other, b"outside").expect("other");
+            std::os::unix::fs::symlink(&other, &path).expect("link");
+            assert!(
+                cloud.download_path().is_none() && cloud.materialized(support.path()).is_none()
+            );
+            fs::remove_file(&path).expect("remove link");
+        }
+        fs::copy(root.path().join("Plain Essay.epub"), &path).expect("local copy");
+        let ready = cloud.materialized(support.path()).expect("ready");
+        assert_eq!(ready.id(), cloud.id());
+        assert_eq!(ready.open_command().expect("reader").path().as_path(), path);
+        assert!(!catalog.accept_download(&second, ready.clone()));
+        assert!(catalog.accept_download(&cloud, ready.clone()));
+        assert!(!catalog.accept_download(&cloud, ready));
+        assert_eq!(catalog.import_tally().cloud, 1);
+        assert_eq!(catalog.import_tally().ready, 4);
+        assert!(catalog.books().contains(&second));
     }
 }

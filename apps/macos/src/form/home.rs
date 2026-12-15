@@ -315,17 +315,7 @@ fn import_corner(
         .items_end()
         .gap(px(8.));
     if home.pending.get() {
-        return corner
-            .child(
-                view()
-                    .h(px(30.))
-                    .px(px(10.))
-                    .flex()
-                    .justify_center()
-                    .items_center()
-                    .child(label("正在整理书籍…".into(), 13., false)),
-            )
-            .into_element();
+        return corner.into_element();
     }
     corner = corner.child(button("从 Apple Books 导入", false, move || {
         peer(Peer::AppleBooks)
@@ -441,7 +431,7 @@ fn first_visit(
                 .flex()
                 .items_center()
                 .justify_center()
-                .pb(px(40.))
+                .pb(px(if small && home.pending.get() { 0. } else { 40. }))
                 .child(body),
         );
     if empty {

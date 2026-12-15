@@ -233,12 +233,20 @@ fn heading(
     };
     let size = title_size(width);
     remember_font(&title, size, FontWeight::SEMIBOLD);
+    let progress =
+        use_context::<crate::sources::Activity>().is_some_and(|a| a.progress.get().is_some());
+    let reserve = if progress && !browse.sorting.get() && query.get().trim().is_empty() {
+        feedback::PROGRESS_W + TRAILING + GAP - t::shelf_pad(width)
+    } else {
+        0.
+    };
     let mut row = view()
         .w_full()
+        .pr(px(reserve.max(0.)))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(12.))
+        .gap(px(if progress { 6. } else { 12. }))
         .child(
             view().flex_shrink(1.).min_w(px(0.)).child(
                 text(title)
@@ -582,7 +590,14 @@ pub(super) fn tools(
     }
     menu = menu.child(actions.h(px(28.)));
     if importing() {
-        return tools_layer(menu.child(import_status()), close);
+        if let Some(activity) =
+            use_context::<crate::sources::Activity>().filter(|a| a.progress.get().is_some())
+        {
+            menu = menu.child(home::button("取消导入", false, move || {
+                activity.cancel()
+            }));
+        }
+        return tools_layer(menu, close);
     }
     let mut sources = view().flex().flex_row().items_center().justify_between();
     for (label, _, source) in SOURCES {
@@ -617,25 +632,6 @@ fn importing() -> bool {
     use_context::<home::Home>().is_some_and(|home| home.pending.get())
 }
 
-fn import_status() -> AnyElement {
-    view()
-        .h(px(28.))
-        .flex()
-        .items_center()
-        .accessible(true)
-        .label("正在整理书籍…")
-        .accessibility_state(AccessibilityState {
-            busy: true,
-            ..Default::default()
-        })
-        .child(
-            text("正在整理书籍…")
-                .text_size(px(13.))
-                .text_color(icon_ink()),
-        )
-        .into_element()
-}
-
 fn tools_layer(menu: nsh_core::element::View, close: impl Fn() + 'static) -> AnyElement {
     view()
         .absolute()
@@ -647,13 +643,13 @@ fn tools_layer(menu: nsh_core::element::View, close: impl Fn() + 'static) -> Any
 
 fn sources(peer: impl Fn(Peer) + Clone + 'static, wide: bool) -> AnyElement {
     if importing() {
-        return import_status();
+        return view().into_element();
     }
     let mut rows = view().w_full().flex().flex_col();
     for (i, (name, _, source)) in SOURCES.into_iter().enumerate() {
         let choose = peer.clone();
         let hint = match source {
-            Peer::AppleBooks => "导入已下载的图书",
+            Peer::AppleBooks => "导入本地与 iCloud 书目",
             Peer::Calibre => "从本机书库导入",
             Peer::AddFolder => "EPUB / PDF",
         };

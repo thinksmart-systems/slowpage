@@ -20,7 +20,13 @@ pub(in crate::form) fn import_feedback(
     needs_download: bool,
     peer: impl Fn(Peer) + 'static,
 ) -> Option<AnyElement> {
-    if home.pending.get() || home.dismissed.get() || home.focus_search.get() {
+    if home.focus_search.get() {
+        return None;
+    }
+    if home.pending.get() {
+        return progress_panel();
+    }
+    if home.dismissed.get() {
         return None;
     }
     let (title, detail) = match library.notice {
@@ -33,6 +39,9 @@ pub(in crate::form) fn import_feedback(
         }
         Some(Notice::CopyFailed | Notice::Unreadable) => {
             ("无法读取书库", "请重试，或选择本地书籍文件夹。")
+        }
+        None if needs_download && library.book_count > 0 => {
+            ("书目已导入", "前往书库，点按 iCloud 图书即可下载。")
         }
         None if needs_download => ("图书尚未下载", "请先下载图书，或选择本地文件。"),
         None => return None,
@@ -66,9 +75,15 @@ pub(in crate::form) fn import_feedback(
                 ),
         );
     }
-    actions = actions.child(home::button("选择书籍文件夹", false, move || {
-        peer(Peer::AddFolder)
-    }));
+    actions = if library.notice.is_none() && library.book_count > 0 {
+        actions.child(home::button("前往书库", false, move || {
+            home.browse(true, false)
+        }))
+    } else {
+        actions.child(home::button("选择书籍文件夹", false, move || {
+            peer(Peer::AddFolder)
+        }))
+    };
     Some(
         view()
             .absolute()
@@ -112,6 +127,69 @@ pub(in crate::form) fn import_feedback(
             .child(actions.mt(px(4.)))
             .into_element(),
     )
+}
+
+pub(super) const PROGRESS_W: f32 = 276.;
+
+fn progress_panel() -> Option<AnyElement> {
+    let activity = use_context::<crate::sources::Activity>()?;
+    let status = activity.progress.get()?;
+    let title = format!("正在导入 {}", status.source);
+    let detail = match status.checked {
+        Some((n, total)) => format!("已检查 {n} / {total} 项  ·  {} 本可读", status.ready),
+        None => "正在读取书目…".to_string(),
+    };
+    let mut panel = view()
+        .absolute()
+        .top(px(t::TOOLBAR_H))
+        .right(px(TRAILING))
+        .w(px(PROGRESS_W))
+        .px(px(16.))
+        .pt(px(8.))
+        .pb(px(16.))
+        .rounded(px(14.))
+        .bg(rgb(t::CARD).to_hsla())
+        .shadow(t::card_shadows())
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            view()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .child(
+                    text(title.clone())
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(ink())
+                        .accessible(true)
+                        .label(title),
+                )
+                .child(home::button("取消", false, move || activity.cancel())),
+        )
+        .child(
+            text(detail.clone())
+                .text_size(px(13.))
+                .line_height(px(18.))
+                .text_color(icon_ink())
+                .accessible(true)
+                .label(detail),
+        );
+    if let Some((n, total)) = status.checked.filter(|(_, total)| *total > 0) {
+        let width = (PROGRESS_W - 32.) * n.min(total) as f32 / total as f32;
+        panel = panel.child(
+            view()
+                .mt(px(4.))
+                .w_full()
+                .h(px(3.))
+                .rounded(px(1.5))
+                .bg(wash(0.10))
+                .child(view().w(px(width)).h(px(3.)).rounded(px(1.5)).bg(ink())),
+        );
+    }
+    Some(panel.into_element())
 }
 
 pub(super) fn close_button(label: &'static str, press: impl Fn() + 'static) -> AnyElement {

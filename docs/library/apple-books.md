@@ -32,6 +32,12 @@ A missing file with a sibling `.{name}.icloud` placeholder, or a path ending in 
 
 `SUPERREADER_LIBRARY`, when set, is the Apple Books root the import button reads. `SUPERREADER_CALIBRE` is the folder the calibre button reads. A path passed to the app (`open -a` or a dropped file) skips the shelf when it is an EPUB file, an exploded EPUB directory, or a PDF.
 
+## Import and reading
+
+Home and Library show the checked record count and the number of locally readable books. The first readable book is available while the rest of the index is scanned. Cancel or Escape restores the previous collection. PDF cover rendering runs after the collection is available.
+
+The scanner checks the macOS dataless flag before entering EPUB packages or extracting covers. At the end of the scan, iCloud titles join the same searchable collection. Their files are requested individually through [FileManager](https://developer.apple.com/documentation/foundation/filemanager/startdownloadingubiquitousitem%28at%3A%29) only when selected. The reader rechecks availability within the allowed book roots before opening. A failed request can be retried, and a missing file address directs the reader to Apple Books.
+
 ## Permissions
 
 On first use, Slowpage reads the Apple Books container only when the reader chooses Apple Books. Subsequent launches restore previously connected sources from `settings.json`. A permission failure does not add a new source or remove books already on the shelf.

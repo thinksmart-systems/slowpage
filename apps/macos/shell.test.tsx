@@ -5,7 +5,7 @@ const openDesktop = () => open(".", { platform: "macos", width: 1280, height: 80
 // On a cold restore Home rebuilds its toolbar as the first books arrive.
 // Wait for that handoff before pressing the destination switcher.
 async function showSources(app: Awaited<ReturnType<typeof openDesktop>>) {
-  if (app.texts().includes("正在整理书籍…")) {
+  if (app.texts().some((line) => line.startsWith("正在导入 "))) {
     await app.waitFor("text:下一本");
   }
   await app.press("书库");
@@ -75,16 +75,17 @@ test("imported sources and counts appear in library tools", async () => {
   const app = await openDesktop();
   await app.press("书库");
   await app.press("Apple Books");
-  await app.waitFor("text:Field Guide");
+  await app.waitFor("text:Cloud Copy");
   const after = `\n${app.texts().join("\n")}\n`;
   await app.press("更多");
-  expect(app.texts()).toContain("Apple Books  ·  3");
+  expect(app.texts()).toContain("Apple Books  ·  4");
   await app.keyboard.press("escape");
   expect(after).not.toContain("继续阅读");
   expect(after).not.toContain("书架");
   expect(after).toContain("Plain Essay");
   expect(after).toContain("Field Guide");
   expect(after).toContain("Folder Book");
+  expect(after).toContain("iCloud · 点按下载");
 
   // Source setup and the first visit to a populated library are distinct.
   await app.press("首页");
@@ -115,7 +116,7 @@ test("添加来源 adds a second source and PDF filters the grid", async () => {
   const both = `\n${app.texts().join("\n")}\n`;
   await app.press("更多");
   const sources = app.texts().join("\n");
-  expect(sources).toContain("Apple Books  ·  3");
+  expect(sources).toContain("Apple Books  ·  4");
   expect(sources).toContain("calibre  ·  ");
   expect(both).toContain("Harbor Notes");
   expect(both).toContain("Plain Essay");

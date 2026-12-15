@@ -224,7 +224,7 @@ pub struct CoverCard {
     pub plate: bool,
     /// Fixture plate color from the cover file, when the PNG carries one.
     pub plate_rgb: Option<u32>,
-    pub unavailable: Option<String>,
+    pub unavailable: Option<crate::sources::cloud::Unavailable>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

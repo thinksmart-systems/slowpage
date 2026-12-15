@@ -93,6 +93,15 @@ impl Import {
         }
     }
 
+    /// Checked records and total records. Some checked records yield no book.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        match &self.source {
+            ImportSource::Apple(cursor) => Some(cursor.progress()),
+            ImportSource::Calibre(cursor) => Some(cursor.progress()),
+            ImportSource::Ready(_) => None,
+        }
+    }
+
     pub fn step(&mut self) -> ImportStep {
         match &mut self.source {
             ImportSource::Apple(cursor) => cursor.step(),
@@ -338,6 +347,7 @@ pub struct Book {
     author: Option<String>,
     cover: Option<CoverFile>,
     availability: Availability,
+    cloud: Option<Box<apple::CloudFile>>,
 }
 
 impl Book {
@@ -356,6 +366,7 @@ impl Book {
             author,
             cover,
             availability,
+            cloud: None,
         }
     }
 
@@ -506,6 +517,12 @@ pub fn dropped_open(path: &Path) -> Option<OpenCommand> {
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("icloud"))
+    {
+        return None;
+    }
+    if path
+        .metadata()
+        .is_ok_and(|metadata| disk::dataless(&metadata))
     {
         return None;
     }

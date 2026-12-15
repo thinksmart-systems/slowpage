@@ -90,6 +90,12 @@ fi
 
 cp "$icns" "$app/Contents/Resources/AppIcon.icns"
 
+bundle_alan=0
+if [ -n "${ALAN_BUNDLE_BIN:-}" ] || [ -n "${ALAN_BUNDLE_VERSION:-}" ] || [ "${ALAN_BUNDLE_REQUIRED:-0}" = "1" ]; then
+  "$root/scripts/fetch-alan-bundle.sh" "$app/Contents/Resources/bin/alan"
+  bundle_alan=1
+fi
+
 support_plist=""
 if [ -n "${SR_SUPPORT_DIR:-}" ]; then
   escaped="$(printf '%s' "$SR_SUPPORT_DIR" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')"
@@ -210,6 +216,10 @@ printf '%s\n' 'CFBundleName = "慢卷";' 'CFBundleDisplayName = "慢卷";' \
   | iconv -f UTF-8 -t UTF-16 > "$lproj/InfoPlist.strings"
 
 echo "check reader bundle"
-"$root/scripts/check-reader-bundle.sh" "$app" "$reader"
+if [ "$bundle_alan" -eq 1 ]; then
+  SR_REQUIRE_BUNDLED_ALAN=1 "$root/scripts/check-reader-bundle.sh" "$app" "$reader"
+else
+  "$root/scripts/check-reader-bundle.sh" "$app" "$reader"
+fi
 "$root/scripts/sign-macos.sh" "$app"
 echo "$app"

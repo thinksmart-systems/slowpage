@@ -45,6 +45,10 @@ pub(crate) struct MarginAskResult {
 /// to the running macOS `.app` executable, if present.
 pub(crate) fn bundled_alan_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
+    bundled_alan_path_from(&exe)
+}
+
+fn bundled_alan_path_from(exe: &Path) -> Option<PathBuf> {
     let contents = exe.parent()?.parent()?;
     let candidate = contents.join("Resources").join("bin").join("alan");
     candidate.is_file().then_some(candidate)
@@ -703,5 +707,23 @@ mod tests {
         assert_eq!(replies[1].author, "@alan");
         assert_eq!(replies[1].body, "Final explanation.");
         assert_eq!(replies[1].alan_rollout_id, None);
+    }
+
+    #[test]
+    fn bundled_alan_path_resolves_contents_resources_bin_alan() {
+        let dir = TempDir::new().expect("tempdir");
+        let app = dir.path().join("Slowpage.app");
+        let exe = app.join("Contents").join("MacOS").join("Slowpage");
+        let bundled = app
+            .join("Contents")
+            .join("Resources")
+            .join("bin")
+            .join("alan");
+        fs::create_dir_all(exe.parent().expect("macos dir")).expect("mkdir MacOS");
+        assert_eq!(bundled_alan_path_from(&exe), None);
+
+        fs::create_dir_all(bundled.parent().expect("bin dir")).expect("mkdir Resources/bin");
+        fs::write(&bundled, b"#!/bin/sh\n").expect("write bundled alan");
+        assert_eq!(bundled_alan_path_from(&exe), Some(bundled));
     }
 }

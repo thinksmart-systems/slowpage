@@ -153,6 +153,8 @@ jobs:
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
           SR_APP_VERSION: ${{ needs.prepare.outputs.version }}
           BUNDLE_NAME: ${{ needs.prepare.outputs.name }}
+          ALAN_BUNDLE_VERSION: ${{ vars.ALAN_BUNDLE_VERSION }}
+          ALAN_BUNDLE_SHA256: ${{ vars.ALAN_BUNDLE_SHA256 }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/superreader-signing"

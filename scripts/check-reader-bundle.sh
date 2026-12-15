@@ -51,6 +51,9 @@ fi
 {
   otool -L "$exe"
   find "$app/Contents" -type f -name '*.dylib' -exec otool -L {} +
+  if [ -f "$app/Contents/Resources/bin/alan" ]; then
+    otool -L "$app/Contents/Resources/bin/alan"
+  fi
 } > "$listing"
 if grep -Eiq '^[[:space:]]+.*(Python\.framework/|/libpython[^/ ]*\.dylib)' "$listing"; then
   echo "Reader depends on Python" >&2
@@ -135,4 +138,12 @@ fi
 if ! grep -F -q 'Slowpage' "$listing"; then
   echo "window title or menu is not Slowpage" >&2
   exit 1
+fi
+
+bundled_alan="$app/Contents/Resources/bin/alan"
+if [ "${SR_REQUIRE_BUNDLED_ALAN:-0}" = "1" ] || [ -e "$bundled_alan" ]; then
+  if [ ! -x "$bundled_alan" ]; then
+    echo "bundled alan binary is missing or not executable at $bundled_alan" >&2
+    exit 1
+  fi
 fi

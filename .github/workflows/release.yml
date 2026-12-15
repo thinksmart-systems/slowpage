@@ -14,6 +14,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "scripts/package-macos.sh"
+      - "scripts/fetch-alan-bundle.sh"
       - "scripts/make-dmg.sh"
       - "scripts/app-version.sh"
       - "scripts/updater-gate.sh"
@@ -77,6 +78,8 @@ jobs:
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ALAN_BUNDLE_VERSION: ${{ vars.ALAN_BUNDLE_VERSION }}
+          ALAN_BUNDLE_SHA256: ${{ vars.ALAN_BUNDLE_SHA256 }}
         run: |
           set -euo pipefail
           missing=0
@@ -104,6 +107,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           set -euo pipefail
+          alan_smoke="$RUNNER_TEMP/alan-smoke"
+          printf 'int main(void) { return 0; }\n' | cc -x c - -o "$alan_smoke"
+          chmod 0755 "$alan_smoke"
+          export ALAN_BUNDLE_BIN="$alan_smoke"
+          export ALAN_BUNDLE_REQUIRED=1
           scripts/package-macos.sh
           scripts/make-dmg.sh
           dmg="dist/${{ steps.bundle.outputs.name }}-${{ steps.bundle.outputs.version }}.dmg"
@@ -111,6 +119,7 @@ jobs:
           mount="$(mktemp -d)"
           trap 'scripts/make-dmg.sh --detach "$mount" || true; rmdir "$mount" || true' EXIT
           hdiutil attach "$dmg" -mountpoint "$mount" -nobrowse -readonly >/dev/null
+          test -x "$mount/${{ steps.bundle.outputs.name }}.app/Contents/Resources/bin/alan"
           codesign --verify --deep --strict --verbose=2 "$mount/${{ steps.bundle.outputs.name }}.app"
 
       - name: Import the Developer ID and notarize
@@ -122,6 +131,8 @@ jobs:
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ALAN_BUNDLE_VERSION: ${{ vars.ALAN_BUNDLE_VERSION }}
+          ALAN_BUNDLE_SHA256: ${{ vars.ALAN_BUNDLE_SHA256 }}
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/superreader-signing"

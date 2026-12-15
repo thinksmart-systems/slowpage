@@ -143,12 +143,17 @@ impl SourceCache {
 
     /// A stale snapshot can still be displayed while reconciling the database.
     pub fn restore(&self) -> Option<(Catalog, bool)> {
-        let saved: Saved = serde_json::from_slice(&fs::read(&self.path).ok()?).ok()?;
+        let mut saved: Saved = serde_json::from_slice(&fs::read(&self.path).ok()?).ok()?;
         if saved.version != VERSION || saved.source != self.source || saved.roots != self.roots {
             return None;
         }
         let files = self.files(&saved.books)?;
         let fresh = self.before.as_ref() == Some(&saved.revision) && files == saved.files;
+        for book in &mut saved.books {
+            if book.is_cloud() && book.cover.is_none() {
+                book.cover = crate::cover::cloud_cover(&self.scope, &book.id);
+            }
+        }
         Some((Catalog::from_parts(saved.books, None), fresh))
     }
 

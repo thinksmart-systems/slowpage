@@ -104,6 +104,15 @@ impl Typesetter {
     }
 }
 
+impl ChapterLayout {
+    /// Vertical strip occupied by this page's lines, excluding the page margins.
+    pub fn line_band(&self, page: u32) -> Option<(f32, f32)> {
+        let lines = &self.pages.get(page as usize)?.lines;
+        let last = lines.last()?;
+        Some((lines.first()?.top, last.top + last.height))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

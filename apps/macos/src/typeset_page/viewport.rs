@@ -1,0 +1,309 @@
+//! A turn addresses one viewport. A leaf addresses one raster in the typesetter.
+//! All painting, hit testing and margin anchors use the same visible leaf map.
+use super::*;
+use crate::layout::{Mode, Preferences};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Geometry {
+    pub width: f32,
+    pub height: f32,
+    pub gap: f32,
+    pub columns: u32,
+    pub scroll: bool,
+    pub size: f32,
+}
+impl Geometry {
+    pub fn fit(width: f32, height: f32, prefs: Preferences, english: bool, fixed: bool) -> Self {
+        let size = prefs.size as f32 + if english { 2. } else { 0. };
+        let scroll = !fixed && prefs.mode == Mode::Scroll;
+        let spread = !fixed && prefs.mode == Mode::Auto && width >= (size * 45. + 112.).max(820.);
+        let gap = if spread {
+            (width * 0.066).min(100.).round()
+        } else {
+            0.
+        };
+        let columns = if spread { 2 } else { 1 };
+        let measure = if scroll {
+            32.
+        } else if spread {
+            26.
+        } else {
+            30.
+        };
+        let available = (width - (0.16 * width).min(124.) - gap) / columns as f32;
+        // The compositor has a 4.5% inset on each side.
+        let leaf = if fixed {
+            width
+        } else {
+            (available.min(measure * size) / 0.91).min((width - gap) / columns as f32)
+        };
+        Self {
+            width: leaf.round().max(1.),
+            height: height.round().max(1.),
+            gap,
+            columns,
+            scroll,
+            size,
+        }
+    }
+    pub fn span(self) -> f32 {
+        self.width * self.columns as f32 + self.gap
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Leaf {
+    pub index: u32,
+    pub x: f32,
+    pub y: f32,
+    pub top: f32,
+    pub bottom: f32,
+}
+#[derive(Default)]
+pub(super) struct Stream {
+    offset: f32,
+    end: f32,
+    tiles: Vec<Leaf>,
+}
+impl Session {
+    pub(crate) fn geometry(&self, width: f32, height: f32, prefs: Preferences) -> Geometry {
+        Geometry::fit(width, height, prefs, self.english, self.declared.is_some())
+    }
+    pub fn scrolling(&self) -> bool {
+        self.flow.is_some_and(|f| f.scroll)
+    }
+    pub fn columns(&self) -> u32 {
+        self.flow.map_or(1, |f| f.columns)
+    }
+    pub fn first(&self) -> u32 {
+        self.page * self.columns()
+    }
+    pub fn leaves(&self) -> u32 {
+        self.layout.report().page_count.max(1)
+    }
+    pub fn progress(&self) -> f32 {
+        if self.scrolling() {
+            if self.stream.end == 0. {
+                1.
+            } else {
+                self.stream.offset / self.stream.end
+            }
+        } else {
+            self.page as f32 / self.page_count().saturating_sub(1).max(1) as f32
+        }
+    }
+    pub fn footer(&self) -> (String, String) {
+        if self.scrolling() {
+            return ("本节".into(), format!("{:.0}%", self.progress() * 100.));
+        }
+        let start = self.first() + 1;
+        let last = (self.first() + self.columns()).min(self.leaves());
+        let pages = self.leaves();
+        let label = if start == last {
+            format!("本节  {start} / {pages} 页")
+        } else {
+            format!("{start} – {last} / {pages}")
+        };
+        (
+            label,
+            if last >= pages {
+                "本节结束".into()
+            } else {
+                format!("还剩 {} 页", pages - last)
+            },
+        )
+    }
+    pub fn visible(&self, view: u32) -> Vec<Leaf> {
+        let (w, h) = self.leaf_size();
+        if self.scrolling() {
+            let offset = self.stream.offset;
+            let index = self.stream.tiles.partition_point(|t| t.bottom <= offset);
+            return self.stream.tiles[index..]
+                .iter()
+                .take_while(|t| t.top < offset + h)
+                .map(|t| Leaf {
+                    y: t.y - offset,
+                    top: (t.top - offset).max(0.),
+                    bottom: (t.bottom - offset).min(h),
+                    ..*t
+                })
+                .collect();
+        }
+        let gap = self.flow.map_or(0., |f| f.gap);
+        (0..self.columns())
+            .filter_map(|i| {
+                let index = view * self.columns() + i;
+                (index < self.leaves()).then_some(Leaf {
+                    index,
+                    x: i as f32 * (w + gap),
+                    y: 0.,
+                    top: 0.,
+                    bottom: h,
+                })
+            })
+            .collect()
+    }
+    pub(super) fn rebuild_stream(&mut self) {
+        self.stream = Stream::default();
+        if !self.scrolling() {
+            return;
+        }
+        let h = self.leaf_size().1;
+        let mut top = 0.;
+        for index in 0..self.leaves() {
+            let (a, b) = self.layout.line_band(index).unwrap_or((0., h));
+            let start = if index == 0 {
+                0.
+            } else {
+                (a - 3.).max(0.).floor()
+            };
+            let bottom = top + (b + 3.).min(h).ceil() - start;
+            self.stream.tiles.push(Leaf {
+                index,
+                x: 0.,
+                y: top - start,
+                top,
+                bottom,
+            });
+            top = bottom;
+        }
+        self.stream.end = (top + 24. - h).max(0.);
+    }
+    pub(super) fn align_scroll(&mut self, position: Option<u32>) {
+        if let Some(tile) = self.stream.tiles.get(self.page as usize) {
+            let height = self.leaf_size().1;
+            let y = position
+                .and_then(|s| {
+                    self.layout
+                        .rects_for_sentence(self.page, s, s.saturating_add(1))
+                        .first()
+                        .map(|r| tile.y + r.y - height * 0.18)
+                })
+                .unwrap_or(tile.top);
+            self.stream.offset = y.clamp(0., self.stream.end);
+        }
+    }
+    pub fn scroll_by(&mut self, dy: f32) -> bool {
+        let next = (self.stream.offset + dy).clamp(0., self.stream.end);
+        if next == self.stream.offset {
+            return false;
+        }
+        self.stream.offset = next;
+        let y = next + self.leaf_size().1 * 0.18;
+        self.page = self
+            .stream
+            .tiles
+            .partition_point(|t| t.bottom <= y)
+            .min(self.leaves() as usize - 1) as u32;
+        self.held = self.sentence_near();
+        true
+    }
+    pub fn seek(&mut self, ratio: f32) {
+        let ratio = ratio.clamp(0., 1.);
+        if self.scrolling() {
+            self.scroll_by(ratio * self.stream.end - self.stream.offset);
+        } else {
+            self.show_page((ratio * (self.page_count() - 1) as f32).round() as u32);
+            self.held = self.sentence_near();
+        }
+    }
+    pub(super) fn locate(&self, p: Point) -> Option<(u32, Point)> {
+        let w = self.leaf_size().0;
+        self.visible(self.page)
+            .iter()
+            .find(|t| p.x >= t.x && p.x < t.x + w && p.y >= t.top && p.y < t.bottom)
+            .map(|t| {
+                (
+                    t.index,
+                    Point {
+                        x: p.x - t.x,
+                        y: p.y - t.y,
+                    },
+                )
+            })
+    }
+    pub(super) fn hit(&self, p: Point) -> Option<Caret> {
+        let (index, local) = self.locate(p)?;
+        self.layout.hit_test(index, local)
+    }
+    pub(super) fn viewport_rects(&self, start: u32, end: u32) -> Vec<SelectionRect> {
+        let mut out = Vec::new();
+        for t in self.visible(self.page) {
+            for mut r in self.layout.rects_for_sentence(t.index, start, end) {
+                r.x += t.x;
+                r.y += t.y;
+                let bottom = (r.y + r.height).min(t.bottom);
+                r.y = r.y.max(t.top);
+                r.height = bottom - r.y;
+                if r.height > 0. {
+                    out.push(r);
+                }
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn auto_only_splits_when_both_columns_fit() {
+        let mut p = Preferences::default();
+        let geometry = |w, p| Geometry::fit(w, 740., p, false, false);
+        assert_eq!(geometry(640., p).columns, 1);
+        assert_eq!(geometry(1360., p).columns, 2);
+        assert_eq!(geometry(640., p).size, geometry(1360., p).size);
+        assert_eq!(Geometry::fit(1360., 740., p, false, true).columns, 1);
+        p.size = 28;
+        assert_eq!(geometry(1280., p).columns, 1);
+        p.mode = Mode::Single;
+        assert_eq!(geometry(2000., p).columns, 1);
+        p.mode = Mode::Scroll;
+        assert!(!Geometry::fit(1360., 740., p, false, true).scroll);
+        assert!(geometry(1360., p).scroll);
+    }
+    #[test]
+    #[ignore = "requires the Chinese EPUB and fixture fonts"]
+    fn switching_modes_keeps_the_right_hand_passage() {
+        let path = spike_report::zhaohua_path();
+        let mut s = Session::open(&path, "").unwrap();
+        let mut p = Preferences::default();
+        assert!(s.configure(s.geometry(1320., 700., p)));
+        assert_eq!(s.visible(0).len(), 2);
+        let right = s.visible(0)[1];
+        let caret = s
+            .hit(Point {
+                x: right.x + 130.,
+                y: 170.,
+            })
+            .unwrap();
+        let offset = s.layout.sentence_of(caret);
+        assert_eq!(s.layout.page_of_sentence(offset), 1);
+        s.show_sentence(offset);
+        assert_eq!(s.page(), 0);
+        let (r, _) = s.note_rects(offset, offset + 4);
+        assert!(r[0].x >= right.x);
+        let count = s.leaves();
+        let mut seen = Vec::new();
+        for page in 0..s.page_count() {
+            seen.extend(s.visible(page).iter().map(|t| t.index));
+        }
+        assert_eq!(seen, (0..count).collect::<Vec<_>>());
+        for mode in [Mode::Single, Mode::Scroll, Mode::Auto] {
+            p.mode = mode;
+            assert!(s.configure(s.geometry(1320., 700., p)));
+            assert_eq!(s.held(), offset);
+            assert!(!s.note_rects(offset, offset + 4).0.is_empty());
+            if s.scrolling() {
+                assert!(s.scroll_by(190.));
+                assert!(s.visible(s.page()).len() > 1);
+                s.seek(1.);
+                assert_eq!(s.progress(), 1.);
+                s.show_sentence(offset);
+            }
+        }
+        assert!(s.configure(s.geometry(640., 700., p)));
+        assert_eq!(s.columns(), 1);
+        assert_eq!(s.held(), offset);
+    }
+}

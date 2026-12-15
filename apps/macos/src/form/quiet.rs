@@ -86,6 +86,8 @@ pub(crate) fn footer(
     form: Signal<Form>,
     shell: bool,
     window: Signal<Window>,
+    stage: ElementRef,
+    controls: crate::layout::Controls,
 ) -> AnyElement {
     dynamic(move || {
         if !shell {
@@ -101,6 +103,9 @@ pub(crate) fn footer(
         }
         let (start, end) = footer_insets(form.get());
         let width = (window.get().width as f32 - start - end).max(0.);
+        if controls.available.get() {
+            return folio(stage, controls, left, right, width, start, end);
+        }
         let over = signal(false);
         view()
             .h(px(FOOTER_H))
@@ -317,4 +322,163 @@ fn title_stays_centered_clear_of_controls_even_during_reveal() {
         back
     );
     assert_eq!(title_inset(chrome), inset);
+}
+
+fn folio(
+    stage: ElementRef,
+    controls: crate::layout::Controls,
+    left: Signal<String>,
+    right: Signal<String>,
+    width: f32,
+    start: f32,
+    end: f32,
+) -> nsh_core::element::View {
+    let scroll = controls.prefs.get().mode == crate::layout::Mode::Scroll;
+    let wide = width >= 560. && (scroll || left.get().contains('–'));
+    let rail = (width - 240.).clamp(54., if wide { 230. } else { 190. });
+    let editing = signal(false);
+    let value = signal(String::new());
+    let accent = rgb(masthead::ORANGE).to_hsla();
+    let trigger = dynamic(move || {
+        if editing.get() {
+            let (_, n) = controls.page.get();
+            let submit = move || {
+                if let Ok(page) = value.get_untracked().trim().parse::<u32>() {
+                    if (1..=n).contains(&page) {
+                        stage.command("reading-jump", serde_json::json!(page));
+                    }
+                }
+                editing.set(false);
+            };
+            return view()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    nsh_core::element::input()
+                        .auto_focus(true)
+                        .w(px(52.))
+                        .h(px(24.))
+                        .text_size(px(12.))
+                        .bg(wash(0.05))
+                        .rounded(px(6.))
+                        .px(px(5.))
+                        .placeholder("页码")
+                        .accessible(true)
+                        .label("跳至页码")
+                        .value(move || value.get())
+                        .on_change(move |s: &str| value.set(s.to_owned()))
+                        .on_submit(move |_: &str| submit()),
+                )
+                .child(
+                    view()
+                        .on_press(submit)
+                        .child(text("跳转").text_size(px(12.)).text_color(ink())),
+                );
+        }
+        view()
+            .h(px(28.))
+            .flex()
+            .justify_center()
+            .rounded(px(8.))
+            .px(px(6.))
+            .hover(|s| s.bg(wash(0.06)))
+            .accessible(true)
+            .role(AccessibilityRole::Button)
+            .label(if scroll {
+                "回到开头"
+            } else {
+                "跳至页码"
+            })
+            .focusable(true)
+            .on_press(move || {
+                if scroll {
+                    stage.command("reading-seek", serde_json::json!(0.))
+                } else {
+                    value.set(String::new());
+                    editing.set(true)
+                }
+            })
+            .child(
+                text(move || left.get())
+                    .text_color(icon_ink())
+                    .text_size(px(12.)),
+            )
+    });
+    let ratio = move |x: f32| (x / rail).clamp(0., 1.);
+    let preview = signal(None::<f32>);
+    let current = move || preview.get().unwrap_or_else(|| controls.fraction.get());
+    let track = view()
+        .w(px(rail))
+        .h(px(28.))
+        .relative()
+        .accessible(true)
+        .label("阅读进度")
+        .on_press_down(move |e: &PressEvent| preview.set(Some(ratio(e.position.x.0))))
+        .on_mouse_move(move |e: &MouseEvent| {
+            if e.pressed_button.is_some() && preview.get_untracked().is_some() {
+                preview.set(Some(ratio(e.position.x.0)))
+            }
+        })
+        // NSH can end a press as soon as the drag crosses its slop.
+        // Commit only at the actual mouse release inside the track.
+        .on_mouse_leave(move |_: &MouseEvent| preview.set(None))
+        .on_mouse_up(move |e: &MouseEvent| {
+            if preview.get_untracked().is_none() {
+                return;
+            }
+            preview.set(None);
+            stage.command("reading-seek", serde_json::json!(ratio(e.position.x.0)));
+        })
+        .child(
+            view()
+                .absolute()
+                .left(px(0.))
+                .right(px(0.))
+                .top(px(13.))
+                .rounded(px(1.))
+                .h(px(2.))
+                .bg(wash(0.13))
+                .pointer_events(PointerEvents::None),
+        )
+        .child(
+            view()
+                .absolute()
+                .top(px(13.))
+                .h(px(2.))
+                .w(move || px(rail * current()))
+                .bg(accent)
+                .pointer_events(PointerEvents::None),
+        )
+        .child(
+            view()
+                .absolute()
+                .top(px(10.))
+                .left(move || px((rail - 8.) * current()))
+                .size(px(8.))
+                .rounded(px(4.))
+                .bg(accent)
+                .pointer_events(PointerEvents::None),
+        );
+    let bar = view()
+        .h(px(FOOTER_H))
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(14.));
+    let inset = ((width - 1060.) / 2.).max(22.);
+    let bar = if wide {
+        bar.justify_between()
+            .pl(px(start + inset))
+            .pr(px(end + inset))
+    } else {
+        bar.justify_center().pl(px(start)).pr(px(end))
+    };
+    bar.child(trigger).child(track).child(
+        text(move || right.get())
+            .text_size(px(12.))
+            .text_color(quiet()),
+    )
 }

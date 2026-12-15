@@ -322,8 +322,7 @@ fn detail(card: &CoverCard) -> String {
         return match label {
             Unavailable::Other(label) => label.clone(),
             Unavailable::Cloud(Some(id)) => use_context::<Downloads>()
-                .map_or("iCloud · 点按下载", |d| d.label(id))
-                .into(),
+                .map_or_else(|| "iCloud · 点按下载".into(), |d| d.label(id)),
             Unavailable::Cloud(None) => "请在 Apple Books 中下载".into(),
         };
     }
@@ -348,7 +347,6 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
         .filter(|_| card.unavailable.is_none())
     {
         item.role(AccessibilityRole::Button)
-            .tooltip(hint(card.title.clone()))
             .focusable(true)
             .focus_visible(masthead::focus_ring)
             .active(|s| s.opacity(0.72))
@@ -358,10 +356,11 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
     {
         let id = id.clone();
         let home = use_context::<home::Home>();
-        let item = item
-            .role(AccessibilityRole::Button)
-            .tooltip(hint(format!("{} · {}", card.title, downloads.label(&id))))
-            .label(format!("{}，{}", card.title, downloads.label(&id)));
+        let item = item.role(AccessibilityRole::Button).label(format!(
+            "{}，{}",
+            card.title,
+            downloads.label(&id)
+        ));
         if downloads.busy(&id) {
             return item.disabled(true).accessibility_state(AccessibilityState {
                 busy: true,
@@ -386,7 +385,104 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
             .disabled(true)
             .accessibility_state(library::inactive())
             .opacity(0.62)
-            .tooltip(hint(detail(card)))
+    }
+}
+
+// Measure actual laid-out glyphs and their viewport separately. The long
+// line lives outside flex flow, so neither hover nor a resize moves the shelf.
+#[derive(Clone, Copy)]
+pub(super) struct Title {
+    over: Signal<bool>,
+    viewport: Signal<f32>,
+    line: Signal<f32>,
+}
+impl Title {
+    pub fn new() -> Self {
+        Self {
+            over: signal(false),
+            viewport: signal(0.),
+            line: signal(0.),
+        }
+    }
+    pub fn bind(self, view: nsh_core::element::View) -> nsh_core::element::View {
+        view.on_mouse_enter(move |_: &MouseEvent| self.over.set(true))
+            .on_mouse_leave(move |_: &MouseEvent| self.over.set(false))
+    }
+    fn distance(self) -> f32 {
+        let width = self.viewport.get();
+        if width <= 0. || !self.over.get() {
+            return 0.;
+        }
+        (self.line.get() - width).max(0.)
+    }
+    pub fn show(
+        self,
+        value: &str,
+        size: f32,
+        weight: FontWeight,
+        normal: AnyElement,
+    ) -> AnyElement {
+        self.styled(value, size, weight, normal, t::FONT_STACK, ink(), size + 5.)
+    }
+    pub fn styled(
+        self,
+        value: &str,
+        size: f32,
+        weight: FontWeight,
+        normal: AnyElement,
+        family: &'static str,
+        color: Hsla,
+        height: f32,
+    ) -> AnyElement {
+        if crate::material::reduce_motion() {
+            return normal;
+        }
+        view()
+            .w_full()
+            .min_w(px(0.))
+            .relative()
+            .overflow_hidden()
+            .on_layout(move |bounds: &Bounds<Points>| self.viewport.set(bounds.size.width.0))
+            .child(
+                view()
+                    .w_full()
+                    .opacity(move || if self.distance() > 1. { 0_f32 } else { 1. })
+                    .child(normal),
+            )
+            .child(
+                view()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .pointer_events(PointerEvents::None)
+                    .opacity(move || if self.distance() > 1. { 1_f32 } else { 0. })
+                    .translate_x(move || DefiniteLength::from(px(-self.distance())))
+                    .transition_transform()
+                    .ease_linear()
+                    .duration(move || self.distance() * 25.)
+                    .delay(move || if self.over.get() { 400_f32 } else { 0_f32 })
+                    .child(
+                        view()
+                            .flex_shrink(0.)
+                            .on_layout(move |bounds: &Bounds<Points>| {
+                                self.line.set(bounds.size.width.0)
+                            })
+                            .child(
+                                text(value.to_owned())
+                                    .accessible(false)
+                                    .font_family(SharedString::from(family))
+                                    .text_size(px(size))
+                                    .font_weight(weight)
+                                    .text_color(color)
+                                    .line_height(px(height))
+                                    .whitespace_nowrap(),
+                            ),
+                    ),
+            )
+            .into_element()
     }
 }
 
@@ -435,6 +531,7 @@ pub(super) fn cover_tile(
     grid: spike_library::ShelfGrid,
     jackets: bool,
 ) -> AnyElement {
+    let title = Title::new();
     let mut lines = view()
         .h(px(grid.caption_h))
         .w_full()
@@ -443,7 +540,12 @@ pub(super) fn cover_tile(
         .flex_col()
         .gap(px(2.0));
     if !jackets {
-        lines = lines.child(caption(card.title.clone(), true, 2));
+        lines = lines.child(title.show(
+            &card.title,
+            t::SHELF_TITLE_SIZE,
+            t::SHELF_TITLE_WEIGHT,
+            caption(card.title.clone(), true, 2),
+        ));
         if !card.author.is_empty() && !matches!(card.unavailable, Some(Unavailable::Cloud(_))) {
             lines = lines.child(caption(card.author.clone(), false, 1));
         }
@@ -451,6 +553,18 @@ pub(super) fn cover_tile(
     let info = detail(card);
     if !info.is_empty() && (!jackets || card.unavailable.is_some() || !card.position.is_empty()) {
         lines = lines.child(caption(info, false, 1));
+    }
+    if let Some(Unavailable::Cloud(Some(id))) = &card.unavailable {
+        if let Some(n) = use_context::<Downloads>().and_then(|d| d.completion(id)) {
+            lines = lines.child(
+                view().w_full().h(px(2.)).bg(wash(0.12)).child(
+                    view()
+                        .w(px(grid.cover_w * f32::from(n) / 100.))
+                        .h(px(2.))
+                        .bg(ink()),
+                ),
+            );
+        }
     }
     let art = view()
         .flex()
@@ -460,7 +574,7 @@ pub(super) fn cover_tile(
         .w_full()
         .h(px(grid.cover_h))
         .flex_shrink(0.0);
-    let mut tile = target(card, open);
+    let mut tile = title.bind(target(card, open));
     if card.open_path.is_some() || matches!(card.unavailable, Some(Unavailable::Cloud(Some(_)))) {
         tile = tile
             .hover(|s| s.opacity(0.9))
@@ -470,11 +584,15 @@ pub(super) fn cover_tile(
     tile.w(px(grid.cover_w))
         .flex()
         .flex_col()
-        .child(art.child(if jackets {
-            editions::jacket(card, grid.cover_w, grid.cover_h)
-        } else {
-            cover_art(card, grid.cover_w, grid.cover_h)
-        }))
+        .child(art.child(
+            if jackets
+                || (card.cover.is_none() && matches!(card.unavailable, Some(Unavailable::Cloud(_))))
+            {
+                editions::jacket(card, grid.cover_w, grid.cover_h, jackets.then_some(title))
+            } else {
+                cover_art(card, grid.cover_w, grid.cover_h)
+            },
+        ))
         .child(lines)
         .into_element()
 }
@@ -490,7 +608,9 @@ pub(super) fn index_row(
 ) -> AnyElement {
     // Give hover and keyboard focus room beyond the printed column edges.
     let bleed = if wide { 16. } else { 12. };
-    let mut row = item
+    let marquee = Title::new();
+    let mut row = marquee
+        .bind(item)
         .mx(px(-bleed))
         .px(px(bleed))
         .h(px(ROW_H))
@@ -513,13 +633,19 @@ pub(super) fn index_row(
         .flex_col()
         .gap(px(4.))
         .child(
-            text(title.to_owned())
-                .text_size(px(if wide { 28. } else { 18. }))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(ink())
-                .truncate()
-                .accessible(true)
-                .label(title.to_owned()),
+            marquee.show(
+                title,
+                if wide { 28. } else { 18. },
+                FontWeight::SEMIBOLD,
+                text(title.to_owned())
+                    .text_size(px(if wide { 28. } else { 18. }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(ink())
+                    .truncate()
+                    .accessible(true)
+                    .label(title.to_owned())
+                    .into_element(),
+            ),
         );
     if wide {
         row = row

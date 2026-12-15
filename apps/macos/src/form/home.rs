@@ -362,8 +362,10 @@ fn first_visit(
             } else {
                 book.position.clone()
             };
+            let title = gallery::Title::new();
             row = row.child(
-                view()
+                title
+                    .bind(view())
                     .w(px((width / 3.0 - 24.0).max(100.0)))
                     .flex()
                     .flex_col()
@@ -374,7 +376,6 @@ fn first_visit(
                     .label(book.title.clone())
                     .focusable(true)
                     .focus_visible(masthead::focus_ring)
-                    .tooltip(hint(book.title.clone()))
                     .hover(|style| style.opacity(0.88))
                     .transition_opacity()
                     .duration(masthead::feedback_ms())
@@ -395,7 +396,12 @@ fn first_visit(
                             .flex_col()
                             .items_center()
                             .gap(px(4.0))
-                            .child(label(book.title.clone(), 14.0, true))
+                            .child(title.show(
+                                &book.title,
+                                14.,
+                                crate::tokens::NAME_WEIGHT,
+                                label(book.title.clone(), 14.0, true),
+                            ))
                             .child(label(detail, 12.0, false)),
                     ),
             );
@@ -815,23 +821,28 @@ pub(super) fn screen(
             } else {
                 52.
             };
+            let title = gallery::Title::new();
             let mut meta = view()
                 .min_w(px(0.))
                 .flex_1()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(label(
-                    other.title.clone(),
+                .child(title.show(
+                    &other.title,
                     if compact { 14. } else { 17. },
-                    true,
+                    crate::tokens::NAME_WEIGHT,
+                    label(other.title.clone(), if compact { 14. } else { 17. }, true),
                 ));
             if !other.author.is_empty() {
                 meta = meta.child(label(other.author.clone(), 13., false));
             }
-            let alternative = view()
+            let alternative = title
+                .bind(view())
                 .w(px(measure * 0.5))
-                .tooltip(hint(other.title.clone()))
+                .accessible(true)
+                .label(other.title.clone())
+                .role(AccessibilityRole::Button)
                 .h(px(cover * 1.5 + 6.))
                 .pr(px(14.))
                 .flex()

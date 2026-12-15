@@ -107,8 +107,7 @@ const CLOUD_SAMPLE: i64 = 6;
 /// One Apple Books row at a time. The sqlite snapshot is read in `open`.
 /// `step` classifies that row against disk.
 pub(crate) struct Cursor {
-    support: PathBuf,
-    override_root: Option<PathBuf>,
+    scope: Scope,
     book_roots: Vec<PathBuf>,
     rows: Vec<Raw>,
     index: usize,
@@ -152,8 +151,7 @@ impl Cursor {
             .filter(|raw| raw.content_type != 5 && !raw.asset_id.is_empty())
             .collect();
         Ok(Self {
-            support: scope.support.clone(),
-            override_root: scope.override_root.clone(),
+            scope: scope.clone(),
             book_roots,
             rows,
             index: 0,
@@ -236,7 +234,7 @@ impl Cursor {
             }
             _ => stored,
         };
-        let resolved = if let Some(root) = &self.override_root {
+        let resolved = if let Some(root) = &self.scope.override_root {
             if stored.is_absolute() {
                 stored
             } else {
@@ -257,14 +255,14 @@ impl Cursor {
                 }
             }
         };
-        let roots = if let Some(root) = &self.override_root {
+        let roots = if let Some(root) = &self.scope.override_root {
             vec![root.clone()]
         } else {
             self.book_roots.clone()
         };
         let availability = from_disk(&resolved, &roots, raw.content_type == 6);
         let cover = if book_opens(&availability) {
-            resolve_cover(&resolved, &self.support, &id)
+            resolve_cover(&resolved, &self.scope.support, &id)
         } else {
             None
         };
@@ -299,6 +297,11 @@ impl Cursor {
         state: Option<i64>,
     ) -> Option<Book> {
         let availability = listed(state, availability)?;
+        let cover = if availability == Availability::NotDownloaded {
+            crate::cover::cloud_cover(&self.scope, &id)
+        } else {
+            cover
+        };
         Some(Book::new(
             id,
             SourceName::AppleBooks,
@@ -353,7 +356,7 @@ impl Book {
             self.source.clone(),
             self.title.clone(),
             self.author.clone(),
-            resolve_cover(&file.path, support, &self.id),
+            resolve_cover(&file.path, support, &self.id).or_else(|| self.cover.clone()),
             availability,
         ))
     }
@@ -478,6 +481,41 @@ fn drain(mut cursor: Cursor) -> Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn artwork_is_available_before_the_selected_book_is_materialized() {
+        let root = tempfile::tempdir().unwrap();
+        let support = tempfile::tempdir().unwrap();
+        crate::fixture::write_apple(root.path());
+        let dir = root.path().join("Artwork");
+        fs::create_dir(&dir).unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&480u32.to_be_bytes());
+        png.extend_from_slice(&720u32.to_be_bytes());
+        png.resize(64, 0);
+        fs::write(dir.join("cloud-1.png"), png).unwrap();
+        let scope = Scope {
+            support: support.path().into(),
+            override_root: Some(root.path().into()),
+            remembered: None,
+            home: crate::Home::Closed,
+        };
+        for _ in 0..2 {
+            let books = crate::open(scope.clone());
+            let cloud = books
+                .books()
+                .iter()
+                .find(|b| b.title() == "Cloud Copy")
+                .unwrap();
+            assert!(cloud.is_cloud() && cloud.open_command().is_none());
+            assert_eq!(
+                cloud.cover().and_then(crate::CoverFile::dimensions),
+                Some((480, 720))
+            );
+            let _ = fs::remove_file(dir.join("cloud-1.png"));
+        }
+        assert!(crate::cover::cloud_cover(&scope, &BookId::apple("../cloud-1")).is_none());
+    }
 
     #[test]
     fn only_the_selected_cloud_book_becomes_readable_at_the_same_id() {

@@ -12,7 +12,9 @@
 //! stay WKWebView UTF-16 body offsets. A margin note stores body Unicode
 //! scalars.
 
+mod viewport;
 use std::path::Path;
+use viewport::Geometry;
 
 use superreader_typeset::{
     load_chapter, BreakTune, Caret, CaretRange, ChapterInput, ChapterLayout, PageRaster, Point,
@@ -149,7 +151,10 @@ pub struct Session {
     declared: Option<(f64, f64)>,
     page: u32,
     held: u32,
-    flow: Option<(f32, f32)>,
+    flow: Option<Geometry>,
+    stream: viewport::Stream,
+    english: bool,
+    caret_leaf: u32,
     bold: bool,
     bold_ready: bool,
     generation: u64,
@@ -197,6 +202,9 @@ impl Session {
         )?;
         Ok(Self {
             setter,
+            english: !superreader_typeset::parse::cjk_book(&loaded.xhtml),
+            stream: Default::default(),
+            caret_leaf: 0,
             layout,
             epub_path: epub_path.to_string(),
             href,
@@ -245,7 +253,7 @@ impl Session {
         self.open_href(&href, 0)?;
         if delta < 0 {
             self.show_page(self.page_count() - 1);
-            self.hold(self.layout.sentence_on_page(self.page));
+            self.hold(self.layout.sentence_on_page(self.first()));
         }
         Ok(true)
     }
@@ -308,6 +316,10 @@ impl Session {
     }
 
     pub fn page_size(&self) -> (f32, f32) {
+        let (w, h) = self.leaf_size();
+        (self.flow.map_or(w, |f| f.span()), h)
+    }
+    pub fn leaf_size(&self) -> (f32, f32) {
         (
             self.layout.page_width() as f32,
             self.layout.page_height() as f32,
@@ -319,7 +331,8 @@ impl Session {
     }
 
     pub fn link_at(&self, point: Point) -> Option<String> {
-        self.layout.link_href(self.page, point)
+        let (i, p) = self.locate(point)?;
+        self.layout.link_href(i, p)
     }
 
     /// The sentence under the same sample the page script uses: about a
@@ -330,25 +343,26 @@ impl Session {
             x: width * 0.20,
             y: height * 0.18,
         };
-        self.layout
-            .hit_test(self.page, point)
+        self.hit(point)
             .map(|caret| self.layout.sentence_of(caret))
-            .unwrap_or_else(|| self.layout.sentence_on_page(self.page))
+            .unwrap_or_else(|| self.layout.sentence_on_page(self.first()))
     }
 
     pub fn show_page(&mut self, page: u32) {
         let count = self.page_count();
-        self.page = if count == 0 { 0 } else { page.min(count - 1) };
+        self.page = page.min(count.saturating_sub(1));
+        self.align_scroll(None);
         self.caret = None;
         self.range = None;
     }
 
     pub fn page_of_sentence(&self, sentence: u32) -> u32 {
-        self.layout.page_of_sentence(sentence)
+        self.layout.page_of_sentence(sentence) / self.columns()
     }
 
     pub fn show_sentence(&mut self, sentence: u32) {
-        self.page = self.layout.page_of_sentence(sentence);
+        self.page = self.page_of_sentence(sentence);
+        self.align_scroll(Some(sentence));
         self.held = sentence;
         self.caret = None;
         self.range = None;
@@ -368,6 +382,7 @@ impl Session {
         )?;
         let local = layout.from_web(shared);
         self.layout = layout;
+        self.rebuild_stream();
         self.xhtml = loaded.xhtml;
         self.stylesheet = loaded.stylesheet;
         self.href = href;
@@ -382,12 +397,22 @@ impl Session {
         if width < 1.0 || height < 1.0 {
             return false;
         }
-        let next = (width.round(), height.round());
+        let next = Geometry {
+            width: width.round(),
+            height: height.round(),
+            gap: 0.,
+            columns: 1,
+            scroll: false,
+            size: if self.english { 21. } else { 19. },
+        };
+        self.configure(next)
+    }
+    pub(crate) fn configure(&mut self, next: Geometry) -> bool {
         if self.flow == Some(next) {
             return false;
         }
         let sentence = self.held;
-        let page = self.page;
+        let page = self.first() / next.columns;
         let previous = self.flow;
         self.flow = Some(next);
         if self.compose_current().is_err() {
@@ -431,7 +456,7 @@ impl Session {
     }
 
     pub fn note_rects(&self, start: u32, end: u32) -> (Vec<SelectionRect>, f32) {
-        let rects = self.layout.rects_for_sentence(self.page, start, end);
+        let rects = self.viewport_rects(start, end);
         let right = rects
             .iter()
             .map(|rect| rect.x + rect.width)
@@ -457,7 +482,7 @@ impl Session {
         if text.trim().is_empty() || text.chars().count() != (end - start) as usize {
             return None;
         }
-        let rects = self.layout.rects_for_sentence(self.page, start, end);
+        let rects = self.viewport_rects(start, end);
         let text_right = rects
             .iter()
             .map(|rect| rect.x + rect.width)
@@ -479,7 +504,7 @@ impl Session {
     }
 
     pub fn page_count(&self) -> u32 {
-        self.layout.report().page_count.max(1)
+        self.leaves().div_ceil(self.columns())
     }
 
     pub fn title(&self) -> &str {
@@ -494,7 +519,7 @@ impl Session {
         let next = turned_page(self.page, self.page_count(), delta);
         if next != self.page {
             self.show_page(next);
-            self.held = self.layout.sentence_on_page(self.page);
+            self.held = self.layout.sentence_on_page(self.first());
         }
     }
 
@@ -524,7 +549,7 @@ impl Session {
             self.clean.push(hit);
         } else {
             let image = self.raster(page)?;
-            if self.clean.len() == 2 {
+            if self.clean.len() >= 4 {
                 self.clean.remove(0);
             }
             self.clean.push((page, image));
@@ -542,22 +567,25 @@ impl Session {
             self.bold && self.bold_ready,
         )?;
         self.layout = layout;
+        self.rebuild_stream();
         self.clean.clear();
         Ok(())
     }
 
     pub fn place_caret(&mut self, point: Point) {
-        self.caret = self.layout.hit_test(self.page, point);
+        self.caret_leaf = self.locate(point).map_or(self.first(), |p| p.0);
+        self.caret = self.hit(point);
         self.range = None;
     }
 
     pub fn select_span(&mut self, start: Point, end: Point) {
-        let Some(from) = self.layout.hit_test(self.page, start) else {
+        let Some(from) = self.hit(start) else {
             return;
         };
-        let Some(to) = self.layout.hit_test(self.page, end) else {
+        let Some(to) = self.hit(end) else {
             return;
         };
+        self.caret_leaf = self.locate(end).map_or(self.first(), |p| p.0);
         if from == to {
             self.caret = Some(to);
             self.range = None;
@@ -572,8 +600,15 @@ impl Session {
 
     /// The clean page, with a drag preview or the committed caret and selection.
     pub fn marked(&mut self, preview: Option<(Point, Point)>) -> Option<PageRaster> {
-        let mut image = self.image(self.page)?;
-        let (w, h) = self.page_size();
+        self.marked_leaf(self.first(), preview)
+    }
+    pub fn marked_leaf(
+        &mut self,
+        index: u32,
+        preview: Option<(Point, Point)>,
+    ) -> Option<PageRaster> {
+        let mut image = self.image(index)?;
+        let (w, h) = self.leaf_size();
         let sx = image.width as f32 / w;
         let sy = image.height as f32 / h;
         let pixels = |rect: SelectionRect| SelectionRect {
@@ -583,20 +618,17 @@ impl Session {
             height: rect.height * sy,
         };
         for span in &self.find {
-            for rect in self
-                .layout
-                .rects_for_sentence(self.page, span.start, span.end)
-            {
+            for rect in self.layout.rects_for_sentence(index, span.start, span.end) {
                 tint_rect(&mut image, pixels(rect));
             }
         }
-        let rects = self.mark_rects(preview);
+        let rects = self.mark_rects(index, preview);
         for rect in rects {
             tint_rect(&mut image, pixels(rect));
         }
-        if preview.is_none() && self.range.is_none() {
+        if index == self.caret_leaf && preview.is_none() && self.range.is_none() {
             if let Some(caret) = self.caret {
-                if let Some(bar) = self.layout.caret_bar(self.page, caret) {
+                if let Some(bar) = self.layout.caret_bar(index, caret) {
                     ink_rect(&mut image, pixels(bar));
                 }
             }
@@ -604,12 +636,9 @@ impl Session {
         Some(image)
     }
 
-    fn mark_rects(&self, preview: Option<(Point, Point)>) -> Vec<SelectionRect> {
+    fn mark_rects(&self, index: u32, preview: Option<(Point, Point)>) -> Vec<SelectionRect> {
         let range = if let Some((start, end)) = preview {
-            match (
-                self.layout.hit_test(self.page, start),
-                self.layout.hit_test(self.page, end),
-            ) {
+            match (self.hit(start), self.hit(end)) {
                 (Some(start), Some(end)) if start != end => CaretRange { start, end },
                 _ => return Vec::new(),
             }
@@ -618,7 +647,7 @@ impl Session {
         } else {
             return Vec::new();
         };
-        self.layout.selection_rects(self.page, range)
+        self.layout.selection_rects(index, range)
     }
 }
 
@@ -627,7 +656,7 @@ fn compose_chapter(
     xhtml: &str,
     stylesheet: &str,
     href: &str,
-    flow: Option<(f32, f32)>,
+    flow: Option<Geometry>,
     bold: bool,
 ) -> Result<ChapterLayout, String> {
     let input = ChapterInput {
@@ -635,19 +664,12 @@ fn compose_chapter(
         stylesheet,
         base_href: href,
         measure: None,
-        font_size: flow.map(|(width, _)| {
-            let base = if superreader_typeset::parse::cjk_book(xhtml) {
-                18.
-            } else {
-                20.
-            };
-            base * (width / 500.).clamp(0.94, 1.14)
-        }),
+        font_size: flow.map(|f| f.size),
         tune: BreakTune::default(),
         bold_word_starts: bold,
     };
     match flow {
-        Some(dimensions) => setter.compose_reader(input, dimensions),
+        Some(dimensions) => setter.compose_reader(input, (dimensions.width, dimensions.height)),
         None => setter.compose(input),
     }
     .map_err(|err| err.to_string())

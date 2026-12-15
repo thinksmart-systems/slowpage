@@ -38,8 +38,10 @@ mod ease;
 mod form;
 mod icons;
 mod launch;
+mod layout;
 #[allow(unsafe_code, reason = "AppKit material host adapter")]
 mod material;
+mod menus;
 mod onboarding;
 mod reading;
 mod settings;
@@ -232,9 +234,11 @@ fn ShellRoot() -> impl IntoElement {
     let app_owner = Owner::current();
     form::talk::install();
     let stage = element_ref();
+    let footer_stage = stage.clone();
     let title = signal(String::new());
     let trim_id = signal(settings::load(&settings::path()));
     let bold_on = signal(settings::bold_word_starts(&settings::path()));
+    let controls = layout::Controls::install(bold_on);
     let empty = signal(false);
     let shelf_on = shelf_launch();
     let catalog = signal(empty_catalog());
@@ -271,7 +275,9 @@ fn ShellRoot() -> impl IntoElement {
             let visit_pick = visit_menu.clone();
             let stage_immersive = stage.clone();
             let column_bold = column_menu.clone();
-            set_application_menu(reading_menu(
+            set_application_menu(menus::reading_menu(
+                controls,
+                stage.clone(),
                 &current,
                 bold,
                 needs_folder,
@@ -381,30 +387,22 @@ fn ShellRoot() -> impl IntoElement {
         when: nsh_core::keymap::When::NotEditing,
         ..KeyOptions::default()
     };
-    on_key_with("left", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, false)
-    });
-    on_key_with("right", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, true)
-    });
-    on_key_with("space", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, true)
-    });
-    on_key_with("shift+space", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, false)
-    });
+    for (key, forward) in [
+        ("left", false),
+        ("right", true),
+        ("space", true),
+        ("shift+space", false),
+        ("up", false),
+        ("down", true),
+        ("pageup", false),
+        ("pagedown", true),
+    ] {
+        on_key_with(key, page_keys, move |_| {
+            if !controls.open.get_untracked() {
+                turn_page(&stage, &visit, &column, shell_on, forward);
+            }
+        });
+    }
     let leave_keys = KeyOptions {
         when: nsh_core::keymap::When::NotEditing,
         ..KeyOptions::default()
@@ -435,6 +433,11 @@ fn ShellRoot() -> impl IntoElement {
             let dismiss_tools = dismiss_tools.clone();
             move |_| {
                 form::clear_find_escape();
+                if controls.open.get_untracked() {
+                    controls.open.set(false);
+                    form::hold_find_escape();
+                    return;
+                }
                 if visit.get_untracked().surface == visit::Surface::Library && dismiss_library() {
                     form::hold_find_escape();
                     return;
@@ -1031,6 +1034,7 @@ fn ShellRoot() -> impl IntoElement {
                                 title.set(event.data["title"].as_str().unwrap_or("").to_string());
                                 variant
                                     .set(event.data["variant"].as_str().unwrap_or("").to_string());
+                                controls.receive(&event.data);
                                 left.set(event.data["left"].as_str().unwrap_or("").to_string());
                                 right.set(event.data["right"].as_str().unwrap_or("").to_string());
                                 show_text.set(event.data["show_text"].as_bool().unwrap_or(false));
@@ -1245,6 +1249,12 @@ fn ShellRoot() -> impl IntoElement {
                     dynamic(move || {
                         layout();
                         let _ = (
+                            controls.available.get(),
+                            controls.open.get(),
+                            controls.prefs.get(),
+                            controls.bold.get(),
+                        );
+                        let _ = (
                             form.get(),
                             window.get(),
                             chrome.get(),
@@ -1295,7 +1305,17 @@ fn ShellRoot() -> impl IntoElement {
                 let visit = visit.clone();
                 move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
             },
-            move || form::quiet::footer(left, right, shell_form, shell_on, shell_window),
+            move || {
+                form::quiet::footer(
+                    left,
+                    right,
+                    shell_form,
+                    shell_on,
+                    shell_window,
+                    footer_stage.clone(),
+                    controls,
+                )
+            },
         ))
 }
 
@@ -1471,84 +1491,6 @@ async fn pick_book(arrival: Signal<(u64, String)>) {
             deliver(&arrival, Path::new(&path));
         }
     }
-}
-
-fn reading_menu(
-    current: &str,
-    bold: bool,
-    needs_folder: bool,
-    choose_library: impl Fn() + Clone + 'static,
-    on_trim: impl Fn(String) + Clone + 'static,
-    on_bold: impl Fn() + Clone + 'static,
-    on_open: impl Fn() + Clone + 'static,
-    immersive: bool,
-    on_immersive: impl Fn() + Clone + 'static,
-) -> Vec<MenuItem> {
-    let mut menus = Vec::new();
-    if os() == Os::MacOs {
-        menus.push(MenuItem::submenu(
-            "Slowpage",
-            [
-                MenuItem::role(MenuRole::About),
-                MenuItem::separator(),
-                MenuItem::role(MenuRole::Hide),
-                MenuItem::role(MenuRole::HideOthers),
-                MenuItem::separator(),
-                MenuItem::role(MenuRole::Quit),
-            ],
-        ));
-    }
-    let mut file_items = vec![MenuItem::new("Open…").shortcut("mod+o").on_select(on_open)];
-    if needs_folder {
-        file_items.push(MenuItem::new("Choose Library Folder").on_select(choose_library));
-    }
-    menus.push(MenuItem::submenu("File", file_items));
-    menus.push(MenuItem::submenu(
-        "Edit",
-        [
-            MenuItem::role(MenuRole::Undo),
-            MenuItem::role(MenuRole::Redo),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Cut),
-            MenuItem::role(MenuRole::Copy),
-            MenuItem::role(MenuRole::Paste),
-            MenuItem::role(MenuRole::SelectAll),
-        ],
-    ));
-    menus.push(MenuItem::submenu(
-        "Window",
-        [
-            MenuItem::role(MenuRole::Minimize),
-            MenuItem::role(MenuRole::Zoom),
-            MenuItem::role(MenuRole::ToggleFullScreen),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Close),
-        ],
-    ));
-    let mut view_items = vec![
-        MenuItem::new("Immersive Reading")
-            .shortcut(IMMERSIVE_KEY)
-            .checked(immersive)
-            .on_select(on_immersive),
-        MenuItem::separator(),
-    ];
-    for item in reading::TRIMS {
-        let id = item.id.to_string();
-        let on_trim = on_trim.clone();
-        view_items.push(
-            MenuItem::new(item.label)
-                .checked(current == item.id)
-                .on_select(move || on_trim(id.clone())),
-        );
-    }
-    view_items.push(MenuItem::separator());
-    view_items.push(
-        MenuItem::new(bold_word::menu_label())
-            .checked(bold)
-            .on_select(move || on_bold()),
-    );
-    menus.push(MenuItem::submenu("View", view_items));
-    menus
 }
 
 #[cfg(test)]

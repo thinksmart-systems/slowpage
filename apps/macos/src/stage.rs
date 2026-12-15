@@ -1,6 +1,8 @@
 mod chapter;
+mod contents;
 mod excerpt;
 mod pdf_position;
+mod reading_layout;
 mod typeset_paint;
 pub(crate) use pdf_position::pdf_index_at;
 use std::cell::RefCell;
@@ -53,43 +55,9 @@ define_class!(
         }
 
         #[unsafe(method(showContents:))]
-        fn show_contents(&self, _sender: Option<&AnyObject>) {
-            let titles = {
-                let state = self.ivars().state.borrow();
-                let titles = if state.mode == Mode::Typeset {
-                    state
-                        .typeset
-                        .as_ref()
-                        .map(|session| {
-                            crate::visit::contents_marks(session.title(), session.spine())
-                                .into_iter()
-                                .map(|mark| mark.title)
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                } else if let Some(web) = state.web.as_ref() {
-                    crate::visit::contents_marks(&web.book_title, &web.spine())
-                        .into_iter()
-                        .map(|mark| mark.title)
-                        .collect::<Vec<_>>()
-                } else {
-                    state
-                        .pdf
-                        .as_ref()
-                        .map(|pdf| {
-                            pdf.outline
-                                .iter()
-                                .map(|mark| mark.title.clone())
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default()
-                };
-                if titles.is_empty() && !crate::web::reader_has_back() {
-                    return;
-                }
-                titles
-            };
-            pop_chapters(self, &titles, crate::web::reader_has_back());
+        fn show_contents(&self, sender: Option<&AnyObject>) {
+            let rows=self.ivars().state.borrow_mut().contents_rows();
+            pop_chapters(self,sender,&rows,crate::web::reader_has_back());
         }
 
         #[unsafe(method(pickChapter:))]
@@ -175,7 +143,7 @@ define_class!(
 
         #[unsafe(method(pollSettings))]
         fn poll_settings(&self) {
-            let changed = self.ivars().state.borrow_mut().reload_trim_from_file();
+            self.ivars().state.borrow_mut().flush_scroll(false);let changed = self.ivars().state.borrow_mut().reload_trim_from_file();
             if changed {
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
             }
@@ -503,6 +471,7 @@ struct State {
     pdf: Option<PdfView>,
     book_kind: &'static str,
     book_path: String,
+    contents: Option<Vec<spike_epub::Section>>,
     book_gen: u64,
     drag_gen: u64,
     pdf_motion: Option<PdfMotion>,
@@ -536,6 +505,9 @@ struct State {
     typeset_land: Option<u32>,
     web_pages: usize,
     trim_id: String,
+    prefs: crate::layout::Preferences,
+    scrolled_at: Option<Instant>,
+    flick: crate::layout::Flick,
     declared: Option<(f64, f64)>,
     stage_w: f64,
     stage_h: f64,
@@ -837,6 +809,12 @@ impl State {
     }
 
     fn wheel_typeset(&mut self, phase: u64, momentum: u64, dx: f64, dy: f64) {
+        if self.is_stream() {
+            if dy.abs() > dx.abs() {
+                self.scroll_text(-dy as f32, momentum == 0 && phase & 8 == 0);
+            }
+            return;
+        }
         let Some(session) = self.typeset.as_ref() else {
             return;
         };
@@ -853,14 +831,16 @@ impl State {
         // Leave painting and page numbers in chapter-local coordinates.
         let prior = u32::from(session.neighbor(-1).is_some());
         let next = u32::from(session.neighbor(1).is_some());
+        let tick = crate::visit::WheelTick {
+            finger: crate::visit::finger_bits(phase),
+            momentum: momentum != 0,
+            dx,
+            dy,
+        };
+        let tick = self.flick.track(tick, width, &mut self.typeset_swipe);
         let effect = crate::visit::offer_while_reading(
             &mut self.typeset_swipe,
-            crate::visit::WheelTick {
-                finger: crate::visit::finger_bits(phase),
-                momentum: momentum != 0,
-                dx,
-                dy,
-            },
+            tick,
             page + prior,
             pages + prior + next,
             crate::ease::current(),
@@ -1176,6 +1156,21 @@ impl State {
                     "pride"
                 };
                 self.publish();
+            }
+            "reading-layout" => {
+                if let Ok(p) = serde_json::from_value(args.clone()) {
+                    self.change_layout(p);
+                }
+            }
+            "reading-seek" => {
+                if let Some(r) = args.as_f64() {
+                    self.seek_fraction(r as f32);
+                }
+            }
+            "reading-jump" => {
+                if let Some(n) = args.as_u64() {
+                    self.jump_leaf(n as u32);
+                }
             }
             "bold" => {
                 let on = args
@@ -1771,16 +1766,20 @@ impl State {
     }
 
     fn apply_chapter(&mut self, tag: isize) {
-        if self.mode == Mode::Typeset {
-            self.apply_typeset_chapter(tag);
-            return;
-        }
-        let Some(web) = self.web.as_ref() else {
+        if self.pdf.is_some() {
             self.apply_pdf_outline(tag);
             return;
+        }
+        let Some(marks) = self.selected_section(tag) else {
+            return;
         };
+        let tag = tag.min(0);
+        if self.mode == Mode::Typeset {
+            self.apply_typeset_chapter(tag, &marks);
+            return;
+        }
+        let Some(web) = self.web.as_ref() else { return };
         let spine = web.spine();
-        let marks = crate::visit::contents_marks(&web.book_title, &spine);
         let href = web.href();
         let decided = crate::web::turn_chapter(tag, &marks, &spine, &href);
         if !decided.accepted {
@@ -2543,6 +2542,7 @@ impl State {
     }
 
     fn open_at(&mut self, view: &StageView, path: &str, page: u32) -> bool {
+        self.flush_scroll(true);
         let Some(book) = crate::books::parse_book(path) else {
             return false;
         };
@@ -2576,6 +2576,7 @@ impl State {
         self.anchor_payload.clear();
         self.cached_excerpt = None;
         self.book_path = book.path.clone();
+        self.contents = None;
         self.stop_find();
         let mut replaced_href = String::new();
         let mut offset = 0u32;
@@ -2603,6 +2604,12 @@ impl State {
             let opened_typeset = if debug {
                 match crate::typeset_page::Session::open(&book.path, &href) {
                     Ok(mut session) => {
+                        if session.declared().is_none() {
+                            let (w, h, _, _) = self.fit_box();
+                            if w > 1. && h > 1. {
+                                session.configure(session.geometry(w as f32, h as f32, self.prefs));
+                            }
+                        }
                         if !href.is_empty()
                             && crate::visit::spine_key(&href)
                                 != crate::visit::spine_key(session.href())
@@ -2615,7 +2622,7 @@ impl State {
                             session.show_sentence(local);
                         } else if page > 1 {
                             session.show_page(page.saturating_sub(1));
-                            session.hold(0);
+                            session.hold(session.sentence_near());
                         }
                         let shown = session.page().saturating_add(1);
                         page = shown;
@@ -2734,39 +2741,6 @@ impl State {
         } else {
             crate::web::show_swipe_target(None);
         }
-    }
-
-    fn typeset_frame(&self) -> Option<crate::typeset_page::PageFrame> {
-        if self.stage_w < 1.0 || self.stage_h < 1.0 {
-            return None;
-        }
-        let item = crate::reading::trim(&self.trim_id);
-        let (rw, rh, _) = crate::reading::page_ratio(self.declared, item);
-        let (box_w, box_h, left, top) = self.fit_box();
-        let fitted = crate::chrome::fitted_page(left, top, box_w, box_h, rw, rh);
-        if fitted.w < 1.0 || fitted.h < 1.0 {
-            return None;
-        }
-        Some(crate::typeset_page::PageFrame {
-            x: fitted.x,
-            y: fitted.y,
-            w: fitted.w,
-            h: fitted.h,
-        })
-    }
-
-    /// The painted page, letterboxed in the trim's page slot.
-    fn typeset_raster_frame(&self) -> Option<crate::typeset_page::PageFrame> {
-        let outer = self.typeset_frame()?;
-        let (width, height) = self
-            .typeset
-            .as_ref()
-            .map(|session| session.page_size())
-            .unwrap_or((
-                superreader_typeset::PAPERBACK_WIDTH,
-                superreader_typeset::PAPERBACK_HEIGHT,
-            ));
-        Some(crate::typeset_page::contained_frame(outer, width, height))
     }
 
     fn typeset_preview(
@@ -3400,7 +3374,12 @@ impl State {
                 title_opacity = crate::reading::title_alpha(elapsed_ms(self.shown_at));
                 footer_opacity = 1.0;
                 bars_row = true;
-                let (left, right) = crate::reading::footer_zh(page as u32, pages as u32);
+                let (left, right) = self
+                    .typeset
+                    .as_ref()
+                    .filter(|s| s.declared().is_none())
+                    .map(|s| s.footer())
+                    .unwrap_or_else(|| crate::reading::footer_zh(page as u32, pages as u32));
                 (title, String::new(), left, right, false, String::new())
             }
             Mode::WebKit => {
@@ -3482,7 +3461,12 @@ impl State {
             .unwrap_or_default();
         let chapter = margin_order.iter().position(|href| href == &margin_spine);
         let margin_excerpt = self.reading_excerpt();
+        let flow = self
+            .typeset
+            .as_ref()
+            .filter(|s| self.mode == Mode::Typeset && s.declared().is_none());
         let mut status = json!({
+            "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.map(|s|s.first()+1),"leaves":flow.map(|s|s.leaves()),
             "title": title,
             "variant": variant,
             "left": left,
@@ -3852,6 +3836,7 @@ impl State {
     }
 
     fn drop_typeset_gesture(&mut self) {
+        self.flick = Default::default();
         let land = self.typeset_land.take();
         self.typeset_drag = 0.0;
         self.typeset_glide = None;
@@ -3953,6 +3938,14 @@ impl State {
     }
 
     fn typeset_turn(&mut self, delta: i32) {
+        if self.is_stream() {
+            let Some(h) = self.typeset.as_ref().map(|s| s.page_size().1) else {
+                return;
+            };
+            self.scroll_text((h - 52.).max(1.) * delta.signum() as f32, true);
+            self.flush_scroll(true);
+            return;
+        }
         if let Some(glide) = self.typeset_glide.as_mut() {
             if crate::visit::finger_commit_flying(glide.glide.token, glide.glide.write)
                 && glide.glide.book == self.book_gen
@@ -4155,50 +4148,6 @@ impl State {
         self.publish();
     }
 
-    fn reflow_typeset(&mut self) {
-        // The hidden stage can be resized to the shelf while leaving the book.
-        // Its temporary bounds must never change the saved reading position.
-        if crate::visit::on_library()
-            || self.typeset_motion.is_some()
-            || self.typeset_drag != 0.0
-            || self.typeset_glide.is_some()
-        {
-            return;
-        }
-        let Some(frame) = self.typeset_frame() else {
-            return;
-        };
-        let before = self
-            .typeset
-            .as_ref()
-            .map(|session| (session.page(), session.held()));
-        let changed = self
-            .typeset
-            .as_mut()
-            .is_some_and(|session| session.reflow(frame.w as f32, frame.h as f32));
-        if !changed {
-            return;
-        }
-        let (page, held, href) = {
-            let Some(session) = self.typeset.as_ref() else {
-                return;
-            };
-            (session.page(), session.held(), session.href().to_string())
-        };
-        let old_total = self.page_total;
-        self.sync_typeset_counts();
-        let moved = before.is_some_and(|(old_page, old_held)| old_page != page || old_held != held);
-        if moved || old_total != self.page_total {
-            let shared = if moved {
-                self.typeset_shared(held)
-            } else {
-                self.pdf_saved_offset
-            };
-            self.write_typeset_place(page.saturating_add(1), shared, &href);
-            self.publish();
-        }
-    }
-
     fn typeset_shared(&self, sentence: u32) -> u32 {
         self.typeset
             .as_ref()
@@ -4240,6 +4189,10 @@ impl State {
         else {
             return;
         };
+        if self.is_stream() {
+            self.apply_typeset_sentence(local);
+            return;
+        }
         let (from, shift) = self.typeset_pose();
         let width = self
             .typeset_raster_frame()
@@ -4371,35 +4324,13 @@ impl State {
         self.jump_place(&dest.href, 1, sentence, sentence);
     }
 
-    fn apply_typeset_chapter(&mut self, tag: isize) {
-        let land = self.typeset_land;
-        let (spine, title, href, page, offset) = {
-            let Some(session) = self.typeset.as_ref() else {
-                return;
-            };
-            let (page, offset) = if let Some(local) = land {
-                (
-                    session.page_of_sentence(local).saturating_add(1),
-                    session.shared_offset(local),
-                )
-            } else {
-                let local = session.held();
-                (
-                    session.page().saturating_add(1),
-                    session.shared_offset(local),
-                )
-            };
-            (
-                session.spine().to_vec(),
-                session.title().to_string(),
-                session.href().to_string(),
-                page,
-                offset,
-            )
+    fn apply_typeset_chapter(&mut self, tag: isize, marks: &[crate::visit::ChapterMark]) {
+        let Some(session) = self.typeset.as_ref() else {
+            return;
         };
-        crate::web::remember_place(&href, page, offset);
-        let marks = crate::visit::contents_marks(&title, &spine);
-        let decided = crate::web::turn_chapter(tag, &marks, &spine, &href);
+        let here = self.visit_place();
+        crate::web::remember_place(&here.href, here.page, here.offset);
+        let decided = crate::web::turn_chapter(tag, marks, session.spine(), &here.href);
         if !decided.accepted {
             return;
         }
@@ -4910,6 +4841,7 @@ impl Stage {
             pdf: None,
             book_kind: "pride",
             book_path: String::new(),
+            contents: None,
             book_gen: 1,
             drag_gen: 0,
             pdf_motion: None,
@@ -4941,6 +4873,9 @@ impl Stage {
             typeset_land: None,
             web_pages: 1,
             trim_id: crate::settings::load(&crate::settings::path()),
+            prefs: crate::layout::Preferences::load(&crate::settings::path()),
+            scrolled_at: None,
+            flick: Default::default(),
             declared: None,
             stage_w: 0.0,
             stage_h: 0.0,
@@ -5121,54 +5056,51 @@ impl NativeComponent for Stage {
     }
 }
 
-fn add_chapter_item(menu: &AnyObject, target: &AnyObject, title: &str, tag: isize) {
-    let Some(item_cls) = AnyClass::get(c"NSMenuItem") else {
-        return;
-    };
-    unsafe {
-        let alloc: Allocated<AnyObject> = msg_send![item_cls, alloc];
-        let item: Retained<AnyObject> = msg_send![
-            alloc,
-            initWithTitle: &*NSString::from_str(title),
-            action: sel!(pickChapter:),
-            keyEquivalent: &*NSString::from_str("")
-        ];
-        let _: () = msg_send![&*item, setTarget: target];
-        let _: () = msg_send![&*item, setTag: tag];
-        let _: () = msg_send![menu, addItem: &*item];
-    }
-}
-
-fn pop_chapters(view: &StageView, titles: &[String], back: bool) {
-    let Some(menu_cls) = AnyClass::get(c"NSMenu") else {
-        return;
-    };
-    let Some(app_cls) = AnyClass::get(c"NSApplication") else {
+fn pop_chapters(view: &StageView, sender: Option<&AnyObject>, rows: &[contents::Row], back: bool) {
+    let (Some(menu_cls), Some(item_cls)) = (AnyClass::get(c"NSMenu"), AnyClass::get(c"NSMenuItem"))
+    else {
         return;
     };
     let target = unsafe { &*std::ptr::from_ref(view).cast::<AnyObject>() };
     unsafe {
         let menu: Retained<AnyObject> = msg_send![menu_cls, new];
+        let _: () = msg_send![&*menu,setAutoenablesItems:false];
+        let add = |row: &contents::Row, tag: isize| {
+            let alloc: Allocated<AnyObject> = msg_send![item_cls, alloc];
+            let item: Retained<AnyObject> = msg_send![alloc,initWithTitle:&*NSString::from_str(&row.title),action:sel!(pickChapter:),keyEquivalent:&*NSString::from_str("")];
+            let _: () = msg_send![&*item,setTarget:target];
+            let _: () = msg_send![&*item,setTag:tag];
+            let _: () = msg_send![&*item,setEnabled:row.enabled];
+            let _: () = msg_send![&*item,setState:isize::from(row.current)];
+            let _: () = msg_send![&*item,setIndentationLevel:row.depth.min(15) as isize];
+            let _: () = msg_send![&*menu,addItem:&*item];
+        };
         if back {
-            add_chapter_item(&menu, target, "返回", -1);
+            add(&contents::Row::plain("返回", true), -1);
+            let separator: Retained<AnyObject> = msg_send![item_cls, separatorItem];
+            let _: () = msg_send![&*menu,addItem:&*separator];
         }
-        for (index, title) in titles.iter().enumerate() {
-            add_chapter_item(&menu, target, title, index as isize);
+        if rows.is_empty() {
+            add(&contents::Row::plain("本书没有目录", false), 0);
         }
-        let app: *mut AnyObject = msg_send![app_cls, sharedApplication];
-        if app.is_null() {
-            return;
+        for (i, row) in rows.iter().enumerate() {
+            add(row, i as isize);
         }
-        let event: *mut AnyObject = msg_send![app, currentEvent];
-        if event.is_null() {
-            return;
-        }
-        let _: () = msg_send![
-            menu_cls,
-            popUpContextMenu: &*menu,
-            withEvent: event,
-            forView: target
-        ];
+        let anchor = sender
+            .filter(|s| s.downcast_ref::<NSView>().is_some())
+            .unwrap_or(target);
+        let bounds: NSRect = msg_send![anchor, bounds];
+        let flipped: bool = msg_send![anchor, isFlipped];
+        let point = NSPoint::new(
+            bounds.origin.x,
+            bounds.origin.y
+                + if flipped {
+                    bounds.size.height + 4.
+                } else {
+                    -4.
+                },
+        );
+        let _: bool = msg_send![&*menu,popUpMenuPositioningItem:std::ptr::null::<AnyObject>(),atLocation:point,inView:anchor];
     }
 }
 

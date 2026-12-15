@@ -1,6 +1,7 @@
 //! A cloud row has no reader command until the selected URL becomes local.
 use super::*;
-use objc2_foundation::{NSFileManager, NSString, NSURL};
+use objc2::AnyThread;
+use objc2_foundation::{NSFileManager, NSMetadataItem, NSNumber, NSString, NSURL};
 use spike_library::BookId;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,7 +26,8 @@ pub(crate) struct Downloads {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Status {
-    Fetching,
+    Fetching(Option<u8>),
+    Waiting(u64),
     Failed,
     TimedOut,
 }
@@ -46,16 +48,31 @@ impl Downloads {
     }
 
     pub fn busy(self, id: &BookId) -> bool {
-        self.status(id) == Some(Status::Fetching)
+        matches!(
+            self.status(id),
+            Some(Status::Fetching(_) | Status::Waiting(_))
+        )
     }
 
-    pub fn label(self, id: &BookId) -> &'static str {
+    pub fn completion(self, id: &BookId) -> Option<u8> {
+        if let Some(Status::Fetching(value)) = self.status(id) {
+            value
+        } else {
+            None
+        }
+    }
+
+    pub fn label(self, id: &BookId) -> String {
         match self.status(id) {
-            Some(Status::Fetching) => "正在从 iCloud 下载…",
+            Some(Status::Fetching(Some(100))) => "正在打开…",
+            Some(Status::Fetching(Some(percent))) => return format!("下载中 · {percent}%"),
+            Some(Status::Waiting(seconds)) => return format!("等待 iCloud · {seconds} 秒"),
+            Some(Status::Fetching(None)) => "正在等待 iCloud…",
             Some(Status::Failed) => "下载失败 · 点按重试",
             Some(Status::TimedOut) => "等待超时 · 点按重试",
             None => "iCloud · 点按下载",
         }
+        .to_owned()
     }
 
     pub fn open(self, id: &BookId, open: impl Fn(String) + 'static) {
@@ -71,13 +88,10 @@ impl Downloads {
             *n += 1;
             *n
         });
-        self.state.set(Some((id.clone(), Status::Fetching)));
+        self.state.set(Some((id.clone(), Status::Fetching(None))));
         self.owner.run(|| {
             spawn(async move {
-                let result = tokio::select! {
-                    result = download(&original, self.generation, token) => result,
-                    _ = timer(Duration::from_secs(90)) => Err(Status::TimedOut),
-                };
+                let result = download(&original, self, token).await;
                 if self.generation.get() != token {
                     return;
                 }
@@ -110,29 +124,82 @@ fn request(path: &std::path::Path) -> bool {
         .is_ok()
 }
 
-async fn download(book: &Book, generation: Stored<u64>, token: u64) -> Result<Book, Status> {
+fn percent(value: f64) -> Option<u8> {
+    (0.0..=100.0)
+        .contains(&value)
+        .then_some(value.floor() as u8)
+}
+
+fn progress(path: &std::path::Path) -> Option<u8> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
+    let metadata = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?;
+    let raw = metadata.valueForAttribute(&NSString::from_str(
+        "NSMetadataUbiquitousItemPercentDownloadedKey",
+    ))?;
+    percent(raw.downcast_ref::<NSNumber>()?.doubleValue())
+}
+
+enum Poll {
+    Ready(Book),
+    Pending(Option<u8>),
+}
+
+async fn download(book: &Book, downloads: Downloads, token: u64) -> Result<Book, Status> {
     let mut first = true;
+    let mut last = None;
+    let mut changed = std::time::Instant::now();
+    let mut waited = 0;
+    let timeout = Duration::from_secs(90);
     loop {
-        let book = book.clone();
+        if downloads.generation.get() != token {
+            return Err(Status::Failed);
+        }
+        let original = book.clone();
         let support = settings::support_dir();
-        let outcome = worker(move || {
-            if let Some(ready) = book.materialized(&support) {
-                return Ok(Some(ready));
+        let sample = worker(move || {
+            if let Some(ready) = original.materialized(&support) {
+                return Ok(Poll::Ready(ready));
             }
-            if first && !book.download_path().is_some_and(request) {
+            let path = original.download_path().ok_or(Status::Failed)?;
+            if first && !request(path) {
                 return Err(Status::Failed);
             }
-            Ok(None)
-        })
-        .await
-        .ok_or(Status::Failed)??;
-        if let Some(ready) = outcome {
-            return Ok(ready);
+            Ok(Poll::Pending(progress(path)))
+        });
+        let outcome = tokio::select! {
+            status=sample => status.ok_or(Status::Failed)??,
+            _=timer(timeout.saturating_sub(changed.elapsed()))=>return Err(Status::TimedOut),
+        };
+        if downloads.generation.get() != token {
+            return Err(Status::Failed);
+        }
+        match outcome {
+            Poll::Ready(ready) => return Ok(ready),
+            Poll::Pending(Some(n)) if Some(n) > last => {
+                changed = std::time::Instant::now();
+                last = Some(n);
+                downloads
+                    .state
+                    .set(Some((book.id().clone(), Status::Fetching(last))));
+            }
+            Poll::Pending(_) if last.is_none() && changed.elapsed().as_secs() > waited => {
+                waited = changed.elapsed().as_secs();
+                downloads
+                    .state
+                    .set(Some((book.id().clone(), Status::Waiting(waited))));
+            }
+            _ => {}
         }
         first = false;
         timer(Duration::from_millis(500)).await;
-        if generation.get() != token {
-            return Err(Status::Failed);
-        }
     }
+}
+
+#[test]
+fn icloud_reports_percent_not_fraction() {
+    assert_eq!(percent(0.8), Some(0));
+    assert_eq!(percent(64.99), Some(64));
+    assert_eq!(percent(100.), Some(100));
+    assert_eq!(percent(f64::NAN), None);
+    assert_eq!(percent(-1.), None);
 }

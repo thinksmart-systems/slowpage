@@ -1,3 +1,5 @@
+mod navigation;
+pub use navigation::{contents, Section};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -113,14 +115,15 @@ fn index(epub: &Epub, path: &std::path::Path) -> Result<ReadingIndex, String> {
         let href = normalize_href(item.href().as_ref());
         let file = href.rsplit('/').next().unwrap_or("");
         let leaf = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+        // Gutenberg may bundle several real chapters in pg-header. The renderer
+        // skips the boilerplate element inside the document.
         // Exact names only. A chapter named discovery.xhtml contains "cover".
-        if matches!(
-            entry.idref(),
-            "pg-header" | "pg-footer" | "coverpage-wrapper"
-        ) || matches!(
-            leaf.to_ascii_lowercase().as_str(),
-            "titlepage" | "imprint" | "cover" | "toc" | "nav" | "uncopyright" | "colophon"
-        ) {
+        if matches!(entry.idref(), "coverpage-wrapper")
+            || matches!(
+                leaf.to_ascii_lowercase().as_str(),
+                "titlepage" | "imprint" | "cover" | "toc" | "nav" | "uncopyright" | "colophon"
+            )
+        {
             auxiliary.push(href);
         } else {
             spine.push(href);

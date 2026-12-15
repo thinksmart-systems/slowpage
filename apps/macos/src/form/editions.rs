@@ -94,7 +94,12 @@ fn title_style(title: &str, width: f32) -> (f32, u32) {
     (width * (0.82 / measure).clamp(0.071, cap), lines)
 }
 
-pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
+pub(super) fn jacket(
+    card: &CoverCard,
+    w: f32,
+    h: f32,
+    marquee: Option<gallery::Title>,
+) -> AnyElement {
     let design = edition(&card.title, &card.author);
     let text_ink = rgb(if design.print / FAMILIES == 3 {
         0xfff6e8
@@ -125,19 +130,34 @@ pub(super) fn jacket(card: &CoverCard, w: f32, h: f32) -> AnyElement {
                 .left(px(w * 0.07))
                 .w(px(w * 0.86))
                 .top(px(w * if design.image_first { 1.01 } else { 0.166 }))
-                .child(
-                    text(card.title.clone())
-                        .font_family(SharedString::from(if card.title.is_ascii() {
-                            "Baskerville"
-                        } else {
-                            "Songti SC"
-                        }))
+                .child({
+                    let family = if card.title.is_ascii() {
+                        "Baskerville"
+                    } else {
+                        "Songti SC"
+                    };
+                    let title = text(card.title.clone())
+                        .font_family(SharedString::from(family))
                         .text_size(px(title_size))
                         .line_height(px(title_size * 1.12))
                         .font_weight(FontWeight::BOLD)
                         .text_color(text_ink)
-                        .number_of_lines(lines),
-                ),
+                        .number_of_lines(lines)
+                        .into_element();
+                    if let Some(m) = marquee {
+                        m.styled(
+                            &card.title,
+                            title_size,
+                            FontWeight::BOLD,
+                            title,
+                            family,
+                            text_ink,
+                            title_size * 1.12,
+                        )
+                    } else {
+                        title
+                    }
+                }),
         )
         .child(
             view()

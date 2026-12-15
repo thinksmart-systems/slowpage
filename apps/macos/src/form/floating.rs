@@ -1,6 +1,7 @@
 //! Contextual tools never participate in page fit. The full notebook remains
 //! reachable from a note, the View menu, and the reading shortcut.
 use super::*;
+mod appearance;
 use crate::tokens as t;
 use spike_library::{
     column::{self, Column, Mode},
@@ -300,6 +301,21 @@ impl Reader {
                 }),
             );
         }
+        if let Some(c) = use_context::<crate::layout::Controls>().filter(|c| c.available.get()) {
+            row = row.child(
+                tool(
+                    "阅读版式",
+                    text("Aa")
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(ink())
+                        .into_element(),
+                    move || c.open.update(|open| *open = !*open),
+                )
+                .w(px(TOOL_W))
+                .h(px(t::SEG_BTN_H)),
+            );
+        }
         row.into_element()
     }
 
@@ -327,7 +343,9 @@ impl Reader {
             Mode::Notes if self.writing.get() || held.selected.is_some() => Some(0),
             _ => None,
         };
-        PIN.store(active.is_some(), Ordering::Relaxed);
+        let display =
+            use_context::<crate::layout::Controls>().filter(|c| c.available.get() && c.open.get());
+        PIN.store(active.is_some() || display.is_some(), Ordering::Relaxed);
         let mut layer = view()
             .absolute()
             .inset(px(0.))
@@ -340,6 +358,9 @@ impl Reader {
         }
         if mode != Mode::Find || !inline_search(self.size) {
             layer = layer.child(self.toolbar(alpha, active, notes, passage.is_some()));
+        }
+        if let Some(c) = display {
+            return layer.child(appearance::panel(c, self.stage)).into_element();
         }
         if mode == Mode::Find {
             return layer.child(self.search()).into_element();

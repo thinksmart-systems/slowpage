@@ -1,5 +1,10 @@
 # App shell
 
+## Reading layout for reflowable EPUBs
+
+In the Rust reading view, Aa and the View menu share a saved layout preference. Auto shows two leaves when the window can accommodate both at the chosen type size. A turn advances a spread. Single shows one centered leaf. Continuous stacks the lines vertically and accepts momentum scrolling. Keep the text location on resize and when switching layouts. Show a page range or percentage and an interactive progress rail scoped to the current spine document. These rules supersede the earlier single-page restriction for flowing text. Keep the publication aspect ratio for fixed documents.
+
+
 ## Home and Library
 
 Use the approved December 12 Window-04 study for the native window and the [brand master](../brand-and-website.md) for the final three-page mark. The December 15 decision removes the Library sidebar in all states. Reading retains its own contents and annotation controls.

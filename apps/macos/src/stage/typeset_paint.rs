@@ -37,94 +37,85 @@ impl State {
         // The stage's CTM includes the screen backing scale and the view's
         // origin. Align both ends of each blit in device space to avoid a
         // second interpolation on a fractional trim or after a screen change.
+        let Some(session) = self.typeset.as_mut() else {
+            return;
+        };
+        let (w, h) = session.leaf_size();
+        let scale = frame.w / f64::from(session.page_size().0);
         let device = CGContext::convert_rect_to_device_space(
             Some(ctx),
             NSRect::new(
                 NSPoint::new(frame.x, frame.y),
-                NSSize::new(frame.w, frame.h),
+                NSSize::new(f64::from(w) * scale, f64::from(h) * scale),
             ),
         );
-        if let Some(session) = self.typeset.as_mut() {
-            session.set_pixels((
-                device.size.width.abs().round().max(1.) as u32,
-                device.size.height.abs().round().max(1.) as u32,
-            ));
-        }
+        session.set_pixels((
+            device.size.width.abs().round().max(1.) as u32,
+            device.size.height.abs().round().max(1.) as u32,
+        ));
+        let page = session.page();
         match paint {
-            TypesetPaint::Rest => {
-                let preview = self.typeset_preview(frame);
-                let image = {
-                    let Some(session) = self.typeset.as_mut() else {
-                        return;
-                    };
-                    session.marked(preview)
-                };
-                let Some(image) = image else {
-                    return;
-                };
-                self.blit_typeset(ctx, &image, frame.x, frame.y, frame.w, frame.h, None);
-            }
-            TypesetPaint::Ease(shift) => {
-                let page = self
-                    .typeset
-                    .as_ref()
-                    .map(|session| session.page())
-                    .unwrap_or(0);
-                let image = self
-                    .typeset
-                    .as_mut()
-                    .and_then(|session| session.image(page));
-                if let Some(image) = image {
-                    self.blit_typeset(
-                        ctx,
-                        &image,
-                        frame.x + shift,
-                        frame.y,
-                        frame.w,
-                        frame.h,
-                        Some(frame),
-                    );
-                }
-            }
+            TypesetPaint::Rest => self.paint_viewport(ctx, frame, page, 0., true),
+            TypesetPaint::Ease(x) => self.paint_viewport(ctx, frame, page, x, false),
             TypesetPaint::Slide {
                 from,
                 to,
                 shift,
                 forward,
             } => {
-                let (departing, incoming) = {
-                    let Some(session) = self.typeset.as_mut() else {
-                        return;
-                    };
-                    (session.image(from as u32), session.image(to as u32))
-                };
                 let step = if forward { frame.w } else { -frame.w };
-                if let Some(image) = departing {
-                    self.blit_typeset(
-                        ctx,
-                        &image,
-                        frame.x - shift,
-                        frame.y,
-                        frame.w,
-                        frame.h,
-                        Some(frame),
-                    );
-                }
-                if let Some(image) = incoming {
-                    self.blit_typeset(
-                        ctx,
-                        &image,
-                        frame.x - shift + step,
-                        frame.y,
-                        frame.w,
-                        frame.h,
-                        Some(frame),
-                    );
-                }
+                self.paint_viewport(ctx, frame, from as u32, -shift, false);
+                self.paint_viewport(ctx, frame, to as u32, -shift + step, false);
             }
         }
         if self.typeset_motion.is_some() || self.typeset_glide.is_some() {
             schedule_chrome_pump(view, 0.016);
+        }
+    }
+
+    fn paint_viewport(
+        &mut self,
+        ctx: &CGContext,
+        frame: crate::typeset_page::PageFrame,
+        page: u32,
+        shift: f64,
+        marks: bool,
+    ) {
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
+        let scale = frame.w / f64::from(session.page_size().0);
+        let (w, h) = session.leaf_size();
+        let preview = self.typeset_preview(frame);
+        for tile in session.visible(page) {
+            let x = frame.x + shift + f64::from(tile.x) * scale;
+            if x + f64::from(w) * scale <= frame.x || x >= frame.x + frame.w {
+                continue;
+            }
+            let Some(session) = self.typeset.as_mut() else {
+                return;
+            };
+            let image = if marks {
+                session.marked_leaf(tile.index, preview)
+            } else {
+                session.image(tile.index)
+            };
+            if let Some(image) = image {
+                let clip = crate::typeset_page::PageFrame {
+                    y: frame.y + f64::from(tile.top) * scale,
+                    h: f64::from(tile.bottom - tile.top) * scale,
+                    ..frame
+                };
+                self.blit_typeset(
+                    ctx,
+                    &image,
+                    x,
+                    frame.y + f64::from(tile.y) * scale,
+                    f64::from(w) * scale,
+                    f64::from(h) * scale,
+                    Some(clip),
+                );
+            }
         }
     }
 

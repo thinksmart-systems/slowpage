@@ -109,3 +109,51 @@ fn unchanged_pdf_is_not_rendered_twice() {
     original.resolve_pdf_covers(support.path(), |_| panic!("re-render"));
     assert_eq!(first, original);
 }
+
+/// Never probe a book URL for a thumbnail. Only use local art with an
+/// exact asset identifier, never a title or a shared folder's cover.jpg.
+pub(super) fn cloud_cover(scope: &crate::Scope, id: &BookId) -> Option<CoverFile> {
+    let key = id.as_str().strip_prefix("apple:")?;
+    if key.is_empty()
+        || !key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return None;
+    }
+    let covers = scope.support.join("covers");
+    let local = |path: &Path| {
+        path.symlink_metadata()
+            .is_ok_and(|m| m.is_file() && !crate::disk::dataless(&m) && m.len() <= 16 * 1024 * 1024)
+    };
+    for ext in ["jpg", "png", "img"] {
+        let path = covers.join(format!("apple_{key}.{ext}"));
+        if local(&path) {
+            let cover = CoverFile::read(path);
+            if cover.dimensions().is_some() {
+                return Some(cover);
+            }
+        }
+    }
+    let cache = if let Some(root) = &scope.override_root {
+        root.join("Artwork")
+    } else {
+        crate::home_dir(scope)?
+            .join("Library/Containers/com.apple.iBooksX/Data/Library/Caches/com.apple.iBooksX")
+    };
+    for folder in [cache.clone(), cache.join("ic-BKLibraryImageSource-2.cache")] {
+        if !folder
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir() && !crate::disk::dataless(&m))
+        {
+            continue;
+        }
+        for ext in ["jpg", "png", "jpeg"] {
+            let src = folder.join(format!("{key}.{ext}"));
+            if local(&src) && imagesize::size(&src).is_ok() {
+                return store_cover_bytes(&std::fs::read(src).ok()?, &scope.support, id);
+            }
+        }
+    }
+    None
+}

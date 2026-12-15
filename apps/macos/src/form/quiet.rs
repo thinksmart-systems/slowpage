@@ -52,7 +52,7 @@ fn edge(stage: ElementRef, delta: i32, width: f64, height: f64) -> AnyElement {
     button.into_element()
 }
 
-pub(super) const FOOTER_H: f32 = 36.;
+pub(super) const FOOTER_H: f32 = 54.;
 
 fn footer_insets(form: Form) -> (f32, f32) {
     match form {
@@ -284,6 +284,30 @@ pub(crate) fn book_title(
             if space < 36. {
                 return view();
             }
+            let section = use_context::<crate::layout::Controls>()
+                .map(|c| c.chapter.get())
+                .unwrap_or_default();
+            if !section.is_empty()
+                && section != name
+                && text_width(&name, 15.) + text_width(&section, 13.) + 28. < 2. * space
+            {
+                return view()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.))
+                    .pl(px(left))
+                    .pr(px(right))
+                    .child(
+                        text(name)
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink()),
+                    )
+                    .child(text(section).text_size(px(13.)).text_color(quiet()));
+            }
             let mut label = text(name.clone())
                 .w_full()
                 .text_center()
@@ -334,8 +358,16 @@ fn folio(
     end: f32,
 ) -> nsh_core::element::View {
     let scroll = controls.prefs.get().mode == crate::layout::Mode::Scroll;
-    let wide = width >= 560. && (scroll || left.get().contains('–'));
-    let rail = (width - 240.).clamp(54., if wide { 230. } else { 190. });
+    let (span, spread) = controls.span.get();
+    let wide = width >= 480. && (scroll || spread);
+    let extent = span.min(width - 44.).max(0.);
+    let rail = if scroll && wide {
+        (extent - 230.).max(80.)
+    } else {
+        (width * 0.14)
+            .clamp(110., 202.)
+            .min((width - 232.).max(42.))
+    };
     let editing = signal(false);
     let value = signal(String::new());
     let accent = rgb(masthead::ORANGE).to_hsla();
@@ -400,21 +432,30 @@ fn folio(
                     editing.set(true)
                 }
             })
-            .child(
-                text(move || left.get())
+            .child({
+                let mut label = text(move || left.get())
                     .text_color(icon_ink())
-                    .text_size(px(12.)),
-            )
+                    .text_size(px(12.));
+                if spread {
+                    label = label.font_family(SharedString::from("Menlo"));
+                }
+                if scroll {
+                    label = label.w(px(if wide { 126. } else { 72. })).truncate();
+                }
+                label
+            })
     });
     let ratio = move |x: f32| (x / rail).clamp(0., 1.);
     let preview = signal(None::<f32>);
     let current = move || preview.get().unwrap_or_else(|| controls.fraction.get());
+    let over = signal(false);
     let track = view()
         .w(px(rail))
         .h(px(28.))
         .relative()
         .accessible(true)
         .label("阅读进度")
+        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
         .on_press_down(move |e: &PressEvent| preview.set(Some(ratio(e.position.x.0))))
         .on_mouse_move(move |e: &MouseEvent| {
             if e.pressed_button.is_some() && preview.get_untracked().is_some() {
@@ -423,7 +464,10 @@ fn folio(
         })
         // NSH can end a press as soon as the drag crosses its slop.
         // Commit only at the actual mouse release inside the track.
-        .on_mouse_leave(move |_: &MouseEvent| preview.set(None))
+        .on_mouse_leave(move |_: &MouseEvent| {
+            preview.set(None);
+            over.set(false);
+        })
         .on_mouse_up(move |e: &MouseEvent| {
             if preview.get_untracked().is_none() {
                 return;
@@ -438,7 +482,7 @@ fn folio(
                 .right(px(0.))
                 .top(px(13.))
                 .rounded(px(1.))
-                .h(px(2.))
+                .h(px(3.))
                 .bg(wash(0.13))
                 .pointer_events(PointerEvents::None),
         )
@@ -446,17 +490,22 @@ fn folio(
             view()
                 .absolute()
                 .top(px(13.))
-                .h(px(2.))
+                .h(px(3.))
                 .w(move || px(rail * current()))
-                .bg(accent)
+                .bg(if scroll {
+                    accent
+                } else {
+                    rgb(0x424242).to_hsla()
+                })
                 .pointer_events(PointerEvents::None),
         )
         .child(
             view()
                 .absolute()
-                .top(px(10.))
+                .top(px(10.5))
                 .left(move || px((rail - 8.) * current()))
                 .size(px(8.))
+                .opacity(move || if over.get() { 1.0_f32 } else { 0.92_f32 })
                 .rounded(px(4.))
                 .bg(accent)
                 .pointer_events(PointerEvents::None),
@@ -468,7 +517,7 @@ fn folio(
         .flex_row()
         .items_center()
         .gap(px(14.));
-    let inset = ((width - 1060.) / 2.).max(22.);
+    let inset = ((width - extent) / 2.).max(22.);
     let bar = if wide {
         bar.justify_between()
             .pl(px(start + inset))
@@ -476,9 +525,22 @@ fn folio(
     } else {
         bar.justify_center().pl(px(start)).pr(px(end))
     };
-    bar.child(trigger).child(track).child(
-        text(move || right.get())
-            .text_size(px(12.))
-            .text_color(quiet()),
-    )
+    let right_label = text(move || right.get())
+        .text_size(px(12.))
+        .text_color(quiet());
+    if wide && !scroll {
+        let side = ((extent - rail) / 2. - 14.).max(0.);
+        return bar
+            .child(view().w(px(side)).flex().items_start().child(trigger))
+            .child(track)
+            .child(
+                view()
+                    .w(px(side))
+                    .flex()
+                    .flex_row()
+                    .justify_end()
+                    .child(right_label),
+            );
+    }
+    bar.child(trigger).child(track).child(right_label)
 }

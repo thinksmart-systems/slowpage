@@ -1,6 +1,15 @@
 use super::*;
 use crate::typeset_page::PageFrame;
 impl State {
+    pub(super) fn sync_typeset_counts(&mut self) {
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
+        self.epub_page = session.page() as usize;
+        self.web_pages = session.page_count() as usize;
+        self.page_total = Some(session.page_count());
+    }
+
     fn layout_box(&self) -> Option<PageFrame> {
         let (w, h, x, y) = self.fit_box();
         if self.stage_w < 1. || self.stage_h < 1. || w < 1. || h < 1. {
@@ -76,11 +85,7 @@ impl State {
         }
         self.drop_typeset_gesture();
         if let Some(s) = self.typeset.as_mut() {
-            if n == 0 || n > s.leaves() {
-                return;
-            }
-            s.show_page((n - 1) / s.columns());
-            s.hold(s.sentence_near());
+            s.jump_leaf(n);
         }
         self.clear_selection();
         self.save_viewport();

@@ -64,10 +64,6 @@ impl Typesetter {
         Ok(setter)
     }
 
-    pub fn compose(&self, input: ChapterInput<'_>) -> Result<ChapterLayout, TypesetError> {
-        self.compose_box(input, None)
-    }
-
     pub fn load_bold_at(
         &mut self,
         bold: &str,
@@ -102,7 +98,10 @@ impl Typesetter {
         let hyphen = Hyphenator::load();
         let mut shape_ms = 0.0;
         let mut break_ms = 0.0;
-        let mut pages = vec![Page { lines: Vec::new() }];
+        let mut pages = vec![Page {
+            heading_bottom: None,
+            lines: Vec::new(),
+        }];
         let mut cursor = frame.top;
         let mut gaps = Vec::new();
         let mut hyphenated = 0u32;
@@ -110,7 +109,15 @@ impl Typesetter {
         let mut kinsoku = 0u32;
         let mut overflow = 0u32;
 
-        for block in &prepared.blocks {
+        for (index, block) in prepared.blocks.iter().enumerate() {
+            if prepared.starts.contains(&index) && pages.last().is_some_and(|p| !p.lines.is_empty())
+            {
+                pages.push(Page {
+                    heading_bottom: None,
+                    lines: Vec::new(),
+                });
+                cursor = frame.top;
+            }
             let shape_at = Instant::now();
             let recs = shape_block(&self.faces, block, prepared.cjk, bold_word_starts);
             shape_ms += shape_at.elapsed().as_secs_f64() * 1000.0;
@@ -138,7 +145,7 @@ impl Typesetter {
                     seg,
                     &block.paint,
                     frame.measure,
-                    indent,
+                    indent && !(seg_i == 0 && index > 0 && prepared.starts.contains(&(index - 1))),
                     tune,
                 );
                 break_ms += break_at.elapsed().as_secs_f64() * 1000.0;
@@ -157,7 +164,10 @@ impl Typesetter {
                         && cursor + leading > frame.bottom
                         && pages.last().is_some_and(|page| !page.lines.is_empty())
                     {
-                        pages.push(Page { lines: Vec::new() });
+                        pages.push(Page {
+                            heading_bottom: None,
+                            lines: Vec::new(),
+                        });
                         cursor = frame.top;
                     }
                     let baseline = cursor + block.paint.size * 0.8;
@@ -185,6 +195,9 @@ impl Typesetter {
                     }
                     line_count += 1;
                     if let Some(page) = pages.last_mut() {
+                        if prepared.starts.contains(&index) {
+                            page.heading_bottom = Some(cursor + leading);
+                        }
                         page.lines.push(Line {
                             glyphs: placed.glyphs,
                             top: cursor,
@@ -199,6 +212,9 @@ impl Typesetter {
                         });
                     }
                     cursor += leading;
+                }
+                if prepared.scroll && paragraph_end {
+                    cursor += block.paint.size * 0.45;
                 }
             }
             cursor += block.paint.margin_bottom;
@@ -250,6 +266,7 @@ pub struct ChapterLayout {
 }
 
 struct Page {
+    heading_bottom: Option<f32>,
     lines: Vec<Line>,
 }
 
@@ -266,14 +283,6 @@ struct Line {
 impl ChapterLayout {
     pub fn report(&self) -> &LayoutReport {
         &self.report
-    }
-
-    pub fn page_width(&self) -> u32 {
-        self.width.round().max(1.0) as u32
-    }
-
-    pub fn page_height(&self) -> u32 {
-        self.height.round().max(1.0) as u32
     }
 
     pub fn plain(&self) -> &str {
@@ -561,29 +570,10 @@ fn caret_bar_at(line: &Line, x: f32) -> SelectionRect {
     }
 }
 
-struct Prepared {
-    blocks: Vec<Block>,
-    cjk: bool,
-    trailing_anchors: Vec<String>,
-    web_units: u32,
-    web_scalars: u32,
-}
-
-fn prepare(xhtml: &str, stylesheet: &str, font_size: Option<f32>) -> Prepared {
-    let cjk = parse::cjk_book(xhtml);
-    let parsed = parse::parse_chapter(xhtml, stylesheet, cjk, font_size);
-    Prepared {
-        blocks: parsed.blocks,
-        cjk,
-        trailing_anchors: parsed.trailing_anchors,
-        web_units: parsed.web_units,
-        web_scalars: parsed.web_scalars,
-    }
-}
-
+use measure::Prepared;
 mod measure;
 #[cfg(test)]
-use measure::frame_for;
+use measure::{frame_for, prepare};
 
 struct Rec {
     ch: char,

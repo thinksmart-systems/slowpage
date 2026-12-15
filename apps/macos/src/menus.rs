@@ -1,4 +1,26 @@
 use super::*;
+
+fn check_for_updates() {
+    // The helper must outlive the reader when the user confirms a restart.
+    let helper = std::env::current_exe().ok().and_then(|path| {
+        let contents = path.parent()?.parent()?;
+        (contents.file_name()? == "Contents").then(|| contents.join("Helpers/SlowpageUpdate"))
+    });
+    std::thread::spawn(move || {
+        if let Some(path) = helper {
+            if std::process::Command::new(path)
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                return;
+            }
+        }
+        let _ = std::process::Command::new("/usr/bin/open")
+            .arg("https://github.com/thinksmart-systems/slowpage/releases")
+            .status();
+    });
+}
+
 pub(super) fn reading_menu(
     controls: layout::Controls,
     stage: ElementRef,
@@ -18,6 +40,7 @@ pub(super) fn reading_menu(
             "Slowpage",
             [
                 MenuItem::role(MenuRole::About),
+                MenuItem::new("检查更新…").on_select(check_for_updates),
                 MenuItem::separator(),
                 MenuItem::role(MenuRole::Hide),
                 MenuItem::role(MenuRole::HideOthers),

@@ -3466,7 +3466,8 @@ impl State {
             .as_ref()
             .filter(|s| self.mode == Mode::Typeset && s.declared().is_none());
         let mut status = json!({
-            "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.map(|s|s.first()+1),"leaves":flow.map(|s|s.leaves()),
+            "section_title":flow.map(|s|s.chapter()),"text_span":flow.map(|s|s.text_span()),"spread":flow.is_some_and(|s|s.columns()==2),
+            "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.map(|s|s.chapter_pages().0),"leaves":flow.map(|s|s.chapter_pages().1),
             "title": title,
             "variant": variant,
             "left": left,
@@ -3824,15 +3825,6 @@ impl State {
             }
             _ => (book, String::new(), 0, false, 0.0, 0.0),
         }
-    }
-
-    fn sync_typeset_counts(&mut self) {
-        let Some(session) = self.typeset.as_ref() else {
-            return;
-        };
-        self.epub_page = session.page() as usize;
-        self.web_pages = session.page_count() as usize;
-        self.page_total = Some(session.page_count());
     }
 
     fn drop_typeset_gesture(&mut self) {

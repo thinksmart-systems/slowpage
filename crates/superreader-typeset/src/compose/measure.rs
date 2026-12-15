@@ -1,4 +1,28 @@
+pub(super) struct Prepared {
+    pub(super) starts: HashSet<usize>,
+    pub(super) scroll: bool,
+    pub(super) blocks: Vec<Block>,
+    pub(super) cjk: bool,
+    pub(super) trailing_anchors: Vec<String>,
+    pub(super) web_units: u32,
+    pub(super) web_scalars: u32,
+}
+
 use super::*;
+pub(super) fn prepare(xhtml: &str, stylesheet: &str, font_size: Option<f32>) -> Prepared {
+    let cjk = parse::cjk_book(xhtml);
+    let parsed = parse::parse_chapter(xhtml, stylesheet, cjk, font_size);
+    Prepared {
+        starts: HashSet::new(),
+        scroll: false,
+        blocks: parsed.blocks,
+        cjk,
+        trailing_anchors: parsed.trailing_anchors,
+        web_units: parsed.web_units,
+        web_scalars: parsed.web_scalars,
+    }
+}
+
 pub(super) struct Frame {
     pub(super) left: f32,
     pub(super) top: f32,
@@ -51,6 +75,10 @@ fn reader_frame(width: f32, height: f32) -> Frame {
     }
 }
 impl Typesetter {
+    pub fn compose(&self, input: ChapterInput<'_>) -> Result<ChapterLayout, TypesetError> {
+        self.compose_box(input, None)
+    }
+
     /// `page` is the view's point size. `None` keeps the paperback page.
     pub fn compose_box(
         &self,
@@ -58,6 +86,81 @@ impl Typesetter {
         page: Option<(f32, f32)>,
     ) -> Result<ChapterLayout, TypesetError> {
         self.compose_in(input, page, false)
+    }
+
+    /// Style navigation headings in place. Never insert synthetic text into
+    /// the source stream used by links, selection and saved passages.
+    pub fn compose_flow(
+        &self,
+        input: ChapterInput<'_>,
+        page: (f32, f32),
+        spread: bool,
+        scroll: bool,
+        chapters: &[(&str, &str)],
+    ) -> Result<ChapterLayout, TypesetError> {
+        if input.bold_word_starts && !self.bold_ready() {
+            return Err(TypesetError::Font(
+                "Bold Word Starts needs both bold faces".into(),
+            ));
+        }
+        let mut prepared = prepare(input.xhtml, input.stylesheet, input.font_size);
+        let size = input.font_size.unwrap_or(19.);
+        let leading = (size * if prepared.cjk { 1.78 } else { 1.57 }).round();
+        prepared.scroll = scroll;
+        for (i, block) in prepared.blocks.iter_mut().enumerate() {
+            let mut pieces = block.chunks.iter().filter_map(|chunk| match chunk {
+                Chunk::Text(p) => Some(p),
+                Chunk::Break => None,
+            });
+            let Some(first) = pieces.next() else { continue };
+            let heading = chapters.iter().any(|(id, title)| {
+                if !(id.is_empty() && i == 0 || first.anchors.iter().any(|a| a == id)) {
+                    return false;
+                }
+                let raw = std::iter::once(first)
+                    .chain(pieces.clone())
+                    .map(|p| p.text.as_str())
+                    .collect::<String>();
+                raw.split_whitespace().eq(title.split_whitespace())
+            });
+            if heading {
+                prepared.starts.insert(i);
+                let paint = &mut block.paint;
+                paint.size = size * if scroll { 2. } else { 1.6 };
+                paint.leading = paint.size * 1.35;
+                paint.margin_top = if spread { size * 0.4 } else { size * 1.85 };
+                paint.margin_bottom = paint.size
+                    * if scroll {
+                        1.6
+                    } else if spread {
+                        1.35
+                    } else {
+                        1.05
+                    };
+                paint.indent = 0.;
+                paint.align = if spread { Align::Center } else { Align::Left };
+                for piece in &mut block.chunks {
+                    if let Chunk::Text(p) = piece {
+                        p.paint.size = paint.size;
+                        p.paint.weight = 700;
+                    }
+                }
+            } else if !block.heading && (block.paint.size - size).abs() < 0.5 {
+                block.paint.leading = leading;
+                if scroll {
+                    block.paint.margin_bottom = block.paint.margin_bottom.max(size * 0.45);
+                }
+            }
+        }
+        let mut frame = reader_frame(page.0, page.1);
+        frame.left = frame.width * 0.045;
+        frame.measure = (frame.width - 2. * frame.left).max(1.);
+        if !scroll && frame.height >= leading * 4. {
+            let rows = ((frame.height - 60.) / leading).floor().max(1.);
+            frame.top = ((frame.height - rows * leading) / 2.).floor();
+            frame.bottom = frame.top + rows * leading;
+        }
+        Ok(self.layout_prepared(&prepared, frame, input.tune, input.bold_word_starts))
     }
 
     /// Reserve space for the running head and folio outside the paper.
@@ -105,6 +208,21 @@ impl Typesetter {
 }
 
 impl ChapterLayout {
+    pub fn page_width(&self) -> u32 {
+        self.width.round().max(1.0) as u32
+    }
+
+    pub fn page_height(&self) -> u32 {
+        self.height.round().max(1.0) as u32
+    }
+
+    pub fn heading_bottom(&self, page: u32) -> Option<f32> {
+        self.pages.get(page as usize)?.heading_bottom
+    }
+
+    pub fn opens_chapter(&self, page: u32) -> bool {
+        self.heading_bottom(page).is_some()
+    }
     /// Vertical strip occupied by this page's lines, excluding the page margins.
     pub fn line_band(&self, page: u32) -> Option<(f32, f32)> {
         let lines = &self.pages.get(page as usize)?.lines;
@@ -116,7 +234,6 @@ impl ChapterLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn reading_column_stays_centered_and_caps_long_lines() {
         for (width, height) in [(280., 430.), (500., 750.), (1600., 1200.)] {

@@ -86,6 +86,28 @@ impl State {
         };
         let scale = frame.w / f64::from(session.page_size().0);
         let (w, h) = session.leaf_size();
+        if session.columns() == 2 {
+            let rule = frame.x + shift + frame.w * 0.5;
+            if rule >= frame.x && rule <= frame.x + frame.w {
+                let top = frame.y + 32.;
+                let step = (frame.h - 64.).max(0.) / 64.;
+                unsafe {
+                    CGContext::save_g_state(Some(ctx));
+                    for i in 0..64 {
+                        let fade = (f64::from(i.min(63 - i)) + 0.5).min(8.) / 8.;
+                        CGContext::set_rgb_fill_color(Some(ctx), 0.10, 0.10, 0.10, 0.15 * fade);
+                        CGContext::fill_rect(
+                            Some(ctx),
+                            NSRect::new(
+                                NSPoint::new(rule.round(), top + step * f64::from(i)),
+                                NSSize::new(1., step),
+                            ),
+                        );
+                    }
+                    CGContext::restore_g_state(Some(ctx));
+                }
+            }
+        }
         let preview = self.typeset_preview(frame);
         for tile in session.visible(page) {
             let x = frame.x + shift + f64::from(tile.x) * scale;
@@ -95,6 +117,9 @@ impl State {
             let Some(session) = self.typeset.as_mut() else {
                 return;
             };
+            let opening = session
+                .opening(tile.index)
+                .map(|pos| (pos, session.author.clone(), session.scrolling()));
             let image = if marks {
                 session.marked_leaf(tile.index, preview)
             } else {
@@ -115,6 +140,51 @@ impl State {
                     f64::from(h) * scale,
                     Some(clip),
                 );
+                if let Some(((top, rule_y), author, scroll)) = opening {
+                    let y = frame.y + f64::from(tile.y + top) * scale;
+                    let width = f64::from(w) * scale;
+                    let left = x + width * 0.045;
+                    let measure = width * 0.91;
+                    unsafe {
+                        CGContext::save_g_state(Some(ctx));
+                        CGContext::clip_to_rect(
+                            Some(ctx),
+                            NSRect::new(NSPoint::new(clip.x, clip.y), NSSize::new(clip.w, clip.h)),
+                        );
+                        if let Some(name) = author.filter(|s| !s.trim().is_empty()) {
+                            use objc2_app_kit::{
+                                NSColor, NSFont, NSFontAttributeName,
+                                NSForegroundColorAttributeName, NSStringDrawing,
+                            };
+                            use objc2_foundation::NSDictionary;
+                            let font = NSFont::systemFontOfSize_weight(11., 0.23);
+                            let ink =
+                                NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.24, 0., 1.);
+                            let attrs = NSDictionary::from_slices(
+                                &[NSFontAttributeName, NSForegroundColorAttributeName],
+                                &[font.as_ref() as &AnyObject, ink.as_ref() as &AnyObject],
+                            );
+                            NSString::from_str(&name.to_uppercase()).drawInRect_withAttributes(
+                                NSRect::new(NSPoint::new(left, y - 28.), NSSize::new(measure, 17.)),
+                                Some(&attrs),
+                            );
+                        }
+                        if scroll {
+                            CGContext::set_rgb_fill_color(Some(ctx), 0.17, 0.17, 0.17, 1.);
+                            CGContext::fill_rect(
+                                Some(ctx),
+                                NSRect::new(
+                                    NSPoint::new(
+                                        left,
+                                        (frame.y + f64::from(tile.y + rule_y) * scale).round(),
+                                    ),
+                                    NSSize::new(measure, 1.),
+                                ),
+                            );
+                        }
+                        CGContext::restore_g_state(Some(ctx));
+                    }
+                }
             }
         }
     }

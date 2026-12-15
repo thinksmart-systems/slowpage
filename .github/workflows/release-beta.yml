@@ -103,6 +103,9 @@ jobs:
       - name: Check updater gate
         run: scripts/updater-gate.sh
 
+      - name: Check manual update policy
+        run: bash scripts/test-updater.sh
+
       - name: Require arm64
         run: |
           set -euo pipefail
@@ -176,7 +179,7 @@ jobs:
             exit 1
           fi
 
-          if printf '%s' "$ASC_API_KEY_P8" | grep -q "BEGIN "; then
+          if [[ "$ASC_API_KEY_P8" == *"BEGIN "* ]]; then
             printf '%s\n' "$ASC_API_KEY_P8" > "$p8"
           else
             printf '%s' "$ASC_API_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$p8"
@@ -204,7 +207,11 @@ jobs:
             exit 1
           fi
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          keychains=("$keychain")
+          while IFS= read -r path; do
+            if [[ -n "$path" ]]; then keychains+=("$path"); fi
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')
+          security list-keychains -d user -s "${keychains[@]}"
 
           identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
           if [ -z "$identity" ]; then
@@ -212,7 +219,7 @@ jobs:
             exit 1
           fi
           echo "signing identity: $identity"
-          if ! printf '%s' "$identity" | grep -q "($APPLE_TEAM_ID)"; then
+          if [[ "$identity" != *"($APPLE_TEAM_ID)"* ]]; then
             echo "imported identity is not for APPLE_TEAM_ID" >&2
             exit 1
           fi
@@ -342,7 +349,7 @@ jobs:
             done
           }
 
-          notes="${BUNDLE_NAME} rolling beta build \`${VERSION}\` (commit \`${COMMIT_SHA}\`). Updates stay off."
+          notes="${BUNDLE_NAME} rolling beta build \`${VERSION}\` (commit \`${COMMIT_SHA}\`). Automatic updates are off."
           if release_probe="$(gh release view beta --json tagName 2>&1)"; then
             gh release upload beta "${assets[@]}" --clobber
             verify_uploaded_assets

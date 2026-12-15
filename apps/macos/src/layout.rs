@@ -52,6 +52,8 @@ pub struct Controls {
     pub prefs: Signal<Preferences>,
     pub open: Signal<bool>,
     pub available: Signal<bool>,
+    pub chapter: Signal<String>,
+    pub span: Signal<(f32, bool)>,
     pub fraction: Signal<f32>,
     pub bold: Signal<bool>,
     pub page: Signal<(u32, u32)>,
@@ -62,6 +64,8 @@ impl Controls {
             prefs: signal(Preferences::load(&crate::settings::path())),
             open: signal(false),
             available: signal(false),
+            chapter: signal(String::new()),
+            span: signal((0., false)),
             fraction: signal(0.),
             bold,
             page: signal((1, 1)),
@@ -86,7 +90,18 @@ impl Controls {
             self.available.set(visible);
             self.open.set(false);
         }
+        let chapter = data["section_title"].as_str().unwrap_or_default();
+        if self.chapter.get_untracked() != chapter {
+            self.chapter.set(chapter.into());
+        }
         if visible {
+            let span = (
+                data["text_span"].as_f64().unwrap_or_default() as f32,
+                data["spread"].as_bool().unwrap_or(false),
+            );
+            if self.span.get_untracked() != span {
+                self.span.set(span);
+            }
             let value = data["reading_fraction"].as_f64().unwrap_or_default() as f32;
             if self.fraction.get_untracked() != value {
                 self.fraction.set(value);

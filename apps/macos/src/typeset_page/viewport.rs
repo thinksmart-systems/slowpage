@@ -10,6 +10,7 @@ pub(crate) struct Geometry {
     pub gap: f32,
     pub columns: u32,
     pub scroll: bool,
+    pub reflowable: bool,
     pub size: f32,
 }
 impl Geometry {
@@ -23,7 +24,7 @@ impl Geometry {
             0.
         };
         let columns = if spread { 2 } else { 1 };
-        let measure = if scroll {
+        let measure: f32 = if scroll {
             32.
         } else if spread {
             26.
@@ -32,17 +33,20 @@ impl Geometry {
         };
         let available = (width - (0.16 * width).min(124.) - gap) / columns as f32;
         // The compositor has a 4.5% inset on each side.
+        let measure = measure.min((available / size).floor().max(1.));
         let leaf = if fixed {
             width
         } else {
             (available.min(measure * size) / 0.91).min((width - gap) / columns as f32)
         };
+        let gap = (gap - leaf * 0.09).round().max(0.);
         Self {
             width: leaf.round().max(1.),
             height: height.round().max(1.),
             gap,
             columns,
             scroll,
+            reflowable: !fixed,
             size,
         }
     }
@@ -75,38 +79,139 @@ impl Session {
         self.flow.map_or(1, |f| f.columns)
     }
     pub fn first(&self) -> u32 {
-        self.page * self.columns()
+        self.first_in(self.page)
+    }
+    fn first_in(&self, page: u32) -> u32 {
+        if self.spreads.is_empty() {
+            page.min(self.leaves())
+        } else {
+            self.spreads
+                .get(page as usize)
+                .copied()
+                .unwrap_or_else(|| self.leaves())
+        }
+    }
+    pub fn view_for_leaf(&self, leaf: u32) -> u32 {
+        if self.spreads.is_empty() {
+            leaf
+        } else {
+            self.spreads
+                .partition_point(|&start| start <= leaf)
+                .saturating_sub(1) as u32
+        }
+    }
+    fn chapter_range(&self) -> std::ops::Range<u32> {
+        let start = self.breaks.partition_point(|&leaf| leaf <= self.first());
+        let a = if start == 0 {
+            0
+        } else {
+            self.breaks[start - 1]
+        };
+        a..self
+            .breaks
+            .get(start)
+            .copied()
+            .unwrap_or_else(|| self.leaves())
+    }
+    pub fn chapter_pages(&self) -> (u32, u32) {
+        let r = self.chapter_range();
+        (self.first() - r.start + 1, r.end - r.start)
+    }
+    pub fn jump_leaf(&mut self, n: u32) {
+        let r = self.chapter_range();
+        if n > 0 && n <= r.end - r.start {
+            self.show_page(self.view_for_leaf(r.start + n - 1));
+            self.hold(self.sentence_near());
+        }
+    }
+    fn view_range(&self) -> (u32, u32) {
+        let range = self.chapter_range();
+        (
+            self.view_for_leaf(range.start),
+            self.view_for_leaf(range.end - 1),
+        )
     }
     pub fn leaves(&self) -> u32 {
         self.layout.report().page_count.max(1)
     }
+    fn scroll_range(&self) -> (f32, f32) {
+        let r = self.chapter_range();
+        let start = self.stream.tiles[r.start as usize].top.min(self.stream.end);
+        let end = self
+            .stream
+            .tiles
+            .get(r.end as usize)
+            .map_or(self.stream.end, |t| (t.top - self.leaf_size().1).max(start));
+        (start, end)
+    }
     pub fn progress(&self) -> f32 {
         if self.scrolling() {
-            if self.stream.end == 0. {
+            let (start, end) = self.scroll_range();
+            if end <= start {
                 1.
             } else {
-                self.stream.offset / self.stream.end
+                ((self.stream.offset - start) / (end - start)).clamp(0., 1.)
             }
         } else {
-            self.page as f32 / self.page_count().saturating_sub(1).max(1) as f32
+            let (start, end) = self.view_range();
+            if end == start {
+                1.
+            } else {
+                (self.page - start) as f32 / (end - start) as f32
+            }
         }
+    }
+    pub fn chapter(&self) -> &str {
+        let first = self.layout.sentence_on_page(self.first());
+        self.sections
+            .iter()
+            .filter(|r| r.href == self.href && r.title != self.title)
+            .filter_map(|r| {
+                let at = if r.fragment.is_empty() {
+                    0
+                } else {
+                    self.layout.anchor_sentence(&r.fragment)?
+                };
+                (at <= first).then_some((at, r.title.as_str()))
+            })
+            .max_by_key(|(at, _)| *at)
+            .map_or("", |(_, title)| title)
+    }
+    pub fn opening(&self, index: u32) -> Option<(f32, f32)> {
+        if self.columns() != 1 || !self.layout.opens_chapter(index) {
+            return None;
+        }
+        let y = self.layout.line_band(index)?.0;
+        let bottom = self.layout.heading_bottom(index)?;
+        Some((y, bottom + self.flow?.size * 1.1))
+    }
+    pub fn text_span(&self) -> f32 {
+        self.page_size().0 - self.leaf_size().0 * 0.09
     }
     pub fn footer(&self) -> (String, String) {
         if self.scrolling() {
-            return ("本节".into(), format!("{:.0}%", self.progress() * 100.));
+            return (
+                if self.chapter().is_empty() {
+                    "本节".into()
+                } else {
+                    self.chapter().into()
+                },
+                format!("{:.0}%", self.progress() * 100.),
+            );
         }
-        let start = self.first() + 1;
-        let last = (self.first() + self.columns()).min(self.leaves());
-        let pages = self.leaves();
-        let label = if start == last {
-            format!("本节  {start} / {pages} 页")
+        let (start, pages) = self.chapter_pages();
+        let last = (start + self.columns() - 1).min(pages);
+        let label = if self.columns() == 1 {
+            format!("本篇  {start} / {pages} 页")
+        } else if start == last {
+            format!("{start} / {pages}")
         } else {
             format!("{start} – {last} / {pages}")
         };
         (
             label,
             if last >= pages {
-                "本节结束".into()
+                "本篇结束".into()
             } else {
                 format!("还剩 {} 页", pages - last)
             },
@@ -131,8 +236,8 @@ impl Session {
         let gap = self.flow.map_or(0., |f| f.gap);
         (0..self.columns())
             .filter_map(|i| {
-                let index = view * self.columns() + i;
-                (index < self.leaves()).then_some(Leaf {
+                let index = self.first_in(view) + i;
+                (index < self.first_in(view + 1)).then_some(Leaf {
                     index,
                     x: i as f32 * (w + gap),
                     y: 0.,
@@ -143,6 +248,19 @@ impl Session {
             .collect()
     }
     pub(super) fn rebuild_stream(&mut self) {
+        self.spreads.clear();
+        self.breaks.clear();
+        for index in 0..self.leaves() {
+            let heading = self.layout.opens_chapter(index);
+            if heading && index != 0 {
+                self.breaks.push(index);
+            }
+            if self.columns() == 2
+                && (heading || self.spreads.last().is_none_or(|&prev| index >= prev + 2))
+            {
+                self.spreads.push(index);
+            }
+        }
         self.stream = Stream::default();
         if !self.scrolling() {
             return;
@@ -151,7 +269,7 @@ impl Session {
         let mut top = 0.;
         for index in 0..self.leaves() {
             let (a, b) = self.layout.line_band(index).unwrap_or((0., h));
-            let start = if index == 0 {
+            let start = if index == 0 || self.layout.opens_chapter(index) {
                 0.
             } else {
                 (a - 3.).max(0.).floor()
@@ -179,6 +297,11 @@ impl Session {
                         .map(|r| tile.y + r.y - height * 0.18)
                 })
                 .unwrap_or(tile.top);
+            let y = if self.layout.opens_chapter(self.page) && y - tile.top < height * 0.2 {
+                tile.top
+            } else {
+                y
+            };
             self.stream.offset = y.clamp(0., self.stream.end);
         }
     }
@@ -200,9 +323,16 @@ impl Session {
     pub fn seek(&mut self, ratio: f32) {
         let ratio = ratio.clamp(0., 1.);
         if self.scrolling() {
-            self.scroll_by(ratio * self.stream.end - self.stream.offset);
+            let (start, end) = self.scroll_range();
+            let target = if ratio == 1. {
+                end
+            } else {
+                start + ratio * (end - start)
+            };
+            self.scroll_by(target - self.stream.offset);
         } else {
-            self.show_page((ratio * (self.page_count() - 1) as f32).round() as u32);
+            let (start, end) = self.view_range();
+            self.show_page(start + (ratio * (end - start) as f32).round() as u32);
             self.held = self.sentence_near();
         }
     }
@@ -269,8 +399,22 @@ mod tests {
         let mut s = Session::open(&path, "").unwrap();
         let mut p = Preferences::default();
         assert!(s.configure(s.geometry(1320., 700., p)));
-        assert_eq!(s.visible(0).len(), 2);
-        let right = s.visible(0)[1];
+        let chapter = s
+            .sections
+            .iter()
+            .find(|r| r.title == "范愛農")
+            .unwrap()
+            .clone();
+        s.open_href(&chapter.href, chapter.offset.unwrap_or_default())
+            .unwrap();
+        let at = s.anchor_sentence(&chapter.fragment).unwrap();
+        s.show_sentence(at);
+        let view = s.page();
+        assert_eq!(s.chapter(), "范愛農");
+        assert_eq!(s.chapter_pages().0, 1);
+        let first = s.first();
+        assert_eq!(s.visible(view).len(), 2);
+        let right = s.visible(view)[1];
         let caret = s
             .hit(Point {
                 x: right.x + 130.,
@@ -278,9 +422,9 @@ mod tests {
             })
             .unwrap();
         let offset = s.layout.sentence_of(caret);
-        assert_eq!(s.layout.page_of_sentence(offset), 1);
+        assert_eq!(s.layout.page_of_sentence(offset), first + 1);
         s.show_sentence(offset);
-        assert_eq!(s.page(), 0);
+        assert_eq!(s.page(), view);
         let (r, _) = s.note_rects(offset, offset + 4);
         assert!(r[0].x >= right.x);
         let count = s.leaves();
@@ -297,6 +441,9 @@ mod tests {
             if s.scrolling() {
                 assert!(s.scroll_by(190.));
                 assert!(s.visible(s.page()).len() > 1);
+                s.seek(0.);
+                assert_eq!(s.progress(), 0.);
+                assert_eq!(s.chapter(), "范愛農");
                 s.seek(1.);
                 assert_eq!(s.progress(), 1.);
                 s.show_sentence(offset);

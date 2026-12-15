@@ -56,9 +56,14 @@ jobs:
             echo "nsh.json needs name" >&2
             exit 1
           fi
-          echo "name=$name" >> "$GITHUB_OUTPUT"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "artifact=${name}-${version}" >> "$GITHUB_OUTPUT"
+          {
+            echo "name=$name"
+            echo "version=$version"
+            echo "artifact=${name}-${version}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Check manual update policy
+        run: bash scripts/test-updater.sh
 
       - name: Require arm64
         run: |
@@ -154,7 +159,7 @@ jobs:
             exit 1
           fi
 
-          if printf '%s' "$ASC_API_KEY_P8" | grep -q "BEGIN "; then
+          if [[ "$ASC_API_KEY_P8" == *"BEGIN "* ]]; then
             printf '%s\n' "$ASC_API_KEY_P8" > "$p8"
           else
             printf '%s' "$ASC_API_KEY_P8" | tr -d '[:space:]' | base64 --decode > "$p8"
@@ -182,7 +187,11 @@ jobs:
             exit 1
           fi
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          keychains=("$keychain")
+          while IFS= read -r path; do
+            if [[ -n "$path" ]]; then keychains+=("$path"); fi
+          done < <(security list-keychains -d user | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')
+          security list-keychains -d user -s "${keychains[@]}"
 
           identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -n 1)"
           if [ -z "$identity" ]; then
@@ -190,7 +199,7 @@ jobs:
             exit 1
           fi
           echo "signing identity: $identity"
-          if ! printf '%s' "$identity" | grep -q "($APPLE_TEAM_ID)"; then
+          if [[ "$identity" != *"($APPLE_TEAM_ID)"* ]]; then
             echo "imported identity is not for APPLE_TEAM_ID" >&2
             exit 1
           fi
@@ -362,8 +371,14 @@ jobs:
             prerelease_flags+=(--prerelease)
           fi
 
-          notes="${BUNDLE_NAME} ${tag}. Updates stay off. This disk image has no latest.json."
+          notes="${BUNDLE_NAME} ${tag}. Choose Slowpage → 检查更新… to check for signed releases. Automatic updates are off."
           if release_probe="$(gh release view "$tag" --json tagName 2>&1)"; then
+            # A tag event can follow promotion of the tested, notarized artifact.
+            # Do not silently replace a stable package with a different build.
+            if [[ "$VERSION" != *-* ]]; then
+              echo "Stable $tag is already published. Preserving its original bytes."
+              exit 0
+            fi
             gh release upload "$tag" "${assets[@]}" --clobber
             verify_uploaded_assets
           elif [ "$release_probe" = "release not found" ]; then

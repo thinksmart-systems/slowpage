@@ -140,6 +140,10 @@ pub struct SelectionMark {
 }
 
 pub struct Session {
+    pub(crate) author: Option<String>,
+    spreads: Vec<u32>,
+    breaks: Vec<u32>,
+    pub(crate) sections: Vec<spike_epub::Section>,
     setter: Typesetter,
     layout: ChapterLayout,
     epub_path: String,
@@ -192,7 +196,9 @@ impl Session {
         };
         let href = spine_href(&packed.spine, &loaded.href);
         let bold = bold_ready && crate::settings::bold_word_starts(&crate::settings::path());
+        let sections = spike_epub::contents(std::path::Path::new(epub_path), &packed.spine);
         let layout = compose_chapter(
+            &sections,
             &setter,
             &loaded.xhtml,
             &loaded.stylesheet,
@@ -201,6 +207,10 @@ impl Session {
             bold,
         )?;
         Ok(Self {
+            author: packed.author,
+            spreads: Vec::new(),
+            breaks: Vec::new(),
+            sections,
             setter,
             english: !superreader_typeset::parse::cjk_book(&loaded.xhtml),
             stream: Default::default(),
@@ -357,7 +367,7 @@ impl Session {
     }
 
     pub fn page_of_sentence(&self, sentence: u32) -> u32 {
-        self.layout.page_of_sentence(sentence) / self.columns()
+        self.view_for_leaf(self.layout.page_of_sentence(sentence))
     }
 
     pub fn show_sentence(&mut self, sentence: u32) {
@@ -373,6 +383,7 @@ impl Session {
         let loaded = open_chapter(&self.epub_path, href, href)?;
         let href = spine_href(&self.spine, &loaded.href);
         let layout = compose_chapter(
+            &self.sections,
             &self.setter,
             &loaded.xhtml,
             &loaded.stylesheet,
@@ -383,6 +394,7 @@ impl Session {
         let local = layout.from_web(shared);
         self.layout = layout;
         self.rebuild_stream();
+        self.english = !superreader_typeset::parse::cjk_book(&loaded.xhtml);
         self.xhtml = loaded.xhtml;
         self.stylesheet = loaded.stylesheet;
         self.href = href;
@@ -403,6 +415,7 @@ impl Session {
             gap: 0.,
             columns: 1,
             scroll: false,
+            reflowable: false,
             size: if self.english { 21. } else { 19. },
         };
         self.configure(next)
@@ -504,7 +517,11 @@ impl Session {
     }
 
     pub fn page_count(&self) -> u32 {
-        self.leaves().div_ceil(self.columns())
+        if self.spreads.is_empty() {
+            self.leaves()
+        } else {
+            self.spreads.len() as u32
+        }
     }
 
     pub fn title(&self) -> &str {
@@ -559,6 +576,7 @@ impl Session {
 
     fn compose_current(&mut self) -> Result<(), String> {
         let layout = compose_chapter(
+            &self.sections,
             &self.setter,
             &self.xhtml,
             &self.stylesheet,
@@ -652,6 +670,7 @@ impl Session {
 }
 
 fn compose_chapter(
+    sections: &[spike_epub::Section],
     setter: &Typesetter,
     xhtml: &str,
     stylesheet: &str,
@@ -669,7 +688,21 @@ fn compose_chapter(
         bold_word_starts: bold,
     };
     match flow {
-        Some(dimensions) => setter.compose_reader(input, (dimensions.width, dimensions.height)),
+        Some(g) if !g.reflowable => setter.compose_reader(input, (g.width, g.height)),
+        Some(g) => {
+            let chapters = sections
+                .iter()
+                .filter(|s| s.href == href && s.depth == 0)
+                .map(|s| (s.fragment.as_str(), s.title.as_str()))
+                .collect::<Vec<_>>();
+            setter.compose_flow(
+                input,
+                (g.width, g.height),
+                g.columns == 2,
+                g.scroll,
+                &chapters,
+            )
+        }
         None => setter.compose(input),
     }
     .map_err(|err| err.to_string())

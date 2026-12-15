@@ -87,7 +87,12 @@ impl State {
             return vec![];
         };
         let rows = self.contents.get_or_insert_with(|| {
-            spike_epub::contents(std::path::Path::new(&self.book_path), &spine)
+            self.typeset
+                .as_ref()
+                .map(|s| s.sections.clone())
+                .unwrap_or_else(|| {
+                    spike_epub::contents(std::path::Path::new(&self.book_path), &spine)
+                })
         });
         resolve(&self.book_path, rows, &here.href);
         let active = current(rows, &here, &spine);

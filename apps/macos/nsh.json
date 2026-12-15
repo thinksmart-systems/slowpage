@@ -1,8 +1,8 @@
 {
   "name": "Slowpage",
   "id": "app.slowpage.reader",
-  "version": "0.1.0-alpha.2",
-  "build": 1,
+  "version": "0.1.0",
+  "build": 2,
   "rust": ".",
   "root": "SpikeApp",
   "appearance": "light",

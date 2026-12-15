@@ -406,7 +406,7 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         covers,
         lists: Vec::new(),
         chat: Vec::new(),
-        notice: notice_text(catalog),
+        notice: catalog.notice(),
     }
 }
 
@@ -438,19 +438,6 @@ fn source_rank(label: &str) -> u8 {
         "calibre" => 1,
         _ => 2,
     }
-}
-
-fn notice_text(catalog: &Catalog) -> Option<String> {
-    use spike_library::Notice;
-    let message = match catalog.notice()? {
-        Notice::Empty => "这个书库中没有图书，可以选择其他来源。",
-        Notice::PermissionDenied => {
-            "没有权限读取书库。请在「隐私与安全」的「文件和文件夹」中允许访问。"
-        }
-        Notice::NoLibrary | Notice::NotALibrary => "未找到书库或可导入的 EPUB、PDF 文件",
-        Notice::CopyFailed | Notice::Unreadable => "无法读取书库，请重试或选择书籍文件夹",
-    };
-    Some(message.into())
 }
 
 fn shown_in(book: &Book, selected: &SelectId, record: Option<&ReadingRecord>) -> bool {

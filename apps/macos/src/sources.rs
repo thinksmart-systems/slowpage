@@ -1,6 +1,7 @@
 //! One queue per window. Import work never holds a borrow of UI state while
 //! reading a database, EPUB or PDF. The main thread owns settings writes.
 use super::{apple_scope, attach_pdf_covers, calibre_scope, root_scope, settings, shelf};
+use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use spike_library::{Catalog, Scope, SourceName};
 use std::cell::RefCell;
@@ -10,10 +11,39 @@ use std::rc::Rc;
 use std::time::Duration;
 
 #[derive(Clone)]
-pub(super) struct Imports(Rc<RefCell<VecDeque<Job>>>, pub Signal<bool>);
-impl Default for Imports {
-    fn default() -> Self {
-        Self(Default::default(), signal(false))
+pub(super) struct Imports {
+    queue: Rc<RefCell<VecDeque<Job>>>,
+    denied: Rc<RefCell<Option<Job>>>,
+    pub pending: Signal<bool>,
+    pub dismissed: Signal<bool>,
+}
+
+impl Imports {
+    pub fn install(owner: Owner, catalog: Signal<Catalog>) -> Self {
+        let imports = Self {
+            queue: Default::default(),
+            denied: Default::default(),
+            pending: signal(false),
+            dismissed: signal(false),
+        };
+        // Subscribe only to activation. Another denial must never retrigger this effect.
+        let retry = imports.clone();
+        effect(move || {
+            if let Some(job) = retry.take_retry(lifecycle()) {
+                retry.push(owner, catalog, job);
+            }
+        });
+        imports
+    }
+
+    fn take_retry(&self, state: Lifecycle) -> Option<Job> {
+        if state != Lifecycle::Active
+            || self.dismissed.get_untracked()
+            || self.pending.get_untracked()
+        {
+            return None;
+        }
+        self.denied.take()
     }
 }
 
@@ -73,14 +103,17 @@ impl Imports {
 
     fn push(&self, owner: Owner, catalog: Signal<Catalog>, job: Job) {
         {
-            let mut queue = self.0.borrow_mut();
+            let mut queue = self.queue.borrow_mut();
             queue.push_back(job);
             if queue.len() > 1 {
                 return;
             }
         }
-        let queue = self.0.clone();
-        let pending = self.1;
+        let queue = self.queue.clone();
+        let denied = self.denied.clone();
+        let pending = self.pending;
+        self.dismissed.set(false);
+        denied.take();
         pending.set(true);
         owner.run(|| {
             spawn(async move {
@@ -90,6 +123,7 @@ impl Imports {
                     };
                     let base = catalog.get_untracked();
                     let manual = nsh_core::time::manual();
+                    let mut blocked = false;
                     match job {
                         Job::Source(scope, source, remember) => {
                             let incoming = if manual {
@@ -120,7 +154,9 @@ impl Imports {
                                     .ok()
                             };
                             if let Some(incoming) = incoming {
-                                if remember && incoming.notice_label().is_none() {
+                                blocked = incoming.notice()
+                                    == Some(spike_library::Notice::PermissionDenied);
+                                if remember && incoming.notice().is_none() {
                                     if let Err(error) =
                                         settings::remember_source(&settings::path(), &source)
                                     {
@@ -146,10 +182,46 @@ impl Imports {
                             }
                         }
                     }
-                    queue.borrow_mut().pop_front();
+                    let finished = queue.borrow_mut().pop_front();
+                    if let Some(job @ Job::Source(..)) = finished {
+                        denied.replace(blocked.then_some(job));
+                    }
                 }
                 pending.try_set(false);
             });
         });
     }
+}
+
+#[test]
+fn only_the_blocked_source_can_resume_once_on_return() {
+    use nsh_ui_sdk::testing::AgentCoreHarness;
+    let (mut harness, imports) = AgentCoreHarness::mount_with(|| {
+        let catalog = signal(Catalog::streaming(Vec::new()));
+        (view(), Imports::install(Owner::current(), catalog))
+    });
+    harness.with_agent(move |_| {
+        assert!(imports.take_retry(Lifecycle::Active).is_none());
+        let root = PathBuf::from("fixture-library");
+        imports.denied.replace(Some(Job::Source(
+            root_scope(root.clone()),
+            SourceName::AppleBooks,
+            true,
+        )));
+        assert!(imports.take_retry(Lifecycle::Inactive).is_none());
+        assert!(imports.take_retry(Lifecycle::Background).is_none());
+        imports.pending.set(true);
+        assert!(imports.take_retry(Lifecycle::Active).is_none());
+        imports.pending.set(false);
+        imports.dismissed.set(true);
+        assert!(imports.take_retry(Lifecycle::Active).is_none());
+        imports.dismissed.set(false);
+        let Some(Job::Source(scope, SourceName::AppleBooks, true)) =
+            imports.take_retry(Lifecycle::Active)
+        else {
+            panic!("missing original Apple Books request");
+        };
+        assert_eq!(scope.override_root, Some(root));
+        assert!(imports.take_retry(Lifecycle::Active).is_none());
+    });
 }

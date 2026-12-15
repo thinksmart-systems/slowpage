@@ -1,0 +1,141 @@
+//! The same recovery actions stay under the toolbar on Home and Library.
+use super::*;
+use objc2_app_kit::NSWorkspace;
+use objc2_foundation::{NSString, NSURL};
+use spike_library::Notice;
+
+fn open_files_and_folders() {
+    let link = NSString::from_str(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
+    );
+    if !NSURL::URLWithString(&link).is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
+    {
+        tracing::warn!("could not open Files & Folders in System Settings");
+    }
+}
+
+pub(in crate::form) fn import_feedback(
+    library: &LibraryIn,
+    home: home::Home,
+    needs_download: bool,
+    peer: impl Fn(Peer) + 'static,
+) -> Option<AnyElement> {
+    if home.pending.get() || home.dismissed.get() || home.focus_search.get() {
+        return None;
+    }
+    let (title, detail) = match library.notice {
+        Some(Notice::PermissionDenied) => {
+            ("需要书库访问权限", "在「文件与文件夹」中允许慢卷访问。")
+        }
+        Some(Notice::Empty) => ("书库中没有图书", "请选择其他书库或本地书籍文件夹。"),
+        Some(Notice::NoLibrary | Notice::NotALibrary) => {
+            ("未找到书库", "请选择包含 EPUB 或 PDF 的文件夹。")
+        }
+        Some(Notice::CopyFailed | Notice::Unreadable) => {
+            ("无法读取书库", "请重试，或选择本地书籍文件夹。")
+        }
+        None if needs_download => ("图书尚未下载", "请先下载图书，或选择本地文件。"),
+        None => return None,
+    };
+    let mut actions = view().flex().flex_row().items_center().gap(px(6.));
+    if library.notice == Some(Notice::PermissionDenied) {
+        actions = actions.child(
+            view()
+                .h(px(30.))
+                .px(px(14.))
+                .rounded(px(15.))
+                .bg(ink())
+                .flex()
+                .items_center()
+                .justify_center()
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label("打开系统设置")
+                .focusable(true)
+                .focus_visible(masthead::focus_ring)
+                .hover(|s| s.bg(rgb(0x39393b).to_hsla()))
+                .transition_colors()
+                .duration(masthead::feedback_ms())
+                .active(|s| s.opacity(0.7))
+                .on_press(open_files_and_folders)
+                .child(
+                    text("打开系统设置")
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(t::CARD).to_hsla()),
+                ),
+        );
+    }
+    actions = actions.child(home::button("选择书籍文件夹", false, move || {
+        peer(Peer::AddFolder)
+    }));
+    Some(
+        view()
+            .absolute()
+            .top(px(t::TOOLBAR_H))
+            .right(px(TRAILING))
+            .w(px(288.))
+            .px(px(16.))
+            .py(px(9.))
+            .rounded(px(14.))
+            .bg(rgb(t::CARD).to_hsla())
+            .shadow(t::card_shadows())
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(
+                view()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        text(title)
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink())
+                            .accessible(true)
+                            .label(title),
+                    )
+                    .child(close_button("关闭提示", move || {
+                        home.dismissed.set(true)
+                    })),
+            )
+            .child(
+                text(detail)
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(icon_ink())
+                    .accessible(true)
+                    .label(detail),
+            )
+            .child(actions.mt(px(4.)))
+            .into_element(),
+    )
+}
+
+pub(super) fn close_button(label: &'static str, press: impl Fn() + 'static) -> AnyElement {
+    view()
+        .size(px(24.))
+        .rounded(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(label)
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .hover(|s| s.bg(wash(0.075)))
+        .active(|s| s.opacity(0.55))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
+        .on_press(press)
+        .child(view().size(px(16.)).rotate(deg(45.)).child(glyph_box(
+            "plus",
+            false,
+            16.,
+            Some("565655"),
+        )))
+        .into_element()
+}

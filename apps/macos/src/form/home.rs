@@ -12,10 +12,17 @@ pub(crate) struct Home {
     pub focus_search: Signal<bool>,
     arrival: Signal<(u64, String)>,
     pub(super) pending: Signal<bool>,
+    pub(super) dismissed: Signal<bool>,
 }
 
-pub(crate) fn install(arrival: Signal<(u64, String)>, pending: Signal<bool>, form: Signal<Form>) {
+pub(crate) fn install(
+    arrival: Signal<(u64, String)>,
+    pending: Signal<bool>,
+    dismissed: Signal<bool>,
+    form: Signal<Form>,
+) {
     provide_context(Home {
+        dismissed,
         form,
         visited: signal(false),
         focus_search: signal(false),
@@ -296,7 +303,6 @@ fn open_arrow(home: Home) -> AnyElement {
 
 fn import_corner(
     home: Home,
-    library: &LibraryIn,
     chrome: crate::tokens::ChromeIn,
     peer: impl Fn(Peer) + Clone + 'static,
 ) -> AnyElement {
@@ -321,32 +327,9 @@ fn import_corner(
             )
             .into_element();
     }
-    let apple = peer.clone();
     corner = corner.child(button("从 Apple Books 导入", false, move || {
-        apple(Peer::AppleBooks)
+        peer(Peer::AppleBooks)
     }));
-    if let Some(message) = library
-        .notice
-        .as_deref()
-        .or_else(|| (!library.empty).then_some("请先下载图书，或选择本地文件。"))
-    {
-        corner = corner
-            .child(
-                view().w(px(328.)).pr(px(10.)).child(
-                    text(message.to_owned())
-                        .text_size(px(13.))
-                        .line_height(px(20.))
-                        .text_color(icon_ink())
-                        .text_right()
-                        .number_of_lines(3)
-                        .accessible(true)
-                        .label(message.to_owned()),
-                ),
-            )
-            .child(button("选择书籍文件夹", false, move || {
-                peer(Peer::AddFolder)
-            }));
-    }
     corner.into_element()
 }
 
@@ -442,9 +425,6 @@ fn first_visit(
             .child(button("打开其他书籍", false, move || {
                 crate::choose_book(home.arrival)
             }));
-        if let Some(message) = &library.notice {
-            body = body.child(label(message.clone(), crate::tokens::BODY_SIZE, false));
-        }
     }
     let empty = source.is_none();
     let mut screen = view()
@@ -465,7 +445,10 @@ fn first_visit(
                 .child(body),
         );
     if empty {
-        screen = screen.child(import_corner(home, library, chrome, peer));
+        screen = screen.child(import_corner(home, chrome, peer.clone()));
+    }
+    if let Some(panel) = library::import_feedback(library, home, empty && !library.empty, peer) {
+        screen = screen.child(panel);
     }
     screen.into_element()
 }
@@ -900,6 +883,9 @@ pub(super) fn screen(
                 .pl(px(pad))
                 .child(parts.bind_group_with_test_id(rail)),
         );
+    }
+    if let Some(panel) = library::import_feedback(library, home, false, peer) {
+        root = root.child(panel);
     }
     Some(fade_layer(
         crate::shelf_pass::shelf_veil() as f32,

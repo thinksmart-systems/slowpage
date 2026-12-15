@@ -1,6 +1,8 @@
 //! Library controls, search feedback and cover rendering.
 use super::*;
 use crate::tokens as t;
+mod feedback;
+pub(super) use feedback::import_feedback;
 
 pub(crate) const SEARCH_PLACEHOLDER: &str = "搜索书名、作者";
 
@@ -30,10 +32,9 @@ pub(super) fn search_field(query: Signal<String>) -> AnyElement {
                 .label(SEARCH_PLACEHOLDER)
                 .on_change(move |text: &str| write.set(text.to_string()))
         };
-    view()
+    let field = view()
         .w_full()
         .min_w(px(0.0))
-        .mb(px(t::SEARCH_MB))
         .h(px(t::SEARCH_H))
         .rounded(px(t::SEARCH_RADIUS))
         .bg(wash(t::SEARCH_ALPHA))
@@ -44,8 +45,18 @@ pub(super) fn search_field(query: Signal<String>) -> AnyElement {
         .items_center()
         .gap(px(t::SEARCH_GAP))
         .child(glyph_box("search", false, t::ROW_ICON, None))
-        .child(bound_input)
-        .into_element()
+        .child(bound_input);
+    if let Some(home) = use_context::<home::Home>() {
+        field
+            .pr(px(4.))
+            .child(feedback::close_button("关闭搜索", move || {
+                home.focus_search.set(false);
+                query.set(String::new());
+            }))
+            .into_element()
+    } else {
+        field.mb(px(t::SEARCH_MB)).into_element()
+    }
 }
 
 /// Keep the current query and clear action beside the heading.
@@ -173,6 +184,12 @@ pub(super) fn surface(
             .flex_shrink(0.)
             .child(heading(library, browse, stocked, query, rect.w as f32)),
     );
+    let feedback = if !browse.tools.get() && !browse.sorting.get() && !filtering {
+        use_context::<home::Home>()
+            .and_then(|home| import_feedback(library, home, false, on_peer.clone()))
+    } else {
+        None
+    };
     let inset = |child| view().px(px(pad)).w_full().child(child).into_element();
     let content = match placed.face {
         CardFace::EmptyPeers => inset(sources(on_peer, rect.w >= 500.)),
@@ -187,24 +204,8 @@ pub(super) fn surface(
         CardFace::Page => return view().into_element(),
     };
     page = page.child(content);
-    if let Some(message) = &library.notice {
-        page = page.child(
-            view()
-                .absolute()
-                .bottom(px(18.))
-                .left(px(pad))
-                .right(px(pad))
-                .bg(rgb(t::CARD).to_hsla())
-                .py(px(6.))
-                .child(
-                    text(message.clone())
-                        .text_size(px(t::BODY_SIZE))
-                        .text_color(icon_ink())
-                        .number_of_lines(2)
-                        .accessible(true)
-                        .label(message.clone()),
-                ),
-        );
+    if let Some(panel) = feedback {
+        page = page.child(panel);
     }
     page.into_element()
 }
@@ -292,8 +293,9 @@ fn tool(
     press: impl Fn() + 'static,
 ) -> AnyElement {
     view()
-        .size(px(30.))
-        .rounded(px(15.))
+        .w(px(t::SEG_BTN_W))
+        .h(px(t::SEG_BTN_H))
+        .rounded(px(t::SEG_BTN_RADIUS))
         .flex()
         .items_center()
         .justify_center()
@@ -306,12 +308,6 @@ fn tool(
             ..Default::default()
         })
         .bg(wash(if expanded { 0.1 } else { 0. }))
-        .tooltip(text(match (label, expanded) {
-            ("搜索书库", true) => "关闭搜索  Esc",
-            ("搜索书库", false) => "搜索书库  ⌘F",
-            (_, true) => "收起菜单  Esc",
-            _ => label,
-        }))
         .focusable(true)
         .focus_visible(masthead::focus_ring)
         .hover(move |s| s.bg(wash(if expanded { 0.13 } else { 0.06 })))
@@ -323,7 +319,44 @@ fn tool(
         .into_element()
 }
 
-pub(super) const VIEW_TRAILING: f32 = 82.;
+pub(super) const ACTION_W: f32 = 2. * (t::SEG_PAD + t::SEG_BTN_W);
+pub(super) const ACTION_H: f32 = 2. * t::SEG_PAD + t::SEG_BTN_H;
+pub(super) const TRAILING: f32 = 12.;
+const GAP: f32 = 8.;
+pub(super) const VIEW_TRAILING: f32 = TRAILING + ACTION_W + GAP;
+const MORE_W: f32 = t::SEG_BTN_W + 2. * t::SEG_PAD;
+const SEARCH_RIGHT: f32 = TRAILING + MORE_W + GAP;
+
+fn more_icon() -> AnyElement {
+    let mut dots = view().flex().flex_row().items_center().gap(px(3.));
+    for _ in 0..3 {
+        dots = dots.child(view().size(px(3.)).rounded(px(1.5)).bg(ink()));
+    }
+    dots.into_element()
+}
+
+// Keep the native input outside the results subtree so typing never remounts it.
+pub(super) fn header_search(placed: &Placement, query: Signal<String>) -> Option<AnyElement> {
+    let home = use_context::<home::Home>()?;
+    if !home.focus_search.get() && query.get_untracked().is_empty() {
+        return None;
+    }
+    let CardBox::Placed { rect, .. } = placed.card;
+    let width = search_width(rect.w as f32);
+    Some(
+        view()
+            .absolute()
+            .top(px(rect.y as f32 + (t::TOOLBAR_H - t::SEARCH_H) / 2.))
+            .left(px((rect.x + rect.w) as f32 - SEARCH_RIGHT - width))
+            .w(px(width))
+            .child(search_field(query))
+            .into_element(),
+    )
+}
+
+fn search_width(width: f32) -> f32 {
+    ((width - masthead::WIDTH) / 2. - SEARCH_RIGHT - GAP).clamp(156., 248.)
+}
 
 fn toolbar(
     placed: &Placement,
@@ -339,11 +372,11 @@ fn toolbar(
         .h(px(t::TOOLBAR_H))
         .flex_shrink(0.)
         .pl(px(leading))
-        .pr(px(12.))
+        .pr(px(TRAILING))
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(10.));
+        .gap(px(GAP));
     let Some(home) = use_context::<home::Home>() else {
         return bar.into_element();
     };
@@ -358,7 +391,16 @@ fn toolbar(
     let center = placed
         .chat
         .map_or(width / 2., |chat| ((chat.x + chat.w) / 2.) as f32);
-    let cap = width - (if stocked { 180. } else { 84. }) - masthead::WIDTH / 2.;
+    let searching = home.focus_search.get() || !query.get().is_empty();
+    let tools_w = if searching {
+        SEARCH_RIGHT + search_width(width)
+    } else {
+        TRAILING + ACTION_W
+    };
+    let modes_w = 2. * t::SEG_PAD + t::SEG_BTN_W * gallery::MODE_COUNT + GAP;
+    let modes =
+        stocked && (!searching || width - tools_w - modes_w >= center + masthead::WIDTH / 2. + GAP);
+    let cap = width - tools_w - if modes { modes_w } else { 0. } - GAP - masthead::WIDTH / 2.;
     if cap >= leading + masthead::WIDTH / 2. {
         let axis = center.min(cap);
         if axis - masthead::WIDTH / 2. > leading + 120. {
@@ -374,10 +416,14 @@ fn toolbar(
         bar = bar.child(home::button("首页", false, go));
     }
     bar = bar.child(view().flex_1().min_w(px(0.)));
-    if stocked {
+    if modes {
         bar = bar.child(gallery::controls(browse, true));
     }
+    if searching {
+        bar = bar.child(view().w(px(search_width(width))));
+    }
     let actions = view()
+        .p(px(t::SEG_PAD))
         .flex()
         .flex_row()
         .items_center()
@@ -388,31 +434,20 @@ fn toolbar(
     } else {
         actions
     };
-    let actions = actions
-        .child(tool(
+    let actions = if searching {
+        actions
+    } else {
+        actions.child(tool(
             "搜索书库",
-            home.focus_search.get(),
-            glyph_box("search", false, 16., None),
-            move || {
-                browse.tools.set(false);
-                browse.sorting.set(false);
-                home.focus_search.set(!home.focus_search.get_untracked());
-                query.set(String::new());
-            },
+            false,
+            glyph_box("search", false, 17., None),
+            gallery::search_action(),
         ))
-        .child(tool(
-            "更多",
-            browse.tools.get(),
-            text("…")
-                .text_size(px(16.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(ink())
-                .into_element(),
-            move || {
-                browse.sorting.set(false);
-                browse.tools.set(!browse.tools.get_untracked());
-            },
-        ));
+    };
+    let actions = actions.child(tool("更多", browse.tools.get(), more_icon(), move || {
+        browse.sorting.set(false);
+        browse.tools.set(!browse.tools.get_untracked());
+    }));
     bar.child(actions).into_element()
 }
 

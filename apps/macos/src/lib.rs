@@ -247,14 +247,14 @@ fn ShellRoot() -> impl IntoElement {
     let empty = signal(false);
     let shelf_on = shelf_launch();
     let catalog = signal(empty_catalog());
-    let imports = Imports::default();
+    let imports = Imports::install(app_owner, catalog);
     let visit = signal(visit::Visit::shelf());
     visit::publish_surface(visit::Surface::Library);
     let notice = signal(String::new());
     let arrival = signal((0_u64, String::new()));
     let arrival_menu = arrival.clone();
     let shell_form = signal(form::launch());
-    form::home::install(arrival, imports.1, shell_form);
+    form::home::install(arrival, imports.pending, imports.dismissed, shell_form);
     let column = signal(spike_library::column::Column::default());
     effect({
         let trim_id = trim_id.clone();
@@ -419,7 +419,7 @@ fn ShellRoot() -> impl IntoElement {
     };
     // Older than the leave binding, so it wins only while a field is focused.
     // It passes the key on. A new-note field still receives Escape.
-    let dismiss_library = form::gallery::dismiss_action(search_query);
+    let dismiss_library = form::gallery::dismiss_action(search_query, catalog);
     on_key_with(
         "escape",
         KeyOptions {

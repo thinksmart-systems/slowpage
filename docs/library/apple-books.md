@@ -36,7 +36,7 @@ A missing file with a sibling `.{name}.icloud` placeholder, or a path ending in 
 
 On first use, Slowpage reads the Apple Books container only when the reader chooses Apple Books. Subsequent launches restore previously connected sources from `settings.json`. A permission failure does not add a new source or remove books already on the shelf.
 
-The Mac bundle supplies a localized [reason for requesting access](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappdatausagedescription). If access is denied, Home and Library explain where to review [Files & Folders](https://support.apple.com/guide/mac-help/mchld5a35146/mac). On Home, press **从 Apple Books 导入** again after granting access, choose **选择书籍文件夹** to import local EPUB or PDF files, or open a single book. Closing the folder picker without a selection leaves the library alone.
+The Mac bundle supplies a localized [reason for requesting access](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappdatausagedescription). If access is denied, Home and Library explain where to review [Files & Folders](https://support.apple.com/guide/mac-help/mchld5a35146/mac). On either page, **打开系统设置** opens **隐私与安全 → 文件与文件夹**. Allow access for **慢卷** and return to Slowpage. While the notice is open, returning retries the denied source once per activation. A successful import clears the notice. Closing the notice stops automatic retries. You can also choose **选择书籍文件夹** or open a single book. Closing the folder picker without a selection leaves the library alone.
 
 ## Calibre second source
 

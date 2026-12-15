@@ -251,7 +251,7 @@ pub struct LibraryIn {
     pub covers: Vec<CoverCard>,
     pub lists: Vec<BookList>,
     pub chat: Vec<ChatLine>,
-    pub notice: Option<String>,
+    pub notice: Option<spike_library::Notice>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -1754,12 +1754,12 @@ fn push_chrome_boxes(
         "toolbar.actions",
         "chrome",
         [
-            rect.x as f32 + rect.w as f32 - 72.,
-            rect.y as f32 + (toolbar_h - 30.) / 2.,
-            60.,
-            30.,
+            (rect.x + rect.w) as f32 - library::TRAILING - library::ACTION_W,
+            rect.y as f32 + (toolbar_h - library::ACTION_H) / 2.,
+            library::ACTION_W,
+            library::ACTION_H,
         ],
-        [60., 30.],
+        [library::ACTION_W, library::ACTION_H],
         toolbar,
         false,
         "更多",
@@ -2127,7 +2127,7 @@ fn paint(
         }
     }));
     if matches!(form.get(), Form::Full { .. }) && !crate::shelf_pass::moving() {
-        if let Some(field) = gallery::header_search(&placed, query) {
+        if let Some(field) = library::header_search(&placed, query) {
             root = root.child(field);
         }
         if let Some(browse) = use_context::<gallery::Browse>().filter(|b| b.tools.get()) {

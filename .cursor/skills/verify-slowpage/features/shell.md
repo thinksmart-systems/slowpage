@@ -5,12 +5,12 @@ Use [the approved native window](../../../../docs/design/shell/spec.md) and the 
 ## Home
 
 - Launch with no books. Confirm that the mark and wordmark stay centered above the black circular arrow. Hover the label and the arrow separately. Both reveal a single glass track. One click slides the arrow to the right and opens one picker. Check dismissal, keyboard focus and reduced motion.
-- Apple Books import stays at the upper right. Denied access should offer a localized recovery action without moving the brand. Retry with a readable fixture and check that the error clears.
+- Apple Books import stays at the upper right. Denied access should offer a localized recovery action without moving the brand. Switch to Library and check the same top-right position. Confirm **打开系统设置** opens **文件与文件夹** without changing settings. Make the isolated fixture readable and return to Slowpage. Check that the notice clears and books appear without another press. Repeat after closing the notice and confirm there is no automatic retry.
 
 ## Library
 
 - `shell-sidebar` checks that no Library sidebar appears on first visit or after import. `shell-sidebar-toggle` checks dismissal of **更多** with Escape. These names preserve reporting history.
-- Check that **更多** opens notes, settings, source controls and optional chat. Choosing a filter closes the menu and keeps the filter. Clear a search at minimum width. Switch among original covers, jackets and the text index without losing order or duplicating books.
+- Check that **更多** opens notes, settings, source controls and optional chat. Choosing a filter closes the menu and keeps the filter. Hover a source and an index row. The number and arrow stay aligned with the rules, with space on both ends of the highlight. At minimum width, expand search in the toolbar, clear a query and close search with Escape. Switch among original covers, jackets and the text index without losing order or duplicating books.
 - `shell-form-fixture` checks a seeded conversation and twelve books in order. The white Library fills its available width. Chat occupies 320 points when requested and space permits.
 - `shell-form-parity` compares the Library with `docs/design/shell/window-04-library.png`. Inspect the side-by-side image and all overlays. Maximum mean deltas are 12% for toolbar and header, 28% for the gutter, 42% for covers and 18% for captions.
 - `shell-fonts`, `shell-shelf-geometry` and `shell-shelf-scroll` cover typography, the raised count, adaptive cover widths, equal 30-point gaps, captions, and access to the last title.

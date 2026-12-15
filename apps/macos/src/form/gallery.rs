@@ -70,7 +70,10 @@ pub(crate) fn search_action() -> impl Fn() {
     }
 }
 
-pub(crate) fn dismiss_action(query: Signal<String>) -> impl Fn() -> bool + Copy {
+pub(crate) fn dismiss_action(
+    query: Signal<String>,
+    catalog: Signal<spike_library::Catalog>,
+) -> impl Fn() -> bool + Copy {
     let browse = use_context::<Browse>().expect("library installed");
     let home = use_context::<home::Home>().expect("home installed");
     let next = use_context::<next::Next>();
@@ -78,9 +81,6 @@ pub(crate) fn dismiss_action(query: Signal<String>) -> impl Fn() -> bool + Copy 
         if let Some(nav) = next.filter(|nav| nav.active.get_untracked()) {
             nav.close();
             return true;
-        }
-        if home.shown.get_untracked() {
-            return false;
         }
         for (open, search) in [
             (browse.tools, false),
@@ -95,33 +95,19 @@ pub(crate) fn dismiss_action(query: Signal<String>) -> impl Fn() -> bool + Copy 
                 return true;
             }
         }
+        if !home.pending.get_untracked()
+            && !home.dismissed.get_untracked()
+            && catalog.with_untracked(|c| c.notice().is_some())
+        {
+            home.dismissed.set(true);
+            return true;
+        }
         false
     }
 }
 
 pub(super) fn standalone(placed: &Placement) -> bool {
     placed.sidebar.is_none() && placed.chat.is_none() && placed.face != CardFace::Page
-}
-
-pub(super) fn header_search(placed: &Placement, query: Signal<String>) -> Option<AnyElement> {
-    let home = use_context::<home::Home>()?;
-    if !home.focus_search.get() && query.get_untracked().is_empty() {
-        return None;
-    }
-    let CardBox::Placed { rect, .. } = placed.card;
-    let pad = t::shelf_pad(rect.w as f32);
-    let width = (t::card_content_width(rect.w as f32) - 120.).clamp(140., 228.);
-    Some(
-        view()
-            .absolute()
-            .top(px(rect.y as f32
-                + t::TOOLBAR_H
-                + if rect.h < 640. { 0. } else { 10. }))
-            .left(px((rect.x + rect.w) as f32 - pad - width))
-            .w(px(width))
-            .child(search_field(query))
-            .into_element(),
-    )
 }
 
 const ORDER: &[(&str, &str)] = &[("recent", "最近"), ("title", "书名"), ("author", "作者")];
@@ -447,8 +433,11 @@ pub(super) fn index_row(
     detail: Option<&str>,
     wide: bool,
 ) -> AnyElement {
+    // Give hover and keyboard focus room beyond the printed column edges.
+    let bleed = if wide { 16. } else { 12. };
     let mut row = item
-        .w_full()
+        .mx(px(-bleed))
+        .px(px(bleed))
         .h(px(ROW_H))
         .flex()
         .flex_row()
@@ -511,8 +500,8 @@ pub(super) fn index_row(
     .child(
         view()
             .absolute()
-            .left(px(0.))
-            .right(px(0.))
+            .left(px(bleed))
+            .right(px(bleed))
             .bottom(px(0.))
             .h(px(1.))
             .bg(wash(0.17)),
@@ -693,7 +682,12 @@ fn shortcuts_dismiss_only_the_frontmost_library_control() {
     let (mut harness, (search, dismiss, browse, home, nav, query)) =
         AgentCoreHarness::mount_with(|| {
             let query = signal(String::new());
-            home::install(signal((0, String::new())), signal(false), signal(launch()));
+            home::install(
+                signal((0, String::new())),
+                signal(false),
+                signal(false),
+                signal(launch()),
+            );
             next::install(signal(Vec::new()));
             install(signal(SelectId::AllBooks), query);
             let home = use_context::<home::Home>().unwrap();
@@ -703,7 +697,7 @@ fn shortcuts_dismiss_only_the_frontmost_library_control() {
                 view(),
                 (
                     search_action(),
-                    dismiss_action(query),
+                    dismiss_action(query, signal(spike_library::Catalog::streaming(Vec::new()))),
                     browse,
                     home,
                     nav,

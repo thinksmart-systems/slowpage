@@ -171,7 +171,11 @@ impl Catalog {
         }
         self.books.append(&mut incoming.books);
         sort_by_id(&mut self.books);
-        self.notice = incoming.notice;
+        self.notice = if self.books.is_empty() && incoming.settled {
+            Some(Notice::Empty)
+        } else {
+            incoming.notice
+        };
         self.settled = incoming.settled;
         self
     }
@@ -219,8 +223,7 @@ impl Catalog {
         self.settled
     }
 
-    #[cfg(test)]
-    pub(crate) fn notice(&self) -> Option<Notice> {
+    pub fn notice(&self) -> Option<Notice> {
         self.notice
     }
 
@@ -655,7 +658,8 @@ pub(crate) enum Unreadable {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Notice {
+pub enum Notice {
+    Empty,
     PermissionDenied,
     NoLibrary,
     CopyFailed,
@@ -666,6 +670,7 @@ pub(crate) enum Notice {
 impl Notice {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Empty => "No books in this library",
             Self::PermissionDenied => "Library access is off",
             Self::NoLibrary => "No library",
             Self::CopyFailed => "Library copy failed",

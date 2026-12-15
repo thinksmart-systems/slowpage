@@ -28,11 +28,10 @@ impl AppleBooks {
         let home = crate::home_dir(&self.scope).ok_or(Notice::NoLibrary)?;
         let library_dir =
             home.join("Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary");
-        let mut roots = vec![
+        let roots = vec![
             home.join("Library/Mobile Documents/iCloud~com~apple~iBooks/Documents"),
             home.join("Library/Containers/com.apple.BKAgentService/Data/Documents/iBooks/Books"),
         ];
-        roots.retain(|path| path.is_dir() || path.parent().is_some());
         Ok((library_dir, roots))
     }
 
@@ -120,9 +119,7 @@ impl Cursor {
     pub(crate) fn open(scope: &Scope) -> Result<Self, Notice> {
         let books = AppleBooks::new(scope.clone());
         let (library_dir, book_roots) = books.layout()?;
-        if !library_dir.is_dir() {
-            return Err(Notice::NoLibrary);
-        }
+        // read_dir distinguishes denied access from a missing library. is_dir hides both.
         let sqlite_path = AppleBooks::pick_sqlite(&library_dir)?;
         let snap = snapshot(&sqlite_path, &scope.support)?;
         let conn = snap.connection();

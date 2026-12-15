@@ -97,6 +97,9 @@ impl Catalog {
         for path in paths {
             if path.is_absolute() && known.insert(path.clone()) {
                 if let Some(book) = local(&path, support, &source, &[]) {
+                    if book.open_command().is_some() {
+                        self.notice = None;
+                    }
                     self.books.push(book);
                 }
             }
@@ -139,6 +142,24 @@ mod tests {
         assert_eq!(web.spine.len(), 6);
         assert!(web.spine[4].ends_with("/discovery.xhtml"));
         assert!(web.spine[5].ends_with("/chapter-6.xhtml"));
+    }
+
+    #[test]
+    fn a_readable_file_clears_an_import_error_but_a_missing_one_does_not() {
+        use crate::{Catalog, Notice, SourceName};
+        let dir = tempfile::tempdir().expect("folder");
+        let empty = || Catalog::from_parts(Vec::new(), None);
+        let catalog = empty().admit(SourceName::AppleBooks, empty());
+        assert_eq!(catalog.notice(), Some(Notice::Empty));
+        let denied = Catalog::from_parts(Vec::new(), Some(Notice::PermissionDenied));
+        let catalog = catalog.admit(SourceName::AppleBooks, denied);
+        let path = dir.path().join("sample.pdf");
+        let missing = catalog.include_files([path.clone()], dir.path());
+        assert_eq!(missing.notice(), Some(Notice::PermissionDenied));
+        std::fs::write(&path, include_bytes!("../fixtures/apple/Field Guide.pdf")).expect("pdf");
+        let opened = missing.include_files([path], dir.path());
+        assert_eq!(opened.notice(), None);
+        assert_eq!(opened.import_tally().ready, 1);
     }
 
     #[test]

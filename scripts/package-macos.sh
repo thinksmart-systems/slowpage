@@ -144,6 +144,8 @@ cat > "$plist" << EOF
   <string>${build_number}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
+  <key>NSAppDataUsageDescription</key>
+  <string>Slowpage needs to read your Apple Books library and local book files to import them. It does not change the originals.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>CFBundleDocumentTypes</key>
@@ -213,6 +215,7 @@ EOF
 lproj="$app/Contents/Resources/zh-Hans.lproj"
 mkdir -p "$lproj"
 printf '%s\n' 'CFBundleName = "慢卷";' 'CFBundleDisplayName = "慢卷";' \
+  'NSAppDataUsageDescription = "慢卷需要读取 Apple Books 书库和本机书籍文件以导入图书。原文件不会被修改。";' \
   | iconv -f UTF-8 -t UTF-16 > "$lproj/InfoPlist.strings"
 
 echo "check reader bundle"

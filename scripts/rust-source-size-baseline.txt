@@ -13,5 +13,5 @@ apps/macos/src/web.rs 1801
 crates/superreader-typeset/src/compose.rs 2205
 spikes/library/src/column.rs 2255
 spikes/library/src/margin.rs 3626
-spikes/library/src/tests.rs 1492
+spikes/library/src/tests.rs 1486
 spikes/pdf/src/lib.rs 2062

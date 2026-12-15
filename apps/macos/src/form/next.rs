@@ -55,10 +55,28 @@ pub(super) fn entry(path: String) -> AnyElement {
     let Some(next) = use_context::<Next>() else {
         return view().into_element();
     };
-    home::button("下一本", false, move || {
-        next.source.set(path.clone());
-        next.active.set(true);
-    })
+    view()
+        .h(px(crate::tokens::SEG_BTN_H))
+        .px(px(10.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(crate::tokens::SEG_BTN_RADIUS))
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label("下一本")
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .hover(|s| s.bg(wash(0.06)))
+        .active(|s| s.opacity(0.55))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
+        .child(text("下一本").text_size(px(13.)).text_color(ink()))
+        .on_press(move || {
+            next.source.set(path.clone());
+            next.active.set(true);
+        })
+        .into_element()
 }
 
 impl Next {

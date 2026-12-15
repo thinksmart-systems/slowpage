@@ -2,11 +2,30 @@
 use super::*;
 use crate::reading::{step_chrome, ChromeFade, ChromeSample};
 
+// Both reading modes share one glass capsule.
+pub(super) fn sync_contents_background(window: &NSWindow) {
+    if shell_on() {
+        crate::material::dismiss_plate(window, "slowpage.plate.contents");
+    } else {
+        crate::material::sync_anchor_plate(
+            window,
+            CONTENTS_ID,
+            "slowpage.plate.contents",
+            crate::material::Slot::Contents,
+        );
+    }
+}
+
 pub(super) fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
     let now = Instant::now();
     // AppKit can apply a new frame inside sync, before the next layout callback.
     let size = window.frame().size;
-    let key = crate::stage::shell_publish_key(size.width, size.height, rt.bar_w.get(), false);
+    let key = crate::stage::shell_publish_key(
+        size.width,
+        size.height,
+        crate::tokens::leading_edge(window.styleMask().contains(NSWindowStyleMask::FullScreen)),
+        false,
+    );
     if crate::stage::publish_key_effect(rt.fade_frame.replace(key), key).resize {
         rt.chrome_gen.set(rt.chrome_gen.get().wrapping_add(1));
         rt.chrome_tick.set(None);
@@ -18,7 +37,10 @@ pub(super) fn reading_chrome_alpha(window: &NSWindow, rt: &Runtime) -> f64 {
     let dt = u32::try_from(elapsed).unwrap_or(u32::MAX);
     let sample = crate::reading::ChromeSample {
         generation: rt.chrome_gen.get(),
-        pointer_at_top: near_top(window),
+        // The inspector keeps its toolbar in place, as in the browser reader.
+        pointer_at_top: !crate::form::immersive_on()
+            || crate::form::floating::pinned()
+            || near_top(window),
         focused: window.isKeyWindow(),
         dt_ms: dt,
         cut: rt.chrome_cut.replace(false),

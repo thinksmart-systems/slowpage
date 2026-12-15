@@ -305,6 +305,7 @@ mod tests {
         std::fs::write(&epub, b"PK\x03\x04sample-epub").unwrap();
         std::fs::write(&pdf, b"%PDF-1.7\n").unwrap();
         let lib = form::LibraryIn {
+            jackets: false,
             empty: false,
             book_count: 2,
             counts: form::LibraryCounts {
@@ -323,6 +324,7 @@ mod tests {
                     title: "Pride and Prejudice".to_string(),
                     author: "Jane Austen".to_string(),
                     cover: None,
+                    dimensions: None,
                     open_path: Some(epub.display().to_string()),
                     pdf: false,
                     percent: Some(37),
@@ -337,6 +339,7 @@ mod tests {
                     title: "Field Guide".to_string(),
                     author: "M. Editor".to_string(),
                     cover: None,
+                    dimensions: None,
                     open_path: Some(pdf.display().to_string()),
                     pdf: true,
                     percent: None,

@@ -21,7 +21,7 @@ impl AppleBooks {
         Self { scope }
     }
 
-    fn layout(&self) -> Result<(PathBuf, Vec<PathBuf>), Notice> {
+    pub(crate) fn layout(&self) -> Result<(PathBuf, Vec<PathBuf>), Notice> {
         if let Some(root) = &self.scope.override_root {
             return Ok((root.clone(), vec![root.clone()]));
         }
@@ -35,7 +35,7 @@ impl AppleBooks {
         Ok((library_dir, roots))
     }
 
-    fn pick_sqlite(dir: &Path) -> Result<PathBuf, Notice> {
+    pub(crate) fn pick_sqlite(dir: &Path) -> Result<PathBuf, Notice> {
         let mut matches: Vec<PathBuf> = fs::read_dir(dir)
             .map_err(|err| {
                 if err.kind() == std::io::ErrorKind::PermissionDenied {
@@ -188,7 +188,7 @@ impl Cursor {
         } else {
             raw.title
         };
-        let author = raw.author.filter(|value| !value.is_empty());
+        let author = raw.author.filter(|value| super::known_author(value));
         let id = BookId::apple(&raw.asset_id);
         if raw
             .store_id
@@ -310,10 +310,10 @@ impl Cursor {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CloudFile {
-    path: PathBuf,
-    roots: Vec<PathBuf>,
+    pub(super) path: PathBuf,
+    pub(super) roots: Vec<PathBuf>,
 }
 
 impl Book {

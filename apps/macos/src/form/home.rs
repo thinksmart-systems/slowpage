@@ -11,23 +11,16 @@ pub(crate) struct Home {
     visited: Signal<bool>,
     pub focus_search: Signal<bool>,
     arrival: Signal<(u64, String)>,
-    pub(super) pending: Signal<bool>,
     pub(super) dismissed: Signal<bool>,
 }
 
-pub(crate) fn install(
-    arrival: Signal<(u64, String)>,
-    pending: Signal<bool>,
-    dismissed: Signal<bool>,
-    form: Signal<Form>,
-) {
+pub(crate) fn install(arrival: Signal<(u64, String)>, dismissed: Signal<bool>, form: Signal<Form>) {
     provide_context(Home {
         dismissed,
         form,
         visited: signal(false),
         focus_search: signal(false),
         arrival,
-        pending,
         shown: signal(std::env::var("SUPERREADER_FORM_FIXTURE").as_deref() != Ok("1")),
         pick: signal(String::new()),
     });
@@ -153,33 +146,24 @@ fn header(
         .flex_row()
         .items_center()
         .pt(px(chrome.top.max(0.)))
-        .pl(px(layout.toggle_x + 12.))
-        .pr(px(14.));
+        .window_drag(true)
+        .pl(px(layout.toggle_x))
+        .pr(px(library::TRAILING));
     if stocked && (w - masthead::WIDTH) * 0.5 > layout.toggle_x + 138. {
         bar = bar.child(masthead::brand(19.));
     }
     bar = bar.child(view().flex_1());
     if let Some(path) = source {
-        bar = bar
-            .child(
-                view()
-                    .size(px(32.))
-                    .rounded(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .accessible(true)
-                    .role(AccessibilityRole::Button)
-                    .label("搜索书库")
-                    .focusable(true)
-                    .focus_visible(masthead::focus_ring)
-                    .tooltip(text("搜索书库  ⌘F"))
-                    .hover(|s| s.bg(wash(0.06)))
-                    .active(|s| s.opacity(0.6))
-                    .on_press(move || home.browse(true, true))
-                    .child(glyph_box("search", false, 17., Some("121211"))),
-            )
-            .child(next::entry(path));
+        bar = bar.child(
+            masthead::pill("slowpage.anchor.tools")
+                .child(library::tool(
+                    "搜索书库",
+                    false,
+                    glyph_box("search", false, 17., None),
+                    move || home.browse(true, true),
+                ))
+                .child(next::entry(path)),
+        );
     }
     bar.child(masthead::switcher(
         w * 0.5,
@@ -302,7 +286,6 @@ fn open_arrow(home: Home) -> AnyElement {
 }
 
 fn import_corner(
-    home: Home,
     chrome: crate::tokens::ChromeIn,
     peer: impl Fn(Peer) + Clone + 'static,
 ) -> AnyElement {
@@ -314,7 +297,7 @@ fn import_corner(
         .flex_col()
         .items_end()
         .gap(px(8.));
-    if home.pending.get() {
+    if crate::sources::importing() {
         return corner.into_element();
     }
     corner = corner.child(button("从 Apple Books 导入", false, move || {
@@ -391,13 +374,20 @@ fn first_visit(
                     .label(book.title.clone())
                     .focusable(true)
                     .focus_visible(masthead::focus_ring)
-                    .tooltip(text(book.title.clone()))
+                    .tooltip(hint(book.title.clone()))
                     .hover(|style| style.opacity(0.88))
                     .transition_opacity()
                     .duration(masthead::feedback_ms())
                     .active(|style| style.opacity(0.65))
                     .on_press(move || press(path.clone(), CoverFrom::Home))
-                    .child(cover_art(book, cover, cover * 1.5))
+                    .child(
+                        view()
+                            .h(px(cover * 1.5))
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .child(cover_art(book, cover, cover * 1.5)),
+                    )
                     .child(
                         view()
                             .w_full()
@@ -431,11 +421,15 @@ fn first_visit(
                 .flex()
                 .items_center()
                 .justify_center()
-                .pb(px(if small && home.pending.get() { 0. } else { 40. }))
+                .pb(px(if small && crate::sources::importing() {
+                    0.
+                } else {
+                    40.
+                }))
                 .child(body),
         );
     if empty {
-        screen = screen.child(import_corner(home, chrome, peer.clone()));
+        screen = screen.child(import_corner(chrome, peer.clone()));
     }
     if let Some(panel) = library::import_feedback(library, home, empty && !library.empty, peer) {
         screen = screen.child(panel);
@@ -837,11 +831,7 @@ pub(super) fn screen(
             }
             let alternative = view()
                 .w(px(measure * 0.5))
-                .tooltip(
-                    text(other.title.clone())
-                        .text_size(px(13.))
-                        .text_color(ink()),
-                )
+                .tooltip(hint(other.title.clone()))
                 .h(px(cover * 1.5 + 6.))
                 .pr(px(14.))
                 .flex()

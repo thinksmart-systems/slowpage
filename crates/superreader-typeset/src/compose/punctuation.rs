@@ -37,3 +37,13 @@ pub(super) fn ink_x(glyph: &PlacedGlyph) -> f32 {
         glyph.x
     }
 }
+
+// The trailing half-em of a CJK closing mark is spacing, even when
+// justification or hanging punctuation moves the next insertion point.
+pub(super) fn selection_advance(glyph: &PlacedGlyph) -> f32 {
+    if glyph.font.0 == 2 && is_close(glyph.ch) && !is_ambiguous_quote(glyph.ch) {
+        glyph.advance.min(glyph.size * 0.5 * glyph.x_scale)
+    } else {
+        glyph.advance
+    }
+}

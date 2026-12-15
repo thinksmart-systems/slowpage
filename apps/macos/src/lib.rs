@@ -108,16 +108,10 @@ pub(crate) fn next_opened_at(path: &Path) -> i64 {
 
 fn attach_pdf_covers(mut catalog: Catalog) -> Catalog {
     let support = settings::support_dir();
-    let pending = catalog.pdfs_missing_cover();
-    for (id, path) in pending {
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let Ok(png) = spike_pdf::first_page_png(&bytes) else {
-            continue;
-        };
-        catalog.attach_png(&id, &png, &support);
-    }
+    catalog.resolve_pdf_covers(&support, |path| {
+        let bytes = std::fs::read(path).ok()?;
+        spike_pdf::first_page_png(&bytes).ok()
+    });
     catalog
 }
 
@@ -254,7 +248,7 @@ fn ShellRoot() -> impl IntoElement {
     let arrival = signal((0_u64, String::new()));
     let arrival_menu = arrival.clone();
     let shell_form = signal(form::launch());
-    form::home::install(arrival, imports.pending, imports.dismissed, shell_form);
+    form::home::install(arrival, imports.dismissed, shell_form);
     let column = signal(spike_library::column::Column::default());
     effect({
         let trim_id = trim_id.clone();
@@ -341,6 +335,7 @@ fn ShellRoot() -> impl IntoElement {
     let shelf_on = signal(false);
     let margin_live = signal(spike_library::margin::LivePage::default());
     let turns = signal(form::quiet::Turns::default());
+    let writing = signal(false);
     let margin_hold = signal(spike_library::margin::Hold::default());
     let margin_fault = signal(String::new());
     let margin_note = signal(spike_library::margin::MarginInk::default());
@@ -420,6 +415,17 @@ fn ShellRoot() -> impl IntoElement {
     // Older than the leave binding, so it wins only while a field is focused.
     // It passes the key on. A new-note field still receives Escape.
     let dismiss_library = form::gallery::dismiss_action(search_query, catalog);
+    let dismiss_tools = {
+        let stage = stage.clone();
+        move || {
+            if column.get().mode == spike_library::column::Mode::Find {
+                form::floating::close_search(column, margin_note, margin_live, &stage);
+                return true;
+            }
+            shell_form.get() == form::Form::Immersive
+                && form::floating::dismiss(column, writing, margin_hold, margin_note)
+        }
+    };
     on_key_with(
         "escape",
         KeyOptions {
@@ -429,28 +435,14 @@ fn ShellRoot() -> impl IntoElement {
         },
         {
             let margin_note = margin_note.clone();
-            let column = column.clone();
-            let live = margin_live.clone();
-            let stage = stage.clone();
+            let dismiss_tools = dismiss_tools.clone();
             move |_| {
                 form::clear_find_escape();
                 if visit.get_untracked().surface == visit::Surface::Library && dismiss_library() {
                     form::hold_find_escape();
                     return;
                 }
-                if column.get().mode == spike_library::column::Mode::Find {
-                    let closed = spike_library::column::close_find(&column.get());
-                    let ink = spike_library::column::restore_after_find(
-                        &closed.column,
-                        &margin_note.get(),
-                        closed.seat.as_ref(),
-                        &live.get(),
-                    );
-                    column.set(closed.column);
-                    if ink != margin_note.get() {
-                        margin_note.set(ink);
-                    }
-                    stage.command("find-stop", serde_json::json!(null));
+                if dismiss_tools() {
                     form::hold_find_escape();
                     return;
                 }
@@ -472,8 +464,7 @@ fn ShellRoot() -> impl IntoElement {
             {
                 return;
             }
-            if shell_form.get() == form::Form::Immersive && margin_hold.get().selected.is_some() {
-                margin_hold.update(|h| h.selected = None);
+            if dismiss_tools() {
                 return;
             }
             apply_leave(
@@ -518,12 +509,7 @@ fn ShellRoot() -> impl IntoElement {
                 search_library();
                 return;
             }
-            let (next, ink) =
-                spike_library::column::enter_find(&column.get(), &note.get(), &live.get());
-            column.set(next);
-            if ink != note.get() {
-                note.set(ink);
-            }
+            form::floating::open_search(column, note, live, &stage);
             if !form::immersive_on() {
                 let opened = form::show_reading_margin(form.get());
                 if opened != form.get() {
@@ -804,7 +790,14 @@ fn ShellRoot() -> impl IntoElement {
             {
                 move || {
                     if shell_on {
-                        return form::quiet::book_title(title, title_opacity, shell_chrome);
+                        return form::quiet::book_title(
+                            column,
+                            title,
+                            title_opacity,
+                            shell_chrome,
+                            shell_form,
+                            shell_window,
+                        );
                     }
                     view()
                         .h(px(44.0))
@@ -972,7 +965,14 @@ fn ShellRoot() -> impl IntoElement {
                                     page_h: event.data["margin_ph"].as_f64().unwrap_or(0.0),
                                     moving: event.data["margin_moving"].as_bool().unwrap_or(false),
                                 };
-                                if margin_live.get() != next_live {
+                                let previous = margin_live.get();
+                                if previous != next_live {
+                                    if previous.book != next_live.book
+                                        || previous.spine != next_live.spine
+                                        || previous.page != next_live.page
+                                    {
+                                        writing.set(false);
+                                    }
                                     margin_live.set(next_live.clone());
                                 }
                                 let order = event.data["margin_order"]
@@ -1254,6 +1254,7 @@ fn ShellRoot() -> impl IntoElement {
                             ease.get(),
                             live.get(),
                             hold.get(),
+                            writing.get(),
                             margin_gen.get(),
                             margin_measures.get(),
                             turns.get(),
@@ -1268,6 +1269,7 @@ fn ShellRoot() -> impl IntoElement {
                                 live.clone(),
                                 hold.clone(),
                                 margin_fault,
+                                writing,
                                 margin_note,
                                 margin_gen,
                                 margin_measures,
@@ -1296,11 +1298,7 @@ fn ShellRoot() -> impl IntoElement {
                 let visit = visit.clone();
                 move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
             },
-            {
-                let left = left.clone();
-                let right = right.clone();
-                move || form::quiet::footer(left, right, shell_form, shell_on)
-            },
+            move || form::quiet::footer(left, right, shell_form, shell_on, shell_window),
         ))
 }
 
@@ -1747,6 +1745,7 @@ mod launch_tests {
             );
 
             let library = form::LibraryIn {
+                jackets: false,
                 empty: true,
                 book_count: 0,
                 counts: form::LibraryCounts {

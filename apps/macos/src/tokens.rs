@@ -118,6 +118,18 @@ pub const TOOL_GAP: f32 = 5.0;
 pub const TOOL_RADIUS: f32 = 7.0;
 pub const SEG_PAD: f32 = 3.0;
 pub const SEG_RADIUS: f32 = 16.0;
+/// Keep the traffic-light reservation across fades. Full screen uses the
+/// same outer gutter as the trailing controls, without a second set of lights.
+pub const TRAFFIC_INSET: f64 = 17.;
+pub const READER_CELL: f32 = SEG_PAD + SEG_BTN_W;
+pub fn leading_edge(fullscreen: bool) -> f64 {
+    if fullscreen {
+        16.
+    } else {
+        2. * TRAFFIC_INSET + 2. * 23. + 14.
+    }
+}
+
 pub const SEG_BTN_W: f32 = 32.0;
 pub const SEG_BTN_H: f32 = 26.0;
 pub const SEG_BTN_RADIUS: f32 = 13.0;
@@ -250,7 +262,7 @@ pub fn lights_shown(buttons: &[LightBox], window_w: f32, window_h: f32) -> bool 
     })
 }
 
-/// What the shell row needs from the live window. `bar` is the measured light span.
+/// `bar` reserves the leading controls independently of their transient alpha.
 /// `top` is the content view's distance below the window top.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChromeIn {

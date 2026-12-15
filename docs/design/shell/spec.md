@@ -14,21 +14,21 @@ The Library fills the available window with white paper. The heading has a raise
 
 ## Reading
 
-![Region sketch, page and panel](sketch-page-panel.png)
+### December 15 · contextual reading tools (concept 2)
 
-`sketch-page-panel.png` shows the reading form's regions. The middle is the page. The right column is the place for the annotation margin. The sketch does not approve what goes inside that column.
+Carry the white paper from Library across the entire reading window, including the running head and folio. Keep the 6 point inset inside the page fit when the tools are open. Remove the gray surround, shadow and visible card edge. Immersive reading uses the full page area. Neither mode resizes the window to the book.
 
-![Region sketch, page only](sketch-page.png)
+The title and tabular folio share the page axis. A long title truncates between the controls. The chapter remainder appears on approach. Leave the paper above the folio unruled. For live EPUBs, center the text within the trim and cap line length at 530 points. Printed layouts and PDF page geometry remain independent.
 
-`sketch-page.png` shows immersive reading. The card meets the window edges.
+Keep the page, running head and folio fixed while switching between notes, bookmarks and search. Group Back and Contents together on the left. Put the three tools together on the right. Keep the controls visible while a tool is open. Place the editor beside the selected line, or above or below it when the margin is narrow. Show the current match, count and navigation in a compact search bar. When the right margin is too narrow, replace the tools in the title row with the search bar. Keep Back and Contents available and restore the title when search closes. Offer snippets from the magnifier. Escape dismisses the active tool before leaving immersive reading.
 
-In Page and panel the reading page is a white card with a 12 point radius, a 6 point inset and a soft shadow. The base uses light gray macOS vibrancy. The annotation margin shares that base.
+Keep Back and Contents in adjacent 35 × 32 point targets on the 24 point title axis. Start the pair 94 points from the window edge, including while the lights fade. In full screen, leave the standard buttons in the system title bar and use the same 16 point inset as the trailing tools. Window zoom and live resize keep the windowed inset. The expanded notebook adds the sidebar toggle to the right of the pair without moving either button.
 
-Immersive reading sets the inset to 0 and the corner radius to 0. The card meets every window edge. The gray field is not visible, including at the corners. Immersive reading draws no shadow.
+Use one orange marker in the margin. Align its center with the note heading when the editor fits beside it. Give the heading and text the same leading edge. Center highlights on the type body and keep the interline space clear.
 
-The page, when a book is open, is the existing reader inside the card. The 6 point inset is the gap between the card and the base. The shell window stays the three-form window. S3 does not resize that window to the page ratio.
+For icons, show a short action and its available shortcut in a single contrasting tooltip after the pointer rests. Keep it outside the control group and away from the window edge. Leave explicit text actions alone. Reveal a truncated title in one place, with no nested hints.
 
-The page box keeps its trim, the footer on the text measure, and the absence of a divider above the footer. The 52 point side mats, the 48 point top mat, and the 88 percent window fit belong to the 2026-11-04 window, recorded in `docs/prototypes/window-chrome/README.md`. They are not the card inset.
+In the explicitly expanded notebook, a single hairline divides the page from its notes. Use the Library index hierarchy at a smaller scale for notes, bookmarks and search. Place the count beside the heading, number entries in reading order and reserve orange for the active connection to the text. Position notes from the same fitted page as the renderer, below the running head. Keep the composer at the foot of the margin. On narrow windows the tools cover the trailing edge and can be dismissed without repaginating the book.
 
 ## Forms
 

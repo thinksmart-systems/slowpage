@@ -3,6 +3,8 @@
 #![deny(clippy::unwrap_used)]
 
 mod apple;
+mod cache;
+pub use cache::SourceCache;
 mod calibre;
 #[cfg_attr(not(test), expect(dead_code))]
 mod calibre_schema;
@@ -218,6 +220,14 @@ impl Catalog {
         true
     }
 
+    pub fn discard_stream(mut self, source: &SourceName) -> Self {
+        if !self.settled {
+            self.books.retain(|book| &book.source != source);
+            self.settled = true;
+        }
+        self
+    }
+
     /// Rows seen so far. The quiet result line waits until `settled`.
     pub fn streaming(mut books: Vec<Book>) -> Self {
         sort_by_id(&mut books);
@@ -279,7 +289,7 @@ pub struct ImportTally {
 }
 
 /// Where a book was imported from. A folder's label is the path the reader chose.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum SourceName {
     AppleBooks,
     Calibre,
@@ -297,7 +307,7 @@ impl SourceName {
 }
 
 /// Opaque lookup key. Callers do not parse the inner string.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BookId(String);
 
 impl BookId {
@@ -316,7 +326,7 @@ impl BookId {
 }
 
 /// Absolute path the stage may open. Ready variants are the only holders.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct BookPath(PathBuf);
 
 impl BookPath {
@@ -330,16 +340,27 @@ impl BookPath {
 }
 
 /// Cover copied under the support directory. Distinct from `BookPath`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoverFile(PathBuf);
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CoverFile(PathBuf, Option<(u32, u32)>);
 
 impl CoverFile {
+    fn read(path: PathBuf) -> Self {
+        let dimensions = imagesize::size(&path)
+            .ok()
+            .map(|s| (s.width as u32, s.height as u32));
+        Self(path, dimensions)
+    }
+
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        self.1
+    }
+
     pub fn as_path(&self) -> &Path {
         &self.0
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Book {
     id: BookId,
     source: SourceName,
@@ -348,6 +369,27 @@ pub struct Book {
     cover: Option<CoverFile>,
     availability: Availability,
     cloud: Option<Box<apple::CloudFile>>,
+}
+
+// Older Apple Books caches can still contain the private unknown-author marker.
+fn known_author(author: &str) -> bool {
+    let name = author
+        .trim()
+        .trim_start_matches(['\u{fffc}', '\u{fffd}', ' ']);
+    !name.is_empty() && name != "UnknownAuthor"
+}
+
+#[test]
+fn apple_author_placeholders_never_become_by_lines() {
+    for name in [
+        " ",
+        "UnknownAuthor",
+        "\u{fffc}UnknownAuthor ",
+        "\u{fffd} UnknownAuthor",
+    ] {
+        assert!(!known_author(name));
+    }
+    assert!(known_author("UnknownAuthor Press"));
 }
 
 impl Book {
@@ -383,7 +425,7 @@ impl Book {
     }
 
     pub fn author(&self) -> Option<&str> {
-        self.author.as_deref()
+        self.author.as_deref().filter(|name| known_author(name))
     }
 
     /// Path for an NSH image. None means the shelf draws a title tile.
@@ -618,7 +660,7 @@ pub(crate) fn store_cover_bytes(bytes: &[u8], support: &Path, id: &BookId) -> Op
         let _ = std::fs::remove_file(&tmp);
         return None;
     }
-    Some(CoverFile(dest))
+    Some(CoverFile::read(dest))
 }
 
 /// Copies a sibling image into `{support}/covers/` by temp file and rename.
@@ -643,7 +685,7 @@ pub(crate) fn install_cover(src: &Path, support: &Path, id: &BookId) -> Option<C
         let _ = std::fs::remove_file(&tmp);
         return None;
     }
-    Some(CoverFile(dest))
+    Some(CoverFile::read(dest))
 }
 
 mod sealed {
@@ -656,7 +698,7 @@ pub trait LibrarySource: sealed::Sealed {
 }
 
 /// Ready variants own a `BookPath`. The closed variants own none.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Availability {
     EpubFile(BookPath),
     EpubDir(BookPath),
@@ -667,7 +709,7 @@ pub(crate) enum Availability {
     Unreadable(Unreadable),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unreadable {
     Missing,
     Unsupported,

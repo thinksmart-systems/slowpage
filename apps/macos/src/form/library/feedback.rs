@@ -23,8 +23,8 @@ pub(in crate::form) fn import_feedback(
     if home.focus_search.get() {
         return None;
     }
-    if home.pending.get() {
-        return progress_panel();
+    if crate::sources::importing() {
+        return None;
     }
     if home.dismissed.get() {
         return None;
@@ -131,15 +131,32 @@ pub(in crate::form) fn import_feedback(
 
 pub(super) const PROGRESS_W: f32 = 276.;
 
+// Keep the cancel target mounted across catalog publications, including one
+// between pointer down and up. Only the meter subscribes to per-batch updates.
+pub(in crate::form) fn progress_overlay(form: Signal<Form>, query: Signal<String>) -> AnyElement {
+    let browse = use_context::<gallery::Browse>();
+    let home = use_context::<home::Home>();
+    let next = use_context::<next::Next>();
+    dynamic(move || {
+        if !crate::sources::importing()
+            || !matches!(form.get(), Form::Full { .. })
+            || !query.get().trim().is_empty()
+            || home.is_some_and(|h| h.focus_search.get())
+            || next.is_some_and(|n| n.active.get())
+            || browse.is_some_and(|b| b.tools.get() || b.sorting.get())
+        {
+            return view().absolute().into_element();
+        }
+        progress_panel().unwrap_or_else(|| view().absolute().into_element())
+    })
+    .into_element()
+}
+
 fn progress_panel() -> Option<AnyElement> {
     let activity = use_context::<crate::sources::Activity>()?;
-    let status = activity.progress.get()?;
+    let status = untracked(|| activity.progress())?;
     let title = format!("正在导入 {}", status.source);
-    let detail = match status.checked {
-        Some((n, total)) => format!("已检查 {n} / {total} 项  ·  {} 本可读", status.ready),
-        None => "正在读取书目…".to_string(),
-    };
-    let mut panel = view()
+    let panel = view()
         .absolute()
         .top(px(t::TOOLBAR_H))
         .right(px(TRAILING))
@@ -169,26 +186,38 @@ fn progress_panel() -> Option<AnyElement> {
                 )
                 .child(home::button("取消", false, move || activity.cancel())),
         )
-        .child(
-            text(detail.clone())
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .text_color(icon_ink())
-                .accessible(true)
-                .label(detail),
-        );
-    if let Some((n, total)) = status.checked.filter(|(_, total)| *total > 0) {
-        let width = (PROGRESS_W - 32.) * n.min(total) as f32 / total as f32;
-        panel = panel.child(
-            view()
-                .mt(px(4.))
-                .w_full()
-                .h(px(3.))
-                .rounded(px(1.5))
-                .bg(wash(0.10))
-                .child(view().w(px(width)).h(px(3.)).rounded(px(1.5)).bg(ink())),
-        );
-    }
+        .child(dynamic(move || {
+            let Some(status) = activity.progress() else {
+                return view();
+            };
+            let detail = match status.checked {
+                Some((n, total)) => {
+                    format!("已检查 {n} / {total} 项  ·  识别到 {} 本", status.ready)
+                }
+                None => "正在读取书目…".to_string(),
+            };
+            let mut meter = view().flex().flex_col().gap(px(6.)).child(
+                text(detail.clone())
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(icon_ink())
+                    .accessible(true)
+                    .label(detail),
+            );
+            if let Some((n, total)) = status.checked.filter(|(_, total)| *total > 0) {
+                let width = (PROGRESS_W - 32.) * n.min(total) as f32 / total as f32;
+                meter = meter.child(
+                    view()
+                        .mt(px(4.))
+                        .w_full()
+                        .h(px(3.))
+                        .rounded(px(1.5))
+                        .bg(wash(0.10))
+                        .child(view().w(px(width)).h(px(3.)).rounded(px(1.5)).bg(ink())),
+                );
+            }
+            meter
+        }));
     Some(panel.into_element())
 }
 

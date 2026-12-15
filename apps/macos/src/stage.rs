@@ -1,6 +1,7 @@
 mod chapter;
 mod excerpt;
 mod pdf_position;
+mod typeset_paint;
 pub(crate) use pdf_position::pdf_index_at;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -337,8 +338,8 @@ define_class!(
         fn mouse_dragged(&self, event: &NSEvent) {
             let point = point_in(self, event);
             let bounds: NSRect = unsafe { msg_send![self, bounds] };
-            if let Some((start, _)) = self.ivars().state.borrow().drag {
-                let mut state = self.ivars().state.borrow_mut();
+            let mut state = self.ivars().state.borrow_mut();
+            if let Some((start, _)) = state.drag {
                 state.drag = Some((start, point));
                 if state.fits_card()
                     && state.mode == Mode::Pdfium
@@ -637,7 +638,11 @@ impl State {
         let Some(ctx) = current_context() else {
             return;
         };
-        let fill = crate::material::stage_fill_now();
+        let fill = if self.fits_card() && !crate::visit::on_library() {
+            crate::material::Fill::Paper
+        } else {
+            crate::material::stage_fill_now()
+        };
         let ns: &NSView = unsafe { &*std::ptr::from_ref(view).cast::<NSView>() };
         crate::material::note_layer(ns, matches!(fill, crate::material::Fill::Clear));
         match fill {
@@ -697,6 +702,7 @@ impl State {
         let body = json!({
             "window_title": window.title().to_string(),
             "mode": mode,
+            "typeset_pixels":self.typeset.as_ref().and_then(|s|s.pixels()),
             "path": self.book_path,
             "page": page,
             "pages": pages,
@@ -768,7 +774,7 @@ impl State {
         if self.fits_card() {
             self.note_card();
             let pump = self.finish_pdf_motion();
-            self.draw_card_pdf(&ctx, bounds);
+            self.draw_card_pdf(&ctx);
             if pump {
                 schedule_chrome_pump(view, 0.016);
             }
@@ -1239,6 +1245,7 @@ impl State {
                 }
                 self.publish();
             }
+            "notes-changed" => self.publish(),
             "immersive" => self.release_for_ease(),
             "sidebar" => {
                 self.placed = None;
@@ -2135,20 +2142,10 @@ impl State {
         }
     }
 
-    fn draw_card_pdf(&mut self, ctx: &CGContext, bounds: NSRect) {
-        let _ = bounds;
-        let shown = self.presented_at(0.0, 0.0);
+    fn draw_card_pdf(&mut self, ctx: &CGContext) {
+        let shown = self.presented_at(0., 0.);
         let card = shown.card;
         let page = shown.page;
-        fill_card(
-            ctx,
-            card.x,
-            card.y,
-            card.w,
-            card.h,
-            shown.radius,
-            shown.shadow,
-        );
         let count = self.pdf.as_ref().map(|pdf| pdf.sizes.len()).unwrap_or(0);
         if count == 0 {
             return;
@@ -2736,144 +2733,6 @@ impl State {
             crate::web::show_swipe_target(self.web.clone());
         } else {
             crate::web::show_swipe_target(None);
-        }
-    }
-
-    fn draw_typeset(&mut self, view: &StageView) {
-        if self
-            .shown_at
-            .map(|at| at.elapsed().as_millis() < 2200)
-            .unwrap_or(true)
-        {
-            schedule_chrome_pump(view, 0.016);
-        }
-        if let Some(frame) = self.typeset_raster_frame() {
-            self.note_typeset_card(frame.w, frame.h);
-        }
-        self.reflow_typeset();
-        let Some(frame) = self.typeset_raster_frame() else {
-            return;
-        };
-        let fitted = crate::chrome::FittedPage {
-            x: frame.x,
-            y: frame.y,
-            w: frame.w,
-            h: frame.h,
-        };
-        let (kx, ky, kw, kh) = fitted.key();
-        self.placed = Some((kx, ky, kw, kh, self.trim_id.clone()));
-        let paint = self.pump_typeset_motion(frame.w);
-        let Some(ctx) = current_context() else {
-            return;
-        };
-        let ctx = &*ctx;
-        match paint {
-            TypesetPaint::Rest => {
-                let preview = self.typeset_preview(frame);
-                let image = {
-                    let Some(session) = self.typeset.as_mut() else {
-                        return;
-                    };
-                    session.marked(preview)
-                };
-                let Some(image) = image else {
-                    return;
-                };
-                self.blit_typeset(ctx, &image, frame.x, frame.y, frame.w, frame.h, None);
-            }
-            TypesetPaint::Ease(shift) => {
-                let page = self
-                    .typeset
-                    .as_ref()
-                    .map(|session| session.page())
-                    .unwrap_or(0);
-                let image = self
-                    .typeset
-                    .as_mut()
-                    .and_then(|session| session.image(page));
-                if let Some(image) = image {
-                    self.blit_typeset(
-                        ctx,
-                        &image,
-                        frame.x + shift,
-                        frame.y,
-                        frame.w,
-                        frame.h,
-                        Some(frame),
-                    );
-                }
-            }
-            TypesetPaint::Slide {
-                from,
-                to,
-                shift,
-                forward,
-            } => {
-                let (departing, incoming) = {
-                    let Some(session) = self.typeset.as_mut() else {
-                        return;
-                    };
-                    (session.image(from as u32), session.image(to as u32))
-                };
-                let step = if forward { frame.w } else { -frame.w };
-                if let Some(image) = departing {
-                    self.blit_typeset(
-                        ctx,
-                        &image,
-                        frame.x - shift,
-                        frame.y,
-                        frame.w,
-                        frame.h,
-                        Some(frame),
-                    );
-                }
-                if let Some(image) = incoming {
-                    self.blit_typeset(
-                        ctx,
-                        &image,
-                        frame.x - shift + step,
-                        frame.y,
-                        frame.w,
-                        frame.h,
-                        Some(frame),
-                    );
-                }
-            }
-        }
-        if self.typeset_motion.is_some() || self.typeset_glide.is_some() {
-            schedule_chrome_pump(view, 0.016);
-        }
-    }
-
-    fn blit_typeset(
-        &self,
-        ctx: &CGContext,
-        image: &superreader_typeset::PageRaster,
-        x: f64,
-        y: f64,
-        w: f64,
-        h: f64,
-        clip: Option<crate::typeset_page::PageFrame>,
-    ) {
-        let bytes = bitmap::flip_rows(image.width, &image.rgba);
-        let Some(cg) = bitmap::rgba_image(image.width, image.height, bytes, true) else {
-            return;
-        };
-        let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
-        unsafe {
-            CGContext::save_g_state(Some(ctx));
-            if let Some(frame) = clip {
-                CGContext::clip_to_rect(
-                    Some(ctx),
-                    objc2_core_foundation::CGRect::new(
-                        objc2_core_foundation::CGPoint::new(frame.x, frame.y),
-                        objc2_core_foundation::CGSize::new(frame.w, frame.h),
-                    ),
-                );
-            }
-            CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
-            CGContext::draw_image(Some(ctx), rect, Some(&cg));
-            CGContext::restore_g_state(Some(ctx));
         }
     }
 
@@ -3652,7 +3511,7 @@ impl State {
             "empty": self.mode == Mode::Empty,
             "stage_w": if self.shell_w > 2.0 { self.shell_w } else { self.stage_w },
             "stage_h": if self.shell_h > 2.0 { self.shell_h } else { self.stage_h },
-            "bar_w": self.chrome.bar_w.get(),
+            "bar_w": crate::tokens::leading_edge(self.chrome.full.get()),
             "lights_visible": self.chrome.lights_visible.get(),
             "content_top": self.chrome.content_top.get(),
         });
@@ -4297,7 +4156,12 @@ impl State {
     }
 
     fn reflow_typeset(&mut self) {
-        if self.typeset_motion.is_some() || self.typeset_drag != 0.0 || self.typeset_glide.is_some()
+        // The hidden stage can be resized to the shelf while leaving the book.
+        // Its temporary bounds must never change the saved reading position.
+        if crate::visit::on_library()
+            || self.typeset_motion.is_some()
+            || self.typeset_drag != 0.0
+            || self.typeset_glide.is_some()
         {
             return;
         }
@@ -4321,9 +4185,15 @@ impl State {
             };
             (session.page(), session.held(), session.href().to_string())
         };
+        let old_total = self.page_total;
         self.sync_typeset_counts();
-        if before.is_some_and(|(old_page, old_held)| old_page != page || old_held != held) {
-            let shared = self.typeset_shared(held);
+        let moved = before.is_some_and(|(old_page, old_held)| old_page != page || old_held != held);
+        if moved || old_total != self.page_total {
+            let shared = if moved {
+                self.typeset_shared(held)
+            } else {
+                self.pdf_saved_offset
+            };
             self.write_typeset_place(page.saturating_add(1), shared, &href);
             self.publish();
         }
@@ -5302,52 +5172,6 @@ fn pop_chapters(view: &StageView, titles: &[String], back: bool) {
     }
 }
 
-fn fill_card(ctx: &CGContext, x: f64, y: f64, w: f64, h: f64, radius: f64, shadow: f64) {
-    if shadow > 0.001 {
-        let spread = f64::from(crate::tokens::CARD_SPREAD);
-        let alpha = f64::from(crate::tokens::CARD_SPREAD_ALPHA) * shadow;
-        fill_round(
-            ctx,
-            x - spread,
-            y - spread,
-            w + spread * 2.0,
-            h + spread * 2.0,
-            radius + spread,
-            0.0,
-            0.0,
-            0.0,
-            alpha,
-        );
-    }
-    fill_round(ctx, x, y, w, h, radius, 1.0, 1.0, 1.0, 1.0);
-}
-
-fn fill_round(
-    ctx: &CGContext,
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
-    radius: f64,
-    red: f64,
-    green: f64,
-    blue: f64,
-    alpha: f64,
-) {
-    let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
-    unsafe {
-        CGContext::set_rgb_fill_color(Some(ctx), red, green, blue, alpha);
-        CGContext::begin_path(Some(ctx));
-        CGContext::move_to_point(Some(ctx), x + r, y);
-        CGContext::add_arc_to_point(Some(ctx), x + w, y, x + w, y + h, r);
-        CGContext::add_arc_to_point(Some(ctx), x + w, y + h, x, y + h, r);
-        CGContext::add_arc_to_point(Some(ctx), x, y + h, x, y, r);
-        CGContext::add_arc_to_point(Some(ctx), x, y, x + w, y, r);
-        CGContext::close_path(Some(ctx));
-        CGContext::fill_path(Some(ctx));
-    }
-}
-
 fn decorate_page(shown: &mut Rgba, index: usize, decoration: &PageDecoration) {
     let live = if decoration.anchor_page == Some(index as u32) {
         decoration.notes.clone()
@@ -5485,7 +5309,7 @@ fn publish_shell_if_resized(state: &Rc<RefCell<State>>, width: f64, height: f64,
         shell_publish_key(
             state.shell_w,
             state.shell_h,
-            state.chrome.bar_w.get(),
+            crate::tokens::leading_edge(state.chrome.full.get()),
             state.chrome.lights_visible.get(),
         )
     };

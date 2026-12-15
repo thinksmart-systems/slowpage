@@ -394,6 +394,7 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         .filter(|book| book.is_cloud() || book.open_command().is_some())
         .count() as u32;
     LibraryIn {
+        jackets: false,
         empty: catalog.books().is_empty(),
         book_count: ready_shown,
         counts,
@@ -515,6 +516,7 @@ fn card(book: &Book, history: &[ReadingRecord]) -> CoverCard {
     CoverCard {
         title: book.title().to_string(),
         author: book.author().unwrap_or("").to_string(),
+        dimensions: book.cover().and_then(|file| file.dimensions()),
         cover: book.cover().map(|file| file.as_path().to_path_buf()),
         open_path: book_path(book),
         pdf,

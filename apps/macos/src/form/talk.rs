@@ -105,7 +105,7 @@ fn introduction(subject: Option<&CoverCard>) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap(px(16.))
-                .tooltip(text(book.title.clone()))
+                .tooltip(hint(book.title.clone()))
                 .child(cover_art(book, 64., 96.))
                 .child(caption),
         );
@@ -215,7 +215,7 @@ pub(super) fn composer(book: &str) -> AnyElement {
                 .focus_visible(masthead::focus_ring)
                 .hover(|s| s.bg(rgb(0xd84000).to_hsla()))
                 .active(|s| s.opacity(0.7))
-                .tooltip(text("发送  ↩"))
+                .tooltip(hint("发送  ↩"))
                 .on_press(move || send(talk, &book));
         } else {
             button = button
@@ -388,7 +388,7 @@ fn icon_button(name: &str, label: &str, size: f32, busy: bool) -> AnyElement {
         button = button
             .opacity(0.45)
             .accessibility_state(library::inactive())
-            .tooltip(text("请等当前回复结束"));
+            .tooltip(hint("请等当前回复结束"));
     } else {
         button = button
             .focusable(true)
@@ -396,7 +396,7 @@ fn icon_button(name: &str, label: &str, size: f32, busy: bool) -> AnyElement {
             .hover(|s| s.bg(wash(0.06)))
             .active(|s| s.opacity(0.65))
             .on_press(clear)
-            .tooltip(text("新对话"));
+            .tooltip(hint("新对话"));
     }
     if let Some(path) = crate::icons::glyph_ink(name, "6E6E73") {
         button = button.child(image(path).size(px(size)));

@@ -156,7 +156,8 @@ pub struct Session {
     caret: Option<Caret>,
     range: Option<CaretRange>,
     find: Vec<FindSpan>,
-    clean: Option<(u32, PageRaster)>,
+    pixels: Option<(u32, u32)>,
+    clean: Vec<(u32, PageRaster)>,
 }
 
 impl Session {
@@ -213,7 +214,8 @@ impl Session {
             caret: None,
             range: None,
             find: Vec::new(),
-            clean: None,
+            pixels: None,
+            clean: Vec::new(),
         })
     }
 
@@ -250,6 +252,12 @@ impl Session {
 
     pub fn plain(&self) -> &str {
         self.layout.plain()
+    }
+
+    pub fn resume_excerpt(&self, offset: u32) -> String {
+        // Only the visible sample needs block boundaries. Leave selection offsets intact.
+        let text = self.layout.excerpt(offset, 512);
+        crate::settings::resume::passage(&text, 0, false)
     }
 
     pub fn held(&self) -> u32 {
@@ -333,7 +341,6 @@ impl Session {
         self.page = if count == 0 { 0 } else { page.min(count - 1) };
         self.caret = None;
         self.range = None;
-        self.clean = None;
     }
 
     pub fn page_of_sentence(&self, sentence: u32) -> u32 {
@@ -345,7 +352,6 @@ impl Session {
         self.held = sentence;
         self.caret = None;
         self.range = None;
-        self.clean = None;
     }
 
     /// `shared` is the WKWebView body offset. The session then holds the scalar.
@@ -365,7 +371,7 @@ impl Session {
         self.xhtml = loaded.xhtml;
         self.stylesheet = loaded.stylesheet;
         self.href = href;
-        self.clean = None;
+        self.clean.clear();
         self.show_sentence(local);
         self.generation = self.generation.saturating_add(1);
         Ok(())
@@ -435,7 +441,6 @@ impl Session {
 
     pub fn set_find(&mut self, spans: Vec<FindSpan>) {
         self.find = spans;
-        self.clean = None;
     }
 
     pub fn selection_mark(&self) -> Option<SelectionMark> {
@@ -493,15 +498,38 @@ impl Session {
         }
     }
 
-    pub fn image(&mut self, page: u32) -> Option<PageRaster> {
-        if self
-            .clean
-            .as_ref()
-            .is_some_and(|(shown, _)| *shown == page && self.find.is_empty())
-        {
-            return self.clean.as_ref().map(|(_, image)| image.clone());
+    pub fn set_pixels(&mut self, pixels: (u32, u32)) {
+        if self.pixels != Some(pixels) {
+            self.clean.clear();
+            self.pixels = Some(pixels);
         }
-        self.setter.raster(&self.layout, page)
+    }
+
+    pub fn pixels(&self) -> Option<(u32, u32)> {
+        self.pixels
+    }
+
+    fn raster(&self, page: u32) -> Option<PageRaster> {
+        let (w, h) = self
+            .pixels
+            .unwrap_or((self.layout.page_width(), self.layout.page_height()));
+        self.setter.raster_at(&self.layout, page, w, h)
+    }
+
+    /// A turn repeatedly paints two pages. Never reraster the incoming page
+    /// on each animation frame, or bake annotations into the cached pixels.
+    pub fn image(&mut self, page: u32) -> Option<PageRaster> {
+        if let Some(index) = self.clean.iter().position(|(n, _)| *n == page) {
+            let hit = self.clean.remove(index);
+            self.clean.push(hit);
+        } else {
+            let image = self.raster(page)?;
+            if self.clean.len() == 2 {
+                self.clean.remove(0);
+            }
+            self.clean.push((page, image));
+        }
+        self.clean.last().map(|(_, image)| image.clone())
     }
 
     fn compose_current(&mut self) -> Result<(), String> {
@@ -514,7 +542,7 @@ impl Session {
             self.bold && self.bold_ready,
         )?;
         self.layout = layout;
-        self.clean = None;
+        self.clean.clear();
         Ok(())
     }
 
@@ -544,23 +572,32 @@ impl Session {
 
     /// The clean page, with a drag preview or the committed caret and selection.
     pub fn marked(&mut self, preview: Option<(Point, Point)>) -> Option<PageRaster> {
-        let mut image = self.clean_page()?;
+        let mut image = self.image(self.page)?;
+        let (w, h) = self.page_size();
+        let sx = image.width as f32 / w;
+        let sy = image.height as f32 / h;
+        let pixels = |rect: SelectionRect| SelectionRect {
+            x: rect.x * sx,
+            y: rect.y * sy,
+            width: rect.width * sx,
+            height: rect.height * sy,
+        };
         for span in &self.find {
             for rect in self
                 .layout
                 .rects_for_sentence(self.page, span.start, span.end)
             {
-                tint_rect(&mut image, rect);
+                tint_rect(&mut image, pixels(rect));
             }
         }
         let rects = self.mark_rects(preview);
         for rect in rects {
-            tint_rect(&mut image, rect);
+            tint_rect(&mut image, pixels(rect));
         }
-        if preview.is_none() {
+        if preview.is_none() && self.range.is_none() {
             if let Some(caret) = self.caret {
                 if let Some(bar) = self.layout.caret_bar(self.page, caret) {
-                    ink_rect(&mut image, bar);
+                    ink_rect(&mut image, pixels(bar));
                 }
             }
         }
@@ -583,19 +620,6 @@ impl Session {
         };
         self.layout.selection_rects(self.page, range)
     }
-
-    fn clean_page(&mut self) -> Option<PageRaster> {
-        if self
-            .clean
-            .as_ref()
-            .is_some_and(|(page, _)| *page == self.page)
-        {
-            return self.clean.as_ref().map(|(_, image)| image.clone());
-        }
-        let image = self.setter.raster(&self.layout, self.page)?;
-        self.clean = Some((self.page, image.clone()));
-        Some(image)
-    }
 }
 
 fn compose_chapter(
@@ -606,20 +630,27 @@ fn compose_chapter(
     flow: Option<(f32, f32)>,
     bold: bool,
 ) -> Result<ChapterLayout, String> {
-    setter
-        .compose_box(
-            ChapterInput {
-                xhtml,
-                stylesheet,
-                base_href: href,
-                measure: None,
-                font_size: None,
-                tune: BreakTune::default(),
-                bold_word_starts: bold,
-            },
-            flow,
-        )
-        .map_err(|err| err.to_string())
+    let input = ChapterInput {
+        xhtml,
+        stylesheet,
+        base_href: href,
+        measure: None,
+        font_size: flow.map(|(width, _)| {
+            let base = if superreader_typeset::parse::cjk_book(xhtml) {
+                18.
+            } else {
+                20.
+            };
+            base * (width / 500.).clamp(0.94, 1.14)
+        }),
+        tune: BreakTune::default(),
+        bold_word_starts: bold,
+    };
+    match flow {
+        Some(dimensions) => setter.compose_reader(input, dimensions),
+        None => setter.compose(input),
+    }
+    .map_err(|err| err.to_string())
 }
 
 fn spine_href(spine: &[String], loaded: &str) -> String {
@@ -828,8 +859,7 @@ fn pick_index(path: &str, accept: &[&str], reject: &[&str]) -> Option<u32> {
     chosen.map(|(index, _)| index)
 }
 
-/// The PDF highlight in `spike_pdf::tint_under_ink`. Paper moves toward that
-/// yellow. A dark pixel stays, so the ink is still the glyph.
+/// Warm paper under the type without repainting the glyph or its edges.
 fn tint_rect(image: &mut PageRaster, rect: SelectionRect) {
     paint_rect(image, rect, |px| {
         let lum = px[0] as u16 + px[1] as u16 + px[2] as u16;
@@ -838,8 +868,8 @@ fn tint_rect(image: &mut PageRaster, rect: SelectionRect) {
             return;
         }
         px[0] = ((px[0] as u16 * 2 + 255 * 8) / 10) as u8;
-        px[1] = ((px[1] as u16 * 2 + 210 * 8) / 10) as u8;
-        px[2] = ((px[2] as u16 * 2 + 40 * 8) / 10) as u8;
+        px[1] = ((px[1] as u16 * 2 + 215 * 8) / 10) as u8;
+        px[2] = ((px[2] as u16 * 2 + 168 * 8) / 10) as u8;
         px[3] = 255;
     });
 }
@@ -877,6 +907,68 @@ fn paint_rect(image: &mut PageRaster, rect: SelectionRect, paint: impl Fn(&mut [
 mod tests {
     use super::*;
     use superreader_typeset::INK_RGB;
+
+    #[test]
+    #[ignore = "requires the Chinese EPUB and fixture fonts"]
+    fn retina_repaints_outlines_and_marks_without_moving_the_sentence() {
+        let path = spike_report::zhaohua_path();
+        let index = spike_epub::reading_index(Path::new(&path)).expect("index");
+        let mut reader = Session::open(&path, &index.spine[0]).expect("open");
+        reader.reflow(487., 748.);
+        let state = (reader.held(), reader.page_count(), reader.generation());
+        let original = reader.image(0).expect("page");
+        assert_eq!((original.width, original.height), (487, 748));
+        reader.set_pixels((974, 1496));
+        let sharp = reader.image(0).expect("retina");
+        assert_eq!((sharp.width, sharp.height), (974, 1496));
+        let stride = sharp.width as usize * 4;
+        assert!(sharp
+            .rgba
+            .chunks_exact(stride * 2)
+            .any(|rows| rows[..stride] != rows[stride..]));
+        let glyph = reader
+            .layout
+            .glyph_runs(0)
+            .into_iter()
+            .flat_map(|r| r.glyphs)
+            .find(|g| g.advance > 5. && !g.ch.is_whitespace())
+            .expect("visible glyph");
+        let point = |x| Point {
+            x,
+            y: glyph.baseline_y - glyph.size * 0.3,
+        };
+        reader.select_span(point(glyph.x + 1.), point(glyph.x + glyph.advance - 1.));
+        let mark = reader.selection_mark().expect("selection");
+        let rect = mark.rects[0];
+        assert!(!mark.text.is_empty());
+        assert!(rect.height <= glyph.size * 1.2 + 0.01);
+        let marked = reader.marked(None).expect("selection raster");
+        let offset = (((rect.y * 2.) as usize + 2) * stride) + ((rect.x * 2.) as usize + 2) * 4;
+        assert_ne!(
+            marked.rgba[offset..offset + 32],
+            sharp.rgba[offset..offset + 32]
+        );
+        reader.set_find(vec![FindSpan {
+            start: mark.start,
+            end: mark.end,
+            current: true,
+        }]);
+        reader.show_page(0);
+        let found = reader.marked(None).expect("find raster");
+        assert_ne!(
+            found.rgba[offset..offset + 32],
+            sharp.rgba[offset..offset + 32]
+        );
+        reader.image(1).expect("turn");
+        assert_eq!(reader.clean.len(), 2);
+        assert!(reader.image(0).expect("unmarked").rgba == sharp.rgba);
+        assert_eq!(
+            state,
+            (reader.held(), reader.page_count(), reader.generation())
+        );
+        reader.set_pixels((487, 748));
+        assert!(reader.image(0).expect("return to 1x").rgba == original.rgba);
+    }
 
     #[test]
     fn the_default_page_is_the_typesetter_when_it_opens() {
@@ -969,7 +1061,7 @@ mod tests {
                 height: 1.0,
             },
         );
-        assert_eq!(&image.rgba[0..4], &[255, 219, 83, 255]);
+        assert_eq!(&image.rgba[0..4], &[255, 223, 185, 255]);
         assert_eq!(&image.rgba[4..8], &[10, 10, 10, 255]);
         ink_rect(
             &mut image,

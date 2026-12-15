@@ -285,6 +285,7 @@ mod tests {
             title: title.into(),
             author: "Writer".into(),
             cover: None,
+            dimensions: None,
             open_path: Some(format!("/library/{title}")),
             pdf: false,
             percent: None,

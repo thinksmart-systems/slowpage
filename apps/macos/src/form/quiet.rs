@@ -1,7 +1,7 @@
 //! Immersive controls use the space outside the lines of type. No action
 //! in this module resizes the page unless the reader explicitly asks to edit.
 use super::*;
-use spike_library::margin::{CardIn, Hold, StoredNote};
+use spike_library::margin::CardIn;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Turns {
@@ -52,16 +52,45 @@ fn edge(stage: ElementRef, delta: i32, width: f64, height: f64) -> AnyElement {
     button.into_element()
 }
 
+pub(super) const FOOTER_H: f32 = 36.;
+
+fn footer_insets(form: Form) -> (f32, f32) {
+    match form {
+        Form::PageAndPanel { sidebar, margin } => (
+            if sidebar.shown() {
+                SIDEBAR_W as f32
+            } else {
+                0.
+            },
+            if margin.shown() { MARGIN_W as f32 } else { 0. },
+        ),
+        _ => (0., 0.),
+    }
+}
+
+#[test]
+fn page_count_stays_inside_the_reading_column() {
+    assert_eq!(footer_insets(Form::Immersive), (0., 0.));
+    assert_eq!(
+        footer_insets(Form::PageAndPanel {
+            sidebar: Presence::Hidden,
+            margin: Presence::Shown
+        }),
+        (0., MARGIN_W as f32)
+    );
+}
+
 pub(crate) fn footer(
     left: Signal<String>,
     right: Signal<String>,
     form: Signal<Form>,
     shell: bool,
+    window: Signal<Window>,
 ) -> AnyElement {
     dynamic(move || {
-        if !shell || form.get() != Form::Immersive {
+        if !shell {
             return view()
-                .h(px(36.0))
+                .h(px(FOOTER_H))
                 .px_4()
                 .flex()
                 .flex_row()
@@ -70,10 +99,14 @@ pub(crate) fn footer(
                 .child(text(move || left.get()).text_size(px(13.0)))
                 .child(text(move || right.get()).text_size(px(13.0)));
         }
+        let (start, end) = footer_insets(form.get());
+        let width = (window.get().width as f32 - start - end).max(0.);
         let over = signal(false);
         view()
-            .h(px(36.0))
+            .h(px(FOOTER_H))
             .w_full()
+            .pl(px(start))
+            .pr(px(end))
             .relative()
             .flex()
             .items_center()
@@ -81,16 +114,23 @@ pub(crate) fn footer(
             .on_mouse_enter(move |_: &MouseEvent| over.set(true))
             .on_mouse_leave(move |_: &MouseEvent| over.set(false))
             .child(
-                text(move || left.get())
-                    .text_size(px(12.0))
-                    .text_color(quiet()),
+                text(move || left.get().trim_end_matches('页').replace('/', "  /  "))
+                    .font_family(SharedString::from("Menlo"))
+                    .text_size(px(11.5))
+                    .text_color(icon_ink()),
             )
             .child(
                 view()
                     .absolute()
-                    .right(px(24.0))
+                    .right(px(end + ((width - 530.) / 2.).max(20.)))
                     .top(px(9.0))
-                    .opacity(move || if over.get() { 1.0_f32 } else { 0.0_f32 })
+                    .opacity(move || {
+                        if over.get() && width >= 330. {
+                            1.0_f32
+                        } else {
+                            0.0_f32
+                        }
+                    })
                     .transition_opacity()
                     .duration(motion_ms())
                     .ease_out()
@@ -104,7 +144,7 @@ pub(crate) fn footer(
     .into_element()
 }
 
-fn marker_centers(cards: &[CardIn], height: f64) -> Vec<(i64, f64)> {
+pub(super) fn marker_centers(cards: &[CardIn], height: f64) -> Vec<(i64, f64)> {
     let mut points = cards
         .iter()
         .filter_map(|card| {
@@ -128,17 +168,7 @@ fn marker_centers(cards: &[CardIn], height: f64) -> Vec<(i64, f64)> {
     points
 }
 
-pub(super) fn controls(
-    size: Window,
-    turns: Turns,
-    stage: ElementRef,
-    form: Signal<Form>,
-    hold: Signal<Hold>,
-    notes: &[StoredNote],
-    cards: &[CardIn],
-    page_right: f64,
-    can_annotate: bool,
-) -> AnyElement {
+pub(super) fn controls(size: Window, turns: Turns, stage: ElementRef) -> AnyElement {
     let mut layer = view()
         .absolute()
         .inset(px(0.0))
@@ -148,117 +178,6 @@ pub(super) fn controls(
     }
     if turns.next {
         layer = layer.child(edge(stage.clone(), 1, size.width, size.height))
-    }
-    let x = page_right.min(size.width - 60.0).max(50.0);
-    let mut opened = None;
-    for (id, center) in marker_centers(cards, size.height) {
-        let selected = hold.get().selected == Some(id);
-        if selected {
-            opened = Some((id, center))
-        }
-        layer = layer.child(
-            view()
-                .absolute()
-                .left(px(x as f32))
-                .top(px(center as f32 - 12.0))
-                .w(px(24.0))
-                .h(px(24.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(if selected {
-                    "收起笔记"
-                } else {
-                    "查看笔记"
-                })
-                .opacity(if selected { 1.0 } else { 0.58 })
-                .hover(|style| style.opacity(1.0))
-                .transition_opacity()
-                .duration(motion_ms())
-                .child(
-                    view()
-                        .w(px(3.0))
-                        .h(px(15.0))
-                        .rounded(px(1.5))
-                        .bg(rgb(0x986D45).to_hsla()),
-                )
-                .on_press(move || {
-                    hold.update(|h| {
-                        h.selected = if h.selected == Some(id) {
-                            None
-                        } else {
-                            Some(id)
-                        }
-                    })
-                }),
-        );
-    }
-    if let Some((id, center)) = opened {
-        if let Some(note) = notes.iter().find(|note| note.id == id) {
-            let w = 226.0;
-            let left = (x + 26.0).min(size.width - w - 12.0);
-            let top = (center + 14.0).min(size.height - 230.0).max(56.0);
-            let expand = stage.clone();
-            layer = layer.child(
-                view()
-                    .absolute()
-                    .left(px(left as f32))
-                    .top(px(top as f32))
-                    .w(px(w as f32))
-                    .px(px(16.0))
-                    .py(px(14.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .rounded(px(12.0))
-                    .bg(rgb(crate::tokens::CARD).to_hsla())
-                    .shadow(crate::tokens::card_shadows())
-                    .child(
-                        text(note.passage.clone())
-                            .number_of_lines(2)
-                            .line_height(px(18.0))
-                            .text_size(px(12.0))
-                            .text_color(quiet()),
-                    )
-                    .child(
-                        text(spike_library::margin::shown_text(note).to_string())
-                            .number_of_lines(4)
-                            .line_height(px(20.0))
-                            .text_size(px(13.0))
-                            .text_color(ink()),
-                    )
-                    .child(
-                        view()
-                            .flex()
-                            .flex_row()
-                            .justify_between()
-                            .child(margin_action("本页笔记", move || {
-                                apply_immersive(&form, true, true, &expand);
-                            }))
-                            .child(margin_action("收起", move || {
-                                hold.update(|h| h.selected = None)
-                            })),
-                    ),
-            );
-        }
-    }
-    if can_annotate {
-        layer = layer.child(
-            view()
-                .absolute()
-                .bottom(px(48.0))
-                .right(px(46.0))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(12.0))
-                .bg(rgb(crate::tokens::CARD).to_hsla())
-                .shadow(crate::tokens::card_shadows())
-                .child(margin_action("写笔记", move || {
-                    apply_immersive(&form, true, true, &stage);
-                })),
-        );
     }
     layer.into_element()
 }
@@ -312,53 +231,90 @@ pub(crate) fn editor_layout(
     }
 }
 
-fn title_inset(mut chrome: crate::tokens::ChromeIn) -> f32 {
+pub(super) fn reading_row(mut chrome: crate::tokens::ChromeIn) -> crate::tokens::ChromeIn {
     // Keep the measure stable while the native buttons cross half opacity.
     chrome.lights = true;
-    chrome.bar = chrome.bar.max(84.0);
-    let back = reading_chrome_seats(chrome, false).back;
+    if chrome.bar <= 1. {
+        chrome.bar = crate::tokens::leading_edge(false) as f32;
+    }
+    chrome
+}
+
+fn title_inset(chrome: crate::tokens::ChromeIn) -> f32 {
+    let back = reading_chrome_seats(reading_row(chrome)).sidebar_toggle;
     (back.x + back.w + INSET) as f32
 }
 
 pub(crate) fn book_title(
+    column: Signal<spike_library::column::Column>,
     title: Signal<String>,
     opacity: Signal<f32>,
     chrome: Signal<crate::tokens::ChromeIn>,
+    form: Signal<Form>,
+    window: Signal<Window>,
 ) -> nsh_core::element::View {
     view()
-        .h(px(44.0))
+        .h(px(crate::tokens::CHROME_H))
+        .window_drag(true)
         .w_full()
         .flex()
         .flex_col()
         .justify_center()
         .opacity(opacity)
-        .pointer_events(PointerEvents::BoxNone)
+        .pointer_events(move || super::chrome_events(opacity.get()))
         .child(dynamic(move || {
             let name = title.get();
-            view().w_full().px(px(title_inset(chrome.get()))).child(
-                text(name.clone())
-                    .w_full()
-                    .text_center()
-                    .truncate()
-                    .text_size(px(14.0))
-                    .text_color(ink())
-                    .accessible(true)
-                    .label(name),
-            )
+            let (left, right) = footer_insets(form.get());
+            let w = window.get().width as f32;
+            let axis = (w + left - right) / 2.;
+            let clear = if form.get() == Form::Immersive
+                && floating::inline_search(window.get())
+                && column.get().mode == spike_library::column::Mode::Find
+            {
+                floating::SEARCH_INSET
+            } else {
+                title_inset(chrome.get()).max(156.)
+            };
+            let space = (axis - clear.max(left + 60.)).min(w - right.max(90.) - axis);
+            if space < 36. {
+                return view();
+            }
+            let mut label = text(name.clone())
+                .w_full()
+                .text_center()
+                .truncate()
+                .font_family(SharedString::from(crate::chrome::title_face(&name)))
+                .text_size(px(15.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink())
+                .accessible(true)
+                .label(name.clone());
+            if text_width(&name, 15.) > 2. * space {
+                label = label.tooltip(hint(name));
+            }
+            view()
+                .w_full()
+                .pl(px(axis - space))
+                .pr(px(w - axis - space))
+                .child(label)
         }))
 }
 
 #[test]
 fn title_stays_centered_clear_of_controls_even_during_reveal() {
     let mut chrome = crate::tokens::ChromeIn {
-        bar: 92.0,
+        bar: 94.0,
         lights: true,
         top: 0.0,
     };
-    let back = reading_chrome_seats(chrome, false).back;
+    let back = reading_chrome_seats(chrome).sidebar_toggle;
     let inset = title_inset(chrome);
     assert!(f64::from(inset) > back.x + back.w);
     assert!(578.0 - 2.0 * inset > 100.0);
     chrome.lights = false;
+    assert_eq!(
+        reading_chrome_seats(reading_row(chrome)).sidebar_toggle,
+        back
+    );
     assert_eq!(title_inset(chrome), inset);
 }

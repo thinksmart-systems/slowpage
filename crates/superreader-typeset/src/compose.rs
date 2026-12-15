@@ -1,4 +1,4 @@
-use crate::face::{self, Faces, ShapeOpts, BOLD_FACE, BOLD_ITALIC_FACE};
+use crate::face::{Faces, ShapeOpts, BOLD_FACE, BOLD_ITALIC_FACE};
 use crate::hyphen::Hyphenator;
 use crate::interact::{self, ChapterText};
 use crate::kp::{self, BreakOpts, Item, Kind, MaxAdjustmentExceeded};
@@ -8,10 +8,10 @@ use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWor
 use icu_segmenter::LineSegmenter;
 use std::collections::HashSet;
 use std::time::Instant;
-use tiny_skia::Pixmap;
+mod raster;
 
 mod punctuation;
-use punctuation::{cjk_char, ink_x, is_ambiguous_quote, is_close, is_open};
+use punctuation::{cjk_char, is_ambiguous_quote, is_close, is_open};
 
 pub struct Typesetter {
     faces: Faces,
@@ -68,37 +68,6 @@ impl Typesetter {
         self.compose_box(input, None)
     }
 
-    /// `page` is the view's point size. `None` keeps the paperback page.
-    pub fn compose_box(
-        &self,
-        input: ChapterInput<'_>,
-        page: Option<(f32, f32)>,
-    ) -> Result<ChapterLayout, TypesetError> {
-        if input.bold_word_starts && !self.faces.has_bold() {
-            return Err(TypesetError::Font(
-                "Bold Word Starts needs the Bold face".into(),
-            ));
-        }
-        if input.bold_word_starts && !self.faces.has_bold_italic() {
-            return Err(TypesetError::Font(
-                "Bold Word Starts needs the Bold Italic face".into(),
-            ));
-        }
-        tracing::debug!(
-            bytes = input.xhtml.len(),
-            measure = input.measure,
-            "compose"
-        );
-        let prepared = prepare(input.xhtml, input.stylesheet, input.font_size);
-        Ok(self.layout_prepared(
-            &prepared,
-            input.measure,
-            input.tune,
-            input.bold_word_starts,
-            page,
-        ))
-    }
-
     pub fn load_bold_at(
         &mut self,
         bold: &str,
@@ -119,97 +88,13 @@ impl Typesetter {
         self.faces.has_bold() && self.faces.has_bold_italic()
     }
 
-    pub fn png(&self, layout: &ChapterLayout, page: u32) -> Option<Vec<u8>> {
-        self.paint_page(layout, page)?.encode_png().ok()
-    }
-
-    /// The glyph runs of one page, on Books-white, in ink. Top-down RGBA.
-    pub fn raster(&self, layout: &ChapterLayout, page: u32) -> Option<PageRaster> {
-        let pixmap = self.paint_page(layout, page)?;
-        Some(PageRaster {
-            width: pixmap.width(),
-            height: pixmap.height(),
-            rgba: pixmap.data().to_vec(),
-        })
-    }
-
-    fn paint_page(&self, layout: &ChapterLayout, page: u32) -> Option<Pixmap> {
-        let page = layout.pages.get(page as usize)?;
-        let mut pixmap = Pixmap::new(layout.page_width(), layout.page_height())?;
-        pixmap.fill(face::paper());
-        for line in &page.lines {
-            for glyph in &line.glyphs {
-                self.faces.draw(
-                    &mut pixmap,
-                    glyph.font.0 as u8,
-                    glyph.glyph_id,
-                    ink_x(glyph),
-                    glyph.baseline_y,
-                    glyph.size,
-                    glyph.x_scale,
-                    face::ink(),
-                );
-            }
-        }
-        Some(pixmap)
-    }
-
-    /// White crop of one page. `scale` is image pixels per CSS pixel.
-    pub fn png_crop(&self, layout: &ChapterLayout, page: u32, scale: u32) -> Option<Vec<u8>> {
-        let page = layout.pages.get(page as usize)?;
-        let scale = scale.max(1) as f32;
-        let glyphs: Vec<&PlacedGlyph> = page
-            .lines
-            .iter()
-            .flat_map(|line| line.glyphs.iter())
-            .filter(|glyph| glyph.ch != ' ' && glyph.glyph_id != 0)
-            .collect();
-        let first = *glyphs.first()?;
-        let mut min_x = first.x;
-        let mut max_x = first.x + first.advance;
-        let mut min_y = first.baseline_y - first.size * 0.8;
-        let mut max_y = first.baseline_y + first.size * 0.25;
-        for glyph in &glyphs {
-            min_x = min_x.min(glyph.x);
-            max_x = max_x.max(glyph.x + glyph.advance.max(glyph.size * 0.2));
-            min_y = min_y.min(glyph.baseline_y - glyph.size * 0.8);
-            max_y = max_y.max(glyph.baseline_y + glyph.size * 0.25);
-        }
-        let pad = 12.0;
-        min_x -= pad;
-        min_y -= pad;
-        max_x += pad;
-        max_y += pad;
-        let width = ((max_x - min_x) * scale).ceil().max(1.0) as u32;
-        let height = ((max_y - min_y) * scale).ceil().max(1.0) as u32;
-        let mut pixmap = Pixmap::new(width, height)?;
-        pixmap.fill(face::paper());
-        for line in &page.lines {
-            for glyph in &line.glyphs {
-                self.faces.draw(
-                    &mut pixmap,
-                    glyph.font.0 as u8,
-                    glyph.glyph_id,
-                    (ink_x(glyph) - min_x) * scale,
-                    (glyph.baseline_y - min_y) * scale,
-                    glyph.size * scale,
-                    glyph.x_scale,
-                    face::ink(),
-                );
-            }
-        }
-        pixmap.encode_png().ok()
-    }
-
     fn layout_prepared(
         &self,
         prepared: &Prepared,
-        measure: Option<f32>,
+        frame: measure::Frame,
         tune: BreakTune,
         bold_word_starts: bool,
-        page: Option<(f32, f32)>,
     ) -> ChapterLayout {
-        let frame = frame_for(prepared.cjk, measure, page);
         let mut line_breaks = LineBreakOptions::default();
         line_breaks.strictness = Some(LineBreakStrictness::Strict);
         line_breaks.word_option = Some(LineBreakWordOption::Normal);
@@ -239,8 +124,8 @@ impl Typesetter {
             // the paragraph is not last.
             let last_seg = segments
                 .iter()
-                .rposition(|seg| seg.iter().any(|rec| !rec.space && !rec.forced));
-            for (seg_i, seg) in segments.into_iter().enumerate() {
+                .rposition(|(seg, _, _)| seg.iter().any(|rec| !rec.space && !rec.forced));
+            for (seg_i, (seg, indent, paragraph_end)) in segments.into_iter().enumerate() {
                 if seg.is_empty() {
                     continue;
                 }
@@ -253,7 +138,7 @@ impl Typesetter {
                     seg,
                     &block.paint,
                     frame.measure,
-                    seg_i == 0,
+                    indent,
                     tune,
                 );
                 break_ms += break_at.elapsed().as_secs_f64() * 1000.0;
@@ -261,7 +146,7 @@ impl Typesetter {
                 for span in &mut spans {
                     span.cjk = cjk;
                 }
-                if Some(seg_i) == last_seg {
+                if paragraph_end || Some(seg_i) == last_seg {
                     if let Some(span) = spans.get_mut(last_span) {
                         span.paragraph_last = true;
                     }
@@ -304,6 +189,11 @@ impl Typesetter {
                             glyphs: placed.glyphs,
                             top: cursor,
                             height: leading,
+                            // Hit testing owns the leading. Paint selection and caret
+                            // around the script's type body relative to its baseline.
+                            mark_center: baseline
+                                - block.paint.size * if cjk { 0.38 } else { 0.32 },
+                            mark_height: leading.min(block.paint.size * 1.16),
                             gaps: placed.gaps,
                             hyphenated: placed.hyphenated,
                         });
@@ -367,6 +257,8 @@ struct Line {
     glyphs: Vec<PlacedGlyph>,
     top: f32,
     height: f32,
+    mark_center: f32,
+    mark_height: f32,
     gaps: Vec<f64>,
     hyphenated: bool,
 }
@@ -386,6 +278,10 @@ impl ChapterLayout {
 
     pub fn plain(&self) -> &str {
         self.text.plain()
+    }
+
+    pub fn excerpt(&self, offset: u32, limit: usize) -> String {
+        self.text.excerpt(offset, limit)
     }
 
     pub fn anchor_sentence(&self, id: &str) -> Option<u32> {
@@ -607,16 +503,16 @@ impl ChapterLayout {
                 let end = (range.end.node, range.end.offset);
                 if key >= start && key < end {
                     min_x = min_x.min(glyph.x);
-                    max_x = max_x.max(glyph.x + glyph.advance);
+                    max_x = max_x.max(glyph.x + punctuation::selection_advance(glyph));
                     any = true;
                 }
             }
             if any {
                 rects.push(SelectionRect {
                     x: min_x,
-                    y: line.top,
+                    y: line.mark_center - line.mark_height / 2.,
                     width: (max_x - min_x).max(0.0),
-                    height: line.height,
+                    height: line.mark_height,
                 });
             }
         }
@@ -659,9 +555,9 @@ fn counts_for_sentence(glyph: &PlacedGlyph) -> bool {
 fn caret_bar_at(line: &Line, x: f32) -> SelectionRect {
     SelectionRect {
         x,
-        y: line.top,
+        y: line.mark_center - line.mark_height / 2.,
         width: 1.0,
-        height: line.height.max(1.0),
+        height: line.mark_height.max(1.0),
     }
 }
 
@@ -685,42 +581,9 @@ fn prepare(xhtml: &str, stylesheet: &str, font_size: Option<f32>) -> Prepared {
     }
 }
 
-struct Frame {
-    left: f32,
-    top: f32,
-    bottom: f32,
-    measure: f32,
-    width: f32,
-    height: f32,
-}
-
-fn frame_for(cjk: bool, measure: Option<f32>, page: Option<(f32, f32)>) -> Frame {
-    let (width, height) = page.unwrap_or((PAPERBACK_WIDTH, PAPERBACK_HEIGHT));
-    let width = width.max(1.0);
-    let height = height.max(1.0);
-    let side = width * if cjk { 0.11 } else { 0.14 };
-    let measure = measure.unwrap_or(width - side * 2.0).max(1.0);
-    let (top_nom, bottom_nom): (f32, f32) = if cjk { (72.0, 64.0) } else { (88.0, 72.0) };
-    let paperback = page.is_none();
-    let top = if paperback {
-        top_nom
-    } else {
-        top_nom.min(height * 0.2)
-    };
-    let bottom_inset = if paperback {
-        bottom_nom
-    } else {
-        bottom_nom.min(height * 0.16)
-    };
-    Frame {
-        left: side,
-        top,
-        bottom: (height - bottom_inset).max(top + 1.0),
-        measure,
-        width,
-        height,
-    }
-}
+mod measure;
+#[cfg(test)]
+use measure::frame_for;
 
 struct Rec {
     ch: char,
@@ -749,7 +612,25 @@ fn shape_block(faces: &Faces, block: &Block, cjk_book: bool, bold_word_starts: b
                 recs.push(marker(&block.paint, true));
             }
             Chunk::Text(piece) => {
-                for (offset, ch) in piece.text.chars().enumerate() {
+                let mut chars = piece.text.chars().enumerate();
+                while let Some((offset, ch)) = chars.next() {
+                    // Plain-text conversions keep two em spaces after a newline
+                    // for paragraphs. Do not split ordinary hard-wrapped lines.
+                    if cjk_book
+                        && ch == '\n'
+                        && !recs.is_empty()
+                        && chars.clone().take(2).map(|(_, c)| c).eq(['　', '　'])
+                    {
+                        pending_space = false;
+                        if recs.last().is_some_and(|r: &Rec| r.ch == '\u{e4c2}') {
+                            recs.pop();
+                        }
+                        let mut boundary = marker(&piece.paint, true);
+                        boundary.ch = '\u{2029}';
+                        recs.push(boundary);
+                        chars.nth(1);
+                        continue;
+                    }
                     let offset = offset as u32;
                     if ch == '\u{00A0}' {
                         flush_space(&mut recs, &mut pending_space, false);
@@ -958,16 +839,19 @@ fn assign_glyphs(faces: &Faces, recs: &mut [Rec]) {
     }
 }
 
-fn split_forced(recs: &[Rec]) -> Vec<&[Rec]> {
+fn split_forced(recs: &[Rec]) -> Vec<(&[Rec], bool, bool)> {
+    let mut indent = true;
     let mut out = Vec::new();
     let mut start = 0;
     for (i, rec) in recs.iter().enumerate() {
         if rec.forced {
-            out.push(&recs[start..i]);
+            let paragraph = rec.ch == '\u{2029}';
+            out.push((&recs[start..i], indent, paragraph));
+            indent = paragraph;
             start = i + 1;
         }
     }
-    out.push(&recs[start..]);
+    out.push((&recs[start..], indent, false));
     out
 }
 

@@ -4,7 +4,7 @@
 //! from the shelf picture that is drawn now: its columns, the painted
 //! library, the scroll, and the window. The navigation form is not that picture.
 
-use std::cell::RefCell;
+use std::sync::{LazyLock, Mutex};
 
 use crate::form::{self, Rect};
 use crate::tokens::{self, CHAT_W};
@@ -57,12 +57,12 @@ impl Default for Pass {
     }
 }
 
-thread_local! {
-    static PASS: RefCell<Pass> = RefCell::new(Pass::default());
-}
+// NSH starts the transition on its UI thread. The AppKit stage advances
+// the same clock and publishes the settled page back to that thread.
+static PASS: LazyLock<Mutex<Pass>> = LazyLock::new(|| Mutex::new(Pass::default()));
 
 fn with_pass<T>(body: impl FnOnce(&mut Pass) -> T) -> T {
-    PASS.with(|pass| body(&mut pass.borrow_mut()))
+    body(&mut PASS.lock().unwrap_or_else(|poison| poison.into_inner()))
 }
 
 pub(crate) fn reset() {
@@ -495,6 +495,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_native_pump_lands_the_book_opened_by_the_shell() {
+        let _clean = Clean;
+        reset();
+        intend_reading("essays.epub", None);
+        std::thread::spawn(|| advance(1000)).join().unwrap();
+        assert!(accepts_margin("essays.epub"));
+        assert!(!accepts_margin("other.epub"));
+        assert_eq!(body_alpha(), 1.);
+    }
+
     fn origin() -> Rect {
         Rect {
             x: 280.0,
@@ -748,6 +759,7 @@ mod tests {
             top: 0.0,
         };
         let mut library = crate::form::LibraryIn {
+            jackets: false,
             empty: false,
             book_count: 2,
             counts: crate::form::LibraryCounts::default(),
@@ -764,6 +776,7 @@ mod tests {
                 title: title.into(),
                 author: String::new(),
                 cover: None,
+                dimensions: None,
                 open_path: Some(path.into()),
                 pdf: false,
                 percent: None,
@@ -805,6 +818,7 @@ mod tests {
 
     fn seat_library() -> crate::form::LibraryIn {
         crate::form::LibraryIn {
+            jackets: false,
             empty: true,
             book_count: 0,
             counts: crate::form::LibraryCounts::default(),
@@ -973,6 +987,7 @@ mod tests {
             title: "Field Guide".into(),
             author: String::new(),
             cover: None,
+            dimensions: None,
             open_path: Some("guide.epub".into()),
             pdf: false,
             percent: Some(40),
@@ -984,6 +999,7 @@ mod tests {
             unavailable: None,
         };
         let mut library = crate::form::LibraryIn {
+            jackets: false,
             empty: false,
             book_count: 1,
             counts: crate::form::LibraryCounts::default(),

@@ -2,7 +2,7 @@
 use super::*;
 use crate::tokens as t;
 mod feedback;
-pub(super) use feedback::import_feedback;
+pub(super) use feedback::{import_feedback, progress_overlay};
 
 pub(crate) const SEARCH_PLACEHOLDER: &str = "搜索书名、作者";
 
@@ -233,8 +233,7 @@ fn heading(
     };
     let size = title_size(width);
     remember_font(&title, size, FontWeight::SEMIBOLD);
-    let progress =
-        use_context::<crate::sources::Activity>().is_some_and(|a| a.progress.get().is_some());
+    let progress = crate::sources::importing();
     let reserve = if progress && !browse.sorting.get() && query.get().trim().is_empty() {
         feedback::PROGRESS_W + TRAILING + GAP - t::shelf_pad(width)
     } else {
@@ -294,7 +293,7 @@ fn heading(
         .into_element()
 }
 
-fn tool(
+pub(super) fn tool(
     label: &'static str,
     expanded: bool,
     icon: AnyElement,
@@ -310,6 +309,11 @@ fn tool(
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(label)
+        .tooltip(hint(if label == "更多" && expanded {
+            "收起菜单"
+        } else {
+            label
+        }))
         .accessibility_state(AccessibilityState {
             expanded: Some(expanded),
             has_popup: label == "更多",
@@ -327,15 +331,15 @@ fn tool(
         .into_element()
 }
 
-pub(super) const ACTION_W: f32 = 2. * (t::SEG_PAD + t::SEG_BTN_W);
+pub(super) const ACTION_W: f32 = 2. * t::READER_CELL;
 pub(super) const ACTION_H: f32 = 2. * t::SEG_PAD + t::SEG_BTN_H;
-pub(super) const TRAILING: f32 = 12.;
+pub(super) const TRAILING: f32 = 16.;
 const GAP: f32 = 8.;
 pub(super) const VIEW_TRAILING: f32 = TRAILING + ACTION_W + GAP;
 const MORE_W: f32 = t::SEG_BTN_W + 2. * t::SEG_PAD;
 const SEARCH_RIGHT: f32 = TRAILING + MORE_W + GAP;
 
-fn more_icon() -> AnyElement {
+pub(super) fn more_icon() -> AnyElement {
     let mut dots = view().flex().flex_row().items_center().gap(px(3.));
     for _ in 0..3 {
         dots = dots.child(view().size(px(3.)).rounded(px(1.5)).bg(ink()));
@@ -374,9 +378,10 @@ fn toolbar(
 ) -> AnyElement {
     let CardBox::Placed { rect, .. } = placed.card;
     let width = rect.w as f32;
-    let leading = t::chrome_row(placed.chrome).toggle_x + 8.;
+    let leading = t::chrome_row(placed.chrome).toggle_x;
     let mut bar = view()
         .w_full()
+        .window_drag(true)
         .h(px(t::TOOLBAR_H))
         .flex_shrink(0.)
         .pl(px(leading))
@@ -430,18 +435,7 @@ fn toolbar(
     if searching {
         bar = bar.child(view().w(px(search_width(width))));
     }
-    let actions = view()
-        .p(px(t::SEG_PAD))
-        .flex()
-        .flex_row()
-        .items_center()
-        .rounded(px(16.))
-        .bg(wash(0.04));
-    let actions = if crate::material::glass_runtime() && !crate::material::reduce_transparency() {
-        actions.glass_effect(crate::material::glass())
-    } else {
-        actions
-    };
+    let actions = masthead::pill("slowpage.anchor.tools");
     let actions = if searching {
         actions
     } else {
@@ -557,7 +551,7 @@ pub(super) fn tools(
                 .accessible(true)
                 .label("对话")
                 .role(AccessibilityRole::Button)
-                .tooltip(text(if fits {
+                .tooltip(hint(if fits {
                     "打开阅读对话"
                 } else {
                     "放宽窗口以显示对话"
@@ -590,8 +584,7 @@ pub(super) fn tools(
     }
     menu = menu.child(actions.h(px(28.)));
     if importing() {
-        if let Some(activity) =
-            use_context::<crate::sources::Activity>().filter(|a| a.progress.get().is_some())
+        if let Some(activity) = use_context::<crate::sources::Activity>().filter(|a| a.importing())
         {
             menu = menu.child(home::button("取消导入", false, move || {
                 activity.cancel()
@@ -629,7 +622,7 @@ pub(super) fn tools(
 }
 
 fn importing() -> bool {
-    use_context::<home::Home>().is_some_and(|home| home.pending.get())
+    crate::sources::importing()
 }
 
 fn tools_layer(menu: nsh_core::element::View, close: impl Fn() + 'static) -> AnyElement {
@@ -693,7 +686,21 @@ pub(super) fn plate_line_box(size: f32) -> f32 {
     (size * 1.2).ceil()
 }
 
+pub(super) fn art_size(card: &CoverCard, width: f32, height: f32) -> (f32, f32) {
+    if !coverless(card) {
+        if let Some((w, h)) = card.dimensions.filter(|(w, h)| *w > 0 && *h > 0) {
+            let scale = (width / w as f32).min(height / h as f32);
+            return (
+                (w as f32 * scale).round().max(1.),
+                (h as f32 * scale).round().max(1.),
+            );
+        }
+    }
+    (width, height)
+}
+
 pub(super) fn cover_art(card: &CoverCard, width: f32, height: f32) -> AnyElement {
+    let (width, height) = art_size(card, width, height);
     let draw_image = !coverless(card);
     let color = if draw_image {
         crate::tokens::CARD
@@ -868,4 +875,44 @@ fn plate_inks(color: u32) -> (Hsla, Hsla) {
             hsla(0.0, 0.0, 1.0, 0.82),
         )
     }
+}
+
+/// Cover rectangles in window points, before the shelf scrolls.
+/// Layout nodes and the flight origin both read this.
+pub(super) fn painted_covers(
+    rect: Rect,
+    chrome: crate::tokens::ChromeIn,
+    library: &LibraryIn,
+) -> (Vec<Rect>, (f64, f64)) {
+    let content_w = crate::tokens::card_content_width(rect.w as f32);
+    let origin_x = rect.x as f32 + crate::tokens::shelf_pad(rect.w as f32);
+    let row = crate::tokens::chrome_row(chrome);
+    let y = rect.y as f32
+        + row.toolbar_h
+        + crate::tokens::shelf_heading_pad(rect.h as f32)
+        + crate::tokens::TITLE_ROW_H
+        + crate::tokens::shelf_top(rect.h as f32);
+    let grid = gallery::grid_for_view(content_w, library.jackets);
+    let columns = grid.columns.max(1);
+    let row_h = grid.cover_h + grid.caption_h;
+    let grid_origin = (f64::from(origin_x), f64::from(y));
+    let mut grid_covers = Vec::new();
+    for index in 0..library.covers.len() {
+        let col = index as u32 % columns;
+        let row_i = index as u32 / columns;
+        let x = origin_x + col as f32 * (grid.cover_w + grid.column_gap);
+        let cover_y = y + row_i as f32 * (row_h + grid.row_gap);
+        let (w, h) = if library.jackets {
+            (grid.cover_w, grid.cover_h)
+        } else {
+            art_size(&library.covers[index], grid.cover_w, grid.cover_h)
+        };
+        grid_covers.push(Rect {
+            x: f64::from(x + (grid.cover_w - w) * 0.5),
+            y: f64::from(cover_y + grid.cover_h - h),
+            w: f64::from(w),
+            h: f64::from(h),
+        });
+    }
+    (grid_covers, grid_origin)
 }

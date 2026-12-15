@@ -17,6 +17,7 @@ pub(super) struct Browse {
 }
 
 pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
+    masthead::install();
     let browse = Browse {
         selected,
         order: signal("recent".into()),
@@ -97,14 +98,11 @@ pub(crate) fn dismiss_action(
                 return true;
             }
         }
-        if let Some(activity) = activity.filter(|a| a.progress.get_untracked().is_some()) {
+        if let Some(activity) = activity.filter(|a| untracked(|| a.importing())) {
             activity.cancel();
             return true;
         }
-        if !home.pending.get_untracked()
-            && !home.dismissed.get_untracked()
-            && catalog.with_untracked(|c| c.notice().is_some())
-        {
+        if !home.dismissed.get_untracked() && catalog.with_untracked(|c| c.notice().is_some()) {
             home.dismissed.set(true);
             return true;
         }
@@ -159,7 +157,7 @@ fn sort_trigger(browse: Browse, current: &str) -> AnyElement {
     }
     parts
         .bind_trigger_with_test_id(
-            button.tooltip(text(format!("排序方式 · {name}"))),
+            button.tooltip(hint(format!("排序方式 · {name}"))),
             "排序方式",
         )
         .into_element()
@@ -193,24 +191,22 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
         )
         .section("Library"),
     );
-    let mut group = view().flex().flex_row().items_center().flex_shrink(0.0);
-    if mode {
-        group = group
-            .p(px(t::SEG_PAD))
-            .rounded(px(t::SEG_RADIUS))
-            .bg(wash(t::SEG_ALPHA));
-        if crate::material::glass_runtime() && !crate::material::reduce_transparency() {
-            group = group.glass_effect(crate::material::glass());
-        }
-    }
     let current = value.get();
+    let mut group = if mode {
+        let index = options
+            .iter()
+            .position(|(key, _)| *key == current)
+            .unwrap_or_default();
+        masthead::pill("slowpage.anchor.modes").child(masthead::selection(true, index))
+    } else {
+        view().flex().flex_row().items_center().flex_shrink(0.0)
+    };
     let trigger = if mode {
         None
     } else {
         let button = sort_trigger(browse, &current);
         if !browse.sorting.get() {
-            if use_context::<crate::sources::Activity>().is_some_and(|a| a.progress.get().is_some())
-            {
+            if crate::sources::importing() {
                 return button;
             }
             return view()
@@ -239,7 +235,7 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
             .duration(masthead::feedback_ms());
         if active {
             item = if mode {
-                item.bg(rgb(t::CARD).to_hsla()).shadow(t::seg_shadows())
+                item
             } else {
                 item.child(
                     view()
@@ -264,7 +260,7 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
         if let Some(path) = icon {
             item = item
                 .child(image(path).size(px(t::VIEW_ICON)))
-                .tooltip(text(name));
+                .tooltip(hint(name));
         } else {
             item = item.child(
                 text(name)
@@ -316,7 +312,9 @@ pub(super) fn arrange(library: &mut LibraryIn) -> bool {
         }),
         _ => {}
     }
-    browse.mode.get() == "list"
+    let mode = browse.mode.get();
+    library.jackets = mode == "editions";
+    mode == "list"
 }
 
 fn detail(card: &CoverCard) -> String {
@@ -350,6 +348,7 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
         .filter(|_| card.unavailable.is_none())
     {
         item.role(AccessibilityRole::Button)
+            .tooltip(hint(card.title.clone()))
             .focusable(true)
             .focus_visible(masthead::focus_ring)
             .active(|s| s.opacity(0.72))
@@ -359,11 +358,10 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
     {
         let id = id.clone();
         let home = use_context::<home::Home>();
-        let item = item.role(AccessibilityRole::Button).label(format!(
-            "{}，{}",
-            card.title,
-            downloads.label(&id)
-        ));
+        let item = item
+            .role(AccessibilityRole::Button)
+            .tooltip(hint(format!("{} · {}", card.title, downloads.label(&id))))
+            .label(format!("{}，{}", card.title, downloads.label(&id)));
         if downloads.busy(&id) {
             return item.disabled(true).accessibility_state(AccessibilityState {
                 busy: true,
@@ -388,7 +386,7 @@ fn target(card: &CoverCard, open: impl Fn(String, CoverFrom) + 'static) -> nsh_c
             .disabled(true)
             .accessibility_state(library::inactive())
             .opacity(0.62)
-            .tooltip(text(detail(card)))
+            .tooltip(hint(detail(card)))
     }
 }
 
@@ -401,7 +399,6 @@ fn caption(value: String, strong: bool, lines: u32) -> AnyElement {
     view()
         .min_w(px(0.0))
         .w_full()
-        .tooltip(text(value.clone()).text_size(px(13.0)).text_color(ink()))
         .child(
             text(value.clone())
                 .w_full()
@@ -421,31 +418,48 @@ fn caption(value: String, strong: bool, lines: u32) -> AnyElement {
         .into_element()
 }
 
-fn has_jackets() -> bool {
-    use_context::<Browse>().is_some_and(|b| b.mode.get() == "editions")
+const JACKET_STATUS_H: f32 = 32.;
+
+pub(super) fn grid_for_view(width: f32, jackets: bool) -> spike_library::ShelfGrid {
+    let mut grid = spike_library::shelf_grid(width);
+    if jackets {
+        // The jacket already carries title and author. Reserve just one status line.
+        grid.caption_h = JACKET_STATUS_H;
+    }
+    grid
 }
 
 pub(super) fn cover_tile(
     card: &CoverCard,
     open: impl Fn(String, CoverFrom) + 'static,
     grid: spike_library::ShelfGrid,
+    jackets: bool,
 ) -> AnyElement {
     let mut lines = view()
         .h(px(grid.caption_h))
         .w_full()
-        .pt(px(16.0))
+        .pt(px(if jackets { 10. } else { 16. }))
         .flex()
         .flex_col()
-        .gap(px(2.0))
-        .child(caption(card.title.clone(), true, 2));
-    if !card.author.is_empty() && !matches!(card.unavailable, Some(Unavailable::Cloud(_))) {
-        lines = lines.child(caption(card.author.clone(), false, 1));
+        .gap(px(2.0));
+    if !jackets {
+        lines = lines.child(caption(card.title.clone(), true, 2));
+        if !card.author.is_empty() && !matches!(card.unavailable, Some(Unavailable::Cloud(_))) {
+            lines = lines.child(caption(card.author.clone(), false, 1));
+        }
     }
     let info = detail(card);
-    if !info.is_empty() {
+    if !info.is_empty() && (!jackets || card.unavailable.is_some() || !card.position.is_empty()) {
         lines = lines.child(caption(info, false, 1));
     }
-    let art = view().w_full().h(px(grid.cover_h)).flex_shrink(0.0);
+    let art = view()
+        .flex()
+        .flex_col()
+        .justify_end()
+        .items_center()
+        .w_full()
+        .h(px(grid.cover_h))
+        .flex_shrink(0.0);
     let mut tile = target(card, open);
     if card.open_path.is_some() || matches!(card.unavailable, Some(Unavailable::Cloud(Some(_)))) {
         tile = tile
@@ -456,7 +470,7 @@ pub(super) fn cover_tile(
     tile.w(px(grid.cover_w))
         .flex()
         .flex_col()
-        .child(art.child(if has_jackets() {
+        .child(art.child(if jackets {
             editions::jacket(card, grid.cover_w, grid.cover_h)
         } else {
             cover_art(card, grid.cover_w, grid.cover_h)
@@ -517,11 +531,11 @@ pub(super) fn index_row(
                     .child(caption(author.to_owned(), false, 1)),
             );
         if let Some(detail) = detail {
-            row = row.child(
-                view()
-                    .w(px(115.))
-                    .child(caption(detail.to_owned(), false, 2)),
-            );
+            row = row.child(view().w(px(178.)).pr(px(18.)).child(caption(
+                detail.to_owned(),
+                false,
+                1,
+            )));
         }
     } else {
         for line in [author, detail.unwrap_or_default()]
@@ -626,9 +640,10 @@ fn book_grid(
         .flex_col()
         .w_full()
         .pt(px(crate::tokens::shelf_top(rect.h as f32)));
-    let grid = spike_library::shelf_grid(width);
+    let grid = grid_for_view(width, library.jackets);
     write_geometry(
         &grid,
+        library.jackets,
         library.covers.last().map(|card| card.title.as_str()),
         rect.w as f32,
     );
@@ -656,7 +671,7 @@ fn book_grid(
                     .gap(px(gap));
                 placed = 0;
             }
-            row = row.child(cover_tile(card, on_open.clone(), grid));
+            row = row.child(cover_tile(card, on_open.clone(), grid, library.jackets));
             placed += 1;
         }
         if placed > 0 {
@@ -666,9 +681,14 @@ fn book_grid(
     column.into_element()
 }
 
-fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, card_width: f32) {
+fn write_geometry(
+    grid: &spike_library::ShelfGrid,
+    jackets: bool,
+    last_title: Option<&str>,
+    card_width: f32,
+) {
     let body = serde_json::json!({
-        "presentation": if has_jackets() {"editions"}else{"grid"},
+        "presentation": if jackets {"editions"}else{"grid"},
         "cover_w": grid.cover_w,
         "cover_h": grid.cover_h,
         "column_gap": grid.column_gap,
@@ -685,6 +705,17 @@ fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, car
     let dir = crate::verify_session::ipc_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("geometry.json"), body.to_string());
+}
+
+#[test]
+fn editions_only_reserve_space_for_status_under_the_cover() {
+    for width in [498., 1126.] {
+        let covers = grid_for_view(width, false);
+        let jackets = grid_for_view(width, true);
+        assert_eq!(covers.columns, jackets.columns);
+        assert_eq!(covers.cover_h, jackets.cover_h);
+        assert!(jackets.caption_h < covers.caption_h);
+    }
 }
 
 #[test]
@@ -724,12 +755,7 @@ fn shortcuts_dismiss_only_the_frontmost_library_control() {
     let (mut harness, (search, dismiss, browse, home, nav, query)) =
         AgentCoreHarness::mount_with(|| {
             let query = signal(String::new());
-            home::install(
-                signal((0, String::new())),
-                signal(false),
-                signal(false),
-                signal(launch()),
-            );
+            home::install(signal((0, String::new())), signal(false), signal(launch()));
             next::install(signal(Vec::new()));
             install(signal(SelectId::AllBooks), query);
             let home = use_context::<home::Home>().unwrap();

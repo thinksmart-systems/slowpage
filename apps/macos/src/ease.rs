@@ -1435,18 +1435,7 @@ mod tests {
     }
 
     fn library_in() -> crate::form::LibraryIn {
-        crate::form::LibraryIn {
-            empty: true,
-            book_count: 0,
-            counts: crate::form::LibraryCounts::default(),
-            sources: Vec::new(),
-            selected: crate::form::SelectId::AllBooks,
-            continue_reading: Vec::new(),
-            covers: Vec::new(),
-            lists: Vec::new(),
-            chat: Vec::new(),
-            notice: None,
-        }
+        crate::form::empty_library()
     }
 
     fn place_library(form: crate::form::Form) -> crate::form::Placement {

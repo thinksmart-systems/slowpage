@@ -1,0 +1,197 @@
+//! Reading preferences belong to the reader. Column count belongs to a window.
+use nsh_core::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    #[default]
+    Auto,
+    Single,
+    Scroll,
+}
+
+pub const MODES: [(Mode, &str); 3] = [
+    (Mode::Auto, "自动对页"),
+    (Mode::Single, "单页"),
+    (Mode::Scroll, "连续阅读"),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub mode: Mode,
+    pub size: u8,
+}
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Auto,
+            size: 19,
+        }
+    }
+}
+impl Preferences {
+    pub fn load(path: &Path) -> Self {
+        let mut p = crate::settings::store::read_settings(path)
+            .reading_layout
+            .and_then(|v| serde_json::from_value::<Self>(v).ok())
+            .unwrap_or_default();
+        p.size = p.size.clamp(15, 28);
+        p
+    }
+    fn save(self, path: &Path) -> Result<(), String> {
+        let mut s = crate::settings::store::read_settings(path);
+        s.reading_layout = Some(serde_json::json!(self));
+        crate::settings::store::write_settings(path, &s)
+    }
+}
+#[derive(Clone, Copy)]
+pub struct Controls {
+    pub prefs: Signal<Preferences>,
+    pub open: Signal<bool>,
+    pub available: Signal<bool>,
+    pub chapter: Signal<String>,
+    pub span: Signal<(f32, bool)>,
+    pub fraction: Signal<f32>,
+    pub bold: Signal<bool>,
+    pub page: Signal<(u32, u32)>,
+}
+impl Controls {
+    pub fn install(bold: Signal<bool>) -> Self {
+        let c = Self {
+            prefs: signal(Preferences::load(&crate::settings::path())),
+            open: signal(false),
+            available: signal(false),
+            chapter: signal(String::new()),
+            span: signal((0., false)),
+            fraction: signal(0.),
+            bold,
+            page: signal((1, 1)),
+        };
+        provide_context(c);
+        c
+    }
+    pub fn apply(self, next: Preferences, stage: &ElementRef) {
+        if next == self.prefs.get_untracked() {
+            return;
+        }
+        if let Err(err) = next.save(&crate::settings::path()) {
+            eprintln!("Could not store reading layout: {err}");
+            return;
+        }
+        self.prefs.set(next);
+        stage.command("reading-layout", serde_json::json!(next));
+    }
+    pub fn receive(self, data: &serde_json::Value) {
+        let visible = data["reading_fraction"].is_number();
+        if self.available.get_untracked() != visible {
+            self.available.set(visible);
+            self.open.set(false);
+        }
+        let chapter = data["section_title"].as_str().unwrap_or_default();
+        if self.chapter.get_untracked() != chapter {
+            self.chapter.set(chapter.into());
+        }
+        if visible {
+            let span = (
+                data["text_span"].as_f64().unwrap_or_default() as f32,
+                data["spread"].as_bool().unwrap_or(false),
+            );
+            if self.span.get_untracked() != span {
+                self.span.set(span);
+            }
+            let value = data["reading_fraction"].as_f64().unwrap_or_default() as f32;
+            if self.fraction.get_untracked() != value {
+                self.fraction.set(value);
+            }
+            let pair = (
+                data["leaf"].as_u64().unwrap_or(1) as u32,
+                data["leaves"].as_u64().unwrap_or(1) as u32,
+            );
+            if self.page.get_untracked() != pair {
+                self.page.set(pair);
+            }
+        }
+    }
+}
+#[test]
+fn layout_survives_reopen_alongside_history_and_bold() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("settings.json");
+    assert_eq!(Preferences::load(&file).mode, Mode::Auto);
+    for (mode, _) in MODES {
+        let p = Preferences { mode, size: 23 };
+        p.save(&file).unwrap();
+        crate::settings::store_bold(&file, true).unwrap();
+        crate::settings::record_open(&file, "test.epub", 4, Some(17), 18).unwrap();
+        assert_eq!(Preferences::load(&file), p);
+        assert!(crate::settings::bold_word_starts(&file));
+        assert_eq!(crate::settings::resume_page(&file, "test.epub"), 4);
+    }
+}
+
+/// Trackpad samples are in points. Keep the existing single-commit token flow,
+/// and decide only the release threshold here. Discrete wheels keep their step.
+#[derive(Default)]
+pub struct Flick {
+    last: Option<std::time::Instant>,
+    speed: f64,
+    travel: f64,
+    vertical: bool,
+}
+impl Flick {
+    pub fn track(
+        &mut self,
+        mut tick: crate::visit::WheelTick,
+        width: f64,
+        swipe: &mut crate::visit::Swipe,
+    ) -> crate::visit::WheelTick {
+        use crate::visit::Finger;
+        let now = std::time::Instant::now();
+        if tick.finger == Finger::Down && !tick.momentum {
+            if self.last.is_none() && tick.dx.abs() + tick.dy.abs() > 0. {
+                self.vertical = tick.dy.abs() >= tick.dx.abs();
+            }
+            if self.vertical {
+                tick.dx = 0.;
+            }
+            if tick.dx != 0. || tick.dy != 0. {
+                let dt = self
+                    .last
+                    .map_or(16., |t| now.duration_since(t).as_secs_f64() * 1000.);
+                self.speed = 0.6 * self.speed + 0.4 * tick.dx / dt.max(8.);
+                self.travel += tick.dx;
+                self.last = Some(now);
+            }
+        } else if self.last.is_some() {
+            let fresh = self
+                .last
+                .is_some_and(|t| now.duration_since(t).as_millis() < 95);
+            swipe.threshold = Some(self.threshold(width, fresh));
+            *self = Self::default();
+        }
+        tick
+    }
+    fn threshold(&self, width: f64, fresh: bool) -> f64 {
+        if fresh && self.speed.abs() > 0.42 && self.speed * self.travel > 0. {
+            16.
+        } else {
+            (width * 0.14).clamp(56., 145.)
+        }
+    }
+}
+
+#[test]
+fn short_swipes_need_recent_velocity_in_the_same_direction() {
+    let mut f = Flick {
+        travel: 22.,
+        speed: 0.6,
+        ..Default::default()
+    };
+    assert_eq!(f.threshold(1000., true), 16.);
+    assert_eq!(f.threshold(1000., false), 140.);
+    f.speed = -0.75;
+    assert_eq!(f.threshold(1000., true), 140.);
+}

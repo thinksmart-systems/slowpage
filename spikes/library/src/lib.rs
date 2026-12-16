@@ -3,6 +3,8 @@
 #![deny(clippy::unwrap_used)]
 
 mod apple;
+mod cache;
+pub use cache::SourceCache;
 mod calibre;
 #[cfg_attr(not(test), expect(dead_code))]
 mod calibre_schema;
@@ -93,6 +95,15 @@ impl Import {
         }
     }
 
+    /// Checked records and total records. Some checked records yield no book.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        match &self.source {
+            ImportSource::Apple(cursor) => Some(cursor.progress()),
+            ImportSource::Calibre(cursor) => Some(cursor.progress()),
+            ImportSource::Ready(_) => None,
+        }
+    }
+
     pub fn step(&mut self) -> ImportStep {
         match &mut self.source {
             ImportSource::Apple(cursor) => cursor.step(),
@@ -171,7 +182,11 @@ impl Catalog {
         }
         self.books.append(&mut incoming.books);
         sort_by_id(&mut self.books);
-        self.notice = incoming.notice;
+        self.notice = if self.books.is_empty() && incoming.settled {
+            Some(Notice::Empty)
+        } else {
+            incoming.notice
+        };
         self.settled = incoming.settled;
         self
     }
@@ -205,6 +220,14 @@ impl Catalog {
         true
     }
 
+    pub fn discard_stream(mut self, source: &SourceName) -> Self {
+        if !self.settled {
+            self.books.retain(|book| &book.source != source);
+            self.settled = true;
+        }
+        self
+    }
+
     /// Rows seen so far. The quiet result line waits until `settled`.
     pub fn streaming(mut books: Vec<Book>) -> Self {
         sort_by_id(&mut books);
@@ -219,8 +242,7 @@ impl Catalog {
         self.settled
     }
 
-    #[cfg(test)]
-    pub(crate) fn notice(&self) -> Option<Notice> {
+    pub fn notice(&self) -> Option<Notice> {
         self.notice
     }
 
@@ -267,7 +289,7 @@ pub struct ImportTally {
 }
 
 /// Where a book was imported from. A folder's label is the path the reader chose.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub enum SourceName {
     AppleBooks,
     Calibre,
@@ -285,7 +307,7 @@ impl SourceName {
 }
 
 /// Opaque lookup key. Callers do not parse the inner string.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BookId(String);
 
 impl BookId {
@@ -304,7 +326,7 @@ impl BookId {
 }
 
 /// Absolute path the stage may open. Ready variants are the only holders.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct BookPath(PathBuf);
 
 impl BookPath {
@@ -318,16 +340,27 @@ impl BookPath {
 }
 
 /// Cover copied under the support directory. Distinct from `BookPath`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoverFile(pub(crate) PathBuf);
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct CoverFile(PathBuf, Option<(u32, u32)>);
 
 impl CoverFile {
+    pub(crate) fn read(path: PathBuf) -> Self {
+        let dimensions = imagesize::size(&path)
+            .ok()
+            .map(|s| (s.width as u32, s.height as u32));
+        Self(path, dimensions)
+    }
+
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        self.1
+    }
+
     pub fn as_path(&self) -> &Path {
         &self.0
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Book {
     id: BookId,
     source: SourceName,
@@ -335,6 +368,28 @@ pub struct Book {
     author: Option<String>,
     cover: Option<CoverFile>,
     availability: Availability,
+    cloud: Option<Box<apple::CloudFile>>,
+}
+
+// Older Apple Books caches can still contain the private unknown-author marker.
+fn known_author(author: &str) -> bool {
+    let name = author
+        .trim()
+        .trim_start_matches(['\u{fffc}', '\u{fffd}', ' ']);
+    !name.is_empty() && name != "UnknownAuthor"
+}
+
+#[test]
+fn apple_author_placeholders_never_become_by_lines() {
+    for name in [
+        " ",
+        "UnknownAuthor",
+        "\u{fffc}UnknownAuthor ",
+        "\u{fffd} UnknownAuthor",
+    ] {
+        assert!(!known_author(name));
+    }
+    assert!(known_author("UnknownAuthor Press"));
 }
 
 impl Book {
@@ -353,6 +408,7 @@ impl Book {
             author,
             cover,
             availability,
+            cloud: None,
         }
     }
 
@@ -369,7 +425,7 @@ impl Book {
     }
 
     pub fn author(&self) -> Option<&str> {
-        self.author.as_deref()
+        self.author.as_deref().filter(|name| known_author(name))
     }
 
     /// Path for an NSH image. None means the shelf draws a title tile.
@@ -506,6 +562,12 @@ pub fn dropped_open(path: &Path) -> Option<OpenCommand> {
     {
         return None;
     }
+    if path
+        .metadata()
+        .is_ok_and(|metadata| disk::dataless(&metadata))
+    {
+        return None;
+    }
     let kind = if path.is_dir() {
         if path.join("META-INF/container.xml").is_file() {
             OpenKind::EpubDir
@@ -598,7 +660,7 @@ pub(crate) fn store_cover_bytes(bytes: &[u8], support: &Path, id: &BookId) -> Op
         let _ = std::fs::remove_file(&tmp);
         return None;
     }
-    Some(CoverFile(dest))
+    Some(CoverFile::read(dest))
 }
 
 /// Copies a sibling image into `{support}/covers/` by temp file and rename.
@@ -623,7 +685,7 @@ pub(crate) fn install_cover(src: &Path, support: &Path, id: &BookId) -> Option<C
         let _ = std::fs::remove_file(&tmp);
         return None;
     }
-    Some(CoverFile(dest))
+    Some(CoverFile::read(dest))
 }
 
 mod sealed {
@@ -636,7 +698,7 @@ pub trait LibrarySource: sealed::Sealed {
 }
 
 /// Ready variants own a `BookPath`. The closed variants own none.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Availability {
     EpubFile(BookPath),
     EpubDir(BookPath),
@@ -647,7 +709,7 @@ pub(crate) enum Availability {
     Unreadable(Unreadable),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unreadable {
     Missing,
     Unsupported,
@@ -655,7 +717,8 @@ pub(crate) enum Unreadable {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Notice {
+pub enum Notice {
+    Empty,
     PermissionDenied,
     NoLibrary,
     CopyFailed,
@@ -666,6 +729,7 @@ pub(crate) enum Notice {
 impl Notice {
     pub(crate) fn label(self) -> &'static str {
         match self {
+            Self::Empty => "No books in this library",
             Self::PermissionDenied => "Library access is off",
             Self::NoLibrary => "No library",
             Self::CopyFailed => "Library copy failed",

@@ -38,10 +38,7 @@ fn parse_select_id(raw: &str) -> Option<SelectId> {
 fn sidebar_shown(current: crate::form::Form) -> bool {
     matches!(
         current,
-        crate::form::Form::Full {
-            sidebar: crate::form::Presence::Shown,
-            ..
-        } | crate::form::Form::PageAndPanel {
+        crate::form::Form::PageAndPanel {
             sidebar: crate::form::Presence::Shown,
             ..
         }
@@ -278,6 +275,9 @@ pub fn register_agent_controls(
                 move |desired| {
                     let cur = untracked(|| sf2.try_get())
                         .ok_or_else(|| "form signal disposed".to_string())?;
+                    if !matches!(cur, crate::form::Form::PageAndPanel { .. }) {
+                        return Err("Sidebar requires an open book".into());
+                    }
                     if sidebar_shown(cur) != desired {
                         sf2.try_set(crate::form::step(cur, crate::form::Command::ToggleSidebar));
                     }
@@ -286,7 +286,7 @@ pub fn register_agent_controls(
             )
             .disabled_fn(move || {
                 untracked(|| sf3.try_get())
-                    .map(|c| matches!(c, crate::form::Form::Immersive))
+                    .map(|c| !matches!(c, crate::form::Form::PageAndPanel { .. }))
                     .unwrap_or(true)
             }),
         );
@@ -320,6 +320,8 @@ pub fn register_agent_controls(
     });
 }
 
+use crate::sources::cloud::Unavailable;
+
 pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord]) -> LibraryIn {
     let mut history_map: std::collections::HashMap<&str, &ReadingRecord> =
         std::collections::HashMap::with_capacity(history.len());
@@ -340,7 +342,7 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
     let ready: Vec<&Book> = catalog
         .books()
         .iter()
-        .filter(|book| book_path(book).is_some_and(|path| paths.insert(path)))
+        .filter(|book| book.is_cloud() || book_path(book).is_some_and(|path| paths.insert(path)))
         .collect();
     let counts = LibraryCounts {
         all: ready.len() as u32,
@@ -353,19 +355,13 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
             .iter()
             .filter(|book| lookup(book).is_some_and(|row| finished(book, row)))
             .count() as u32,
-        pdf: ready
-            .iter()
-            .filter(|book| {
-                book.open_command()
-                    .is_some_and(|command| command.kind() == OpenKind::Pdf)
-            })
-            .count() as u32,
+        pdf: ready.iter().filter(|book| book.is_pdf()).count() as u32,
         notes: 0,
     };
     let mut sources: Vec<SourceIn> = Vec::new();
     for book in catalog.books() {
         let label = book.source().label().to_string();
-        let ready_book = book.open_command().is_some();
+        let ready_book = book.is_cloud() || book.open_command().is_some();
         if let Some(row) = sources.iter_mut().find(|row| row.label == label) {
             if ready_book {
                 row.count += 1;
@@ -393,7 +389,11 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         let opened = lookup(book)
             .map(|row| row.opened_at)
             .unwrap_or_else(|| form_rank(book.title()).unwrap_or(0));
-        (std::cmp::Reverse(opened), book.title().to_string())
+        (
+            std::cmp::Reverse(opened),
+            book.is_cloud(),
+            book.title().to_string(),
+        )
     });
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -413,9 +413,10 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         .collect();
     let ready_shown = shown
         .iter()
-        .filter(|book| book.open_command().is_some())
+        .filter(|book| book.is_cloud() || book.open_command().is_some())
         .count() as u32;
     LibraryIn {
+        jackets: false,
         empty: catalog.books().is_empty(),
         book_count: ready_shown,
         counts,
@@ -425,7 +426,7 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         covers,
         lists: Vec::new(),
         chat: Vec::new(),
-        notice: notice_text(catalog),
+        notice: catalog.notice(),
     }
 }
 
@@ -442,7 +443,9 @@ pub(crate) fn searched(mut library: LibraryIn, query: &str) -> LibraryIn {
     library.book_count = library
         .covers
         .iter()
-        .filter(|card| card.open_path.is_some())
+        .filter(|card| {
+            card.open_path.is_some() || matches!(card.unavailable, Some(Unavailable::Cloud(_)))
+        })
         .count() as u32;
     library
 }
@@ -459,16 +462,8 @@ fn source_rank(label: &str) -> u8 {
     }
 }
 
-fn notice_text(catalog: &Catalog) -> Option<String> {
-    match catalog.notice_label() {
-        Some("No library") => Some("未找到 Apple Books 资料库".to_string()),
-        Some(label) => Some(label.to_string()),
-        None => None,
-    }
-}
-
 fn shown_in(book: &Book, selected: &SelectId, record: Option<&ReadingRecord>) -> bool {
-    if book.open_command().is_some() {
+    if book.is_cloud() || book.open_command().is_some() {
         return matches_selection(book, selected, record);
     }
     matches!(
@@ -480,9 +475,7 @@ fn shown_in(book: &Book, selected: &SelectId, record: Option<&ReadingRecord>) ->
 fn matches_selection(book: &Book, selected: &SelectId, record: Option<&ReadingRecord>) -> bool {
     match selected {
         SelectId::AllBooks => true,
-        SelectId::Pdf => book
-            .open_command()
-            .is_some_and(|command| command.kind() == OpenKind::Pdf),
+        SelectId::Pdf => book.is_pdf(),
         SelectId::Reading => record.is_some_and(|row| !finished(book, row)),
         SelectId::Done => record.is_some_and(|row| finished(book, row)),
         SelectId::Source(label) => book.source().label() == label,
@@ -544,13 +537,12 @@ fn card_with(
     now: i64,
     zone: &NSTimeZone,
 ) -> CoverCard {
-    let pdf = book
-        .open_command()
-        .is_some_and(|command| command.kind() == OpenKind::Pdf);
+    let pdf = book.is_pdf();
     let plate_rgb = book.cover().and_then(read_plate_color);
     CoverCard {
         title: book.title().to_string(),
         author: book.author().unwrap_or("").to_string(),
+        dimensions: book.cover().and_then(|file| file.dimensions()),
         cover: book.cover().map(|file| file.as_path().to_path_buf()),
         open_path: book_path(book),
         pdf,
@@ -563,7 +555,13 @@ fn card_with(
         opened: opened_line_with(record, now, zone),
         plate: plate_rgb.is_some() || book.cover().is_none(),
         plate_rgb,
-        unavailable: book.unavailable_label().map(str::to_string),
+        unavailable: if book.is_cloud() {
+            Some(Unavailable::Cloud(
+                book.can_download().then(|| book.id().clone()),
+            ))
+        } else {
+            book.unavailable_label().map(Unavailable::from)
+        },
     }
 }
 
@@ -808,11 +806,18 @@ mod tests {
         .unwrap();
         let history = crate::settings::load_history(&settings);
         let shelf = project(&union, SelectId::AllBooks, &history);
-        assert_eq!(shelf.counts.all, 4);
+        assert_eq!(shelf.counts.all, 5);
+        let cloud = searched(shelf.clone(), "Cloud Copy");
+        assert_eq!(cloud.book_count, 1);
+        assert!(matches!(
+            cloud.covers[0].unavailable,
+            Some(Unavailable::Cloud(Some(_)))
+        ));
+        assert!(cloud.covers[0].open_path.is_none());
         assert_eq!(shelf.counts.pdf, 1);
         assert_eq!(shelf.sources.len(), 2);
         assert_eq!(shelf.sources[0].label, "Apple Books");
-        assert_eq!(shelf.sources[0].count, 3);
+        assert_eq!(shelf.sources[0].count, 4);
         assert_eq!(shelf.sources[1].label, "calibre");
         assert_eq!(shelf.continue_reading.len(), 1);
         assert_eq!(shelf.continue_reading[0].title, "Plain Essay");
@@ -858,7 +863,10 @@ mod tests {
         assert_eq!(shelf.book_count, 0);
         assert_eq!(shelf.covers.len(), 1);
         assert_eq!(shelf.covers[0].title, "Store Sample");
-        assert_eq!(shelf.covers[0].unavailable.as_deref(), Some("Store"));
+        assert_eq!(
+            shelf.covers[0].unavailable,
+            Some(Unavailable::from("Store"))
+        );
         assert!(shelf.covers[0].open_path.is_none());
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&support);

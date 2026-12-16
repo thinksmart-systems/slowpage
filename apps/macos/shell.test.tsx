@@ -5,23 +5,24 @@ const openDesktop = () => open(".", { platform: "macos", width: 1280, height: 80
 // On a cold restore Home rebuilds its toolbar as the first books arrive.
 // Wait for that handoff before pressing the destination switcher.
 async function showSources(app: Awaited<ReturnType<typeof openDesktop>>) {
-  if (app.texts().includes("正在整理书籍…")) {
+  if (app.texts().some((line) => line.startsWith("正在导入 "))) {
     await app.waitFor("text:下一本");
   }
   await app.press("书库");
-  if (!app.texts().includes("设置")) await app.press("侧边栏");
-  await app.waitFor("text:设置");
+  if (!app.texts().includes("Apple Books")) await app.press("更多");
+  await app.waitFor("text:Apple Books");
 }
 
 test("first launch is a quiet page and the library is opt-in", async () => {
   const app = await openDesktop();
   const text = () => app.texts().join("\n");
   expect(text()).toContain("打开一本书");
+  expect(text()).not.toContain("将 EPUB 或 PDF 拖到这里");
   expect(text()).toContain("从 Apple Books 导入");
   expect(text()).not.toContain("全部书籍");
   expect(text()).not.toContain("阅读对话");
   await app.press("书库");
-  expect(text()).toContain("全部书籍");
+  expect(text()).toContain("Apple Books");
   await app.press("首页");
   expect(text()).toContain("打开一本书");
   expect(text()).not.toContain("全部书籍");
@@ -51,21 +52,16 @@ test("no spread", async () => {
   expect(app.texts().join("\n").toLowerCase()).not.toContain("spread");
 });
 
-test("library shows sidebar groups with chat closed", async () => {
+test("library has no sidebar and opens tools on request", async () => {
   const app = await openDesktop();
   await app.press("书库");
-  const blob = `\n${app.texts().join("\n")}\n`;
-  const at = (label: string) => blob.indexOf(`\n${label}\n`);
-  const library = at("书库");
-  const notes = at("笔记");
-  const lists = at("书单");
-  const sources = at("来源");
-  const settings = at("设置");
-  expect(library).toBeGreaterThanOrEqual(0);
-  expect(notes).toBeGreaterThan(library);
-  expect(lists).toBeGreaterThan(notes);
-  expect(sources).toBeGreaterThan(lists);
-  expect(settings).toBeGreaterThan(sources);
+  const blob = app.texts().join("\n");
+  expect(blob).not.toContain("侧边栏");
+  expect(blob).not.toContain("设置");
+  expect(blob).not.toContain("高亮与笔记");
+  await app.press("更多");
+  expect(app.texts()).toContain("设置");
+  expect(app.texts()).toContain("高亮与笔记");
   expect(blob).not.toContain("Drop a book to open it");
   expect(blob).not.toContain("Import from Apple Books");
   expect(blob).not.toContain("阅读对话");
@@ -75,25 +71,30 @@ test("library shows sidebar groups with chat closed", async () => {
   expect(app.texts().join("\n")).not.toContain("阅读对话");
 });
 
-test("an imported source appears under 来源", async () => {
+test("imported sources and counts appear in library tools", async () => {
   const app = await openDesktop();
   await app.press("书库");
-  const between = (blob: string) => {
-    const start = blob.indexOf("\n来源\n");
-    const end = blob.indexOf("\n添加来源\n");
-    return blob.slice(start, end);
-  };
-  const before = `\n${app.texts().join("\n")}\n`;
-  expect(between(before)).not.toContain("Apple Books");
   await app.press("Apple Books");
-  await app.waitFor("text:Field Guide");
+  await app.waitFor("text:Cloud Copy");
   const after = `\n${app.texts().join("\n")}\n`;
-  expect(between(after)).toContain("Apple Books");
+  await app.press("更多");
+  expect(app.texts()).toContain("Apple Books  ·  4");
+  await app.keyboard.press("escape");
   expect(after).not.toContain("继续阅读");
   expect(after).not.toContain("书架");
   expect(after).toContain("Plain Essay");
   expect(after).toContain("Field Guide");
   expect(after).toContain("Folder Book");
+  expect(after).toContain("iCloud · 点按下载");
+
+  // Source setup and the first visit to a populated library are distinct.
+  await app.press("首页");
+  await app.press("书库");
+  await app.waitFor("text:Field Guide");
+  const collection = app.texts().join("\n");
+  expect(collection).not.toContain("添加来源");
+  await app.press("书衣");
+  expect(app.texts().join("\n")).toContain("Field Guide");
 });
 
 test("添加来源 adds a second source and PDF filters the grid", async () => {
@@ -101,20 +102,22 @@ test("添加来源 adds a second source and PDF filters the grid", async () => {
   await showSources(app);
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
+  await app.press("更多");
   await app.press("id:library-section.pdf");
   const pdf = `\n${app.texts().join("\n")}\n`;
   expect(pdf).toContain("Field Guide");
   expect(pdf).not.toContain("Plain Essay");
-  await app.press("添加来源");
+  expect(pdf).not.toContain("高亮与笔记");
+  await app.press("更多");
   await app.press("calibre");
-  await app.press("全部书籍");
+  await app.press("更多");
+  await app.press("id:library-section.all-books");
   await app.waitFor("text:Harbor Notes");
   const both = `\n${app.texts().join("\n")}\n`;
-  const start = both.indexOf("\n来源\n");
-  const end = both.indexOf("\n添加来源\n");
-  const sources = both.slice(start, end);
-  expect(sources).toContain("Apple Books");
-  expect(sources).toContain("calibre");
+  await app.press("更多");
+  const sources = app.texts().join("\n");
+  expect(sources).toContain("Apple Books  ·  4");
+  expect(sources).toContain("calibre  ·  ");
   expect(both).toContain("Harbor Notes");
   expect(both).toContain("Plain Essay");
 });
@@ -154,34 +157,34 @@ test("one shelf shows each opened book once with the latest first", async () => 
   expect(blob).toContain("第 1 页");
 });
 
-test("sidebar toggle hides and shows the sidebar", async () => {
+test("Escape dismisses library tools without leaving the collection", async () => {
   const app = await openDesktop();
   await showSources(app);
-  expect(app.texts().join("\n")).toContain("设置");
-  await app.press("侧边栏");
-  expect(app.texts().join("\n")).not.toContain("设置");
-  await app.press("侧边栏");
-  expect(app.texts().join("\n")).toContain("设置");
+  await app.press("更多");
+  expect(app.texts()).toContain("设置");
+  await app.keyboard.press("escape");
+  expect(app.texts()).not.toContain("设置");
+  expect(app.texts()).toContain("Apple Books");
 });
 
-test("clear an empty search with the sidebar folded at minimum width", async () => {
+test("clear an empty search at minimum width", async () => {
   const app = await open(".", { platform: "macos", width: 578, height: 528 });
   await showSources(app);
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
+  await app.press("更多");
   await app.press("id:library-section.pdf");
+  await app.press("搜索书库");
   await app.type("text:搜索书名、作者", "nomatch");
   const results = app.texts().join("\n");
   expect(results).toContain("搜索「nomatch」");
   expect(results).toContain("没有匹配的书籍");
   expect(results).not.toContain("Field Guide");
-  await app.press("侧边栏");
   await app.press("清除搜索");
   const restored = app.texts().join("\n");
   expect(restored).toContain("Field Guide");
   expect(restored).not.toContain("Plain Essay");
   expect(restored).not.toContain("清除搜索");
-  // The destination switcher still says 书库 after the sidebar is folded.
   expect(restored).toContain("续读");
   expect(restored).toContain("书库");
   expect(restored).not.toContain("高亮与笔记");
@@ -194,8 +197,10 @@ test("notes and reading settings explain where the actions live", async () => {
   await showSources(app);
   await app.press("Apple Books");
   await app.waitFor("text:Field Guide");
+  await app.press("更多");
   await app.press("高亮与笔记");
   expect(app.texts().join("\n")).toContain("在书中查看笔记");
+  await app.press("更多");
   await app.press("设置");
   const settings = app.texts().join("\n");
   expect(settings).toContain("阅读设置");

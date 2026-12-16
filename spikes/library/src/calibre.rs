@@ -146,6 +146,10 @@ impl Cursor {
         })
     }
 
+    pub(crate) fn progress(&self) -> (usize, usize) {
+        (self.index, self.rows.len())
+    }
+
     pub(crate) fn step(&mut self) -> ImportStep {
         let Some(pending) = self.rows.get(self.index).cloned() else {
             sort_by_id(&mut self.books);

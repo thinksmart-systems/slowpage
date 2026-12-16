@@ -12,7 +12,9 @@
 //! stay WKWebView UTF-16 body offsets. A margin note stores body Unicode
 //! scalars.
 
+mod viewport;
 use std::path::Path;
+use viewport::Geometry;
 
 use superreader_typeset::{
     load_chapter, BreakTune, Caret, CaretRange, ChapterInput, ChapterLayout, PageRaster, Point,
@@ -138,8 +140,11 @@ pub struct SelectionMark {
 }
 
 pub struct Session {
+    pub(crate) author: Option<String>,
+    spreads: Vec<u32>,
+    breaks: Vec<u32>,
+    pub(crate) sections: Vec<spike_epub::Section>,
     setter: Typesetter,
-    prepared: superreader_typeset::PreparedChapter,
     layout: ChapterLayout,
     epub_path: String,
     href: String,
@@ -150,13 +155,17 @@ pub struct Session {
     declared: Option<(f64, f64)>,
     page: u32,
     held: u32,
-    flow: Option<(f32, f32)>,
+    flow: Option<Geometry>,
+    stream: viewport::Stream,
+    english: bool,
+    caret_leaf: u32,
     bold: bool,
     bold_ready: bool,
     generation: u64,
     caret: Option<Caret>,
     range: Option<CaretRange>,
     find: Vec<FindSpan>,
+    pixels: Option<(u32, u32)>,
     clean: Vec<(u32, PageRaster)>,
 }
 
@@ -187,13 +196,25 @@ impl Session {
         };
         let href = spine_href(&packed.spine, &loaded.href);
         let bold = bold_ready && crate::settings::bold_word_starts(&crate::settings::path());
-        let prepared = setter
-            .prepare_chapter(&loaded.xhtml, &loaded.stylesheet, None, bold)
-            .map_err(|err| err.to_string())?;
-        let layout = setter.layout_chapter(&prepared, None, BreakTune::default(), None);
+        let sections = spike_epub::contents(std::path::Path::new(epub_path), &packed.spine);
+        let layout = compose_chapter(
+            &sections,
+            &setter,
+            &loaded.xhtml,
+            &loaded.stylesheet,
+            &href,
+            None,
+            bold,
+        )?;
         Ok(Self {
+            author: packed.author,
+            spreads: Vec::new(),
+            breaks: Vec::new(),
+            sections,
             setter,
-            prepared,
+            english: !superreader_typeset::parse::cjk_book(&loaded.xhtml),
+            stream: Default::default(),
+            caret_leaf: 0,
             layout,
             epub_path: epub_path.to_string(),
             href,
@@ -211,6 +232,7 @@ impl Session {
             caret: None,
             range: None,
             find: Vec::new(),
+            pixels: None,
             clean: Vec::new(),
         })
     }
@@ -241,13 +263,19 @@ impl Session {
         self.open_href(&href, 0)?;
         if delta < 0 {
             self.show_page(self.page_count() - 1);
-            self.hold(self.layout.sentence_on_page(self.page));
+            self.hold(self.layout.sentence_on_page(self.first()));
         }
         Ok(true)
     }
 
     pub fn plain(&self) -> &str {
         self.layout.plain()
+    }
+
+    pub fn resume_excerpt(&self, offset: u32) -> String {
+        // Only the visible sample needs block boundaries. Leave selection offsets intact.
+        let text = self.layout.excerpt(offset, 512);
+        crate::settings::resume::passage(&text, 0, false)
     }
 
     pub fn held(&self) -> u32 {
@@ -298,6 +326,10 @@ impl Session {
     }
 
     pub fn page_size(&self) -> (f32, f32) {
+        let (w, h) = self.leaf_size();
+        (self.flow.map_or(w, |f| f.span()), h)
+    }
+    pub fn leaf_size(&self) -> (f32, f32) {
         (
             self.layout.page_width() as f32,
             self.layout.page_height() as f32,
@@ -309,7 +341,8 @@ impl Session {
     }
 
     pub fn link_at(&self, point: Point) -> Option<String> {
-        self.layout.link_href(self.page, point)
+        let (i, p) = self.locate(point)?;
+        self.layout.link_href(i, p)
     }
 
     /// The sentence under the same sample the page script uses: about a
@@ -320,25 +353,26 @@ impl Session {
             x: width * 0.20,
             y: height * 0.18,
         };
-        self.layout
-            .hit_test(self.page, point)
+        self.hit(point)
             .map(|caret| self.layout.sentence_of(caret))
-            .unwrap_or_else(|| self.layout.sentence_on_page(self.page))
+            .unwrap_or_else(|| self.layout.sentence_on_page(self.first()))
     }
 
     pub fn show_page(&mut self, page: u32) {
         let count = self.page_count();
-        self.page = if count == 0 { 0 } else { page.min(count - 1) };
+        self.page = page.min(count.saturating_sub(1));
+        self.align_scroll(None);
         self.caret = None;
         self.range = None;
     }
 
     pub fn page_of_sentence(&self, sentence: u32) -> u32 {
-        self.layout.page_of_sentence(sentence)
+        self.view_for_leaf(self.layout.page_of_sentence(sentence))
     }
 
     pub fn show_sentence(&mut self, sentence: u32) {
-        self.page = self.layout.page_of_sentence(sentence);
+        self.page = self.page_of_sentence(sentence);
+        self.align_scroll(Some(sentence));
         self.held = sentence;
         self.caret = None;
         self.range = None;
@@ -348,21 +382,19 @@ impl Session {
     pub fn open_href(&mut self, href: &str, shared: u32) -> Result<(), String> {
         let loaded = open_chapter(&self.epub_path, href, href)?;
         let href = spine_href(&self.spine, &loaded.href);
-        let prepared = self
-            .setter
-            .prepare_chapter(
-                &loaded.xhtml,
-                &loaded.stylesheet,
-                None,
-                self.bold && self.bold_ready,
-            )
-            .map_err(|err| err.to_string())?;
-        let layout = self
-            .setter
-            .layout_chapter(&prepared, None, BreakTune::default(), self.flow);
+        let layout = compose_chapter(
+            &self.sections,
+            &self.setter,
+            &loaded.xhtml,
+            &loaded.stylesheet,
+            &href,
+            self.flow,
+            self.bold && self.bold_ready,
+        )?;
         let local = layout.from_web(shared);
-        self.prepared = prepared;
         self.layout = layout;
+        self.rebuild_stream();
+        self.english = !superreader_typeset::parse::cjk_book(&loaded.xhtml);
         self.xhtml = loaded.xhtml;
         self.stylesheet = loaded.stylesheet;
         self.href = href;
@@ -377,14 +409,29 @@ impl Session {
         if width < 1.0 || height < 1.0 {
             return false;
         }
-        let next = (width.round(), height.round());
+        let next = Geometry {
+            width: width.round(),
+            height: height.round(),
+            gap: 0.,
+            columns: 1,
+            scroll: false,
+            reflowable: false,
+            size: if self.english { 21. } else { 19. },
+        };
+        self.configure(next)
+    }
+    pub(crate) fn configure(&mut self, next: Geometry) -> bool {
         if self.flow == Some(next) {
             return false;
         }
         let sentence = self.held;
-        let page = self.page;
+        let page = self.first() / next.columns;
+        let previous = self.flow;
         self.flow = Some(next);
-        self.reflow_current();
+        if self.compose_current().is_err() {
+            self.flow = previous;
+            return false;
+        }
         self.keep_place(sentence, page);
         self.generation = self.generation.saturating_add(1);
         true
@@ -399,7 +446,7 @@ impl Session {
         let page = self.page;
         let previous = self.bold;
         self.bold = on;
-        if self.reprepare_current().is_err() {
+        if self.compose_current().is_err() {
             self.bold = previous;
             return false;
         }
@@ -422,7 +469,7 @@ impl Session {
     }
 
     pub fn note_rects(&self, start: u32, end: u32) -> (Vec<SelectionRect>, f32) {
-        let rects = self.layout.rects_for_sentence(self.page, start, end);
+        let rects = self.viewport_rects(start, end);
         let right = rects
             .iter()
             .map(|rect| rect.x + rect.width)
@@ -448,7 +495,7 @@ impl Session {
         if text.trim().is_empty() || text.chars().count() != (end - start) as usize {
             return None;
         }
-        let rects = self.layout.rects_for_sentence(self.page, start, end);
+        let rects = self.viewport_rects(start, end);
         let text_right = rects
             .iter()
             .map(|rect| rect.x + rect.width)
@@ -470,7 +517,11 @@ impl Session {
     }
 
     pub fn page_count(&self) -> u32 {
-        self.layout.report().page_count.max(1)
+        if self.spreads.is_empty() {
+            self.leaves()
+        } else {
+            self.spreads.len() as u32
+        }
     }
 
     pub fn title(&self) -> &str {
@@ -485,62 +536,74 @@ impl Session {
         let next = turned_page(self.page, self.page_count(), delta);
         if next != self.page {
             self.show_page(next);
-            self.held = self.layout.sentence_on_page(self.page);
+            self.held = self.layout.sentence_on_page(self.first());
         }
     }
 
+    pub fn set_pixels(&mut self, pixels: (u32, u32)) {
+        if self.pixels != Some(pixels) {
+            self.clean.clear();
+            self.pixels = Some(pixels);
+        }
+    }
+
+    pub fn pixels(&self) -> Option<(u32, u32)> {
+        self.pixels
+    }
+
+    fn raster(&self, page: u32) -> Option<PageRaster> {
+        let (w, h) = self
+            .pixels
+            .unwrap_or((self.layout.page_width(), self.layout.page_height()));
+        self.setter.raster_at(&self.layout, page, w, h)
+    }
+
+    /// A turn repeatedly paints two pages. Never reraster the incoming page
+    /// on each animation frame, or bake annotations into the cached pixels.
     pub fn image(&mut self, page: u32) -> Option<PageRaster> {
-        if let Some(pos) = self.clean.iter().position(|(shown, _)| *shown == page) {
-            let entry = self.clean.remove(pos);
-            let out = entry.1.clone();
-            self.clean.push(entry);
-            return Some(out);
+        if let Some(index) = self.clean.iter().position(|(n, _)| *n == page) {
+            let hit = self.clean.remove(index);
+            self.clean.push(hit);
+        } else {
+            let image = self.raster(page)?;
+            if self.clean.len() >= 6 {
+                self.clean.remove(0);
+            }
+            self.clean.push((page, image));
         }
-        let image = self.setter.raster(&self.layout, page)?;
-        if self.clean.len() >= 6 {
-            self.clean.remove(0);
-        }
-        self.clean.push((page, image.clone()));
-        Some(image)
+        self.clean.last().map(|(_, image)| image.clone())
     }
 
-    fn reflow_current(&mut self) {
-        self.layout =
-            self.setter
-                .layout_chapter(&self.prepared, None, BreakTune::default(), self.flow);
-        self.clean.clear();
-    }
-
-    fn reprepare_current(&mut self) -> Result<(), String> {
-        let prepared = self
-            .setter
-            .prepare_chapter(
-                &self.xhtml,
-                &self.stylesheet,
-                None,
-                self.bold && self.bold_ready,
-            )
-            .map_err(|err| err.to_string())?;
-        self.layout = self
-            .setter
-            .layout_chapter(&prepared, None, BreakTune::default(), self.flow);
-        self.prepared = prepared;
+    fn compose_current(&mut self) -> Result<(), String> {
+        let layout = compose_chapter(
+            &self.sections,
+            &self.setter,
+            &self.xhtml,
+            &self.stylesheet,
+            &self.href,
+            self.flow,
+            self.bold && self.bold_ready,
+        )?;
+        self.layout = layout;
+        self.rebuild_stream();
         self.clean.clear();
         Ok(())
     }
 
     pub fn place_caret(&mut self, point: Point) {
-        self.caret = self.layout.hit_test(self.page, point);
+        self.caret_leaf = self.locate(point).map_or(self.first(), |p| p.0);
+        self.caret = self.hit(point);
         self.range = None;
     }
 
     pub fn select_span(&mut self, start: Point, end: Point) {
-        let Some(from) = self.layout.hit_test(self.page, start) else {
+        let Some(from) = self.hit(start) else {
             return;
         };
-        let Some(to) = self.layout.hit_test(self.page, end) else {
+        let Some(to) = self.hit(end) else {
             return;
         };
+        self.caret_leaf = self.locate(end).map_or(self.first(), |p| p.0);
         if from == to {
             self.caret = Some(to);
             self.range = None;
@@ -555,35 +618,45 @@ impl Session {
 
     /// The clean page, with a drag preview or the committed caret and selection.
     pub fn marked(&mut self, preview: Option<(Point, Point)>) -> Option<PageRaster> {
-        let mut image = self.clean_page()?;
+        self.marked_leaf(self.first(), preview)
+    }
+    pub fn marked_leaf(
+        &mut self,
+        index: u32,
+        preview: Option<(Point, Point)>,
+    ) -> Option<PageRaster> {
+        let mut image = self.image(index)?;
+        let (w, h) = self.leaf_size();
+        let sx = image.width as f32 / w;
+        let sy = image.height as f32 / h;
+        let pixels = |rect: SelectionRect| SelectionRect {
+            x: rect.x * sx,
+            y: rect.y * sy,
+            width: rect.width * sx,
+            height: rect.height * sy,
+        };
         for span in &self.find {
-            for rect in self
-                .layout
-                .rects_for_sentence(self.page, span.start, span.end)
-            {
-                tint_rect(&mut image, rect);
+            for rect in self.layout.rects_for_sentence(index, span.start, span.end) {
+                tint_rect(&mut image, pixels(rect));
             }
         }
-        let rects = self.mark_rects(preview);
+        let rects = self.mark_rects(index, preview);
         for rect in rects {
-            tint_rect(&mut image, rect);
+            tint_rect(&mut image, pixels(rect));
         }
-        if preview.is_none() {
+        if index == self.caret_leaf && preview.is_none() && self.range.is_none() {
             if let Some(caret) = self.caret {
-                if let Some(bar) = self.layout.caret_bar(self.page, caret) {
-                    ink_rect(&mut image, bar);
+                if let Some(bar) = self.layout.caret_bar(index, caret) {
+                    ink_rect(&mut image, pixels(bar));
                 }
             }
         }
         Some(image)
     }
 
-    fn mark_rects(&self, preview: Option<(Point, Point)>) -> Vec<SelectionRect> {
+    fn mark_rects(&self, index: u32, preview: Option<(Point, Point)>) -> Vec<SelectionRect> {
         let range = if let Some((start, end)) = preview {
-            match (
-                self.layout.hit_test(self.page, start),
-                self.layout.hit_test(self.page, end),
-            ) {
+            match (self.hit(start), self.hit(end)) {
                 (Some(start), Some(end)) if start != end => CaretRange { start, end },
                 _ => return Vec::new(),
             }
@@ -592,36 +665,47 @@ impl Session {
         } else {
             return Vec::new();
         };
-        self.layout.selection_rects(self.page, range)
-    }
-
-    fn clean_page(&mut self) -> Option<PageRaster> {
-        self.image(self.page)
+        self.layout.selection_rects(index, range)
     }
 }
 
 fn compose_chapter(
+    sections: &[spike_epub::Section],
     setter: &Typesetter,
     xhtml: &str,
     stylesheet: &str,
     href: &str,
-    flow: Option<(f32, f32)>,
+    flow: Option<Geometry>,
     bold: bool,
 ) -> Result<ChapterLayout, String> {
-    setter
-        .compose_box(
-            ChapterInput {
-                xhtml,
-                stylesheet,
-                base_href: href,
-                measure: None,
-                font_size: None,
-                tune: BreakTune::default(),
-                bold_word_starts: bold,
-            },
-            flow,
-        )
-        .map_err(|err| err.to_string())
+    let input = ChapterInput {
+        xhtml,
+        stylesheet,
+        base_href: href,
+        measure: None,
+        font_size: flow.map(|f| f.size),
+        tune: BreakTune::default(),
+        bold_word_starts: bold,
+    };
+    match flow {
+        Some(g) if !g.reflowable => setter.compose_reader(input, (g.width, g.height)),
+        Some(g) => {
+            let chapters = sections
+                .iter()
+                .filter(|s| s.href == href && s.depth == 0)
+                .map(|s| (s.fragment.as_str(), s.title.as_str()))
+                .collect::<Vec<_>>();
+            setter.compose_flow(
+                input,
+                (g.width, g.height),
+                g.columns == 2,
+                g.scroll,
+                &chapters,
+            )
+        }
+        None => setter.compose(input),
+    }
+    .map_err(|err| err.to_string())
 }
 
 fn spine_href(spine: &[String], loaded: &str) -> String {
@@ -830,8 +914,7 @@ fn pick_index(path: &str, accept: &[&str], reject: &[&str]) -> Option<u32> {
     chosen.map(|(index, _)| index)
 }
 
-/// The PDF highlight in `spike_pdf::tint_under_ink`. Paper moves toward that
-/// yellow. A dark pixel stays, so the ink is still the glyph.
+/// Warm paper under the type without repainting the glyph or its edges.
 fn tint_rect(image: &mut PageRaster, rect: SelectionRect) {
     paint_rect(image, rect, |px| {
         let lum = px[0] as u16 + px[1] as u16 + px[2] as u16;
@@ -840,8 +923,8 @@ fn tint_rect(image: &mut PageRaster, rect: SelectionRect) {
             return;
         }
         px[0] = ((px[0] as u16 * 2 + 255 * 8) / 10) as u8;
-        px[1] = ((px[1] as u16 * 2 + 210 * 8) / 10) as u8;
-        px[2] = ((px[2] as u16 * 2 + 40 * 8) / 10) as u8;
+        px[1] = ((px[1] as u16 * 2 + 215 * 8) / 10) as u8;
+        px[2] = ((px[2] as u16 * 2 + 168 * 8) / 10) as u8;
         px[3] = 255;
     });
 }
@@ -879,6 +962,68 @@ fn paint_rect(image: &mut PageRaster, rect: SelectionRect, paint: impl Fn(&mut [
 mod tests {
     use super::*;
     use superreader_typeset::INK_RGB;
+
+    #[test]
+    #[ignore = "requires the Chinese EPUB and fixture fonts"]
+    fn retina_repaints_outlines_and_marks_without_moving_the_sentence() {
+        let path = spike_report::zhaohua_path();
+        let index = spike_epub::reading_index(Path::new(&path)).expect("index");
+        let mut reader = Session::open(&path, &index.spine[0]).expect("open");
+        reader.reflow(487., 748.);
+        let state = (reader.held(), reader.page_count(), reader.generation());
+        let original = reader.image(0).expect("page");
+        assert_eq!((original.width, original.height), (487, 748));
+        reader.set_pixels((974, 1496));
+        let sharp = reader.image(0).expect("retina");
+        assert_eq!((sharp.width, sharp.height), (974, 1496));
+        let stride = sharp.width as usize * 4;
+        assert!(sharp
+            .rgba
+            .chunks_exact(stride * 2)
+            .any(|rows| rows[..stride] != rows[stride..]));
+        let glyph = reader
+            .layout
+            .glyph_runs(0)
+            .into_iter()
+            .flat_map(|r| r.glyphs)
+            .find(|g| g.advance > 5. && !g.ch.is_whitespace())
+            .expect("visible glyph");
+        let point = |x| Point {
+            x,
+            y: glyph.baseline_y - glyph.size * 0.3,
+        };
+        reader.select_span(point(glyph.x + 1.), point(glyph.x + glyph.advance - 1.));
+        let mark = reader.selection_mark().expect("selection");
+        let rect = mark.rects[0];
+        assert!(!mark.text.is_empty());
+        assert!(rect.height <= glyph.size * 1.2 + 0.01);
+        let marked = reader.marked(None).expect("selection raster");
+        let offset = (((rect.y * 2.) as usize + 2) * stride) + ((rect.x * 2.) as usize + 2) * 4;
+        assert_ne!(
+            marked.rgba[offset..offset + 32],
+            sharp.rgba[offset..offset + 32]
+        );
+        reader.set_find(vec![FindSpan {
+            start: mark.start,
+            end: mark.end,
+            current: true,
+        }]);
+        reader.show_page(0);
+        let found = reader.marked(None).expect("find raster");
+        assert_ne!(
+            found.rgba[offset..offset + 32],
+            sharp.rgba[offset..offset + 32]
+        );
+        reader.image(1).expect("turn");
+        assert_eq!(reader.clean.len(), 2);
+        assert!(reader.image(0).expect("unmarked").rgba == sharp.rgba);
+        assert_eq!(
+            state,
+            (reader.held(), reader.page_count(), reader.generation())
+        );
+        reader.set_pixels((487, 748));
+        assert!(reader.image(0).expect("return to 1x").rgba == original.rgba);
+    }
 
     #[test]
     fn the_default_page_is_the_typesetter_when_it_opens() {
@@ -971,7 +1116,7 @@ mod tests {
                 height: 1.0,
             },
         );
-        assert_eq!(&image.rgba[0..4], &[255, 219, 83, 255]);
+        assert_eq!(&image.rgba[0..4], &[255, 223, 185, 255]);
         assert_eq!(&image.rgba[4..8], &[10, 10, 10, 255]);
         ink_rect(
             &mut image,

@@ -54,7 +54,7 @@ def library_journey(api, out, pid, metrics, ipc):
             return False
 
     if not step("library-quiet", "书库", lambda n: ordered(n, titles, "cover.0")
-                and presentation("grid") and "高亮与笔记" not in n and "Library Search" in n):
+                and presentation("grid") and "高亮与笔记" not in n and "搜索书库" in n and "侧边栏" not in n):
         return results
     if not step("library-editions", "书衣", lambda n: ordered(n, titles, "cover.0")
                 and presentation("editions")):
@@ -71,23 +71,24 @@ def library_journey(api, out, pid, metrics, ipc):
         return results
     if not step("library-grid", "网格", lambda n: ordered(n, titles[::-1], "cover.0") and presentation("grid")):
         return results
-    if not step("library-talk", "对话", lambda names: {"Alan", "阅读对话", "问 Alan…", "下一本"}.issubset(names)):
-        return results
-    if not step("library-collapse", "对话", library):
-        return results
-    if not step("library-sidebar", "侧边栏", lambda n: library(n) and "高亮与笔记" in n):
-        return results
-    if not step("library-both", "对话", lambda n: {"高亮与笔记", "阅读对话", "Alan"}.issubset(n)):
-        return results
-    if not step("library-both-jackets", "书衣", lambda n: "Alan" in n and "高亮与笔记" in n
-                and presentation("editions")):
-        return results
-    if not step("library-manage", "对话", lambda n: library(n) and "高亮与笔记" in n):
-        return results
+    for index in range(2):
+        if not step(f"library-tools-{index}", "更多", lambda n: library(n) and "高亮与笔记" in n):
+            return results
+        if not step(f"library-talk-{index}", "对话", lambda n: {"Alan", "阅读对话", "问 Alan…", "下一本"}.issubset(n)
+                    and "高亮与笔记" not in n):
+            return results
+        if index and not step("library-chat-jackets", "书衣", lambda n: "Alan" in n
+                              and "高亮与笔记" not in n and presentation("editions")):
+            return results
+        if not step(f"library-collapse-{index}", "对话", library):
+            return results
     if not step("library-restore", "网格", lambda n: library(n) and presentation("grid")):
         return results
+    if not step("library-filters", "更多", lambda n: "PDF" in n and "高亮与笔记" in n):
+        return results
     filtered = step("library-pdf", "PDF", lambda names: names.count("gpt3") == 1
-                    and "朝花夕拾" not in names and "Pride and Prejudice" not in names)
+                    and "朝花夕拾" not in names and "Pride and Prejudice" not in names
+                    and "高亮与笔记" not in names)
     if not filtered:
         return results
     if step("library-read", "gpt3", lambda names: "返回" in names and "首页" not in names

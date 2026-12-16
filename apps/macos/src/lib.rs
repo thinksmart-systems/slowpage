@@ -38,8 +38,10 @@ mod ease;
 mod form;
 mod icons;
 mod launch;
+mod layout;
 #[allow(unsafe_code, reason = "AppKit material host adapter")]
 mod material;
+mod menus;
 mod onboarding;
 mod reading;
 mod settings;
@@ -60,14 +62,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use nsh_base::text_view::text_view;
-use nsh_core::desktop::{MenuRole, TitleBarOptions, TitleBarStyle, WindowAttributes};
+use nsh_core::desktop::{MenuRole, WindowAttributes};
 use nsh_core::element::desktop::{set_application_menu, MenuItem};
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
-use nsh_platform_macos::objc2::MainThreadMarker;
-use nsh_platform_macos::objc2_app_kit::NSModalResponseOK;
-use nsh_platform_macos::objc2_app_kit::NSOpenPanel;
 
 /// Control-Command-I. `cmd` stays Command in the menu parser and in the key parser.
 const IMMERSIVE_KEY: &str = "ctrl+cmd+i";
@@ -111,52 +110,28 @@ pub(crate) fn next_opened_at(path: &Path) -> i64 {
 
 fn attach_pdf_covers(mut catalog: Catalog) -> Catalog {
     let support = settings::support_dir();
-    let pending = catalog.pdfs_missing_cover();
-    for (id, path) in pending {
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let Ok(png) = spike_pdf::first_page_png(&bytes) else {
-            continue;
-        };
-        catalog.attach_png(&id, &png, &support);
-    }
+    catalog.resolve_pdf_covers(&support, |path| {
+        let bytes = std::fs::read(path).ok()?;
+        spike_pdf::first_page_png(&bytes).ok()
+    });
     catalog
 }
 
-fn choose_folder() -> Option<PathBuf> {
-    let mtm = MainThreadMarker::new().expect("main");
-    let panel = NSOpenPanel::openPanel(mtm);
-    panel.setCanChooseDirectories(true);
-    panel.setCanChooseFiles(false);
-    panel.setAllowsMultipleSelection(false);
-    if panel.runModal() != NSModalResponseOK {
-        return None;
-    }
-    let urls = panel.URLs();
-    let path = urls
-        .firstObject()?
-        .path()
-        .map(|value| value.to_string())
-        .unwrap_or_default();
-    if path.is_empty() {
-        return None;
-    }
-    let folder = PathBuf::from(path);
-    Some(folder)
-}
-
 fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, imports: &Imports) {
-    let Some(folder) = choose_folder() else {
-        return;
-    };
-    stream_import(
-        owner,
-        *catalog,
-        imports.clone(),
-        root_scope(folder.clone()),
-        SourceName::Folder(folder.display().to_string()),
-    );
+    // NSH callbacks run on its engine thread. Let the platform present the panel.
+    let catalog = *catalog;
+    let imports = imports.clone();
+    owner.run(|| {
+        spawn(async move {
+            let Ok(Some(paths)) = pick_paths(OpenDialog::folders()).await else {
+                return;
+            };
+            if let Some(folder) = paths.into_iter().next() {
+                let source = SourceName::Folder(folder.display().to_string());
+                stream_import(owner, catalog, imports, root_scope(folder), source);
+            }
+        });
+    });
 }
 
 fn launch_title() -> Option<String> {
@@ -245,11 +220,8 @@ pub fn SpikeApp() -> impl IntoElement {
 }
 
 fn main_window_attributes() -> WindowAttributes {
-    let mut title_bar = TitleBarOptions::default();
-    title_bar.style = TitleBarStyle::Hidden;
-    title_bar.height = Some(px(chrome::TOP as f32));
     let mut attributes = WindowAttributes::default();
-    attributes.title_bar = Some(title_bar);
+    attributes.title_bar = Some(tokens::title_bar());
     attributes.transparent = Some(true);
     if launches_full() {
         attributes.min_size = Some(Some(crate::tokens::window_min()));
@@ -262,20 +234,22 @@ fn ShellRoot() -> impl IntoElement {
     let app_owner = Owner::current();
     form::talk::install();
     let stage = element_ref();
+    let footer_stage = stage.clone();
     let title = signal(String::new());
     let trim_id = signal(settings::load(&settings::path()));
     let bold_on = signal(settings::bold_word_starts(&settings::path()));
+    let controls = layout::Controls::install(bold_on);
     let empty = signal(false);
     let shelf_on = shelf_launch();
     let catalog = signal(empty_catalog());
-    let imports = Imports::default();
+    let imports = Imports::install(app_owner, catalog);
     let visit = signal(visit::Visit::shelf());
     visit::publish_surface(visit::Surface::Library);
     let notice = signal(String::new());
     let arrival = signal((0_u64, String::new()));
     let arrival_menu = arrival.clone();
     let shell_form = signal(form::launch());
-    form::home::install(arrival, imports.1, shell_form);
+    form::home::install(arrival, imports.dismissed, shell_form);
     let column = signal(spike_library::column::Column::default());
     let needs_folder = computed(move || shelf_on && catalog.with(|c| c.needs_folder()));
     let immersive_menu = computed(move || matches!(shell_form.get(), form::Form::Immersive));
@@ -291,7 +265,9 @@ fn ShellRoot() -> impl IntoElement {
             let stage_bold = stage.clone();
             let imports_slot = imports.clone();
             let stage_immersive = stage.clone();
-            set_application_menu(reading_menu(
+            set_application_menu(menus::reading_menu(
+                controls,
+                stage.clone(),
                 &current,
                 bold,
                 needs_folder,
@@ -352,6 +328,7 @@ fn ShellRoot() -> impl IntoElement {
     let shelf_on = signal(false);
     let margin_live = signal(spike_library::margin::LivePage::default());
     let turns = signal(form::quiet::Turns::default());
+    let writing = signal(false);
     let margin_hold = signal(spike_library::margin::Hold::default());
     let margin_fault = signal(String::new());
     let margin_note = signal(spike_library::margin::MarginInk::default());
@@ -360,37 +337,26 @@ fn ShellRoot() -> impl IntoElement {
     let shell_chrome = signal(form::chrome_off());
     let bars_row = signal(shell_on);
     let search_query = signal(String::new());
+    let history = signal(settings::load_history(&settings::path()));
+    form::next::install(history);
     form::gallery::install(shell_selected, search_query);
     let zoom_scale = signal("retina-1x".to_string());
     let dropped = stage.clone();
-    on_key("1", {
-        let stage = stage.clone();
-        move |_| stage.command("pdf", json!("pdfium"))
-    });
-    on_key("2", {
-        let stage = stage.clone();
-        move |_| stage.command("pdf", json!("hayro"))
-    });
-    on_key("3", {
-        let stage = stage.clone();
-        move |_| stage.command("epub", json!("webkit"))
-    });
-    on_key("4", {
-        let stage = stage.clone();
-        move |_| stage.command("epub", json!("blitz"))
-    });
-    on_key("5", {
-        let stage = stage.clone();
-        move |_| stage.command("epub", json!("text"))
-    });
-    on_key("8", {
-        let stage = stage.clone();
-        move |_| stage.command("book", json!("pride"))
-    });
-    on_key("9", {
-        let stage = stage.clone();
-        move |_| stage.command("book", json!("zhaohua"))
-    });
+    // Number keys select sample books and engines only in the forced spike.
+    if reader_forcing_launch() && !in_app_bundle() {
+        for (key, command, value) in [
+            ("1", "pdf", "pdfium"),
+            ("2", "pdf", "hayro"),
+            ("3", "epub", "webkit"),
+            ("4", "epub", "blitz"),
+            ("5", "epub", "text"),
+            ("8", "book", "pride"),
+            ("9", "book", "zhaohua"),
+        ] {
+            let stage = stage.clone();
+            on_key(key, move |_| stage.command(command, json!(value)));
+        }
+    }
     on_key("mod+minus", {
         let stage = stage.clone();
         let zoom_scale = zoom_scale.clone();
@@ -411,36 +377,40 @@ fn ShellRoot() -> impl IntoElement {
         when: nsh_core::keymap::When::NotEditing,
         ..KeyOptions::default()
     };
-    on_key_with("left", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, false)
-    });
-    on_key_with("right", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, true)
-    });
-    on_key_with("space", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, true)
-    });
-    on_key_with("shift+space", page_keys, {
-        let stage = stage.clone();
-        let visit = visit.clone();
-        let column = column.clone();
-        move |_| turn_page(&stage, &visit, &column, shell_on, false)
-    });
+    for (key, forward) in [
+        ("left", false),
+        ("right", true),
+        ("space", true),
+        ("shift+space", false),
+        ("up", false),
+        ("down", true),
+        ("pageup", false),
+        ("pagedown", true),
+    ] {
+        on_key_with(key, page_keys, move |_| {
+            if !controls.open.get_untracked() {
+                turn_page(&stage, &visit, &column, shell_on, forward);
+            }
+        });
+    }
     let leave_keys = KeyOptions {
         when: nsh_core::keymap::When::NotEditing,
         ..KeyOptions::default()
     };
     // Older than the leave binding, so it wins only while a field is focused.
     // It passes the key on. A new-note field still receives Escape.
+    let dismiss_library = form::gallery::dismiss_action(search_query, catalog);
+    let dismiss_tools = {
+        let stage = stage.clone();
+        move || {
+            if column.get().mode == spike_library::column::Mode::Find {
+                form::floating::close_search(column, margin_note, margin_live, &stage);
+                return true;
+            }
+            shell_form.get() == form::Form::Immersive
+                && form::floating::dismiss(column, writing, margin_hold, margin_note)
+        }
+    };
     on_key_with(
         "escape",
         KeyOptions {
@@ -450,24 +420,19 @@ fn ShellRoot() -> impl IntoElement {
         },
         {
             let margin_note = margin_note.clone();
-            let column = column.clone();
-            let live = margin_live.clone();
-            let stage = stage.clone();
+            let dismiss_tools = dismiss_tools.clone();
             move |_| {
                 form::clear_find_escape();
-                if column.get().mode == spike_library::column::Mode::Find {
-                    let closed = spike_library::column::close_find(&column.get());
-                    let ink = spike_library::column::restore_after_find(
-                        &closed.column,
-                        &margin_note.get(),
-                        closed.seat.as_ref(),
-                        &live.get(),
-                    );
-                    column.set(closed.column);
-                    if ink != margin_note.get() {
-                        margin_note.set(ink);
-                    }
-                    stage.command("find-stop", serde_json::json!(null));
+                if controls.open.get_untracked() {
+                    controls.open.set(false);
+                    form::hold_find_escape();
+                    return;
+                }
+                if visit.get_untracked().surface == visit::Surface::Library && dismiss_library() {
+                    form::hold_find_escape();
+                    return;
+                }
+                if dismiss_tools() {
                     form::hold_find_escape();
                     return;
                 }
@@ -484,11 +449,12 @@ fn ShellRoot() -> impl IntoElement {
         let stage = stage.clone();
         let margin_note = margin_note.clone();
         move |_| {
-            if form::take_find_escape() {
+            if form::take_find_escape()
+                || (visit.get_untracked().surface == visit::Surface::Library && dismiss_library())
+            {
                 return;
             }
-            if shell_form.get() == form::Form::Immersive && margin_hold.get().selected.is_some() {
-                margin_hold.update(|h| h.selected = None);
+            if dismiss_tools() {
                 return;
             }
             apply_leave(
@@ -520,6 +486,7 @@ fn ShellRoot() -> impl IntoElement {
         pass_through: false,
         ..KeyOptions::default()
     };
+    let search_library = form::gallery::search_action();
     on_key_with("mod+f", find_keys(), {
         let column = column.clone();
         let note = margin_note.clone();
@@ -528,15 +495,11 @@ fn ShellRoot() -> impl IntoElement {
         let stage = stage.clone();
         let visit = visit.clone();
         move |_| {
-            if visit.get().surface != visit::Surface::Reading {
+            if visit.get().surface == visit::Surface::Library {
+                search_library();
                 return;
             }
-            let (next, ink) =
-                spike_library::column::enter_find(&column.get(), &note.get(), &live.get());
-            column.set(next);
-            if ink != note.get() {
-                note.set(ink);
-            }
+            form::floating::open_search(column, note, live, &stage);
             if !form::immersive_on() {
                 let opened = form::show_reading_margin(form.get());
                 if opened != form.get() {
@@ -583,8 +546,6 @@ fn ShellRoot() -> impl IntoElement {
             form::Peer::AddFolder => apply_chosen(app_owner, &catalog, &imports),
         }
     };
-    let history = signal(settings::load_history(&settings::path()));
-    form::next::install(history);
     let source_menu = signal(false);
     let reading_query = signal(String::new());
     let shell_library = signal(shelf::project(
@@ -814,7 +775,14 @@ fn ShellRoot() -> impl IntoElement {
             {
                 move || {
                     if shell_on {
-                        return form::quiet::book_title(title, title_opacity, shell_chrome);
+                        return form::quiet::book_title(
+                            column,
+                            title,
+                            title_opacity,
+                            shell_chrome,
+                            shell_form,
+                            shell_window,
+                        );
                     }
                     view()
                         .h(px(44.0))
@@ -986,7 +954,14 @@ fn ShellRoot() -> impl IntoElement {
                                             .as_bool()
                                             .unwrap_or(false),
                                     };
-                                    if margin_live.get() != next_live {
+                                    let previous = margin_live.get();
+                                    if previous != next_live {
+                                        if previous.book != next_live.book
+                                            || previous.spine != next_live.spine
+                                            || previous.page != next_live.page
+                                        {
+                                            writing.set(false);
+                                        }
                                         margin_live.set(next_live.clone());
                                     }
                                     let order = event.data["margin_order"]
@@ -1057,6 +1032,7 @@ fn ShellRoot() -> impl IntoElement {
                                     variant.set(
                                         event.data["variant"].as_str().unwrap_or("").to_string(),
                                     );
+                                    controls.receive(&event.data);
                                     left.set(event.data["left"].as_str().unwrap_or("").to_string());
                                     right.set(
                                         event.data["right"].as_str().unwrap_or("").to_string(),
@@ -1225,12 +1201,19 @@ fn ShellRoot() -> impl IntoElement {
                     .child(dynamic(move || {
                         layout();
                         let _ = (
+                            controls.available.get(),
+                            controls.open.get(),
+                            controls.prefs.get(),
+                            controls.bold.get(),
+                        );
+                        let _ = (
                             shell_form.get(),
                             shell_window.get(),
                             shell_chrome.get(),
                             margin_ease.get(),
                             margin_live.get(),
                             margin_hold.get(),
+                            writing.get(),
                             margin_gen.get(),
                             margin_measures.get(),
                             turns.get(),
@@ -1245,6 +1228,7 @@ fn ShellRoot() -> impl IntoElement {
                                 margin_live,
                                 margin_hold,
                                 margin_fault,
+                                writing,
                                 margin_note,
                                 margin_gen,
                                 margin_measures,
@@ -1272,10 +1256,16 @@ fn ShellRoot() -> impl IntoElement {
                 let visit = visit.clone();
                 move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
             },
-            {
-                let left = left.clone();
-                let right = right.clone();
-                move || form::quiet::footer(left, right, shell_form, shell_on)
+            move || {
+                form::quiet::footer(
+                    left,
+                    right,
+                    shell_form,
+                    shell_on,
+                    shell_window,
+                    footer_stage.clone(),
+                    controls,
+                )
             },
         ))
 }
@@ -1439,95 +1429,19 @@ pub(crate) fn cover_title(library: &form::LibraryIn, path: &str) -> Option<Strin
 }
 
 fn choose_book(arrival: Signal<(u64, String)>) {
-    spawn(async move {
-        let dialog = OpenDialog::files().filter(FileFilter::new("Books", ["epub", "pdf"]));
-        if let Ok(Some(paths)) = pick_paths(dialog).await {
-            if let Some(path) = paths.into_iter().find_map(|path| {
-                let text = path.display().to_string();
-                books::parse_book(&text).map(|_| text)
-            }) {
-                deliver(&arrival, Path::new(&path));
-            }
-        }
-    });
+    spawn(pick_book(arrival));
 }
 
-fn reading_menu(
-    current: &str,
-    bold: bool,
-    needs_folder: bool,
-    choose_library: impl Fn() + Clone + 'static,
-    on_trim: impl Fn(String) + Clone + 'static,
-    on_bold: impl Fn() + Clone + 'static,
-    on_open: impl Fn() + Clone + 'static,
-    immersive: bool,
-    on_immersive: impl Fn() + Clone + 'static,
-) -> Vec<MenuItem> {
-    let mut menus = Vec::new();
-    if os() == Os::MacOs {
-        menus.push(MenuItem::submenu(
-            "Slowpage",
-            [
-                MenuItem::role(MenuRole::About),
-                MenuItem::separator(),
-                MenuItem::role(MenuRole::Hide),
-                MenuItem::role(MenuRole::HideOthers),
-                MenuItem::separator(),
-                MenuItem::role(MenuRole::Quit),
-            ],
-        ));
+async fn pick_book(arrival: Signal<(u64, String)>) {
+    let dialog = OpenDialog::files().filter(FileFilter::new("Books", ["epub", "pdf"]));
+    if let Ok(Some(paths)) = pick_paths(dialog).await {
+        if let Some(path) = paths.into_iter().find_map(|path| {
+            let text = path.display().to_string();
+            books::parse_book(&text).map(|_| text)
+        }) {
+            deliver(&arrival, Path::new(&path));
+        }
     }
-    let mut file_items = vec![MenuItem::new("Open…").shortcut("mod+o").on_select(on_open)];
-    if needs_folder {
-        file_items.push(MenuItem::new("Choose Library Folder").on_select(choose_library));
-    }
-    menus.push(MenuItem::submenu("File", file_items));
-    menus.push(MenuItem::submenu(
-        "Edit",
-        [
-            MenuItem::role(MenuRole::Undo),
-            MenuItem::role(MenuRole::Redo),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Cut),
-            MenuItem::role(MenuRole::Copy),
-            MenuItem::role(MenuRole::Paste),
-            MenuItem::role(MenuRole::SelectAll),
-        ],
-    ));
-    menus.push(MenuItem::submenu(
-        "Window",
-        [
-            MenuItem::role(MenuRole::Minimize),
-            MenuItem::role(MenuRole::Zoom),
-            MenuItem::role(MenuRole::ToggleFullScreen),
-            MenuItem::separator(),
-            MenuItem::role(MenuRole::Close),
-        ],
-    ));
-    let mut view_items = vec![
-        MenuItem::new("Immersive Reading")
-            .shortcut(IMMERSIVE_KEY)
-            .checked(immersive)
-            .on_select(on_immersive),
-        MenuItem::separator(),
-    ];
-    for item in reading::TRIMS {
-        let id = item.id.to_string();
-        let on_trim = on_trim.clone();
-        view_items.push(
-            MenuItem::new(item.label)
-                .checked(current == item.id)
-                .on_select(move || on_trim(id.clone())),
-        );
-    }
-    view_items.push(MenuItem::separator());
-    view_items.push(
-        MenuItem::new(bold_word::menu_label())
-            .checked(bold)
-            .on_select(move || on_bold()),
-    );
-    menus.push(MenuItem::submenu("View", view_items));
-    menus
 }
 
 #[cfg(test)]
@@ -1721,6 +1635,7 @@ mod launch_tests {
             );
 
             let library = form::LibraryIn {
+                jackets: false,
                 empty: true,
                 book_count: 0,
                 counts: form::LibraryCounts {

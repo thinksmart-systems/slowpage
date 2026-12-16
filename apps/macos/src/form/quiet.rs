@@ -1,7 +1,7 @@
 //! Immersive controls use the space outside the lines of type. No action
 //! in this module resizes the page unless the reader explicitly asks to edit.
 use super::*;
-use spike_library::margin::{CardIn, Hold, StoredNote};
+use spike_library::margin::CardIn;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Turns {
@@ -52,16 +52,47 @@ fn edge(stage: ElementRef, delta: i32, width: f64, height: f64) -> AnyElement {
     button.into_element()
 }
 
+pub(super) const FOOTER_H: f32 = 54.;
+
+fn footer_insets(form: Form) -> (f32, f32) {
+    match form {
+        Form::PageAndPanel { sidebar, margin } => (
+            if sidebar.shown() {
+                SIDEBAR_W as f32
+            } else {
+                0.
+            },
+            if margin.shown() { MARGIN_W as f32 } else { 0. },
+        ),
+        _ => (0., 0.),
+    }
+}
+
+#[test]
+fn page_count_stays_inside_the_reading_column() {
+    assert_eq!(footer_insets(Form::Immersive), (0., 0.));
+    assert_eq!(
+        footer_insets(Form::PageAndPanel {
+            sidebar: Presence::Hidden,
+            margin: Presence::Shown
+        }),
+        (0., MARGIN_W as f32)
+    );
+}
+
 pub(crate) fn footer(
     left: Signal<String>,
     right: Signal<String>,
     form: Signal<Form>,
     shell: bool,
+    window: Signal<Window>,
+    stage: ElementRef,
+    controls: crate::layout::Controls,
 ) -> AnyElement {
     dynamic(move || {
-        if !shell || form.get() != Form::Immersive {
+        if !shell {
             return view()
-                .h(px(36.0))
+                .h(px(FOOTER_H))
                 .px_4()
                 .flex()
                 .flex_row()
@@ -70,10 +101,17 @@ pub(crate) fn footer(
                 .child(text(move || left.get()).text_size(px(13.0)))
                 .child(text(move || right.get()).text_size(px(13.0)));
         }
+        let (start, end) = footer_insets(form.get());
+        let width = (window.get().width as f32 - start - end).max(0.);
+        if controls.available.get() {
+            return folio(stage, controls, left, right, width, start, end);
+        }
         let over = signal(false);
         view()
-            .h(px(36.0))
+            .h(px(FOOTER_H))
             .w_full()
+            .pl(px(start))
+            .pr(px(end))
             .relative()
             .flex()
             .items_center()
@@ -81,16 +119,23 @@ pub(crate) fn footer(
             .on_mouse_enter(move |_: &MouseEvent| over.set(true))
             .on_mouse_leave(move |_: &MouseEvent| over.set(false))
             .child(
-                text(move || left.get())
-                    .text_size(px(12.0))
-                    .text_color(quiet()),
+                text(move || left.get().trim_end_matches('页').replace('/', "  /  "))
+                    .font_family(SharedString::from("Menlo"))
+                    .text_size(px(11.5))
+                    .text_color(icon_ink()),
             )
             .child(
                 view()
                     .absolute()
-                    .right(px(24.0))
+                    .right(px(end + ((width - 530.) / 2.).max(20.)))
                     .top(px(9.0))
-                    .opacity(move || if over.get() { 1.0_f32 } else { 0.0_f32 })
+                    .opacity(move || {
+                        if over.get() && width >= 330. {
+                            1.0_f32
+                        } else {
+                            0.0_f32
+                        }
+                    })
                     .transition_opacity()
                     .duration(motion_ms())
                     .ease_out()
@@ -104,7 +149,7 @@ pub(crate) fn footer(
     .into_element()
 }
 
-fn marker_centers(cards: &[CardIn], height: f64) -> Vec<(i64, f64)> {
+pub(super) fn marker_centers(cards: &[CardIn], height: f64) -> Vec<(i64, f64)> {
     let mut points = cards
         .iter()
         .filter_map(|card| {
@@ -128,17 +173,7 @@ fn marker_centers(cards: &[CardIn], height: f64) -> Vec<(i64, f64)> {
     points
 }
 
-pub(super) fn controls(
-    size: Window,
-    turns: Turns,
-    stage: ElementRef,
-    form: Signal<Form>,
-    hold: Signal<Hold>,
-    notes: &[StoredNote],
-    cards: &[CardIn],
-    page_right: f64,
-    can_annotate: bool,
-) -> AnyElement {
+pub(super) fn controls(size: Window, turns: Turns, stage: ElementRef) -> AnyElement {
     let mut layer = view()
         .absolute()
         .inset(px(0.0))
@@ -148,117 +183,6 @@ pub(super) fn controls(
     }
     if turns.next {
         layer = layer.child(edge(stage.clone(), 1, size.width, size.height))
-    }
-    let x = page_right.min(size.width - 60.0).max(50.0);
-    let mut opened = None;
-    for (id, center) in marker_centers(cards, size.height) {
-        let selected = hold.get().selected == Some(id);
-        if selected {
-            opened = Some((id, center))
-        }
-        layer = layer.child(
-            view()
-                .absolute()
-                .left(px(x as f32))
-                .top(px(center as f32 - 12.0))
-                .w(px(24.0))
-                .h(px(24.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(if selected {
-                    "收起笔记"
-                } else {
-                    "查看笔记"
-                })
-                .opacity(if selected { 1.0 } else { 0.58 })
-                .hover(|style| style.opacity(1.0))
-                .transition_opacity()
-                .duration(motion_ms())
-                .child(
-                    view()
-                        .w(px(3.0))
-                        .h(px(15.0))
-                        .rounded(px(1.5))
-                        .bg(rgb(0x986D45).to_hsla()),
-                )
-                .on_press(move || {
-                    hold.update(|h| {
-                        h.selected = if h.selected == Some(id) {
-                            None
-                        } else {
-                            Some(id)
-                        }
-                    })
-                }),
-        );
-    }
-    if let Some((id, center)) = opened {
-        if let Some(note) = notes.iter().find(|note| note.id == id) {
-            let w = 226.0;
-            let left = (x + 26.0).min(size.width - w - 12.0);
-            let top = (center + 14.0).min(size.height - 230.0).max(56.0);
-            let expand = stage.clone();
-            layer = layer.child(
-                view()
-                    .absolute()
-                    .left(px(left as f32))
-                    .top(px(top as f32))
-                    .w(px(w as f32))
-                    .px(px(16.0))
-                    .py(px(14.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .rounded(px(12.0))
-                    .bg(rgb(crate::tokens::CARD).to_hsla())
-                    .shadow(crate::tokens::card_shadows())
-                    .child(
-                        text(note.passage.clone())
-                            .number_of_lines(2)
-                            .line_height(px(18.0))
-                            .text_size(px(12.0))
-                            .text_color(quiet()),
-                    )
-                    .child(
-                        text(spike_library::margin::shown_text(note).to_string())
-                            .number_of_lines(4)
-                            .line_height(px(20.0))
-                            .text_size(px(13.0))
-                            .text_color(ink()),
-                    )
-                    .child(
-                        view()
-                            .flex()
-                            .flex_row()
-                            .justify_between()
-                            .child(margin_action("本页笔记", move || {
-                                apply_immersive(&form, true, true, &expand);
-                            }))
-                            .child(margin_action("收起", move || {
-                                hold.update(|h| h.selected = None)
-                            })),
-                    ),
-            );
-        }
-    }
-    if can_annotate {
-        layer = layer.child(
-            view()
-                .absolute()
-                .bottom(px(48.0))
-                .right(px(46.0))
-                .px(px(12.0))
-                .py(px(6.0))
-                .rounded(px(12.0))
-                .bg(rgb(crate::tokens::CARD).to_hsla())
-                .shadow(crate::tokens::card_shadows())
-                .child(margin_action("写笔记", move || {
-                    apply_immersive(&form, true, true, &stage);
-                })),
-        );
     }
     layer.into_element()
 }
@@ -312,55 +236,336 @@ pub(crate) fn editor_layout(
     }
 }
 
-fn title_inset(mut chrome: crate::tokens::ChromeIn) -> f32 {
+pub(super) fn reading_row(mut chrome: crate::tokens::ChromeIn) -> crate::tokens::ChromeIn {
     // Keep the measure stable while the native buttons cross half opacity.
     chrome.lights = true;
-    chrome.bar = chrome.bar.max(84.0);
-    let back = reading_chrome_seats(chrome, false).back;
+    if chrome.bar <= 1. {
+        chrome.bar = crate::tokens::leading_edge(false) as f32;
+    }
+    chrome
+}
+
+fn title_inset(chrome: crate::tokens::ChromeIn) -> f32 {
+    let back = reading_chrome_seats(reading_row(chrome)).sidebar_toggle;
     (back.x + back.w + INSET) as f32
 }
 
 pub(crate) fn book_title(
+    column: Signal<spike_library::column::Column>,
     title: Signal<String>,
     opacity: Signal<f32>,
     chrome: Signal<crate::tokens::ChromeIn>,
+    form: Signal<Form>,
+    window: Signal<Window>,
 ) -> nsh_core::element::View {
     view()
-        .h(px(44.0))
+        .h(px(crate::tokens::CHROME_H))
+        .window_drag(true)
         .w_full()
         .flex()
         .flex_col()
         .justify_center()
         .opacity(opacity)
-        .pointer_events(PointerEvents::BoxNone)
-        .child(
+        .pointer_events(move || super::chrome_events(opacity.get()))
+        .child(dynamic(move || {
+            let name = title.get();
+            let (left, right) = footer_insets(form.get());
+            let w = window.get().width as f32;
+            let axis = (w + left - right) / 2.;
+            let clear = if form.get() == Form::Immersive
+                && floating::inline_search(window.get())
+                && column.get().mode == spike_library::column::Mode::Find
+            {
+                floating::SEARCH_INSET
+            } else {
+                title_inset(chrome.get()).max(156.)
+            };
+            let space = (axis - clear.max(left + 60.)).min(w - right.max(90.) - axis);
+            if space < 36. {
+                return view();
+            }
+            let section = use_context::<crate::layout::Controls>()
+                .map(|c| c.chapter.get())
+                .unwrap_or_default();
+            if !section.is_empty()
+                && section != name
+                && text_width(&name, 15.) + text_width(&section, 13.) + 28. < 2. * space
+            {
+                return view()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(10.))
+                    .pl(px(left))
+                    .pr(px(right))
+                    .child(
+                        text(name)
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink()),
+                    )
+                    .child(text(section).text_size(px(13.)).text_color(quiet()));
+            }
+            let mut label = text(name.clone())
+                .w_full()
+                .text_center()
+                .truncate()
+                .font_family(SharedString::from(crate::chrome::title_face(&name)))
+                .text_size(px(15.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink())
+                .accessible(true)
+                .label(name.clone());
+            if text_width(&name, 15.) > 2. * space {
+                label = label.tooltip(hint(name));
+            }
             view()
                 .w_full()
-                .px(move || px(title_inset(chrome.get())))
-                .child(
-                    text(move || title.get())
-                        .w_full()
-                        .text_center()
-                        .truncate()
-                        .text_size(px(14.0))
-                        .text_color(ink())
-                        .accessible(true)
-                        .label(move || title.get()),
-                ),
-        )
+                .pl(px(axis - space))
+                .pr(px(w - axis - space))
+                .child(label)
+        }))
 }
 
 #[test]
 fn title_stays_centered_clear_of_controls_even_during_reveal() {
     let mut chrome = crate::tokens::ChromeIn {
-        bar: 92.0,
+        bar: 94.0,
         lights: true,
         top: 0.0,
     };
-    let back = reading_chrome_seats(chrome, false).back;
+    let back = reading_chrome_seats(chrome).sidebar_toggle;
     let inset = title_inset(chrome);
     assert!(f64::from(inset) > back.x + back.w);
     assert!(578.0 - 2.0 * inset > 100.0);
     chrome.lights = false;
+    assert_eq!(
+        reading_chrome_seats(reading_row(chrome)).sidebar_toggle,
+        back
+    );
     assert_eq!(title_inset(chrome), inset);
+}
+
+fn folio(
+    stage: ElementRef,
+    controls: crate::layout::Controls,
+    left: Signal<String>,
+    right: Signal<String>,
+    width: f32,
+    start: f32,
+    end: f32,
+) -> nsh_core::element::View {
+    let scroll = controls.prefs.get().mode == crate::layout::Mode::Scroll;
+    let (span, spread) = controls.span.get();
+    let extent = span.min(width - 44.).max(0.);
+    let caption = if scroll {
+        text_width(&left.get(), 12.)
+            .ceil()
+            .min((extent * 0.3).min(126.))
+    } else {
+        0.
+    };
+    let (side, rail) = footer_columns(width, extent, spread, scroll, caption);
+    let editing = signal(false);
+    let value = signal(String::new());
+    let accent = rgb(masthead::ORANGE).to_hsla();
+    let trigger = dynamic(move || {
+        if editing.get() {
+            let (_, n) = controls.page.get();
+            let submit = move || {
+                if let Ok(page) = value.get_untracked().trim().parse::<u32>() {
+                    if (1..=n).contains(&page) {
+                        stage.command("reading-jump", serde_json::json!(page));
+                    }
+                }
+                editing.set(false);
+            };
+            return view()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    nsh_core::element::input()
+                        .auto_focus(true)
+                        .w(px(52.))
+                        .h(px(24.))
+                        .text_size(px(12.))
+                        .bg(wash(0.05))
+                        .rounded(px(6.))
+                        .px(px(5.))
+                        .placeholder("页码")
+                        .accessible(true)
+                        .label("跳至页码")
+                        .value(move || value.get())
+                        .on_change(move |s: &str| value.set(s.to_owned()))
+                        .on_submit(move |_: &str| submit()),
+                )
+                .child(
+                    view()
+                        .on_press(submit)
+                        .child(text("跳转").text_size(px(12.)).text_color(ink())),
+                );
+        }
+        view()
+            .h(px(28.))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .px(px(9.))
+            .hover(|s| s.bg(wash(0.06)))
+            .accessible(true)
+            .role(AccessibilityRole::Button)
+            .label(if scroll {
+                "回到开头"
+            } else {
+                "跳至页码"
+            })
+            .focusable(true)
+            .on_press(move || {
+                if scroll {
+                    stage.command("reading-seek", serde_json::json!(0.))
+                } else {
+                    value.set(String::new());
+                    editing.set(true)
+                }
+            })
+            .child({
+                let mut label = text(move || left.get())
+                    .text_color(icon_ink())
+                    .text_size(px(12.));
+                if spread {
+                    label = label.font_family(SharedString::from("Menlo"));
+                }
+                if scroll {
+                    label = label.w(px(caption)).truncate();
+                }
+                label
+            })
+    });
+    let ratio = move |x: f32| (x / rail).clamp(0., 1.);
+    let preview = signal(None::<f32>);
+    let current = move || preview.get().unwrap_or_else(|| controls.fraction.get());
+    let over = signal(false);
+    let track = view()
+        .w(px(rail))
+        .h(px(28.))
+        .relative()
+        .accessible(true)
+        .label("阅读进度")
+        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
+        .on_press_down(move |e: &PressEvent| preview.set(Some(ratio(e.position.x.0))))
+        .on_mouse_move(move |e: &MouseEvent| {
+            if e.pressed_button.is_some() && preview.get_untracked().is_some() {
+                preview.set(Some(ratio(e.position.x.0)))
+            }
+        })
+        // NSH can end a press as soon as the drag crosses its slop.
+        // Commit only at the actual mouse release inside the track.
+        .on_mouse_leave(move |_: &MouseEvent| {
+            preview.set(None);
+            over.set(false);
+        })
+        .on_mouse_up(move |e: &MouseEvent| {
+            if preview.get_untracked().is_none() {
+                return;
+            }
+            preview.set(None);
+            stage.command("reading-seek", serde_json::json!(ratio(e.position.x.0)));
+        })
+        .child(
+            view()
+                .absolute()
+                .left(px(0.))
+                .right(px(0.))
+                .top(px(12.5))
+                .rounded(px(1.))
+                .h(px(3.))
+                .bg(wash(0.13))
+                .pointer_events(PointerEvents::None),
+        )
+        .child(
+            view()
+                .absolute()
+                .top(px(12.5))
+                .h(px(3.))
+                .w(move || px(rail * current()))
+                .bg(if scroll {
+                    accent
+                } else {
+                    rgb(0x424242).to_hsla()
+                })
+                .pointer_events(PointerEvents::None),
+        )
+        .child(
+            view()
+                .absolute()
+                .top(px(10.5))
+                .left(move || px(rail * current() - 7.))
+                .size(px(7.))
+                .opacity(move || if over.get() { 1.0_f32 } else { 0.92_f32 })
+                .rounded(px(4.))
+                .bg(accent)
+                .pointer_events(PointerEvents::None),
+        );
+    let bar = view()
+        .h(px(FOOTER_H))
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .pl(px(start))
+        .pr(px(end));
+    let label = text(move || right.get())
+        .text_size(px(12.))
+        .text_color(quiet());
+    if !spread && !scroll {
+        // Center the entire group, including the page button's hover insets.
+        return bar.gap(px(15.)).child(trigger).child(track).child(label);
+    }
+    let slot = |w| view().w(px(w)).h(px(28.)).flex().flex_row().items_center();
+    let gap = if scroll { 20. } else { 0. };
+    bar.gap(px(gap))
+        .child(slot(side).child(trigger))
+        .child(track)
+        .child(
+            slot((extent - side - rail - 2. * gap).max(0.))
+                .justify_end()
+                .child(label),
+        )
+}
+
+// Return the leading slot and rail widths. The scroll rail fills the space
+// between the chapter and percentage. Only facing pages center the rail.
+fn footer_columns(width: f32, extent: f32, spread: bool, scroll: bool, caption: f32) -> (f32, f32) {
+    if scroll {
+        let side = caption + 18.;
+        let percent = 20.;
+        return (side, (extent - side - 40. - percent).max(1.));
+    }
+    // The reference viewport includes a 26 pt surround on either side.
+    let rail = ((width + 52.) * 0.14)
+        .clamp(110., 202.)
+        .min((width - 254.).max(42.));
+    (if spread { (extent - rail) / 2. } else { 0. }, rail)
+}
+
+#[test]
+fn footer_tracks_follow_the_reading_layout() {
+    let (side, rail) = footer_columns(1308., 1074., true, false, 0.);
+    assert!((117. + side + rail / 2. - 654.).abs() < 0.01);
+    let (_, rail) = footer_columns(1308., 570., false, false, 0.);
+    assert!((rail - 190.4).abs() < 0.01);
+    let (side, rail) = footer_columns(1308., 608., false, true, 36.);
+    assert_eq!(350. + side + 20., 424.);
+    assert_eq!(350. + side + 20. + rail, 918.);
+    for width in [318., 480., 640., 1308.] {
+        let (_, rail) = footer_columns(width, width - 52., false, false, 0.);
+        assert!(rail >= 42. && rail + 254. <= width);
+    }
 }

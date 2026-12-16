@@ -18,6 +18,28 @@ pub fn evict_furthest<V>(cache: &mut std::collections::HashMap<(usize, u8), V>, 
     }
 }
 
+pub fn draw_pdf(
+    ctx: &CGContext,
+    page: spike_pdf::Rgba,
+    premultiplied: bool,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) {
+    draw_top_down(
+        ctx,
+        page.width,
+        page.height,
+        page.bytes,
+        premultiplied,
+        x,
+        y,
+        w,
+        h,
+    );
+}
+
 pub fn draw_top_down(
     ctx: &CGContext,
     width: u32,

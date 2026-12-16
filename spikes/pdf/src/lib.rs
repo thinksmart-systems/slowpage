@@ -129,10 +129,10 @@ impl Document {
 
     pub fn page_size_pt(&self, index: usize) -> (f32, f32) {
         match self {
-            Document::Pdfium(doc) => {
-                let page = doc.doc.pages().get(index as i32).expect("page");
-                (page.width().value, page.height().value)
-            }
+            Document::Pdfium(doc) => match doc.doc.pages().page_size(index as i32) {
+                Ok(size) => (size.width().value, size.height().value),
+                Err(_) => (0., 0.),
+            },
             Document::Hayro(doc) => doc.pdf.pages()[index].render_dimensions(),
         }
     }
@@ -140,7 +140,7 @@ impl Document {
     pub fn raster(&self, index: usize, scale: PixelScale) -> Result<Rgba, String> {
         match self {
             Document::Pdfium(doc) => raster_pdfium(doc, index, scale),
-            Document::Hayro(doc) => raster_hayro(doc, index, scale),
+            Document::Hayro(doc) => raster_hayro(doc, index, scale.px_per_pt()),
         }
     }
 
@@ -591,11 +591,11 @@ fn raster_pdfium(doc: &PdfiumDoc, index: usize, scale: PixelScale) -> Result<Rgb
     })
 }
 
-fn raster_hayro(doc: &HayroDoc, index: usize, scale: PixelScale) -> Result<Rgba, String> {
+fn raster_hayro(doc: &HayroDoc, index: usize, scale: f32) -> Result<Rgba, String> {
     let page = &doc.pdf.pages()[index];
     let (pw, ph) = page.render_dimensions();
-    let px_w = (pw * scale.px_per_pt()).round() as u32;
-    let px_h = (ph * scale.px_per_pt()).round() as u32;
+    let px_w = (pw * scale).round() as u32;
+    let px_h = (ph * scale).round() as u32;
     if px_w > u16::MAX as u32 || px_h > u16::MAX as u32 {
         return Err(format!("hayro pixmap {px_w}x{px_h} exceeds u16"));
     }
@@ -606,8 +606,8 @@ fn raster_hayro(doc: &HayroDoc, index: usize, scale: PixelScale) -> Result<Rgba,
         &InterpreterSettings::default(),
         &RenderSettings::default(),
         &PixmapSettings {
-            x_scale: scale.px_per_pt(),
-            y_scale: scale.px_per_pt(),
+            x_scale: scale,
+            y_scale: scale,
             bg_color: WHITE,
         },
     );

@@ -801,8 +801,9 @@ pub enum WheelMove {
     Cancel,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Swipe {
+    pub(crate) threshold: Option<f64>,
     travel: f64,
     live: bool,
     notch: f64,
@@ -826,24 +827,6 @@ pub struct Swipe {
     queued: Option<u64>,
     /// The commit just handed to the page. The wheel command reads it once.
     last_commit: Option<u64>,
-}
-
-impl Default for Swipe {
-    fn default() -> Self {
-        Self {
-            travel: 0.0,
-            live: false,
-            notch: 0.0,
-            ignore: false,
-            release: false,
-            next_id: 0,
-            floor: 0,
-            last_applied: 0,
-            flying: None,
-            queued: None,
-            last_commit: None,
-        }
-    }
 }
 
 impl Swipe {
@@ -949,6 +932,7 @@ impl Swipe {
     pub fn cancel_release(&mut self) -> bool {
         let drop = self.live || self.release || self.flying.is_some() || self.queued.is_some();
         let was = self.live;
+        self.threshold = None;
         self.travel = 0.0;
         self.notch = 0.0;
         self.live = false;
@@ -1025,7 +1009,7 @@ impl Swipe {
         self.notch = 0.0;
         self.live = false;
         self.ignore = false;
-        let effect = if cancelled || travel.abs() < SWIPE_POINTS {
+        let effect = if cancelled || travel.abs() < self.threshold.take().unwrap_or(SWIPE_POINTS) {
             WheelMove::Cancel
         } else {
             let delta = if travel > 0.0 { 1 } else { -1 };

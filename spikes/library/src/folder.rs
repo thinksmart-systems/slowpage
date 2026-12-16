@@ -90,21 +90,58 @@ impl Catalog {
         paths: impl IntoIterator<Item = PathBuf>,
         support: &Path,
     ) -> Self {
-        let mut known = self
-            .books()
+        let additions = self.read_files(paths, support);
+        self.merge_files(additions);
+        self
+    }
+
+    /// Read history off the UI thread, returning only the newly discovered rows.
+    pub fn read_files(
+        &self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        support: &Path,
+    ) -> Vec<Book> {
+        let mut known = self.open_paths();
+        let source = SourceName::Folder("本地文件".into());
+        paths
+            .into_iter()
+            .filter(|path| path.is_absolute() && known.insert(path.clone()))
+            .filter_map(|path| local(&path, support, &source, &[]))
+            .collect()
+    }
+
+    fn open_paths(&self) -> std::collections::HashSet<PathBuf> {
+        self.books()
             .iter()
             .filter_map(|b| b.open_command().map(|c| c.path().as_path().to_owned()))
+            .collect()
+    }
+
+    /// A download can finish between reading the history and applying it.
+    /// Keep the current entry (including its source and cover) in that case.
+    pub fn merge_files(&mut self, additions: Vec<Book>) {
+        if additions.is_empty() {
+            return;
+        }
+        let mut known = self.open_paths();
+        let mut ids = self
+            .books
+            .iter()
+            .map(|b| b.id.clone())
             .collect::<std::collections::HashSet<_>>();
-        let source = SourceName::Folder("本地文件".into());
-        for path in paths {
-            if path.is_absolute() && known.insert(path.clone()) {
-                if let Some(book) = local(&path, support, &source, &[]) {
-                    self.books.push(book);
-                }
+        for book in additions {
+            if !ids.insert(book.id.clone()) {
+                continue;
             }
+            if let Some(cmd) = book.open_command() {
+                if !known.insert(cmd.path().as_path().to_owned()) {
+                    continue;
+                }
+                self.notice = None;
+            }
+            self.books.push(book);
         }
         sort_by_id(&mut self.books);
-        self
     }
 }
 
@@ -141,6 +178,42 @@ mod tests {
         assert_eq!(web.spine.len(), 6);
         assert!(web.spine[4].ends_with("/discovery.xhtml"));
         assert!(web.spine[5].ends_with("/chapter-6.xhtml"));
+    }
+
+    #[test]
+    fn a_readable_file_clears_an_import_error_but_a_missing_one_does_not() {
+        use crate::{Catalog, Notice, SourceName};
+        let dir = tempfile::tempdir().expect("folder");
+        let empty = || Catalog::from_parts(Vec::new(), None);
+        let catalog = empty().admit(SourceName::AppleBooks, empty());
+        assert_eq!(catalog.notice(), Some(Notice::Empty));
+        let denied = Catalog::from_parts(Vec::new(), Some(Notice::PermissionDenied));
+        let catalog = catalog.admit(SourceName::AppleBooks, denied);
+        let path = dir.path().join("sample.pdf");
+        let missing = catalog.include_files([path.clone()], dir.path());
+        assert_eq!(missing.notice(), Some(Notice::PermissionDenied));
+        std::fs::write(&path, include_bytes!("../fixtures/apple/Field Guide.pdf")).expect("pdf");
+        let opened = missing.include_files([path], dir.path());
+        assert_eq!(opened.notice(), None);
+        assert_eq!(opened.import_tally().ready, 1);
+    }
+
+    #[test]
+    fn slow_history_scan_keeps_the_newly_available_source_copy() {
+        use crate::{Catalog, SourceName};
+        let dir = tempfile::tempdir().expect("folder");
+        let path = dir.path().join("sample.pdf");
+        std::fs::write(&path, include_bytes!("../fixtures/apple/Field Guide.pdf")).expect("pdf");
+        let mut catalog = Catalog::from_parts(Vec::new(), None);
+        let history = catalog.read_files([path.clone()], dir.path());
+        assert_eq!(history.len(), 1);
+        let mut ready = history[0].clone();
+        ready.id = crate::BookId("from-icloud".into());
+        ready.source = SourceName::AppleBooks;
+        catalog.books.push(ready);
+        let current = catalog.clone();
+        catalog.merge_files(history);
+        assert_eq!(catalog, current);
     }
 
     #[test]

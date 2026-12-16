@@ -242,7 +242,7 @@ pub(crate) fn default_support_dir() -> PathBuf {
 }
 
 #[path = "settings_store.rs"]
-mod store;
+pub(crate) mod store;
 
 use store::{
     read_settings, write_settings, StoredChatRow, StoredHistoryRow, StoredListRow, StoredPlace,

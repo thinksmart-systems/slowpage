@@ -35,7 +35,13 @@ fn descriptor((path, index): (&str, u32)) -> Option<CFRetained<CTFontDescriptor>
     })
 }
 
-pub(super) fn paint(ctx: &CGContext, frame: PageFrame, session: &Session, ink: &[Ink]) -> bool {
+pub(super) fn paint(
+    ctx: &CGContext,
+    frame: PageFrame,
+    scale: f64,
+    session: &Session,
+    ink: &[Ink],
+) -> bool {
     let mut faces = HashMap::new();
     for item in ink {
         let id = item.g.font.0;
@@ -66,7 +72,8 @@ pub(super) fn paint(ctx: &CGContext, frame: PageFrame, session: &Session, ink: &
         ),
     );
     CGContext::translate_ctm(c, frame.x + frame.w / 2., frame.y);
-    CGContext::scale_ctm(c, 1., -1.);
+    // Match the fitted raster even while live resize defers composition.
+    CGContext::scale_ctm(c, scale, -scale);
     let (r, g, b) = superreader_typeset::INK_RGB;
     CGContext::set_rgb_fill_color(
         c,

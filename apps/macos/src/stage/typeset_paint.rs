@@ -76,7 +76,7 @@ impl State {
         if matches!(paint, TypesetPaint::Rest) {
             if let Some(ink) = session.animated_ink() {
                 let page = session.page();
-                if live::paint(ctx, frame, session, &ink) {
+                if live::paint(ctx, frame, scale, session, &ink) {
                     self.paint_viewport(ctx, frame, page, 0., PageInk::Interpolated);
                     schedule_chrome_pump(view, 0.006);
                     return;

@@ -12,6 +12,12 @@ pub(super) struct Resize {
     pub(super) motion: Option<Motion>,
 }
 
+// Cull only glyphs well outside the viewport. Ascenders and descenders
+// straddle the baseline, so let the CGContext clip the boundary lines.
+fn intersects_tile(g: &PlacedGlyph, top: f32, bottom: f32) -> bool {
+    g.ch != ' ' && g.baseline_y + g.size > top && g.baseline_y - g.size < bottom
+}
+
 impl Session {
     pub(crate) fn reading_size(&self) -> Option<u8> {
         self.flow
@@ -176,7 +182,7 @@ impl Session {
                 for mut g in run.glyphs {
                     g.x += tile.x - center;
                     g.baseline_y += tile.y;
-                    if g.baseline_y >= tile.top && g.baseline_y <= tile.bottom && g.ch != ' ' {
+                    if intersects_tile(&g, tile.top, tile.bottom) {
                         frame.push(Ink { g, alpha: 1. });
                     }
                 }
@@ -322,6 +328,15 @@ mod tests {
             },
         }
     }
+    #[test]
+    fn animation_keeps_partial_lines_at_both_scroll_edges() {
+        let visible = |baseline| intersects_tile(&glyph(0, 0., baseline, 18.).g, 0., 100.);
+        assert!(visible(-2.));
+        assert!(visible(107.));
+        assert!(!visible(-30.));
+        assert!(!visible(130.));
+    }
+
     #[test]
     fn repeated_glyphs_can_reverse_midflight_and_wrap_without_crossing_the_page() {
         let m = Motion::new(

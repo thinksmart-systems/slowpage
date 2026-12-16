@@ -148,20 +148,6 @@ impl Session {
         let r = self.chapter_range();
         (self.first() - r.start + 1, r.end - r.start)
     }
-    pub fn jump_leaf(&mut self, n: u32) {
-        let r = self.chapter_range();
-        if n > 0 && n <= r.end - r.start {
-            self.show_page(self.view_for_leaf(r.start + n - 1));
-            self.hold(self.sentence_near());
-        }
-    }
-    fn view_range(&self) -> (u32, u32) {
-        let range = self.chapter_range();
-        (
-            self.view_for_leaf(range.start),
-            self.view_for_leaf(range.end - 1),
-        )
-    }
     pub fn leaves(&self) -> u32 {
         self.layout.report().page_count.max(1)
     }
@@ -184,12 +170,16 @@ impl Session {
                 ((self.stream.offset - start) / (end - start)).clamp(0., 1.)
             }
         } else {
-            let (start, end) = self.view_range();
-            if end == start {
-                1.
-            } else {
-                (self.page - start) as f32 / (end - start) as f32
+            if let Some((start, total)) = self.book_pages() {
+                if total == 0 {
+                    return 0.;
+                }
+                if start + self.first_in(self.page + 1) - self.first() > total {
+                    return 1.;
+                }
+                return (start - 1) as f32 / total.saturating_sub(1).max(1) as f32;
             }
+            0.
         }
     }
     pub fn chapter(&self) -> &str {
@@ -230,21 +220,22 @@ impl Session {
                 format!("{:.0}%", self.progress() * 100.),
             );
         }
-        let (start, pages) = self.chapter_pages();
-        let last = (start + self.columns() - 1).min(pages);
-        let label = if self.columns() == 1 {
-            format!("本篇　{start} / {pages} 页")
-        } else if start == last {
-            format!("{start} / {pages}")
-        } else {
-            format!("{start} – {last} / {pages}")
+        let (local, pages) = self.chapter_pages();
+        let shown = self.first_in(self.page + 1) - self.first();
+        let remaining = pages.saturating_sub(local + shown - 1);
+        let label = match self.book_pages() {
+            Some((_, 0)) if self.draft_size().is_some() => "正在重排…".into(),
+            Some((_, 0)) => "全书分页中…".into(),
+            Some((start, total)) if shown > 1 => format!("{start}–{} / {total}", start + shown - 1),
+            Some((start, total)) => format!("{start} / {total} 页"),
+            None => "全书页数不可用".into(),
         };
         (
             label,
-            if last >= pages {
-                "本篇结束".into()
+            if remaining == 0 {
+                "本章结束".into()
             } else {
-                format!("还剩 {} 页", pages - last)
+                format!("本章还剩 {remaining} 页")
             },
         )
     }
@@ -361,10 +352,10 @@ impl Session {
                 start + ratio * (end - start)
             };
             self.scroll_by(target - self.stream.offset);
-        } else {
-            let (start, end) = self.view_range();
-            self.show_page(start + (ratio * (end - start) as f32).round() as u32);
-            self.held = self.sentence_near();
+        } else if let Some((_, total)) = self.book_pages() {
+            if total > 0 {
+                self.jump_leaf(1 + (ratio * (total - 1) as f32).round() as u32);
+            }
         }
     }
     pub(super) fn locate(&self, p: Point) -> Option<(u32, Point)> {

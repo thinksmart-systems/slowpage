@@ -138,7 +138,12 @@ fn size_control(c: Controls, stage: ElementRef) -> AnyElement {
                         if c.prefs.get().mode == crate::layout::Mode::Scroll {
                             format!("已读 {:.0}%", c.fraction.get() * 100.)
                         } else {
-                            format!("本章 {} 页", c.page.get().1)
+                            match c.book_total.get() {
+                                Some(0) if c.draft.get().is_some() => "正在重排…".into(),
+                                Some(0) => "全书分页中…".into(),
+                                Some(total) => format!("全书 {total} 页"),
+                                None => "全书页数不可用".into(),
+                            }
                         }
                     })
                     .text_size(px(12.))

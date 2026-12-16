@@ -1,0 +1,252 @@
+//! A leaf is a single laid-out page, even when two are visible. Spine items
+//! may each contain any number of TOC headings. Count the reading spine once
+//! per settled layout, keeping only cumulative leaf counts for other items.
+use super::*;
+use crate::layout::Preferences;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+#[derive(Clone, Copy, PartialEq)]
+struct Grid {
+    flows: [Geometry; 2],
+    bold: bool,
+}
+
+pub(super) struct Pagination {
+    grid: Grid,
+    ends: Vec<u32>,
+    pending: Option<Receiver<u32>>,
+}
+
+pub(crate) enum PollBook {
+    Idle,
+    Waiting,
+    Changed,
+}
+
+impl Session {
+    fn index(&self) -> Option<&Pagination> {
+        self.book.as_ref().filter(|b| {
+            Some(b.grid.flows[self.english as usize]) == self.flow && b.grid.bold == self.bold
+        })
+    }
+
+    pub(super) fn flow_for(&self, english: bool) -> Option<Geometry> {
+        self.index()
+            .map(|b| b.grid.flows[english as usize])
+            .or(self.flow)
+    }
+
+    pub(crate) fn poll_book(&mut self, w: f32, h: f32, prefs: Preferences) -> PollBook {
+        if self.scrolling() || self.declared.is_some() {
+            self.book = None;
+            return PollBook::Idle;
+        }
+        if self.spine.len() <= 1 || self.draft_size().is_some() || self.composing() {
+            return PollBook::Idle;
+        }
+        let grid = Grid {
+            flows: [false, true].map(|en| Geometry::fit(w, h, prefs, en, false)),
+            bold: self.bold,
+        };
+        if Some(grid.flows[self.english as usize]) != self.flow {
+            return PollBook::Idle;
+        }
+        if self.book.as_ref().is_none_or(|b| b.grid != grid) {
+            let (tx, rx) = mpsc::channel();
+            self.book = Some(Pagination {
+                grid,
+                ends: Vec::new(),
+                pending: Some(rx),
+            });
+            let (path, spine, sections, setter) = (
+                self.epub_path.clone(),
+                self.spine.clone(),
+                self.sections.clone(),
+                self.setter.clone(),
+            );
+            let current = (self.href.clone(), self.leaves());
+            std::thread::spawn(move || {
+                // Dropping the old receiver on a resize, close or a book
+                // change cancels its worker at the next send.
+                std::thread::sleep(std::time::Duration::from_millis(180));
+                if tx.send(0).is_err() {
+                    return;
+                }
+                for href in spine {
+                    let count = if href == current.0 {
+                        current.1
+                    } else {
+                        let Ok(ch) = open_chapter(&path, &href, &href) else {
+                            return;
+                        };
+                        let english = !superreader_typeset::parse::cjk_book(&ch.xhtml);
+                        let Ok(layout) = compose_chapter(
+                            &sections,
+                            &setter,
+                            &ch.xhtml,
+                            &ch.stylesheet,
+                            &href,
+                            Some(grid.flows[english as usize]),
+                            grid.bold,
+                        ) else {
+                            return;
+                        };
+                        layout.report().page_count.max(1)
+                    };
+                    if tx.send(count).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        let Some(book) = self.book.as_mut() else {
+            return PollBook::Idle;
+        };
+        let Some(rx) = &book.pending else {
+            return PollBook::Idle;
+        };
+        while book.ends.len() < self.spine.len() {
+            match rx.try_recv() {
+                Ok(0) => continue,
+                Ok(n) => {
+                    let Some(end) = book.ends.last().copied().unwrap_or(0).checked_add(n) else {
+                        break;
+                    };
+                    book.ends.push(end);
+                }
+                Err(TryRecvError::Empty) => return PollBook::Waiting,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        // An unreadable item must not turn a partial count into a book total.
+        book.pending = None;
+        PollBook::Changed
+    }
+
+    fn ready(&self) -> Option<&Pagination> {
+        self.index().filter(|b| b.ends.len() == self.spine.len())
+    }
+
+    // None means no reliable book total is available. A zero total
+    // means pagination is pending and the controls must not accept a jump.
+    pub(crate) fn book_pages(&self) -> Option<(u32, u32)> {
+        if self.scrolling() {
+            return None;
+        }
+        let i = self.spine.iter().position(|item| item == &self.href)?;
+        if self.spine.len() == 1 {
+            return Some((self.first() + 1, self.leaves()));
+        }
+        if let Some(b) = self.ready() {
+            let prior = if i == 0 { 0 } else { b.ends[i - 1] };
+            return Some((prior + self.first() + 1, *b.ends.last()?));
+        }
+        if self.index().is_some_and(|b| b.pending.is_none()) {
+            return None;
+        }
+        Some((0, 0))
+    }
+
+    pub(crate) fn jump_leaf(&mut self, n: u32) {
+        let Some((_, total)) = self.book_pages() else {
+            return;
+        };
+        if !(1..=total).contains(&n) {
+            return;
+        }
+        let mut local = n - 1;
+        if let Some(b) = self.ready() {
+            let i = b.ends.partition_point(|&end| end < n);
+            if i > 0 {
+                local -= b.ends[i - 1]
+            }
+            let href = self.spine[i].clone();
+            if href != self.href && self.open_href(&href, 0).is_err() {
+                return;
+            }
+        }
+        self.show_page(self.view_for_leaf(local));
+        self.hold(self.layout.sentence_on_page(local));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn settle(book: &mut Session, p: Preferences) {
+        let g = book.geometry(1280., 730., p);
+        book.configure(g);
+        let start = std::time::Instant::now();
+        while matches!(book.poll_book(1280., 730., p), PollBook::Waiting) {
+            assert!(start.elapsed().as_secs() < 90);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(book.book_pages().is_some_and(|(_, n)| n > 0));
+    }
+
+    #[test]
+    #[ignore = "requires both real EPUB fixtures and fonts"]
+    fn book_numbers_count_leaves_across_files_and_chapters() {
+        let pride = std::env::var("SPIKE_PRIDE")
+            .unwrap_or_else(|_| format!("{}/pride-se.epub", spike_report::fixtures_dir()));
+        for path in [spike_report::zhaohua_path(), pride] {
+            let mut s = Session::open(&path, "").unwrap();
+            let p = Preferences::default();
+            settle(&mut s, p);
+            let (first, total) = s.book_pages().unwrap();
+            let first_chapter = s.chapter_pages().1;
+            eprintln!(
+                "spine {} chapter {} book {}",
+                s.spine.len(),
+                first_chapter,
+                total
+            );
+            assert!(!s.footer().0.contains("本章"));
+            assert!(s.footer().0.contains(&total.to_string()));
+            assert_eq!(first, 1);
+            assert!(total > first_chapter);
+            assert_eq!(s.progress(), 0.);
+            let href = s.href.clone();
+            let last = s.spine.last().unwrap().clone();
+            s.jump_leaf(total);
+            assert_eq!(s.href, last);
+            assert_eq!(s.progress(), 1.);
+            assert_eq!(s.visible(s.page()).last().unwrap().index + 1, s.leaves());
+            assert_eq!(s.book_pages().unwrap().1, total);
+            s.seek(0.);
+            assert_eq!(s.href, href);
+            assert_eq!(s.book_pages().unwrap(), (1, total));
+            s.seek(0.5);
+            let at = s.book_pages().unwrap().0;
+            assert!(at.abs_diff(total / 2) <= 2);
+            assert_eq!(s.book_pages().unwrap().1, total);
+            s.jump_leaf(total + 1);
+            assert_eq!(s.book_pages().unwrap().0, at);
+            if s.spine.len() > 10 {
+                assert!(s.href.contains("chapter-"));
+                let changed = Preferences {
+                    size: Some(23),
+                    ..p
+                };
+                s.configure(s.geometry(1280., 730., changed));
+                assert_eq!(s.book_pages(), Some((0, 0)));
+                let held = s.held();
+                s.jump_leaf(1);
+                assert_eq!(s.held(), held);
+                assert_eq!(s.footer().0, "全书分页中…");
+                assert!(matches!(
+                    s.poll_book(1280., 730., changed),
+                    PollBook::Waiting
+                ));
+                settle(
+                    &mut s,
+                    Preferences {
+                        size: Some(26),
+                        ..p
+                    },
+                );
+                assert!(s.book_pages().unwrap().1 > total);
+            }
+        }
+    }
+}

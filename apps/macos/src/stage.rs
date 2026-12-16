@@ -3451,7 +3451,7 @@ impl State {
         let mut status = json!({
             "reading_size":flow.and_then(|s| s.reading_size()),
             "section_title":flow.map(|s|s.chapter()),"text_span":flow.map(|s|s.text_span()),"spread":flow.is_some_and(|s|s.columns()==2),
-            "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.map(|s|s.chapter_pages().0),"leaves":flow.map(|s|s.chapter_pages().1),
+            "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.and_then(|s|s.book_pages().map(|(page,_)|page)),"leaves":flow.and_then(|s|s.book_pages().map(|(_,total)|total)),
             "title": title,
             "variant": variant,
             "left": left,

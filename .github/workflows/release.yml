@@ -45,6 +45,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Require release commit on main
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --unshallow origin main 2>/dev/null || git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor HEAD FETCH_HEAD; then
+            echo "Release commit $(git rev-parse --short HEAD) is not on main. Merge via /tm before releasing." >&2
+            exit 1
+          fi
+
       - name: Read the bundle name
         id: bundle
         run: |

@@ -19,24 +19,15 @@ pub const FIELD_TOP: u32 = 0x00EE_EEF0;
 pub const FIELD_BOTTOM: u32 = 0x00E9_E9EC;
 pub const CARD: u32 = 0x00FF_FFFF;
 pub const SCOPE_BG: u32 = 0x00F2_F2F4;
-pub const SEND_BG: u32 = 0x00D8_D8DD;
 pub const APPLE_FROM: u32 = 0x00FF_A53D;
 pub const APPLE_TO: u32 = 0x00F2_7A1A;
 pub const CALIBRE_FROM: u32 = 0x006B_5A4A;
 pub const CALIBRE_TO: u32 = 0x004A_3C30;
-pub const LIST_WANT: u32 = 0x00E0_773A;
-pub const LIST_LU: u32 = 0x005B_8DEF;
-pub const LIST_EN: u32 = 0x007D_8C6A;
 
 pub const BODY_TRACK_EM: f32 = -0.005;
-pub const H1_TRACK_EM: f32 = -0.01;
 pub const LABEL_TRACK_EM: f32 = 0.04;
-pub const TAG_TRACK_EM: f32 = 0.04;
 
-pub const H1_SIZE: f32 = 39.0;
 pub const H1_WEIGHT: FontWeight = FontWeight::BOLD;
-pub const COUNT_SIZE: f32 = 13.0;
-pub const COUNT_WEIGHT: FontWeight = FontWeight::NORMAL;
 pub const SECTION_SIZE: f32 = 15.0;
 pub const SECTION_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub const BODY_SIZE: f32 = 13.0;
@@ -50,17 +41,13 @@ pub const TOOL_SIZE: f32 = 12.5;
 pub const SHELF_TITLE_SIZE: f32 = 16.0;
 pub const SHELF_TITLE_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub const SHELF_META_SIZE: f32 = 12.5;
-pub const TIME_SIZE: f32 = 11.0;
 pub const TAG_SIZE: f32 = 9.0;
 pub const TAG_SM_SIZE: f32 = 8.5;
-pub const TAG_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub const ALAN_SIZE: f32 = 16.;
-pub const NAME_SIZE: f32 = 13.0;
 pub const NAME_WEIGHT: FontWeight = FontWeight::SEMIBOLD;
 pub const SUB_SIZE: f32 = 11.5;
 pub const MSG_SIZE: f32 = 13.0;
 pub const CHIP_SIZE: f32 = 12.0;
-pub const CITE_SIZE: f32 = 11.5;
 pub const TIME_RULE_SIZE: f32 = 11.0;
 
 pub const SIDEBAR_W: f64 = 220.0;
@@ -69,17 +56,13 @@ pub const INSET: f64 = 6.0;
 /// Hidden title bar. NSH centers the traffic lights in this height.
 pub const CHROME_H: f32 = 48.0;
 pub const CARD_RADIUS: f64 = 12.0;
-pub const WINDOW_W: f64 = 1440.0;
-pub const WINDOW_H: f64 = 900.0;
 
 pub const SIDE_PAD_X: f32 = 10.0;
-pub const SIDE_PAD_TOP: f32 = 52.0;
 /// The macOS window corner. The card radius plus the card inset.
 /// A pinned row or a rounded card closer than this is clipped.
 pub const WINDOW_CORNER: f32 = CARD_RADIUS as f32 + INSET as f32;
 /// Clears the window corner. The stylesheet's 12 sits inside it.
 pub const SIDE_PAD_BOTTOM: f32 = WINDOW_CORNER;
-pub const TOP_ROW_H: f32 = CHROME_H;
 pub const TOGGLE_SIZE: f32 = 28.0;
 pub const TOGGLE_RADIUS: f32 = 7.0;
 pub const TOGGLE_TOP: f32 = (CHROME_H - TOGGLE_SIZE) / 2.0;
@@ -88,7 +71,6 @@ pub const SEARCH_RADIUS: f32 = 16.0;
 pub const SEARCH_PAD_X: f32 = 10.0;
 pub const SEARCH_GAP: f32 = 6.0;
 pub const SEARCH_MB: f32 = 8.0;
-pub const LABEL_H: f32 = 16.0;
 pub const LABEL_MT: f32 = 18.0;
 pub const LABEL_MB: f32 = 4.0;
 pub const LABEL_PX: f32 = 10.0;
@@ -104,14 +86,10 @@ pub const SOURCE_BADGE: f32 = 16.0;
 pub const SOURCE_BADGE_RADIUS: f32 = 4.0;
 pub const SOURCE_GLYPH: f32 = 11.0;
 pub const ADD_ICON: f32 = 14.0;
-pub const FOOT_H: f32 = 28.0;
-pub const FOOT_GAP: f32 = 8.0;
-pub const FOOT_PX: f32 = 8.0;
 pub const SETTINGS_ICON: f32 = 16.0;
 
 /// Card inset on both sides of the title bar, so the toolbar center is the light center.
 pub const TOOLBAR_H: f32 = CHROME_H;
-pub const TOOLBAR_PX: f32 = 12.0;
 pub const TOOLBAR_GAP: f32 = 6.0;
 pub const TOOL_H: f32 = 28.0;
 pub const TOOL_PX: f32 = 8.0;
@@ -148,7 +126,6 @@ pub const SEG_BTN_W: f32 = 32.0;
 pub const SEG_BTN_H: f32 = 26.0;
 pub const SEG_BTN_RADIUS: f32 = 13.0;
 pub const SORT_ICON: f32 = 15.0;
-pub const CHEVRON_ICON: f32 = 11.0;
 pub const VIEW_ICON: f32 = 15.0;
 pub const SIDEBAR_ICON: f32 = 18.0;
 pub const PANEL_ICON: f32 = 18.0;
@@ -163,22 +140,12 @@ pub const TITLE_ROW_H: f32 = 88.0;
 pub const TITLE_GAP: f32 = 10.0;
 pub const SECTION_GAP: f32 = 8.0;
 
-pub const SHELF_COVER_W: f32 = 128.0;
-pub const SHELF_COVER_H: f32 = 192.0;
 pub const COVER_LABEL_PX: f32 = 8.0;
 pub const SHELF_RADIUS: f32 = 2.0;
 /// Minimum library window with chat closed.
 pub const MIN_WINDOW_W: f64 = 578.0;
-/// Minimum content beside the optional conversation panel.
-pub const TWO_COLUMN_CONTENT: f32 = 266.0;
 pub const CHAT_BREAKPOINT: f64 = 678.0;
-pub const SHELF_TITLE_MT: f32 = 10.0;
-pub const SHELF_META_MT: f32 = 1.0;
 pub const SHELF_META_GAP: f32 = 6.0;
-
-pub const TAG_RADIUS: f32 = 3.0;
-pub const TAG_PX: f32 = 3.0;
-pub const TAG_BORDER: f32 = 0.5;
 
 pub const CHAT_PAD_X: f32 = 16.0;
 pub const MARGIN_CARD_W: f32 = 208.0;
@@ -193,7 +160,6 @@ pub const TOOL_CLUSTER_GAP: f32 = 2.0;
 pub const CONV_GAP: f32 = 14.0;
 pub const CONV_PT: f32 = 12.0;
 pub const BUBBLE_RADIUS: f32 = 14.0;
-pub const BUBBLE_TAIL: f32 = 4.0;
 pub const BUBBLE_PX: f32 = 12.0;
 pub const BUBBLE_PY: f32 = 8.0;
 pub const BUBBLE_MAX: f32 = 250.0;
@@ -203,20 +169,12 @@ pub const COMPOSER_INSET: f32 = WINDOW_CORNER;
 pub const COMPOSER_RADIUS: f32 = 14.0;
 /// One pad inside the composer. The stylesheet's 12, 10, 8, and 14 do not share an edge.
 pub const COMPOSER_PAD: f32 = 12.0;
-pub const COMPOSER_PT: f32 = COMPOSER_PAD;
-pub const COMPOSER_PR: f32 = COMPOSER_PAD;
-pub const COMPOSER_PB: f32 = COMPOSER_PAD;
-pub const COMPOSER_PL: f32 = COMPOSER_PAD;
-pub const PLACEHOLDER_H: f32 = 20.0;
 pub const COMPOSER_ROW_MT: f32 = 20.0;
 pub const COMPOSER_ROW_GAP: f32 = 6.0;
-pub const ATTACH: f32 = 24.0;
 pub const ATTACH_ICON: f32 = 16.0;
 pub const SCOPE_PX: f32 = 7.0;
 /// The chip and the send button are one control, so the row has one center and one height.
 pub const COMPOSER_CONTROL: f32 = 26.0;
-#[allow(dead_code)]
-pub const SCOPE_H: f32 = COMPOSER_CONTROL;
 pub const SCOPE_RADIUS: f32 = 6.0;
 pub const SCOPE_GAP: f32 = 4.0;
 pub const SEND: f32 = COMPOSER_CONTROL;
@@ -227,8 +185,6 @@ pub const CHIP_PX: f32 = 10.0;
 pub const CHIP_PY: f32 = 4.0;
 pub const ROW_ON_ALPHA: f32 = 0.07;
 pub const SEARCH_ALPHA: f32 = 0.05;
-pub const SEG_ALPHA: f32 = 0.05;
-pub const TAG_BORDER_ALPHA: f32 = 0.25;
 
 pub fn track(size: f32, em: f32) -> f32 {
     size * em
@@ -387,10 +343,6 @@ pub fn card_shadows() -> Vec<BoxShadow> {
     ]
 }
 
-pub fn margin_ring() -> Vec<BoxShadow> {
-    vec![layer(0.0, 0.0, 0.0, CARD_SPREAD, CARD_SPREAD_ALPHA)]
-}
-
 pub fn cover_shadows() -> Vec<BoxShadow> {
     vec![
         layer(0.0, 0.0, 0.0, 0.5, 0.08),
@@ -410,13 +362,6 @@ pub fn composer_shadows() -> Vec<BoxShadow> {
     vec![
         layer(0.0, 0.0, 0.0, 0.5, 0.08),
         layer(0.0, 2.0, 10.0, 0.0, 0.05),
-    ]
-}
-
-pub fn seg_shadows() -> Vec<BoxShadow> {
-    vec![
-        layer(0.0, 0.0, 0.0, 0.5, 0.06),
-        layer(0.0, 1.0, 2.0, 0.0, 0.08),
     ]
 }
 
@@ -490,14 +435,12 @@ mod tests {
         assert!((CARD_RADIUS - spike_library::margin::RADIUS).abs() < 0.01);
         assert!((f64::from(MARGIN_COMPOSER_H) - spike_library::margin::COMPOSER_H).abs() < 0.01);
         assert!((f64::from(COMPOSER_INSET) - spike_library::margin::COMPOSER_INSET).abs() < 0.01);
-        assert_eq!(margin_ring().len(), 1);
     }
 
     #[test]
     fn the_chrome_row_shares_the_traffic_light_center() {
         let center = chrome_center();
         assert!((center - 24.0).abs() < 0.01, "{center}");
-        assert!((TOP_ROW_H / 2.0 - center).abs() < 0.01);
         assert!((CHAT_HEAD_H / 2.0 - center).abs() < 0.01);
         assert!((TOGGLE_TOP + TOGGLE_SIZE / 2.0 - center).abs() < 0.01);
         assert!((TOOLBAR_H / 2.0 - center).abs() < 0.01);
@@ -505,11 +448,7 @@ mod tests {
         assert!((WINDOW_CORNER - 18.0).abs() < 0.01);
         assert!((COMPOSER_INSET - WINDOW_CORNER).abs() < 0.01);
         assert!((SIDE_PAD_BOTTOM - WINDOW_CORNER).abs() < 0.01);
-        assert!((COMPOSER_PT - COMPOSER_PAD).abs() < 0.01);
-        assert!((COMPOSER_PR - COMPOSER_PAD).abs() < 0.01);
-        assert!((COMPOSER_PB - COMPOSER_PAD).abs() < 0.01);
-        assert!((COMPOSER_PL - COMPOSER_PAD).abs() < 0.01);
-        assert!((SCOPE_H - SEND).abs() < 0.01);
+        assert!((SEND - 26.).abs() < 0.01);
         let shown = chrome_row(ChromeIn {
             lights: true,
             bar: 78.0,

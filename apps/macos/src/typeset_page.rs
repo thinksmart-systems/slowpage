@@ -18,7 +18,7 @@ use viewport::Geometry;
 
 use superreader_typeset::{
     load_chapter, BreakTune, Caret, CaretRange, ChapterInput, ChapterLayout, PageRaster, Point,
-    SelectionRect, Typesetter, INK_RGB, PAPERBACK_HEIGHT, PAPERBACK_WIDTH,
+    SelectionRect, Typesetter, INK_RGB,
 };
 
 pub const TYPESET_SWITCH: &str = "SPIKE_TYPESET";
@@ -36,10 +36,6 @@ pub fn page_engine(debug: bool, opened: bool) -> PageEngine {
     } else {
         PageEngine::WebKit
     }
-}
-
-pub fn debug_requested(value: Option<&str>) -> bool {
-    matches!(value.map(str::trim), Some("1"))
 }
 
 /// EPUB opens on the typesetter. `SPIKE_TYPESET=1` is that same request.
@@ -78,9 +74,15 @@ pub fn contained_frame(outer: PageFrame, raster_w: f32, raster_h: f32) -> PageFr
     }
 }
 
-/// A stage point inside the fitted page, in the layout's top-down space.
-pub fn layout_point(frame: PageFrame, x: f64, y: f64) -> Option<Point> {
-    layout_point_on(frame, x, y, PAPERBACK_WIDTH, PAPERBACK_HEIGHT)
+#[cfg(test)]
+fn layout_point(frame: PageFrame, x: f64, y: f64) -> Option<Point> {
+    layout_point_on(
+        frame,
+        x,
+        y,
+        superreader_typeset::PAPERBACK_WIDTH,
+        superreader_typeset::PAPERBACK_HEIGHT,
+    )
 }
 
 /// `page_w` and `page_h` are the layout the raster was painted from.
@@ -413,7 +415,8 @@ impl Session {
     }
 
     /// Reflow to the fitted page. The sentence near the top of the column stays.
-    pub fn reflow(&mut self, width: f32, height: f32) -> bool {
+    #[cfg(test)]
+    pub(crate) fn reflow(&mut self, width: f32, height: f32) -> bool {
         if width < 1.0 || height < 1.0 {
             return false;
         }
@@ -540,14 +543,6 @@ impl Session {
         self.declared
     }
 
-    pub fn turn(&mut self, delta: i32) {
-        let next = turned_page(self.page, self.page_count(), delta);
-        if next != self.page {
-            self.show_page(next);
-            self.held = self.layout.sentence_on_page(self.first());
-        }
-    }
-
     pub fn set_pixels(&mut self, pixels: (u32, u32)) {
         if self.pixels != Some(pixels) {
             self.clean.clear();
@@ -625,7 +620,8 @@ impl Session {
     }
 
     /// The clean page, with a drag preview or the committed caret and selection.
-    pub fn marked(&mut self, preview: Option<(Point, Point)>) -> Option<PageRaster> {
+    #[cfg(test)]
+    fn marked(&mut self, preview: Option<(Point, Point)>) -> Option<PageRaster> {
         self.marked_leaf(self.first(), preview)
     }
     pub fn marked_leaf(
@@ -970,6 +966,7 @@ fn paint_rect(image: &mut PageRaster, rect: SelectionRect, paint: impl Fn(&mut [
 mod tests {
     use super::*;
     use superreader_typeset::INK_RGB;
+    use superreader_typeset::{PAPERBACK_HEIGHT, PAPERBACK_WIDTH};
 
     #[test]
     #[ignore = "requires the Chinese EPUB and fixture fonts"]
@@ -1035,11 +1032,6 @@ mod tests {
 
     #[test]
     fn the_default_page_is_the_typesetter_when_it_opens() {
-        assert!(!debug_requested(None));
-        assert!(!debug_requested(Some("")));
-        assert!(!debug_requested(Some("0")));
-        assert!(debug_requested(Some("1")));
-        assert!(debug_requested(Some(" 1 ")));
         assert!(wants_typeset(None));
         assert!(wants_typeset(Some("")));
         assert!(wants_typeset(Some("1")));

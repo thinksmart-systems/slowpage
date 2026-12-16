@@ -66,10 +66,6 @@ pub fn glyph_source(name: &str) -> Option<&'static str> {
     named_svg(name)
 }
 
-pub fn glyph_file(name: &str) -> Option<String> {
-    glyph_ink(name, "000000")
-}
-
 /// A `data:` URL for the painted glyph. The bytes stay in this process.
 /// Nothing is written under Application Support, including when
 /// `SUPERREADER_SUPPORT_DIR` is unset.

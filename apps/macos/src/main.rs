@@ -20,30 +20,22 @@ fn root() -> Root {
 }
 
 fn main() {
-    spike_shell::publish_launch_file();
     spike_shell::mark_process_start();
     // The census sets this. A GitHub-hosted runner's default 1024×768 frame
     // cannot host the documented columns, and a mode set by another process
     // did not reach this one.
     spike_shell::raise_census_display();
-    let mut options = AppOptions {
+    let options = AppOptions {
         title: "Slowpage".into(),
-        size: (1100, 1400),
+        size: spike_shell::initial_window_size(),
         fps: false,
+        transparent: true,
         // The paper is always white. Aqua keeps template icons and the
         // system chrome dark when the Mac is in Dark Mode.
         appearance: Appearance::Light,
         background: std::env::var("SLOWPAGE_NSH_BACKGROUND").as_deref() == Ok("1"),
         ..AppOptions::default()
     };
-    options.size = if spike_shell::launches_full() {
-        spike_shell::shell_opening_size()
-    } else {
-        spike_shell::opening_size()
-    };
-    // BehindWindow vibrancy samples the desktop. Opaque cards, paper, and the
-    // reduce-transparency field still cover the window.
-    options.transparent = true;
     spike_shell::register(&options.components);
     run_app(AppSource::Rust(root()), options);
 }

@@ -1,5 +1,4 @@
-//! The shell is one form. `step` is the only writer. `place` is the geometry.
-//! `mount` paints that geometry and does not invent a second one.
+//! `step` updates the form, `place` computes its geometry, and `mount` paints it.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -955,6 +954,7 @@ pub(crate) mod next;
 mod notebook;
 pub(crate) mod quiet;
 pub(crate) mod talk;
+#[cfg(test)]
 pub(crate) use library::SEARCH_PLACEHOLDER;
 use library::{
     cover_art, coverless, fallback_color, painted_plate_color, plate_line_box, plate_type_size,

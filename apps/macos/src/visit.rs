@@ -120,25 +120,6 @@ pub fn wheel_scrolls_shelf(shell: bool) -> bool {
     shell && ON_LIBRARY.load(Ordering::Relaxed)
 }
 
-/// Who consumes one scroll-wheel event. The shelf flag selects the shelf.
-/// It does not decide whether the monitor is installed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WheelOwner {
-    Shelf,
-    Page,
-    Through,
-}
-
-pub fn wheel_owner(scrolls_shelf: bool, page_took_it: bool) -> WheelOwner {
-    if scrolls_shelf {
-        WheelOwner::Shelf
-    } else if page_took_it {
-        WheelOwner::Page
-    } else {
-        WheelOwner::Through
-    }
-}
-
 /// Who may see a wheel before any page gesture starts. `Margin` means the
 /// card column owns it: the caller must not ask the page to turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,16 +163,7 @@ pub fn margin_page_number(index: usize) -> u32 {
 }
 
 mod selection;
-pub use selection::{
-    fresh_measures, passage_from_value, passage_value, selection_measure, SelectionMeasure,
-};
-
-/// The scroll monitor is installed for a direct file as well as the shelf.
-/// `shell` is the shelf flag. It does not gate installation.
-pub fn arms_page_wheel(shell: bool) -> bool {
-    let _ = shell;
-    true
-}
+pub use selection::{fresh_measures, passage_from_value, passage_value, selection_measure};
 
 /// What `place_page` does with a gesture that may still be painting.
 /// The same fitted frame on the same stage leaves the release alone.
@@ -2890,9 +2862,9 @@ pub fn page_edge(x: f64, y: f64, left: f64, top: f64, width: f64, height: f64) -
     }
 }
 
-pub use spike_pdf::{
-    hit_fitted_page, link_back_for_book, margin_owns_point, pdf_link_jump, pdf_user_point,
-};
+#[cfg(test)]
+use spike_pdf::pdf_user_point;
+pub use spike_pdf::{hit_fitted_page, margin_owns_point};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PdfPress {

@@ -1698,10 +1698,6 @@ pub fn prime_walk(page: u32) {
     });
 }
 
-pub fn stop_walk() {
-    SESSION.with(|session| crate::visit::stop_walk(&mut session.borrow_mut().reader));
-}
-
 /// A restore eval the page refused. One shot, so the next poll can run.
 pub fn take_turn_declined(inbox: &RefCell<Inbox>) -> bool {
     let mut inbox = inbox.borrow_mut();
@@ -1718,13 +1714,6 @@ pub fn poll_reader_walk(shown: u32, pages: u32, turning: bool) -> bool {
         let polled = crate::visit::poll_anchored(&mut session.reader, shown, pages, turning);
         polled.command.is_some()
     })
-}
-
-/// The caret read failed or timed out. Do not reveal character 0.
-pub fn anchor_missed() {
-    SESSION.with(|session| {
-        session.borrow_mut().reader.anchoring = false;
-    });
 }
 
 pub fn note_figure(id: Option<String>) {

@@ -4,7 +4,6 @@
     irrefutable_let_patterns,
     private_interfaces,
     unreachable_patterns,
-    unused_imports,
     unused_unsafe,
     clippy::borrow_deref_ref,
     clippy::clone_on_copy,
@@ -59,7 +58,6 @@ mod visit;
 mod web;
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use nsh_base::text_view::text_view;
 use nsh_core::desktop::{MenuRole, WindowAttributes};
@@ -74,14 +72,14 @@ use serde_json::json;
 use spike_library::{Catalog, Home, Scope, SourceName};
 
 pub use books::in_app_bundle;
-pub use chrome::{opening_size, raise_census_display, shell_opening_size};
-pub use launch::{publish_launch_file, reader_forcing_launch};
+pub use chrome::raise_census_display;
+use launch::product_shell;
 pub use material::prove_material_host;
 pub use stage::register;
 pub use web::mark_process_start;
 
 mod scopes;
-use scopes::{apple_scope, calibre_scope, empty_catalog, env_path, home_dir, root_scope};
+use scopes::{apple_scope, calibre_scope, empty_catalog, env_path, root_scope};
 // Native readers record history in State::open_at only after the document opens.
 // The manual-clock tree has no native stage to acknowledge a validated fixture.
 fn record_simulated_open(path: &str, page: u32) {
@@ -134,64 +132,16 @@ fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, imports: &Imports) {
     });
 }
 
-fn launch_title() -> Option<String> {
-    let path = env_path("SUPERREADER_OPEN_PATH")?;
-    if !path.exists() {
-        return None;
-    }
-    Some(
-        std::env::var("SUPERREADER_OPEN_TITLE")
-            .ok()
-            .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| "Untitled".to_string()),
-    )
-}
-
-/// The shelf is the open flow for the installed app and for fixture launches.
-/// Reader-forcing `SPIKE_*` launches and a dropped file skip it.
-pub fn launches_full() -> bool {
-    matches!(
-        launch_target(launch_title().is_some(), reader_forcing_launch(), None),
-        LaunchTarget::Shelf
-    )
-}
-
-/// Where a launch opens.
-///
-/// Launch opens the quiet home. Opening a file explicitly resumes its saved place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LaunchTarget {
-    Shelf,
-    File { page: u32 },
-    Forced,
-}
-
-impl LaunchTarget {
-    /// The shelf flag is the library. A file open stays off it. The wheel
-    /// monitor is separate and is installed on every sync.
-    pub fn engages_shell(self) -> bool {
-        matches!(self, LaunchTarget::Shelf)
+pub fn initial_window_size() -> (i32, i32) {
+    if product_shell() {
+        chrome::shell_opening_size()
+    } else {
+        chrome::opening_size()
     }
 }
 
-pub fn launch_target(
-    explicit_file: bool,
-    reader_forcing: bool,
-    stored_page: Option<u32>,
-) -> LaunchTarget {
-    if explicit_file {
-        return LaunchTarget::File {
-            page: stored_page.filter(|page| *page >= 1).unwrap_or(1),
-        };
-    }
-    if reader_forcing {
-        return LaunchTarget::Forced;
-    }
-    LaunchTarget::Shelf
-}
-
-pub fn shelf_launch() -> bool {
-    launches_full()
+fn shelf_launch() -> bool {
+    product_shell()
         && (in_app_bundle()
             || env_path("SUPERREADER_LIBRARY").is_some()
             || env_path("SUPERREADER_CALIBRE").is_some()
@@ -206,11 +156,7 @@ fn install(registry: &mut Registry) {
 #[component]
 pub fn SpikeApp() -> impl IntoElement {
     // The run_app host never shows. This window is the one on screen.
-    let (width, height) = if launches_full() {
-        shell_opening_size()
-    } else {
-        opening_size()
-    };
+    let (width, height) = initial_window_size();
     nsh_core::element::desktop::window()
         .id("main")
         .title("Slowpage")
@@ -223,7 +169,7 @@ fn main_window_attributes() -> WindowAttributes {
     let mut attributes = WindowAttributes::default();
     attributes.title_bar = Some(tokens::title_bar());
     attributes.transparent = Some(true);
-    if launches_full() {
+    if product_shell() {
         attributes.min_size = Some(Some(crate::tokens::window_min()));
     }
     attributes
@@ -314,7 +260,7 @@ fn ShellRoot() -> impl IntoElement {
     let title_hover = signal(false);
     let chrome_shared = signal(false);
     let footer_opacity = signal(1.0_f32);
-    let shell_on = launches_full();
+    let shell_on = product_shell();
     let shell_selected = signal(form::SelectId::default());
     let shell_window = signal(form::Window {
         width: 1280.0,
@@ -343,7 +289,7 @@ fn ShellRoot() -> impl IntoElement {
     let zoom_scale = signal("retina-1x".to_string());
     let dropped = stage.clone();
     // Number keys select sample books and engines only in the forced spike.
-    if reader_forcing_launch() && !in_app_bundle() {
+    if !shell_on && !in_app_bundle() {
         for (key, command, value) in [
             ("1", "pdf", "pdfium"),
             ("2", "pdf", "hayro"),
@@ -1285,6 +1231,11 @@ fn listen_for_opens(arrival: Signal<(u64, String)>) {
         return;
     }
     spawn(async move {
+        // Cold and warm opens must both establish the reading visit before
+        // mounting the document. Otherwise the stage paints behind shelf chrome.
+        if let Some(path) = launch::launch_file() {
+            deliver(&arrival, path);
+        }
         loop {
             for path in next_open_files().await {
                 deliver(&arrival, &path);
@@ -1447,8 +1398,8 @@ async fn pick_book(arrival: Signal<(u64, String)>) {
 #[cfg(test)]
 mod launch_tests {
     use super::form;
-    use super::visit::{self, PlaceFile, Surface, WheelOwner};
-    use super::{apply_leave, launch_target, LaunchTarget};
+    use super::visit::{self, PlaceFile, Surface, WheelStep};
+    use super::{apply_leave, launch::uses_shell};
     use nsh_core::element::reactive::signal;
 
     struct Sent(std::cell::RefCell<Vec<(String, bool)>>);
@@ -1462,65 +1413,31 @@ mod launch_tests {
     }
 
     #[test]
-    fn a_stored_page_does_not_open_the_shelf_launch() {
-        assert_eq!(launch_target(false, false, Some(2)), LaunchTarget::Shelf);
-        assert_eq!(launch_target(false, false, None), LaunchTarget::Shelf);
+    fn only_a_forced_fixture_without_an_explicit_file_uses_the_spike_window() {
+        assert!(uses_shell(false, false));
+        assert!(!uses_shell(false, true));
+        assert!(uses_shell(true, true));
+        assert!(uses_shell(true, false));
     }
 
     #[test]
-    fn an_explicit_file_resumes_its_stored_page() {
-        assert_eq!(
-            launch_target(true, false, Some(2)),
-            LaunchTarget::File { page: 2 }
-        );
-        assert_eq!(
-            launch_target(true, true, Some(4)),
-            LaunchTarget::File { page: 4 }
-        );
-        assert_eq!(
-            launch_target(true, false, None),
-            LaunchTarget::File { page: 1 }
-        );
-        assert_eq!(
-            launch_target(true, false, Some(0)),
-            LaunchTarget::File { page: 1 }
-        );
+    fn an_explicit_file_resumes_only_its_own_stored_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        super::settings::record_open(&path, "a.epub", 4, Some(10), 1).unwrap();
+        assert_eq!(super::settings::resume_page(&path, "a.epub"), 4);
+        assert_eq!(super::settings::resume_page(&path, "b.epub"), 1);
     }
 
     #[test]
-    fn a_reader_forcing_launch_is_not_the_shelf_and_does_not_take_the_place() {
-        assert_eq!(launch_target(false, true, Some(2)), LaunchTarget::Forced);
-    }
-
-    #[test]
-    fn a_direct_file_arms_the_wheel_without_the_shelf() {
-        let file = launch_target(true, false, Some(4));
-        assert_eq!(file, LaunchTarget::File { page: 4 });
-        assert!(!file.engages_shell());
-        assert!(launch_target(false, false, None).engages_shell());
-        assert!(!launch_target(false, true, None).engages_shell());
-        // These are the functions `sync` and the wheel monitor call.
-        // This test does not run `sync` or install the monitor.
-        visit::publish_surface(Surface::Library);
-        assert!(visit::arms_page_wheel(false));
-        assert_eq!(
-            visit::wheel_owner(visit::wheel_scrolls_shelf(false), true),
-            WheelOwner::Page
-        );
-        assert_eq!(
-            visit::wheel_owner(visit::wheel_scrolls_shelf(false), false),
-            WheelOwner::Through
-        );
-        assert_eq!(
-            visit::wheel_owner(visit::wheel_scrolls_shelf(true), true),
-            WheelOwner::Shelf
-        );
+    fn direct_files_use_the_reader_wheel_until_returning_to_the_shelf() {
+        let shell = uses_shell(true, false);
+        let wheel = |margin| visit::wheel_step(margin, visit::wheel_scrolls_shelf(shell));
         visit::publish_surface(Surface::Reading);
-        assert_eq!(
-            visit::wheel_owner(visit::wheel_scrolls_shelf(true), true),
-            WheelOwner::Page
-        );
+        assert_eq!(wheel(false), WheelStep::Page);
+        assert_eq!(wheel(true), WheelStep::Margin);
         visit::publish_surface(Surface::Library);
+        assert_eq!(wheel(false), WheelStep::Shelf);
     }
 
     #[test]

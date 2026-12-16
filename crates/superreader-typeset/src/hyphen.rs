@@ -1,16 +1,25 @@
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 const RAW: &str = include_str!("../../../spikes/justify/vendor/hyphenated-en-us/patterns.json");
 
 pub struct Hyphenator {
     patterns: HashMap<String, Vec<u8>>,
     exceptions: HashMap<String, Vec<usize>>,
+    max_pattern_chars: usize,
 }
 
 impl Hyphenator {
+    /// Process-wide cached English hyphenator (parsed once instead of per chapter compose).
+    pub fn shared() -> &'static Self {
+        static SHARED: OnceLock<Hyphenator> = OnceLock::new();
+        SHARED.get_or_init(Self::load)
+    }
+
     pub fn load() -> Self {
         let mut patterns = HashMap::new();
         let mut exceptions = HashMap::new();
+        let mut max_pattern_chars = 0usize;
         let mut mode = 0;
         for quoted in quoted_strings(RAW) {
             if quoted == "patterns" {
@@ -26,6 +35,7 @@ impl Hyphenator {
             }
             if mode == 1 {
                 let (letters, levels) = split_pattern(quoted);
+                max_pattern_chars = max_pattern_chars.max(letters.chars().count());
                 patterns.insert(letters, levels);
             } else if mode == 2 {
                 let word: String = quoted.chars().filter(|c| *c != '-').collect();
@@ -44,14 +54,18 @@ impl Hyphenator {
         Self {
             patterns,
             exceptions,
+            max_pattern_chars,
         }
     }
 
     /// Break indexes are character counts from the start of `word`.
     pub fn breaks(&self, word: &str, left_min: usize, right_min: usize) -> Vec<usize> {
-        let lower: String = word.chars().flat_map(|c| c.to_lowercase()).collect();
-        let chars: Vec<char> = lower.chars().collect();
-        let n = chars.len();
+        let lower: String = if word.is_ascii() {
+            word.to_ascii_lowercase()
+        } else {
+            word.chars().flat_map(|c| c.to_lowercase()).collect()
+        };
+        let n = lower.chars().count();
         if n < left_min + right_min {
             return Vec::new();
         }
@@ -62,15 +76,23 @@ impl Hyphenator {
                 .filter(|i| *i >= left_min && *i + right_min <= n)
                 .collect();
         }
-        let mut padded = Vec::with_capacity(n + 2);
+        let mut padded = String::with_capacity(lower.len() + 2);
         padded.push('.');
-        padded.extend(chars.iter().copied());
+        padded.push_str(&lower);
         padded.push('.');
+        let mut offsets = Vec::with_capacity(n + 3);
+        for (byte_idx, _) in padded.char_indices() {
+            offsets.push(byte_idx);
+        }
+        offsets.push(padded.len());
+        let total = offsets.len() - 1;
+        let max_len = self.max_pattern_chars.max(1);
         let mut score = vec![0u8; n + 1];
-        for start in 0..padded.len() {
-            for end in start + 1..=padded.len() {
-                let key: String = padded[start..end].iter().collect();
-                let Some(levels) = self.patterns.get(&key) else {
+        for start in 0..total {
+            let max_end = (start + max_len).min(total);
+            for end in start + 1..=max_end {
+                let key = &padded[offsets[start]..offsets[end]];
+                let Some(levels) = self.patterns.get(key) else {
                     continue;
                 };
                 for (i, level) in levels.iter().copied().enumerate() {

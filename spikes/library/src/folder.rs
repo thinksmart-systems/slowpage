@@ -50,13 +50,15 @@ fn local(path: &Path, support: &Path, source: &SourceName, roots: &[PathBuf]) ->
     let id = BookId(format!("file:{key:016x}"));
     let mut title = cmd.title().to_string();
     let mut author = None;
-    let mut cover = None;
+    let mut cover = crate::cover::cached_cover(path, support, &id);
     if cmd.kind() != OpenKind::Pdf {
         if let Ok(index) = spike_epub::reading_index(path) {
             title = index.title;
             author = index.author;
-            cover = spike_epub::cover_bytes(path)
-                .and_then(|bytes| store_cover_bytes(&bytes, support, &id));
+            if cover.is_none() {
+                cover = spike_epub::cover_bytes(path)
+                    .and_then(|bytes| store_cover_bytes(&bytes, support, &id));
+            }
         } else {
             availability = Availability::Unreadable(Unreadable::Unsupported);
         }

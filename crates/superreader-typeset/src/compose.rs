@@ -17,6 +17,13 @@ pub struct Typesetter {
     faces: Faces,
 }
 
+/// Parsed and HarfRust-shaped chapter ready for fast line-breaking/pagination on resize.
+pub struct PreparedChapter {
+    prepared: Prepared,
+    shaped: Vec<Vec<Rec>>,
+    shape_ms: f64,
+}
+
 impl Typesetter {
     pub fn open(latin: &str, italic: &str, cjk: &str) -> Result<Self, TypesetError> {
         Self::open_at(latin, 0, italic, 0, cjk, 0)
@@ -68,35 +75,68 @@ impl Typesetter {
         self.compose_box(input, None)
     }
 
+    /// Parse XHTML/CSS and run HarfRust glyph shaping once per chapter + bold setting.
+    pub fn prepare_chapter(
+        &self,
+        xhtml: &str,
+        stylesheet: &str,
+        font_size: Option<f32>,
+        bold_word_starts: bool,
+    ) -> Result<PreparedChapter, TypesetError> {
+        if bold_word_starts && !self.faces.has_bold() {
+            return Err(TypesetError::Font(
+                "Bold Word Starts needs the Bold face".into(),
+            ));
+        }
+        if bold_word_starts && !self.faces.has_bold_italic() {
+            return Err(TypesetError::Font(
+                "Bold Word Starts needs the Bold Italic face".into(),
+            ));
+        }
+        let prepared = prepare(xhtml, stylesheet, font_size);
+        let shape_at = Instant::now();
+        let shaped = prepared
+            .blocks
+            .iter()
+            .map(|block| shape_block(&self.faces, block, prepared.cjk, bold_word_starts))
+            .collect();
+        let shape_ms = shape_at.elapsed().as_secs_f64() * 1000.0;
+        Ok(PreparedChapter {
+            prepared,
+            shaped,
+            shape_ms,
+        })
+    }
+
+    /// Reflow an already-shaped chapter to a new page/measure without re-parsing or re-shaping.
+    pub fn layout_chapter(
+        &self,
+        chapter: &PreparedChapter,
+        measure: Option<f32>,
+        tune: BreakTune,
+        page: Option<(f32, f32)>,
+    ) -> ChapterLayout {
+        self.layout_prepared(chapter, measure, tune, page)
+    }
+
     /// `page` is the view's point size. `None` keeps the paperback page.
     pub fn compose_box(
         &self,
         input: ChapterInput<'_>,
         page: Option<(f32, f32)>,
     ) -> Result<ChapterLayout, TypesetError> {
-        if input.bold_word_starts && !self.faces.has_bold() {
-            return Err(TypesetError::Font(
-                "Bold Word Starts needs the Bold face".into(),
-            ));
-        }
-        if input.bold_word_starts && !self.faces.has_bold_italic() {
-            return Err(TypesetError::Font(
-                "Bold Word Starts needs the Bold Italic face".into(),
-            ));
-        }
         tracing::debug!(
             bytes = input.xhtml.len(),
             measure = input.measure,
             "compose"
         );
-        let prepared = prepare(input.xhtml, input.stylesheet, input.font_size);
-        Ok(self.layout_prepared(
-            &prepared,
-            input.measure,
-            input.tune,
+        let chapter = self.prepare_chapter(
+            input.xhtml,
+            input.stylesheet,
+            input.font_size,
             input.bold_word_starts,
-            page,
-        ))
+        )?;
+        Ok(self.layout_prepared(&chapter, input.measure, input.tune, page))
     }
 
     pub fn load_bold_at(
@@ -126,10 +166,11 @@ impl Typesetter {
     /// The glyph runs of one page, on Books-white, in ink. Top-down RGBA.
     pub fn raster(&self, layout: &ChapterLayout, page: u32) -> Option<PageRaster> {
         let pixmap = self.paint_page(layout, page)?;
+        let (width, height) = (pixmap.width(), pixmap.height());
         Some(PageRaster {
-            width: pixmap.width(),
-            height: pixmap.height(),
-            rgba: pixmap.data().to_vec(),
+            width,
+            height,
+            rgba: pixmap.take(),
         })
     }
 
@@ -203,19 +244,19 @@ impl Typesetter {
 
     fn layout_prepared(
         &self,
-        prepared: &Prepared,
+        chapter: &PreparedChapter,
         measure: Option<f32>,
         tune: BreakTune,
-        bold_word_starts: bool,
         page: Option<(f32, f32)>,
     ) -> ChapterLayout {
+        let prepared = &chapter.prepared;
         let frame = frame_for(prepared.cjk, measure, page);
         let mut line_breaks = LineBreakOptions::default();
         line_breaks.strictness = Some(LineBreakStrictness::Strict);
         line_breaks.word_option = Some(LineBreakWordOption::Normal);
         let segmenter = LineSegmenter::new_auto(line_breaks);
-        let hyphen = Hyphenator::load();
-        let mut shape_ms = 0.0;
+        let hyphen = Hyphenator::shared();
+        let shape_ms = chapter.shape_ms;
         let mut break_ms = 0.0;
         let mut pages = vec![Page { lines: Vec::new() }];
         let mut cursor = frame.top;
@@ -225,15 +266,12 @@ impl Typesetter {
         let mut kinsoku = 0u32;
         let mut overflow = 0u32;
 
-        for block in &prepared.blocks {
-            let shape_at = Instant::now();
-            let recs = shape_block(&self.faces, block, prepared.cjk, bold_word_starts);
-            shape_ms += shape_at.elapsed().as_secs_f64() * 1000.0;
+        for (block, recs) in prepared.blocks.iter().zip(&chapter.shaped) {
             if recs.iter().all(|rec| rec.forced || rec.space) {
                 continue;
             }
             cursor += block.paint.margin_top;
-            let segments = split_forced(&recs);
+            let segments = split_forced(recs);
             // The last line is the last line of the paragraph, matching the
             // reader's `g === groups.length - 1`. A forced break earlier in
             // the paragraph is not last.
@@ -249,7 +287,7 @@ impl Typesetter {
                 let (atoms, mut spans) = break_segment(
                     &self.faces,
                     segmenter,
-                    &hyphen,
+                    hyphen,
                     seg,
                     &block.paint,
                     frame.measure,
@@ -1237,57 +1275,16 @@ fn fill_ratio(atoms: &[Atom], start: usize, end: usize, ideal: f64) -> f64 {
 
 fn greedy_breaks(atoms: &[Atom], lengths: &[f64]) -> Vec<usize> {
     let items: Vec<Item> = atoms.iter().map(|atom| atom.item).collect();
-    let mut out = vec![0usize];
-    if items.len() < 2 {
-        return out;
-    }
-    let mut from = 0usize;
-    let mut line = 0usize;
-    loop {
-        let ideal = lengths[line.min(lengths.len() - 1)];
-        let mut best = None;
-        for b in (from + 1)..items.len() {
-            if !feasible(&items, b) {
-                continue;
-            }
-            let start_break = if from == 0 && out.len() == 1 {
-                -1
-            } else {
-                from as isize
-            };
-            let start = kp::line_content_start(&items, start_break, b);
-            let width = natural_width(atoms, start, b);
-            if width <= ideal + 0.51 {
-                best = Some(b);
-            } else if best.is_some() {
-                break;
-            }
-        }
-        let next = best.unwrap_or_else(|| {
-            (from + 1..items.len())
-                .find(|b| feasible(&items, *b))
-                .unwrap_or(items.len() - 1)
-        });
-        if next <= from {
-            break;
-        }
-        out.push(next);
-        if next + 1 >= items.len() {
-            break;
-        }
-        from = next;
-        line += 1;
-        if line > items.len() {
-            break;
-        }
-    }
-    out
+    kp::greedy_breaks(&items, lengths)
 }
 
 fn icu_breaks(
     segmenter: icu_segmenter::LineSegmenterBorrowed<'static>,
     recs: &[Rec],
 ) -> HashSet<usize> {
+    if !recs.iter().any(|rec| rec.cjk) {
+        return HashSet::new();
+    }
     let mut text = String::new();
     let mut ends = Vec::with_capacity(recs.len());
     for rec in recs {
@@ -1891,14 +1888,10 @@ fn place_line(
     let mut gaps = Vec::new();
     let (scale, track, extra_per_space) = line_factor(atoms, span, used, paint, tune);
     if span.start <= span.end {
-        for index in span.start..=span.end {
-            let atom = &atoms[index];
-            let at_end = (index..=span.end)
-                .filter(|n| !atoms[*n].glyphs.is_empty() && atoms[*n].item.kind == Kind::Box)
-                .count()
-                <= 1
-                && atom.item.kind == Kind::Box
-                && !atom.glyphs.is_empty();
+        let last_box = (span.start..=span.end)
+            .rfind(|&n| !atoms[n].glyphs.is_empty() && atoms[n].item.kind == Kind::Box);
+        for (index, atom) in atoms.iter().enumerate().take(span.end + 1).skip(span.start) {
+            let at_end = last_box == Some(index);
             match atom.item.kind {
                 Kind::Box => {
                     let count = atom.glyphs.len() as f32;

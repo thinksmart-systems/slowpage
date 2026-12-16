@@ -333,19 +333,21 @@ pub(crate) fn book_title(
         .justify_center()
         .opacity(opacity)
         .pointer_events(PointerEvents::BoxNone)
-        .child(dynamic(move || {
-            let name = title.get();
-            view().w_full().px(px(title_inset(chrome.get()))).child(
-                text(name.clone())
-                    .w_full()
-                    .text_center()
-                    .truncate()
-                    .text_size(px(14.0))
-                    .text_color(ink())
-                    .accessible(true)
-                    .label(name),
-            )
-        }))
+        .child(
+            view()
+                .w_full()
+                .px(move || px(title_inset(chrome.get())))
+                .child(
+                    text(move || title.get())
+                        .w_full()
+                        .text_center()
+                        .truncate()
+                        .text_size(px(14.0))
+                        .text_color(ink())
+                        .accessible(true)
+                        .label(move || title.get()),
+                ),
+        )
 }
 
 #[test]

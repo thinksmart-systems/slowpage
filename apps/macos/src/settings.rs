@@ -208,10 +208,7 @@ pub fn path() -> PathBuf {
 }
 
 pub fn support_dir() -> PathBuf {
-    if let Some(dir) = configured_support_dir() {
-        return dir;
-    }
-    default_support_dir()
+    store::cached_support_dir(|| configured_support_dir().unwrap_or_else(default_support_dir))
 }
 
 /// Settings and history. A set env wins, and a blank env means

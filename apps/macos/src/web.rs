@@ -710,8 +710,8 @@ pub(crate) fn write_inbox(inbox: &Inbox, href: &str) {
     });
     body["last_bottom"] = serde_json::json!(inbox.last_bottom);
     body["footer_text_top"] = serde_json::json!(inbox.footer_text_top);
-    let _ = std::fs::write(
-        crate::verify_session::ipc_path("webkit.json"),
+    crate::verify_session::write_ipc(
+        "webkit.json",
         serde_json::to_string_pretty(&body).unwrap_or_default(),
     );
 }

@@ -44,7 +44,7 @@ pub struct PageBox {
     pub ratio_h: f64,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct TrafficLights {
     pub close_min_x: f64,
     pub close_max_x: f64,
@@ -944,6 +944,9 @@ fn content_window_frame(view: &NSView) -> NSRect {
 /// Window frame, content rect, and the stage view, in points. The shell's
 /// available height is whichever of these the layout actually fills.
 pub fn write_bounds(stage: &NSView) {
+    if !crate::verify_session::ipc_enabled() {
+        return;
+    }
     let Some(window) = stage.window() else {
         return;
     };
@@ -1150,8 +1153,12 @@ fn file_flag(path: impl AsRef<std::path::Path>) -> Option<bool> {
 }
 
 fn note_immersive(rt: &Runtime) {
-    let want = file_flag(crate::verify_session::ipc_path("bar-immersive"))
-        .unwrap_or_else(crate::form::immersive_on);
+    let want = if crate::verify_session::ipc_enabled() {
+        file_flag(crate::verify_session::ipc_path("bar-immersive"))
+    } else {
+        None
+    }
+    .unwrap_or_else(crate::form::immersive_on);
     if rt.immersive.get() != want {
         rt.immersive.set(want);
         rt.mark_bar_dirty();
@@ -2066,6 +2073,9 @@ fn write_json(window: &NSWindow, rt: &Runtime, fullscreen: bool) {
     let (visible, top) = observe_lights(window, rt.stage_h.get());
     rt.lights_visible.set(visible);
     rt.content_top.set(top);
+    if !crate::verify_session::ipc_enabled() {
+        return;
+    }
     let page = rt.page.get();
     let frame = window.frame();
     let button = button_alpha(window)
@@ -2074,21 +2084,7 @@ fn write_json(window: &NSWindow, rt: &Runtime, fullscreen: bool) {
     let field_alpha = title_field_alpha(rt)
         .map(serde_json::Value::from)
         .unwrap_or(serde_json::Value::Null);
-    let lights = rt.traffic.borrow().unwrap_or(TrafficLights {
-        close_min_x: 0.0,
-        close_max_x: 0.0,
-        close_min_y: 0.0,
-        close_max_y: 0.0,
-        mini_min_x: 0.0,
-        mini_max_x: 0.0,
-        mini_min_y: 0.0,
-        mini_max_y: 0.0,
-        zoom_min_x: 0.0,
-        zoom_max_x: 0.0,
-        zoom_min_y: 0.0,
-        zoom_max_y: 0.0,
-        width: 0.0,
-    });
+    let lights = rt.traffic.borrow().unwrap_or_default();
     let content = view_box(window.contentView().as_deref());
     let mut body = serde_json::json!({
         "window_w": frame.size.width,

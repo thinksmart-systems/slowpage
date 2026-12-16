@@ -277,43 +277,33 @@ fn ShellRoot() -> impl IntoElement {
     let shell_form = signal(form::launch());
     form::home::install(arrival, imports.1, shell_form);
     let column = signal(spike_library::column::Column::default());
+    let needs_folder = computed(move || shelf_on && catalog.with(|c| c.needs_folder()));
+    let immersive_menu = computed(move || matches!(shell_form.get(), form::Form::Immersive));
     effect({
-        let trim_id = trim_id.clone();
-        let bold_on = bold_on.clone();
         let stage = stage.clone();
-        let catalog = catalog.clone();
         let imports = imports.clone();
-        let arrival_menu = arrival_menu.clone();
-        let form_menu = shell_form.clone();
-        let visit_menu = visit.clone();
-        let column_menu = column.clone();
         move || {
             let current = trim_id.get();
             let bold = bold_on.get();
-            let needs_folder = shelf_on && catalog.get().needs_folder();
-            let immersive = matches!(form_menu.get(), form::Form::Immersive);
+            let needs_folder = needs_folder.get();
+            let immersive = immersive_menu.get();
             let stage_trim = stage.clone();
             let stage_bold = stage.clone();
-            let bold_slot = bold_on.clone();
-            let catalog_slot = catalog.clone();
             let imports_slot = imports.clone();
-            let form_pick = form_menu.clone();
-            let visit_pick = visit_menu.clone();
             let stage_immersive = stage.clone();
-            let column_bold = column_menu.clone();
             set_application_menu(reading_menu(
                 &current,
                 bold,
                 needs_folder,
-                move || apply_chosen(app_owner, &catalog_slot, &imports_slot),
+                move || apply_chosen(app_owner, &catalog, &imports_slot),
                 move |id: String| {
                     stage_trim.command("trim", json!(id));
                 },
                 move || {
-                    let next = !bold_slot.get();
-                    bold_slot.set(next);
-                    let cleared = spike_library::column::invalidate_find_text(&column_bold.get());
-                    column_bold.set(cleared.clone());
+                    let next = !bold_on.get();
+                    bold_on.set(next);
+                    let cleared = spike_library::column::invalidate_find_text(&column.get());
+                    column.set(cleared.clone());
                     let query = if cleared.mode == spike_library::column::Mode::Find {
                         cleared.find.query.clone()
                     } else {
@@ -329,14 +319,11 @@ fn ShellRoot() -> impl IntoElement {
                         }),
                     );
                 },
-                {
-                    let arrival_pick = arrival_menu.clone();
-                    move || choose_book(arrival_pick.clone())
-                },
+                move || choose_book(arrival_menu),
                 immersive,
                 move || {
-                    let reading = visit_pick.get().surface == visit::Surface::Reading;
-                    form::apply_immersive(&form_pick, reading, false, &stage_immersive);
+                    let reading = visit.get().surface == visit::Surface::Reading;
+                    form::apply_immersive(&shell_form, reading, false, &stage_immersive);
                 },
             ));
         }
@@ -357,7 +344,10 @@ fn ShellRoot() -> impl IntoElement {
         width: 1280.0,
         height: 800.0,
     });
-    let ease_tick = signal(0_u64);
+    let shelf_ease = signal(0_u64);
+    let chrome_ease = signal(0_u64);
+    let margin_ease = signal(0_u64);
+    let body_opacity = animated_value(1.0_f32);
     let body_on = signal(false);
     let shelf_on = signal(false);
     let margin_live = signal(spike_library::margin::LivePage::default());
@@ -654,31 +644,26 @@ fn ShellRoot() -> impl IntoElement {
         }
     });
     listen_for_opens(arrival);
-    effect({
-        let catalog = catalog.clone();
-        let history = history.clone();
-        move || {
-            let _tick = history.get();
-            let rows = settings::load_history(&settings::path());
-            let mut shelf = shelf::project(&catalog.get(), shell_selected.get(), &rows);
-            let settings_path = settings::path();
-            shelf.lists = settings::load_lists(&settings_path)
-                .into_iter()
-                .map(|row| form::BookList {
-                    label: row.label,
-                    count: row.count,
-                    color: row.color,
-                })
-                .collect();
-            shelf.chat = settings::load_chat(&settings_path)
-                .into_iter()
-                .map(|row| form::ChatLine {
-                    kind: row.kind,
-                    text: row.text,
-                })
-                .collect();
-            shell_library.set(shelf);
-        }
+    effect(move || {
+        let rows = history.get();
+        let mut shelf = catalog.with(|c| shelf::project(c, shell_selected.get(), &rows));
+        let settings_path = settings::path();
+        shelf.lists = settings::load_lists(&settings_path)
+            .into_iter()
+            .map(|row| form::BookList {
+                label: row.label,
+                count: row.count,
+                color: row.color,
+            })
+            .collect();
+        shelf.chat = settings::load_chat(&settings_path)
+            .into_iter()
+            .map(|row| form::ChatLine {
+                kind: row.kind,
+                text: row.text,
+            })
+            .collect();
+        shell_library.set(shelf);
     });
     if std::env::var("SUPERREADER_FORM_FIXTURE").ok().as_deref() == Some("1") {
         // This composition includes a seeded conversation. Exercise the
@@ -900,19 +885,6 @@ fn ShellRoot() -> impl IntoElement {
                             let chrome_shared = chrome_shared.clone();
                             let footer_opacity = footer_opacity.clone();
                             let bars_row = bars_row.clone();
-                            let trim_id = trim_id.clone();
-                            let empty = empty.clone();
-                            let shell_window = shell_window.clone();
-                            let shell_chrome = shell_chrome.clone();
-                            let history = history.clone();
-                            let visit = visit.clone();
-                            let ease_tick = ease_tick.clone();
-                            let body_on = body_on.clone();
-                            let shelf_on = shelf_on.clone();
-                            let margin_live = margin_live.clone();
-                            let margin_note = margin_note.clone();
-                            let margin_gen = margin_gen.clone();
-                            let column = column.clone();
                             let stage = stage.clone();
                             move |event: &NativeEvent| {
                                 if event.name.as_ref() == "ease" {
@@ -944,166 +916,197 @@ fn ShellRoot() -> impl IntoElement {
                                     let menu_step =
                                         (event.data["menu"].as_f64().unwrap_or(0.0) * 1000.0)
                                             .round() as u64;
-                                    let stamp = leg.wrapping_mul(0x9E37_79B1)
-                                        ^ shelf_leg.wrapping_mul(0xBF58_476D)
+                                    let shelf_stamp = shelf_leg.wrapping_mul(0xBF58_476D)
                                         ^ side_leg.wrapping_mul(0x94D0_49BB)
                                         ^ chat_leg.wrapping_mul(0x1656_67B1)
                                         ^ cover_leg.wrapping_mul(0x27BB_2EE6)
-                                        ^ card_leg.wrapping_mul(0x85EB_CA6B)
                                         ^ menu_leg.wrapping_mul(0xC2B2_AE3D)
-                                        ^ step
                                         ^ shelf_step.wrapping_shl(20)
                                         ^ side_step.wrapping_shl(10)
                                         ^ chat_step.wrapping_shl(30)
                                         ^ cover_step.wrapping_shl(5)
-                                        ^ card_step.wrapping_shl(15)
                                         ^ menu_step.wrapping_shl(25);
-                                    if ease_tick.get() != stamp {
-                                        ease_tick.set(stamp);
-                                    }
-                                    note_shelf_flags(&visit, &body_on, &shelf_on);
+                                    let chrome_stamp = side_leg.wrapping_mul(0x94D0_49BB)
+                                        ^ menu_leg.wrapping_mul(0xC2B2_AE3D)
+                                        ^ side_step.wrapping_shl(10)
+                                        ^ menu_step.wrapping_shl(25);
+                                    let margin_stamp = leg.wrapping_mul(0x9E37_79B1)
+                                        ^ card_leg.wrapping_mul(0x85EB_CA6B)
+                                        ^ step
+                                        ^ card_step.wrapping_shl(15);
+                                    body_opacity.set(shelf_pass::body_alpha() as f32);
+                                    batch(|| {
+                                        if shelf_ease.get_untracked() != shelf_stamp {
+                                            shelf_ease.set(shelf_stamp);
+                                        }
+                                        if chrome_ease.get_untracked() != chrome_stamp {
+                                            chrome_ease.set(chrome_stamp);
+                                        }
+                                        if margin_ease.get_untracked() != margin_stamp {
+                                            margin_ease.set(margin_stamp);
+                                        }
+                                        note_shelf_flags(&visit, &body_on, &shelf_on);
+                                    });
                                     return;
                                 }
                                 if event.name.as_ref() != "status" {
                                     return;
                                 }
-                                history.set(settings::load_history(&settings::path()));
-                                let page = event.data["page"].as_u64().unwrap_or(0) as u32;
-                                let pages = event.data["pages"].as_u64().unwrap_or(0) as u32;
-                                turns.set(form::quiet::Turns {
-                                    back: event.data["can_back"] == true,
-                                    next: event.data["can_next"] == true,
-                                });
-                                if pages > 0 {
-                                    let mut current = visit.get();
-                                    if current.surface == visit::Surface::Reading
-                                        && current.page != page
-                                    {
-                                        current.page = page.max(1);
-                                        visit.set(current);
-                                    }
-                                }
-                                let next_live = spike_library::margin::LivePage {
-                                    book: event.data["margin_book"]
-                                        .as_str()
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    spine: event.data["margin_spine"]
-                                        .as_str()
-                                        .unwrap_or("")
-                                        .to_string(),
-                                    page: event.data["margin_page"].as_u64().unwrap_or(0) as u32,
-                                    page_w: event.data["margin_pw"].as_f64().unwrap_or(0.0),
-                                    page_h: event.data["margin_ph"].as_f64().unwrap_or(0.0),
-                                    moving: event.data["margin_moving"].as_bool().unwrap_or(false),
-                                };
-                                if margin_live.get() != next_live {
-                                    margin_live.set(next_live.clone());
-                                }
-                                let order = event.data["margin_order"]
-                                    .as_array()
-                                    .map(|items| {
-                                        items
-                                            .iter()
-                                            .filter_map(|item| item.as_str().map(str::to_string))
-                                            .collect::<Vec<_>>()
-                                    })
-                                    .unwrap_or_default();
-                                let excerpt = event.data["margin_excerpt"]
-                                    .as_str()
-                                    .unwrap_or("")
-                                    .to_string();
-                                crate::web::set_reading_excerpt(&excerpt);
-                                let mut shelf = column.get();
-                                if shelf.book != next_live.book {
-                                    shelf =
-                                        spike_library::column::clear_book(&shelf, &next_live.book);
-                                    let path = settings::support_dir().join("annotations.sqlite");
-                                    if let Ok(marks) = spike_library::column::Marks::open(&path) {
-                                        if let Ok(rows) = marks.list(&shelf.book) {
-                                            shelf = spike_library::column::reload(&shelf, rows);
+                                batch(|| {
+                                    history.set(settings::load_history(&settings::path()));
+                                    let page = event.data["page"].as_u64().unwrap_or(0) as u32;
+                                    let pages = event.data["pages"].as_u64().unwrap_or(0) as u32;
+                                    turns.set(form::quiet::Turns {
+                                        back: event.data["can_back"] == true,
+                                        next: event.data["can_next"] == true,
+                                    });
+                                    if pages > 0 {
+                                        let mut current = visit.get();
+                                        if current.surface == visit::Surface::Reading
+                                            && current.page != page
+                                        {
+                                            current.page = page.max(1);
+                                            visit.set(current);
                                         }
                                     }
-                                }
-                                if shelf.order != order {
-                                    shelf.order = order;
-                                }
-                                let place = form::reading_place(&next_live);
-                                let (shelf, hit) =
-                                    form::apply_find_status(&shelf, &event.data, &place);
-                                if let Some(hit) = hit.as_ref() {
-                                    form::send_landing(&stage, hit);
-                                }
-                                form::commit_column(&column, shelf);
-                                let gen = event.data["book_gen"].as_u64().unwrap_or(0);
-                                if margin_gen.get() != gen {
-                                    margin_gen.set(gen);
-                                }
-                                let next_measures = crate::visit::fresh_measures(
-                                    event
-                                        .data
-                                        .get("margin_measures")
-                                        .unwrap_or(&serde_json::Value::Null),
-                                );
-                                if margin_measures.get() != next_measures {
-                                    margin_measures.set(next_measures);
-                                }
-                                let updated = form::absorb_margin(
-                                    &margin_note.get(),
-                                    &event.data,
-                                    &next_live,
-                                );
-                                if updated != margin_note.get() {
-                                    margin_note.set(updated);
-                                }
-                                title.set(event.data["title"].as_str().unwrap_or("").to_string());
-                                variant
-                                    .set(event.data["variant"].as_str().unwrap_or("").to_string());
-                                left.set(event.data["left"].as_str().unwrap_or("").to_string());
-                                right.set(event.data["right"].as_str().unwrap_or("").to_string());
-                                show_text.set(event.data["show_text"].as_bool().unwrap_or(false));
-                                let faded =
-                                    event.data["title_opacity"].as_f64().unwrap_or(1.0) as f32;
-                                let shared = event.data["chrome_shared"].as_bool().unwrap_or(false);
-                                chrome_shared.set(shared);
-                                title_rest.set(faded);
-                                if shared || !title_hover.get() {
-                                    title_opacity.set(faded);
-                                }
-                                footer_opacity.set(
-                                    event.data["footer_opacity"].as_f64().unwrap_or(1.0) as f32,
-                                );
-                                bars_row.set(event.data["bars_row"].as_bool().unwrap_or(false));
-                                empty.set(event.data["empty"].as_bool().unwrap_or(false));
-                                if let (Some(width), Some(height)) = (
-                                    event.data["stage_w"].as_f64(),
-                                    event.data["stage_h"].as_f64(),
-                                ) {
-                                    if width > 1.0 && height > 1.0 {
-                                        shell_window.set(form::Window { width, height });
+                                    let next_live = spike_library::margin::LivePage {
+                                        book: event.data["margin_book"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .to_string(),
+                                        spine: event.data["margin_spine"]
+                                            .as_str()
+                                            .unwrap_or("")
+                                            .to_string(),
+                                        page: event.data["margin_page"].as_u64().unwrap_or(0)
+                                            as u32,
+                                        page_w: event.data["margin_pw"].as_f64().unwrap_or(0.0),
+                                        page_h: event.data["margin_ph"].as_f64().unwrap_or(0.0),
+                                        moving: event.data["margin_moving"]
+                                            .as_bool()
+                                            .unwrap_or(false),
+                                    };
+                                    if margin_live.get() != next_live {
+                                        margin_live.set(next_live.clone());
                                     }
-                                }
-                                let mut chrome = shell_chrome.get();
-                                if let Some(span) = event.data["bar_w"].as_f64() {
-                                    if span > 1.0 {
-                                        chrome.bar = span as f32;
+                                    let order = event.data["margin_order"]
+                                        .as_array()
+                                        .map(|items| {
+                                            items
+                                                .iter()
+                                                .filter_map(|item| {
+                                                    item.as_str().map(str::to_string)
+                                                })
+                                                .collect::<Vec<_>>()
+                                        })
+                                        .unwrap_or_default();
+                                    let excerpt = event.data["margin_excerpt"]
+                                        .as_str()
+                                        .unwrap_or("")
+                                        .to_string();
+                                    crate::web::set_reading_excerpt(&excerpt);
+                                    let mut shelf = column.get();
+                                    if shelf.book != next_live.book {
+                                        shelf = spike_library::column::clear_book(
+                                            &shelf,
+                                            &next_live.book,
+                                        );
+                                        let path =
+                                            settings::support_dir().join("annotations.sqlite");
+                                        if let Ok(marks) = spike_library::column::Marks::open(&path)
+                                        {
+                                            if let Ok(rows) = marks.list(&shelf.book) {
+                                                shelf = spike_library::column::reload(&shelf, rows);
+                                            }
+                                        }
                                     }
-                                }
-                                if let Some(shown) = event.data["lights_visible"].as_bool() {
-                                    chrome.lights = shown;
-                                }
-                                if let Some(top) = event.data["content_top"].as_f64() {
-                                    chrome.top = top as f32;
-                                }
-                                shell_chrome.set(chrome);
-                                if let Some(id) = event.data["trim"].as_str() {
-                                    if id != trim_id.get() {
-                                        trim_id.set(id.to_string());
+                                    if shelf.order != order {
+                                        shelf.order = order;
                                     }
-                                }
-                                if let Some(body) = event.data["html"].as_str() {
-                                    html.set(body.to_string());
-                                }
+                                    let place = form::reading_place(&next_live);
+                                    let (shelf, hit) =
+                                        form::apply_find_status(&shelf, &event.data, &place);
+                                    if let Some(hit) = hit.as_ref() {
+                                        form::send_landing(&stage, hit);
+                                    }
+                                    form::commit_column(&column, shelf);
+                                    let gen = event.data["book_gen"].as_u64().unwrap_or(0);
+                                    if margin_gen.get() != gen {
+                                        margin_gen.set(gen);
+                                    }
+                                    let next_measures = crate::visit::fresh_measures(
+                                        event
+                                            .data
+                                            .get("margin_measures")
+                                            .unwrap_or(&serde_json::Value::Null),
+                                    );
+                                    if margin_measures.get() != next_measures {
+                                        margin_measures.set(next_measures);
+                                    }
+                                    let updated = form::absorb_margin(
+                                        &margin_note.get(),
+                                        &event.data,
+                                        &next_live,
+                                    );
+                                    if updated != margin_note.get() {
+                                        margin_note.set(updated);
+                                    }
+                                    title.set(
+                                        event.data["title"].as_str().unwrap_or("").to_string(),
+                                    );
+                                    variant.set(
+                                        event.data["variant"].as_str().unwrap_or("").to_string(),
+                                    );
+                                    left.set(event.data["left"].as_str().unwrap_or("").to_string());
+                                    right.set(
+                                        event.data["right"].as_str().unwrap_or("").to_string(),
+                                    );
+                                    show_text
+                                        .set(event.data["show_text"].as_bool().unwrap_or(false));
+                                    let faded =
+                                        event.data["title_opacity"].as_f64().unwrap_or(1.0) as f32;
+                                    let shared =
+                                        event.data["chrome_shared"].as_bool().unwrap_or(false);
+                                    chrome_shared.set(shared);
+                                    title_rest.set(faded);
+                                    if shared || !title_hover.get() {
+                                        title_opacity.set(faded);
+                                    }
+                                    footer_opacity
+                                        .set(event.data["footer_opacity"].as_f64().unwrap_or(1.0)
+                                            as f32);
+                                    bars_row.set(event.data["bars_row"].as_bool().unwrap_or(false));
+                                    empty.set(event.data["empty"].as_bool().unwrap_or(false));
+                                    if let (Some(width), Some(height)) = (
+                                        event.data["stage_w"].as_f64(),
+                                        event.data["stage_h"].as_f64(),
+                                    ) {
+                                        if width > 1.0 && height > 1.0 {
+                                            shell_window.set(form::Window { width, height });
+                                        }
+                                    }
+                                    let mut chrome = shell_chrome.get();
+                                    if let Some(span) = event.data["bar_w"].as_f64() {
+                                        if span > 1.0 {
+                                            chrome.bar = span as f32;
+                                        }
+                                    }
+                                    if let Some(shown) = event.data["lights_visible"].as_bool() {
+                                        chrome.lights = shown;
+                                    }
+                                    if let Some(top) = event.data["content_top"].as_f64() {
+                                        chrome.top = top as f32;
+                                    }
+                                    shell_chrome.set(chrome);
+                                    if let Some(id) = event.data["trim"].as_str() {
+                                        if id != trim_id.get() {
+                                            trim_id.set(id.to_string());
+                                        }
+                                    }
+                                    if let Some(body) = event.data["html"].as_str() {
+                                        html.set(body.to_string());
+                                    }
+                                });
                             }
                         }),
                 )
@@ -1117,36 +1120,10 @@ fn ShellRoot() -> impl IntoElement {
                         let shell_form = shell_form.clone();
                         let shell_selected = shell_selected.clone();
                         let shell_window = shell_window.clone();
-                        let shell_chrome = shell_chrome.clone();
-                        let shell_library = shell_library.clone();
                         let import_peer = import_peer.clone();
                         let stage = stage.clone();
-                        let history = history.clone();
-                        let source_menu = source_menu.clone();
-                        let search_query = search_query.clone();
-                        let visit = visit.clone();
-                        let form_open = shell_form.clone();
-                        let title = title.clone();
-                        let variant = variant.clone();
-                        let notice = notice.clone();
-                        let ease_open = ease_tick.clone();
-                        let window_open = shell_window.clone();
-                        let chrome_open = shell_chrome.clone();
-                        let body_open = body_on.clone();
-                        let shelf_flag = shelf_on.clone();
                         move || {
                             let stage_open = stage.clone();
-                            let history_open = history.clone();
-                            let visit_open = visit.clone();
-                            let title_open = title.clone();
-                            let variant_open = variant.clone();
-                            let notice_open = notice.clone();
-                            let library_open = shell_library.clone();
-                            let ease_open = ease_open.clone();
-                            let window_open = window_open.clone();
-                            let chrome_open = chrome_open.clone();
-                            let body_open = body_open.clone();
-                            let shelf_flag = shelf_flag.clone();
                             form::mount(
                                 shell_form,
                                 shell_selected,
@@ -1154,34 +1131,32 @@ fn ShellRoot() -> impl IntoElement {
                                 shell_chrome,
                                 shell_library,
                                 source_menu,
-                                ease_open,
+                                shelf_ease,
                                 search_query,
                                 Some(stage.clone()),
                                 import_peer.clone(),
                                 move |path, from| {
                                     if !ready_book(&path) {
-                                        notice_open.set(visit::OPEN_REFUSAL.to_string());
+                                        notice.set(visit::OPEN_REFUSAL.to_string());
                                         return;
                                     }
                                     let page = settings::resume_page(&settings::path(), &path);
                                     record_simulated_open(&path, page);
-                                    notice_open.set(String::new());
+                                    notice.set(String::new());
                                     // Immersion removes the library immediately. Fade in the page
                                     // without keeping a second copy of the shelf above the stage.
-                                    shelf_pass::note_shelf(form_open.get());
-                                    form::show_reading(&form_open);
-                                    let mut current = visit_open.get();
+                                    shelf_pass::note_shelf(shell_form.get());
+                                    form::show_reading(&shell_form);
+                                    let mut current = visit.get();
                                     current.scroll = form::shelf_scroll();
-                                    commit_visit(
-                                        &visit_open,
-                                        visit::open_cover(&current, &path, page),
-                                    );
+                                    commit_visit(&visit, visit::open_cover(&current, &path, page));
                                     shelf_pass::intend_reading(&path, None);
-                                    note_shelf_flags(&visit_open, &body_open, &shelf_flag);
-                                    if let Some(name) = cover_title(&library_open.get(), &path) {
-                                        title_open.set(name);
+                                    body_opacity.set(shelf_pass::body_alpha() as f32);
+                                    note_shelf_flags(&visit, &body_on, &shelf_on);
+                                    if let Some(name) = cover_title(&shell_library.get(), &path) {
+                                        title.set(name);
                                     }
-                                    variant_open.set(String::new());
+                                    variant.set(String::new());
                                     stage_open.command(
                                         "open",
                                         match from {
@@ -1191,7 +1166,7 @@ fn ShellRoot() -> impl IntoElement {
                                             _ => json!(path),
                                         },
                                     );
-                                    history_open.set(settings::load_history(&settings::path()));
+                                    history.set(settings::load_history(&settings::path()));
                                 },
                             )
                         }
@@ -1205,29 +1180,11 @@ fn ShellRoot() -> impl IntoElement {
                 move || visit::show_reading_chrome(shell_on, visit.get().surface, shelf_on.get())
             },
             {
-                let shell_form = shell_form.clone();
-                let shell_selected = shell_selected.clone();
-                let shell_window = shell_window.clone();
-                let shell_chrome = shell_chrome.clone();
-                let shell_library = shell_library.clone();
-                let source_menu = source_menu.clone();
-                let reading_query = reading_query.clone();
                 let import_peer = import_peer.clone();
                 let stage = stage.clone();
-                let visit = visit.clone();
-                let margin_note = margin_note.clone();
-                let body_on = body_on.clone();
-                let shelf_on = shelf_on.clone();
-                let ease_chrome = ease_tick.clone();
                 move || {
-                    let visit_back = visit.clone();
-                    let form_back = shell_form.clone();
-                    let note_back = margin_note.clone();
                     let stage_back = stage.clone();
-                    let body_back = body_on.clone();
-                    let shelf_back = shelf_on.clone();
                     let stage_chrome = stage.clone();
-                    let ease_chrome = ease_chrome.clone();
                     form::reading_chrome(
                         shell_form,
                         title_opacity,
@@ -1237,61 +1194,56 @@ fn ShellRoot() -> impl IntoElement {
                         shell_library,
                         source_menu,
                         reading_query,
-                        ease_chrome,
+                        chrome_ease,
                         import_peer.clone(),
                         move || {
                             apply_leave(
-                                &visit_back,
-                                &form_back,
-                                &note_back,
+                                &visit,
+                                &shell_form,
+                                &margin_note,
                                 visit::LeaveKey::Back,
                                 &stage_back,
                             );
-                            note_shelf_flags(&visit_back, &body_back, &shelf_back);
+                            body_opacity.set(shelf_pass::body_alpha() as f32);
+                            note_shelf_flags(&visit, &body_on, &shelf_on);
                         },
                         stage_chrome,
                     )
                 }
             },
         ))
-        .child(when(
-            {
-                let body_on = body_on.clone();
-                move || shell_on && body_on.get()
-            },
-            {
-                let form = shell_form.clone();
-                let window = shell_window.clone();
-                let chrome = shell_chrome.clone();
+        .child(when(move || shell_on && body_on.get(), {
+            let stage = stage.clone();
+            move || {
                 let stage = stage.clone();
-                let ease = ease_tick.clone();
-                let live = margin_live.clone();
-                let hold = margin_hold.clone();
-                move || {
-                    let stage = stage.clone();
-                    let layout = form::quiet::editor_layout(margin_note, column);
-                    dynamic(move || {
+                let layout = form::quiet::editor_layout(margin_note, column);
+                view()
+                    .absolute()
+                    .size_full()
+                    .pointer_events(PointerEvents::BoxNone)
+                    .bind_opacity(&body_opacity)
+                    .child(dynamic(move || {
                         layout();
                         let _ = (
-                            form.get(),
-                            window.get(),
-                            chrome.get(),
-                            ease.get(),
-                            live.get(),
-                            hold.get(),
+                            shell_form.get(),
+                            shell_window.get(),
+                            shell_chrome.get(),
+                            margin_ease.get(),
+                            margin_live.get(),
+                            margin_hold.get(),
                             margin_gen.get(),
                             margin_measures.get(),
                             turns.get(),
                         );
                         untracked(|| {
                             form::reading_margin(
-                                form.clone(),
-                                window.clone(),
-                                chrome.clone(),
+                                shell_form,
+                                shell_window,
+                                shell_chrome,
                                 stage.clone(),
-                                ease.clone(),
-                                live.clone(),
-                                hold.clone(),
+                                margin_ease,
+                                margin_live,
+                                margin_hold,
                                 margin_fault,
                                 margin_note,
                                 margin_gen,
@@ -1301,10 +1253,9 @@ fn ShellRoot() -> impl IntoElement {
                                 turns,
                             )
                         })
-                    })
-                }
-            },
-        ))
+                    }))
+            }
+        }))
         .child(when(move || show_text.get(), {
             let html = html.clone();
             move || {

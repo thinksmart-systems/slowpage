@@ -776,6 +776,9 @@ impl Notes {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
         let conn = Connection::open(path).map_err(|err| err.to_string())?;
+        let _ = conn.execute_batch(
+            "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+        );
         let tx = conn
             .unchecked_transaction()
             .map_err(|err| err.to_string())?;
@@ -798,10 +801,13 @@ impl Notes {
                 note_id INTEGER NOT NULL,
                 body TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS notes_book_page ON notes(book, page);",
+            CREATE INDEX IF NOT EXISTS notes_book_page ON notes(book, page);
+            CREATE INDEX IF NOT EXISTS replies_note_id ON replies(note_id);",
         )
         .map_err(|err| err.to_string())?;
         add_spine_if_missing(&tx)?;
+        tx.execute_batch("CREATE INDEX IF NOT EXISTS notes_book_spine ON notes(book, spine);")
+            .map_err(|err| err.to_string())?;
         tx.commit().map_err(|err| err.to_string())?;
         Ok(Self { conn })
     }
@@ -839,6 +845,7 @@ impl Notes {
         .map_err(|err| err.to_string())?;
         let id = tx.last_insert_rowid();
         tx.commit().map_err(|err| err.to_string())?;
+        overview::bump_write_epoch();
         Ok(id)
     }
 
@@ -863,6 +870,7 @@ impl Notes {
                 params![note_id, body],
             )
             .map_err(|err| err.to_string())?;
+        overview::bump_write_epoch();
         Ok(self.conn.last_insert_rowid())
     }
 
@@ -882,6 +890,7 @@ impl Notes {
         if changed == 0 {
             return Err("no such note".into());
         }
+        overview::bump_write_epoch();
         Ok(())
     }
 
@@ -908,6 +917,7 @@ impl Notes {
                 params![note_id, body],
             )
             .map_err(|err| err.to_string())?;
+        overview::bump_write_epoch();
         Ok(self.conn.last_insert_rowid())
     }
 
@@ -936,23 +946,10 @@ impl Notes {
             .map_err(|err| err.to_string())?;
         let mut notes = Vec::new();
         for row in rows {
-            let mut note = row.map_err(|err| err.to_string())?;
-            note.replies = self.replies(note.id)?;
-            notes.push(note);
+            notes.push(row.map_err(|err| err.to_string())?);
         }
+        overview::attach_replies(&self.conn, &mut notes)?;
         Ok(notes)
-    }
-
-    fn replies(&self, note_id: i64) -> Result<Vec<String>, String> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT body FROM replies WHERE note_id = ?1 ORDER BY id")
-            .map_err(|err| err.to_string())?;
-        let rows = stmt
-            .query_map(params![note_id], |row| row.get(0))
-            .map_err(|err| err.to_string())?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|err| err.to_string())
     }
 }
 

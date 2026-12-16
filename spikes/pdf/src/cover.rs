@@ -1,12 +1,39 @@
+use std::sync::Arc;
+
 use super::*;
 
-/// Page 1 as a PNG. Hayro draws it, so the call does not need pdfium.
+/// Page 1 as a PNG. Hayro draws it directly at thumbnail scale (~180px max edge),
+/// avoiding a full 2x Retina render + CPU downscale.
 pub fn first_page_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let (doc, _, _) = Document::open(PdfEngine::Hayro, bytes.to_vec(), "")?;
-    if doc.page_count() == 0 {
+    let pdf = Pdf::new(Arc::new(bytes.to_vec())).map_err(|err| format!("hayro open: {err:?}"))?;
+    let Some(page) = pdf.pages().first() else {
         return Err("pdf has no pages".into());
-    }
-    let image = fit_cover(doc.raster(0, PixelScale::Retina1x)?, 180);
+    };
+    let (w, h) = page.render_dimensions();
+    let long = w.max(h).max(1.0);
+    let scale = (180.0 / long).min(1.0);
+    let cache = RenderCache::new();
+    let pixmap = render(
+        page,
+        &cache,
+        &InterpreterSettings::default(),
+        &RenderSettings::default(),
+        &PixmapSettings {
+            x_scale: scale,
+            y_scale: scale,
+            bg_color: WHITE,
+        },
+    );
+    let width = pixmap.width() as u32;
+    let height = pixmap.height() as u32;
+    let image = fit_cover(
+        Rgba {
+            width,
+            height,
+            bytes: pixmap.data_as_u8_slice().to_vec(),
+        },
+        180,
+    );
     let pixels = image.bytes.as_chunks::<4>().0;
     if pixels.iter().all(|px| px == &pixels[0]) {
         return Err("The first page has no visible cover content".into());

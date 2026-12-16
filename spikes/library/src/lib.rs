@@ -319,7 +319,7 @@ impl BookPath {
 
 /// Cover copied under the support directory. Distinct from `BookPath`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoverFile(PathBuf);
+pub struct CoverFile(pub(crate) PathBuf);
 
 impl CoverFile {
     pub fn as_path(&self) -> &Path {

@@ -25,10 +25,12 @@ pub(crate) fn install() {
 pub(super) fn clear() {
     if let Some(talk) = use_context::<Talk>() {
         if !talk.busy.get() {
-            talk.draft.set(String::new());
-            talk.messages.set(vec![]);
-            talk.reset.set(true);
-            talk.failed.set(false);
+            batch(|| {
+                talk.draft.set(String::new());
+                talk.messages.set(vec![]);
+                talk.reset.set(true);
+                talk.failed.set(false);
+            });
         }
     }
 }
@@ -45,10 +47,12 @@ fn send(talk: Talk, book: &str) {
     });
     let messages=transcript.iter().skip(transcript.len().saturating_sub(12)).map(|m|serde_json::json!({"speaker":m.kind,"text":m.text.chars().take(2400).collect::<String>()})).collect::<Vec<_>>();
     let payload = serde_json::json!({"book":book,"conversation":messages}).to_string();
-    talk.busy.set(true);
-    talk.failed.set(false);
-    talk.messages.set(transcript);
-    talk.draft.set(String::new());
+    batch(|| {
+        talk.busy.set(true);
+        talk.failed.set(false);
+        talk.messages.set(transcript);
+        talk.draft.set(String::new());
+    });
     talk.owner.run(|| {
         spawn(async move {
             let reply = blocking(move || crate::alan::discuss(payload)).await;
@@ -192,8 +196,9 @@ pub(super) fn composer(book: &str) -> AnyElement {
     };
     let submit = book.to_owned();
     let press = submit.clone();
+    let enabled = computed(move || !talk.busy.get() && !talk.draft.with(|d| d.trim().is_empty()));
     let submit_btn = dynamic(move || {
-        let enabled = !talk.busy.get() && !talk.draft.get().trim().is_empty();
+        let enabled = enabled.get();
         let mut button = view()
             .size(px(crate::tokens::SEND))
             .rounded(px(crate::tokens::SEND / 2.0))

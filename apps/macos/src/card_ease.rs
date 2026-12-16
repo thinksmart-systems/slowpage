@@ -73,15 +73,11 @@ impl CardGlide {
 
     pub(crate) fn heights_at(&self, elapsed: u32) -> Vec<CardHeight> {
         let u = cosine(elapsed, self.span);
+        let from_map: std::collections::HashMap<i64, f64> = self.from.iter().copied().collect();
         self.to
             .iter()
             .map(|card| {
-                let from = self
-                    .from
-                    .iter()
-                    .find(|(id, _)| *id == card.id)
-                    .map(|(_, h)| *h)
-                    .unwrap_or(card.h);
+                let from = from_map.get(&card.id).copied().unwrap_or(card.h);
                 CardHeight {
                     id: card.id,
                     h: from + (card.h - from) * u,

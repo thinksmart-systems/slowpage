@@ -115,9 +115,7 @@ impl Imports {
                                     }
                                 }
                             } else {
-                                blocking(move || attach_pdf_covers(spike_library::open(scope)))
-                                    .await
-                                    .ok()
+                                blocking(move || spike_library::open(scope)).await.ok()
                             };
                             if let Some(incoming) = incoming {
                                 if remember && incoming.notice_label().is_none() {
@@ -129,7 +127,16 @@ impl Imports {
                                 }
                                 let next = base.admit(source, incoming);
                                 shelf::stamp_form(&next);
+                                let needs_pdf = !manual && !next.pdfs_missing_cover().is_empty();
                                 catalog.set(next);
+                                if needs_pdf {
+                                    let snapshot = catalog.get_untracked();
+                                    if let Ok(patched) =
+                                        blocking(move || attach_pdf_covers(snapshot)).await
+                                    {
+                                        catalog.try_set(patched);
+                                    }
+                                }
                             } else {
                                 catalog.set(base);
                                 tracing::warn!("book source import worker failed");

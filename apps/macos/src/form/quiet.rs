@@ -371,9 +371,17 @@ fn folio(
     let editing = signal(false);
     let value = signal(String::new());
     let accent = rgb(masthead::ORANGE).to_hsla();
+    let counting = move || !scroll && controls.book_total.get().unwrap_or_default() == 0;
     let trigger = dynamic(move || {
+        if counting() {
+            return view().px(px(9.)).child(
+                text(move || left.get())
+                    .text_size(px(12.))
+                    .text_color(quiet()),
+            );
+        }
         if editing.get() {
-            let (_, n) = controls.page.get();
+            let n = controls.book_total.get().unwrap_or_default();
             let submit = move || {
                 if let Ok(page) = value.get_untracked().trim().parse::<u32>() {
                     if (1..=n).contains(&page) {
@@ -438,7 +446,7 @@ fn folio(
                 let mut label = text(move || left.get())
                     .text_color(icon_ink())
                     .text_size(px(12.));
-                if spread {
+                if !scroll {
                     label = label.font_family(SharedString::from("Menlo"));
                 }
                 if scroll {
@@ -457,6 +465,8 @@ fn folio(
         .relative()
         .accessible(true)
         .label("阅读进度")
+        .disabled(counting)
+        .opacity(move || if counting() { 0.0_f32 } else { 1. })
         .on_mouse_enter(move |_: &MouseEvent| over.set(true))
         .on_press_down(move |e: &PressEvent| preview.set(Some(ratio(e.position.x.0))))
         .on_mouse_move(move |e: &MouseEvent| {

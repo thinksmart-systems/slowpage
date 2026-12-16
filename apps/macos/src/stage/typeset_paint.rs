@@ -14,6 +14,14 @@ impl State {
         let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
         if !window.is_some_and(|w| w.inLiveResize()) {
             self.reflow_typeset();
+            if let (Some(frame), Some(s)) = (self.layout_box(), self.typeset.as_mut()) {
+                use crate::typeset_page::PollBook;
+                match s.poll_book(frame.w as f32, frame.h as f32, self.prefs) {
+                    PollBook::Idle => {}
+                    PollBook::Waiting => schedule_chrome_pump(view, 0.1),
+                    PollBook::Changed => self.publish(),
+                }
+            }
         }
         let Some(frame) = self.typeset_raster_frame() else {
             return;

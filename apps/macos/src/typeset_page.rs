@@ -12,6 +12,8 @@
 //! stay WKWebView UTF-16 body offsets. A margin note stores body Unicode
 //! scalars.
 
+mod book;
+pub(crate) use book::PollBook;
 mod resize;
 mod viewport;
 use std::path::Path;
@@ -150,6 +152,7 @@ pub struct Session {
     pub(crate) sections: Vec<spike_epub::Section>,
     setter: Arc<Typesetter>,
     resize: resize::Resize,
+    book: Option<book::Pagination>,
     layout: ChapterLayout,
     epub_path: String,
     href: String,
@@ -218,6 +221,7 @@ impl Session {
             sections,
             setter: Arc::new(setter),
             resize: Default::default(),
+            book: None,
             english: !superreader_typeset::parse::cjk_book(&loaded.xhtml),
             stream: Default::default(),
             caret_leaf: 0,
@@ -396,20 +400,23 @@ impl Session {
     pub fn open_href(&mut self, href: &str, shared: u32) -> Result<(), String> {
         let loaded = open_chapter(&self.epub_path, href, href)?;
         let href = spine_href(&self.spine, &loaded.href);
+        let english = !superreader_typeset::parse::cjk_book(&loaded.xhtml);
+        let flow = self.flow_for(english);
         let layout = compose_chapter(
             &self.sections,
             &self.setter,
             &loaded.xhtml,
             &loaded.stylesheet,
             &href,
-            self.flow,
+            flow,
             self.bold && self.bold_ready,
         )?;
         let local = layout.from_web(shared);
         self.resize = Default::default();
+        self.flow = flow;
         self.layout = layout;
         self.rebuild_stream();
-        self.english = !superreader_typeset::parse::cjk_book(&loaded.xhtml);
+        self.english = english;
         self.xhtml = loaded.xhtml;
         self.stylesheet = loaded.stylesheet;
         self.href = href;

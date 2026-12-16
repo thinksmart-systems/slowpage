@@ -62,7 +62,7 @@ pub struct Controls {
     pub span: Signal<(f32, bool)>,
     pub fraction: Signal<f32>,
     pub bold: Signal<bool>,
-    pub page: Signal<(u32, u32)>,
+    pub book_total: Signal<Option<u32>>,
 }
 impl Controls {
     pub fn install(bold: Signal<bool>) -> Self {
@@ -76,7 +76,7 @@ impl Controls {
             span: signal((0., false)),
             fraction: signal(0.),
             bold,
-            page: signal((1, 1)),
+            book_total: signal(None),
         };
         provide_context(c);
         c
@@ -149,12 +149,9 @@ impl Controls {
             if self.fraction.get_untracked() != value {
                 self.fraction.set(value);
             }
-            let pair = (
-                data["leaf"].as_u64().unwrap_or(1) as u32,
-                data["leaves"].as_u64().unwrap_or(1) as u32,
-            );
-            if self.page.get_untracked() != pair {
-                self.page.set(pair);
+            let total = data["leaves"].as_u64().map(|n| n as u32);
+            if self.book_total.get_untracked() != total {
+                self.book_total.set(total);
             }
         }
     }

@@ -10,7 +10,7 @@ impl State {
         self.page_total = Some(session.page_count());
     }
 
-    fn layout_box(&self) -> Option<PageFrame> {
+    pub(super) fn layout_box(&self) -> Option<PageFrame> {
         let (w, h, x, y) = self.fit_box();
         if self.stage_w < 1. || self.stage_h < 1. || w < 1. || h < 1. {
             return None;
@@ -97,23 +97,27 @@ impl State {
         self.typeset.as_ref().is_some_and(|s| s.scrolling())
     }
     pub(super) fn seek_fraction(&mut self, fraction: f32) {
-        if self.mode != Mode::Typeset || self.declared.is_some() || !fraction.is_finite() {
+        if !fraction.is_finite() {
             return;
         }
-        self.drop_typeset_gesture();
-        if let Some(session) = self.typeset.as_mut() {
-            session.seek(fraction);
-        }
-        self.clear_selection();
-        self.save_viewport();
+        self.navigate(|s| s.seek(fraction));
     }
     pub(super) fn jump_leaf(&mut self, n: u32) {
+        self.navigate(|s| s.jump_leaf(n));
+    }
+    fn navigate(&mut self, action: impl FnOnce(&mut crate::typeset_page::Session)) {
         if self.mode != Mode::Typeset || self.declared.is_some() {
             return;
         }
         self.drop_typeset_gesture();
         if let Some(s) = self.typeset.as_mut() {
-            s.jump_leaf(n);
+            let previous = s.href().to_owned();
+            action(s);
+            if s.href() != previous {
+                self.typeset_fragment.clear();
+                self.typeset_land = None;
+                self.paint_typeset_hits();
+            }
         }
         self.clear_selection();
         self.save_viewport();

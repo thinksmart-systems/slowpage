@@ -18,7 +18,7 @@ struct GlyphKey {
     face: u8,
     gid: u32,
     size_q6: u32,
-    x_scale_q4: u16,
+    x_scale_q1000: u16,
     sub_x: u8,
     sub_y: u8,
 }
@@ -312,11 +312,13 @@ impl Faces {
             oy += 1;
             sub_y = 0;
         }
+        let size_q6 = (size * 64.0).round().max(1.0) as u32;
+        let x_scale_q1000 = (x_scale * 1000.0).round().clamp(1.0, u16::MAX as f32) as u16;
         let key = GlyphKey {
             face,
             gid,
-            size_q6: (size * 64.0).round().max(1.0) as u32,
-            x_scale_q4: (x_scale * 16.0).round().clamp(1.0, u16::MAX as f32) as u16,
+            size_q6,
+            x_scale_q1000,
             sub_x,
             sub_y,
         };
@@ -328,8 +330,8 @@ impl Faces {
                 let mask = rasterize_glyph_mask(
                     owned,
                     gid,
-                    size,
-                    x_scale,
+                    size_q6 as f32 / 64.0,
+                    x_scale_q1000 as f32 / 1000.0,
                     sub_x as f32 * 0.25,
                     sub_y as f32 * 0.25,
                 );

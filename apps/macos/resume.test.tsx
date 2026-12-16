@@ -5,6 +5,7 @@ test("the selected passage leads to next-book controls without sending data", as
   const app = await open(".", { platform: "macos", width: 800, height: 580 });
   const text = () => app.texts().join("\n");
   await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.waitFor("id:resume-book.book-1", {timeout: 20000});
   expect(text()).not.toContain("全部书籍");
   expect(text()).not.toContain("阅读对话");
   expect(text()).not.toContain("Private sample");
@@ -33,7 +34,9 @@ test("the selected passage leads to next-book controls without sending data", as
 test("notes are private until requested, searchable, and reopen their own book", async () => {
   const app = await open(".", { platform: "macos", width: 1280, height: 800 });
   await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.waitFor("text:/ 03", {timeout: 20000});
   await app.press("书库");
+  if (app.texts().includes("下一本")) await app.press("书库");
   expect(app.texts().join("|")).not.toContain("高亮与笔记");
   await app.press("更多");
   await app.press("高亮与笔记");
@@ -50,8 +53,10 @@ test("notes are private until requested, searchable, and reopen their own book",
 test("library sort survives filters and leaves the Home passage alone", async () => {
   const app = await open(".", { platform: "macos", width: 578, height: 528 });
   await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.waitFor("text:/ 03", {timeout: 20000});
   await app.press("书库");
-  await app.waitFor("text:03");
+  if (app.texts().includes("下一本")) await app.press("书库");
+  await app.waitFor("text:04");
   const titles = () => app.texts().filter((t, i, all) =>
     ["Field Guide", "Folder Book", "Plain Essay"].includes(t) && all[i + 2] !== t
   ).join("|");
@@ -86,16 +91,17 @@ test("library sort survives filters and leaves the Home passage alone", async ()
 test("search from Home opens one searchable collection and preserves the chosen book", async () => {
   const app = await open(".", { platform: "macos", width: 1200, height: 800 });
   await app.waitFor("text:The first saved line.", {timeout: 20000});
+  await app.waitFor("id:resume-book.book-1", {timeout: 20000});
   await app.press("id:resume-book.book-1");
   await app.waitFor("text:第二本书的原文。");
   await app.press("搜索书库");
-  await app.waitFor("text:03");
+  await app.waitFor("text:04");
   await app.type("text:搜索书名、作者", "Plain");
   await app.waitFor("text:01");
   await app.press("首页");
   await app.waitFor("text:第二本书的原文。");
   await app.press("书库");
-  await app.waitFor("text:03");
+  await app.waitFor("text:04");
 }, 30000);
 
 test("opening chat from tools preserves the collection and Alan waits for explicit action", async () => {

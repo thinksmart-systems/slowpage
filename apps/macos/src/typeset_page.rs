@@ -15,6 +15,7 @@
 mod book;
 pub(crate) use book::PollBook;
 mod resize;
+pub(crate) use resize::Ink;
 mod viewport;
 use std::path::Path;
 use std::sync::Arc;
@@ -118,6 +119,23 @@ pub fn turned_page(page: u32, count: u32, delta: i32) -> u32 {
     (page as i32 + delta).clamp(0, last) as u32
 }
 
+impl FacePaths {
+    fn face(&self, index: u16) -> Option<(&str, u32)> {
+        match index {
+            0 => Some((&self.latin, self.latin_index)),
+            1 => Some((&self.italic, self.italic_index)),
+            2 => Some((&self.cjk, self.cjk_index)),
+            i if i == u16::from(superreader_typeset::BOLD_FACE) => {
+                self.bold.as_ref().map(|(p, i)| (p.as_str(), *i))
+            }
+            i if i == u16::from(superreader_typeset::BOLD_ITALIC_FACE) => {
+                self.bold_italic.as_ref().map(|(p, i)| (p.as_str(), *i))
+            }
+            _ => None,
+        }
+    }
+}
+
 struct FacePaths {
     latin: String,
     italic: String,
@@ -150,6 +168,7 @@ pub struct Session {
     spreads: Vec<u32>,
     breaks: Vec<u32>,
     pub(crate) sections: Vec<spike_epub::Section>,
+    faces: FacePaths,
     setter: Arc<Typesetter>,
     resize: resize::Resize,
     book: Option<book::Pagination>,
@@ -178,6 +197,9 @@ pub struct Session {
 }
 
 impl Session {
+    pub(crate) fn face(&self, index: u16) -> Option<(&str, u32)> {
+        self.faces.face(index)
+    }
     pub fn open(epub_path: &str, href: &str) -> Result<Self, String> {
         let faces = face_paths().ok_or_else(|| {
             "typesetter faces are missing (set SPIKE_TYPESET_LATIN, SPIKE_TYPESET_ITALIC, and SPIKE_TYPESET_CJK, or run just fixtures-fonts)".to_string()
@@ -219,6 +241,7 @@ impl Session {
             spreads: Vec::new(),
             breaks: Vec::new(),
             sections,
+            faces,
             setter: Arc::new(setter),
             resize: Default::default(),
             book: None,
@@ -377,6 +400,7 @@ impl Session {
     }
 
     pub fn show_page(&mut self, page: u32) {
+        self.resize.motion = None;
         let count = self.page_count();
         self.page = page.min(count.saturating_sub(1));
         self.align_scroll(None);
@@ -389,6 +413,7 @@ impl Session {
     }
 
     pub fn show_sentence(&mut self, sentence: u32) {
+        self.resize.motion = None;
         self.page = self.page_of_sentence(sentence);
         self.align_scroll(Some(sentence));
         self.held = sentence;

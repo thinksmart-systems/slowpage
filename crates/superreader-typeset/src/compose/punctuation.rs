@@ -27,14 +27,16 @@ pub(super) fn is_close(ch: char) -> bool {
     CLOSE.contains(ch)
 }
 
-// Opening brackets occupy the right half of a full-width glyph. The leading
-// half-em is already handled by the line breaker, including at a line start.
-// Keep selection and caret geometry in the visible half-em cell.
-pub(super) fn ink_x(glyph: &PlacedGlyph) -> f32 {
-    if glyph.font.0 == 2 && is_open(glyph.ch) && !is_ambiguous_quote(glyph.ch) {
-        glyph.x - glyph.size * 0.5 * glyph.x_scale
-    } else {
-        glyph.x
+impl PlacedGlyph {
+    /// Opening brackets occupy the right half of a full-width glyph. The leading
+    /// half-em is already handled by the line breaker, including at a line start.
+    /// Keep selection and caret geometry in the visible half-em cell.
+    pub fn ink_x(&self) -> f32 {
+        if self.font.0 == 2 && is_open(self.ch) && !is_ambiguous_quote(self.ch) {
+            self.x - self.size * 0.5 * self.x_scale
+        } else {
+            self.x
+        }
     }
 }
 

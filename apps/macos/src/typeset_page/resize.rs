@@ -2,11 +2,14 @@
 //! Always reconcile its result against the latest requested viewport.
 use super::*;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Instant;
+use superreader_typeset::PlacedGlyph;
 
 #[derive(Default)]
 pub(super) struct Resize {
     draft: Option<u8>,
     job: Option<(Geometry, Receiver<Result<ChapterLayout, String>>)>,
+    pub(super) motion: Option<Motion>,
 }
 
 impl Session {
@@ -27,8 +30,19 @@ impl Session {
         self.resize.job.is_some()
     }
 
-    pub(crate) fn reconcile(&mut self, g: Geometry) -> bool {
+    pub(crate) fn reconcile(&mut self, g: Geometry, animate: bool) -> bool {
         if self.flow == Some(g) {
+            if self
+                .resize
+                .motion
+                .as_ref()
+                .is_some_and(|m| m.pending.is_some())
+            {
+                let from = self.resize.motion.take().and_then(|m| m.current());
+                if animate {
+                    self.resize.motion = from.map(|old| Motion::new(old, self.visible_ink()));
+                }
+            }
             // An in-flight result cannot replace a newer return to this size.
             if self
                 .resize
@@ -46,6 +60,9 @@ impl Session {
             self.resize.draft = draft;
             return changed;
         }
+        if animate && self.resize.draft.is_some() {
+            self.follow_drag(g);
+        }
         if let Some((target, rx)) = &self.resize.job {
             let ready = match rx.try_recv() {
                 Err(TryRecvError::Empty) => return false,
@@ -57,10 +74,11 @@ impl Session {
             if matches {
                 match ready {
                     Ok(layout) => {
-                        self.install_size(g, layout);
+                        self.install_size(g, layout, animate);
                         return true;
                     }
                     Err(err) => {
+                        self.resize.motion = None;
                         eprintln!("Could not resize chapter: {err}");
                         return false;
                     }
@@ -91,13 +109,189 @@ impl Session {
         false
     }
 
-    fn install_size(&mut self, g: Geometry, layout: ChapterLayout) {
+    // Start moving the visible glyphs immediately, even if composing a long
+    // chapter takes longer than a slider step. Keep the old line breaks only
+    // until the new ones arrive. Never change anchors or counts here.
+    fn follow_drag(&mut self, target: Geometry) {
+        if self
+            .resize
+            .motion
+            .as_ref()
+            .is_some_and(|m| m.pending == Some(target))
+        {
+            return;
+        }
+        let Some(flow) = self.flow else { return };
+        let from = self
+            .resize
+            .motion
+            .take()
+            .and_then(|m| m.current())
+            .unwrap_or_else(|| self.visible_ink());
+        let mut to = self.visible_ink();
+        // In a spread keep the original horizontal anchors while waiting
+        // for new line breaks. Scaling the entire strip pulls in the edges.
+        let ratio = target.size / flow.size;
+        let factor = if flow.columns == 2 {
+            ratio.clamp(0.94, 1.03)
+        } else {
+            ratio.clamp(0.90, 1.08)
+        };
+        for i in &mut to {
+            if flow.columns == 1 {
+                i.g.x *= factor;
+            }
+            i.g.baseline_y *= factor;
+            i.g.size *= factor;
+        }
+        let mut motion = Motion::new(from, to);
+        motion.pending = Some(target);
+        self.resize.motion = Some(motion);
+    }
+
+    fn install_size(&mut self, g: Geometry, layout: ChapterLayout, animate: bool) {
+        let from = animate.then(|| {
+            self.resize
+                .motion
+                .take()
+                .and_then(|m| m.current())
+                .unwrap_or_else(|| self.visible_ink())
+        });
         self.flow = Some(g);
         self.layout = layout;
         self.rebuild_stream();
         self.clean.clear();
         self.show_sentence(self.held);
         self.generation += 1;
+        self.resize.motion = from.map(|old| Motion::new(old, self.visible_ink()));
+    }
+
+    // Express positions relative to the viewport axis. A new measure or a
+    // transition between one and two leaves must not move that axis.
+    fn visible_ink(&self) -> Vec<Ink> {
+        let mut frame = Vec::new();
+        let center = self.page_size().0 / 2.;
+        for tile in self.visible(self.page) {
+            for run in self.layout.glyph_runs(tile.index) {
+                for mut g in run.glyphs {
+                    g.x += tile.x - center;
+                    g.baseline_y += tile.y;
+                    if g.baseline_y >= tile.top && g.baseline_y <= tile.bottom && g.ch != ' ' {
+                        frame.push(Ink { g, alpha: 1. });
+                    }
+                }
+            }
+        }
+        frame
+    }
+
+    pub(crate) fn animated_ink(&mut self) -> Option<Vec<Ink>> {
+        let motion = self.resize.motion.as_ref()?;
+        let frame = motion
+            .current()
+            .filter(|_| !crate::material::reduce_motion());
+        if frame.is_none() {
+            self.resize.motion = None;
+        }
+        frame
+    }
+}
+
+pub(crate) struct Ink {
+    pub g: PlacedGlyph,
+    pub alpha: f32,
+}
+
+pub(super) struct Motion {
+    pending: Option<Geometry>,
+    height: f32,
+    start: Instant,
+    paths: Vec<(Ink, Ink)>,
+}
+
+impl Motion {
+    fn new(from: Vec<Ink>, to: Vec<Ink>) -> Self {
+        let height = from
+            .iter()
+            .chain(&to)
+            .map(|i| i.g.baseline_y)
+            .fold(1., f32::max);
+        let mut paths = Vec::with_capacity(from.len() + to.len());
+        // Key by source location and shaped glyph, never by character alone.
+        let mut old = std::collections::HashMap::new();
+        let key = |g: &PlacedGlyph| (g.node, g.offset, g.font, g.glyph_id, g.hyphen);
+        for ink in from {
+            let k = key(&ink.g);
+            let best = old.entry(k).or_insert_with(|| Vec::<Ink>::with_capacity(1));
+            best.push(ink);
+        }
+        for dest in to {
+            let prior = old.get_mut(&key(&dest.g)).and_then(|group| {
+                let index = group.iter().position(|i| {
+                    (i.g.x - dest.g.x).abs() < dest.g.size * 5.
+                        && (i.g.baseline_y - dest.g.baseline_y).abs() < dest.g.size * 2.
+                })?;
+                Some(group.swap_remove(index))
+            });
+            // Wraps dissolve locally instead of sweeping through other lines.
+            let start = prior.unwrap_or_else(|| Ink {
+                g: dest.g.clone(),
+                alpha: 0.,
+            });
+            paths.push((start, dest));
+        }
+        for start in old.into_values().flatten() {
+            if start.alpha > 0.02 {
+                let end = Ink {
+                    g: start.g.clone(),
+                    alpha: 0.,
+                };
+                paths.push((start, end));
+            }
+        }
+        Self {
+            pending: None,
+            start: Instant::now(),
+            height,
+            paths,
+        }
+    }
+
+    fn current(&self) -> Option<Vec<Ink>> {
+        let elapsed = self.start.elapsed().as_secs_f32();
+        if self.pending.is_some() {
+            return Some(self.sample((elapsed / 0.095).min(1.)));
+        }
+        (elapsed < 0.160).then(|| self.sample(elapsed / 0.160))
+    }
+
+    fn sample(&self, t: f32) -> Vec<Ink> {
+        let u = (1. - (std::f32::consts::PI * t).cos()) * 0.5;
+        let mix = |a: f32, b: f32| a + (b - a) * u;
+        self.paths
+            .iter()
+            .filter_map(|(a, b)| {
+                // Retire a wrapped line before revealing its replacement.
+                // Stagger by baseline so the whole spread never flashes blank.
+                let phase = (t - 0.72 * b.g.baseline_y / self.height) / 0.28;
+                let alpha = if b.alpha == 0. {
+                    a.alpha * (1. - phase * 2.).clamp(0., 1.)
+                } else if a.alpha == 0. {
+                    (phase * 2. - 1.).clamp(0., 1.)
+                } else {
+                    mix(a.alpha, b.alpha)
+                };
+                if alpha <= 0. {
+                    return None;
+                }
+                let mut g = b.g.clone();
+                g.x = mix(a.g.x, g.x);
+                g.baseline_y = mix(a.g.baseline_y, g.baseline_y);
+                g.size = mix(a.g.size, g.size);
+                g.x_scale = mix(a.g.x_scale, g.x_scale);
+                Some(Ink { g, alpha })
+            })
+            .collect()
     }
 }
 
@@ -105,7 +299,54 @@ impl Session {
 mod tests {
     use super::*;
     use crate::layout::Preferences;
-    use std::time::Instant;
+
+    fn glyph(offset: u32, x: f32, y: f32, size: f32) -> Ink {
+        Ink {
+            alpha: 1.,
+            g: PlacedGlyph {
+                font: superreader_typeset::FontId(2),
+                glyph_id: 1,
+                x,
+                baseline_y: y,
+                advance: size,
+                node: 1,
+                offset,
+                span: 1,
+                ch: '字',
+                size,
+                line_end: false,
+                line_start: false,
+                paragraph_start: false,
+                hyphen: false,
+                x_scale: 1.,
+            },
+        }
+    }
+    #[test]
+    fn repeated_glyphs_can_reverse_midflight_and_wrap_without_crossing_the_page() {
+        let m = Motion::new(
+            vec![glyph(0, 0., 25., 18.), glyph(1, 240., 25., 18.)],
+            vec![glyph(0, 8., 29., 22.), glyph(1, 0., 62., 22.)],
+        );
+        let mid = m.sample(0.5);
+        assert!((mid[0].g.x - 4.).abs() < 0.01);
+        assert!((mid[0].g.size - 20.).abs() < 0.01);
+        for t in [0., 0.25, 0.5, 0.75, 1.] {
+            let frame = m.sample(t);
+            assert!(frame.iter().filter(|i| i.g.offset == 1).count() <= 1);
+            assert!(frame
+                .iter()
+                .filter(|i| i.g.offset == 1)
+                .all(|i| i.g.x == 0. || i.g.x == 240.));
+        }
+        let reverse = Motion::new(mid, vec![glyph(0, 0., 25., 18.), glyph(1, 240., 25., 18.)]);
+        let start = reverse.sample(0.);
+        assert!((start[0].g.x - 4.).abs() < 0.01);
+        assert_eq!(
+            reverse.sample(1.).iter().filter(|i| i.alpha > 0.).count(),
+            2
+        );
+    }
 
     #[test]
     #[ignore = "requires the Chinese EPUB and fixture fonts"]
@@ -140,12 +381,16 @@ mod tests {
         let count = s.chapter_pages().1;
         assert!(held > 0 && s.columns() == 2);
         s.set_draft_size(Some(25));
-        assert!(!s.reconcile(g(25)));
+        assert!(!s.reconcile(g(25), true));
+        let projected = s.resize.motion.as_ref().unwrap();
+        assert_eq!(projected.pending, Some(g(25)));
+        assert!(!projected.paths.is_empty());
+        assert!(projected.paths.iter().all(|(a, b)| a.g.x == b.g.x));
         assert_eq!(s.held(), held);
         assert_eq!(s.chapter_pages().1, count);
         s.set_draft_size(None);
         let now = Instant::now();
-        while !s.reconcile(g(28)) {
+        while !s.reconcile(g(28), false) {
             assert!(s.composing() && now.elapsed().as_secs() < 120);
             std::thread::sleep(std::time::Duration::from_millis(4));
         }
@@ -153,9 +398,10 @@ mod tests {
         assert!(s.chapter_pages().1 > count);
         assert_eq!(s.held(), held);
         assert_eq!(s.page(), s.page_of_sentence(held));
-        assert!(!s.reconcile(g(18)));
+        assert!(s.resize.motion.is_none());
+        assert!(!s.reconcile(g(18), true));
         while s.composing() {
-            assert!(!s.reconcile(g(28)));
+            assert!(!s.reconcile(g(28), true));
             assert!(now.elapsed().as_secs() < 180);
             std::thread::sleep(std::time::Duration::from_millis(4));
         }

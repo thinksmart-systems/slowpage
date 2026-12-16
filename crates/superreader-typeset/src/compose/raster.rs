@@ -1,4 +1,4 @@
-use super::{punctuation::ink_x, ChapterLayout, PageRaster, PlacedGlyph, Typesetter};
+use super::{ChapterLayout, PageRaster, PlacedGlyph, Typesetter};
 use crate::face;
 use tiny_skia::Pixmap;
 
@@ -49,7 +49,7 @@ impl Typesetter {
                     &mut pixmap,
                     glyph.font.0 as u8,
                     glyph.glyph_id,
-                    ink_x(glyph) * sx,
+                    glyph.ink_x() * sx,
                     glyph.baseline_y * sy,
                     glyph.size * sy,
                     glyph.x_scale * sx / sy,
@@ -96,7 +96,7 @@ impl Typesetter {
                     &mut pixmap,
                     glyph.font.0 as u8,
                     glyph.glyph_id,
-                    (ink_x(glyph) - min_x) * scale,
+                    (glyph.ink_x() - min_x) * scale,
                     (glyph.baseline_y - min_y) * scale,
                     glyph.size * scale,
                     glyph.x_scale,

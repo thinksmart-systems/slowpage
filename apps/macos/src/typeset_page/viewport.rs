@@ -332,6 +332,7 @@ impl Session {
         if next == self.stream.offset {
             return false;
         }
+        self.resize.motion = None;
         self.stream.offset = next;
         let y = next + self.leaf_size().1 * 0.18;
         self.page = self

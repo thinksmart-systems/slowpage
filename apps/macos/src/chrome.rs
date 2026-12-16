@@ -1,3 +1,5 @@
+#[path = "window_launch.rs"]
+mod window_launch;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -621,13 +623,7 @@ fn style_window(window: &NSWindow, rt: &Runtime) {
     window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
     window.setMovableByWindowBackground(true);
     keep_fullscreen_primary(window);
-    window.makeKeyAndOrderFront(None);
-    expose_window(window);
-    let mtm = MainThreadMarker::from(&*window);
-    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
-    unsafe {
-        let _: () = msg_send![&*app, activateIgnoringOtherApps: true];
-    }
+    window_launch::present_window(window, expose_window);
     rt.mark_bar_dirty();
 }
 

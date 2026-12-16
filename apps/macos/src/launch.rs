@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use crate::books;
 
@@ -15,31 +15,32 @@ const READER_FORCE_KEYS: &[&str] = &[
     "SPIKE_AT",
 ];
 
-pub fn reader_forcing_launch() -> bool {
-    READER_FORCE_KEYS.iter().any(|key| {
-        std::env::var(key)
-            .ok()
-            .is_some_and(|value| !value.trim().is_empty())
+// Resolve the entry point once. Opening a book selects a document, never a
+// different toolbar. Only a standalone test driver needs the spike window.
+pub(super) fn launch_file() -> Option<&'static Path> {
+    static FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
+    FILE.get_or_init(|| {
+        std::env::args_os()
+            .skip(1)
+            .map(PathBuf::from)
+            .find(|p| p.exists() && spike_library::dropped_open(p).is_some())
+            .or_else(|| crate::scopes::env_path("SUPERREADER_OPEN_PATH").filter(|p| p.exists()))
     })
+    .as_deref()
 }
 
-pub fn publish_launch_file() {
-    let Some(cmd) = std::env::args().skip(1).find_map(|arg| {
-        let path = PathBuf::from(&arg);
-        if path.exists() {
-            spike_library::dropped_open(&path)
-        } else {
-            None
-        }
-    }) else {
-        return;
-    };
-    std::env::set_var("SUPERREADER_OPEN_KIND", cmd.kind().as_str());
-    std::env::set_var(
-        "SUPERREADER_OPEN_PATH",
-        cmd.path().as_path().display().to_string(),
-    );
-    std::env::set_var("SUPERREADER_OPEN_TITLE", cmd.title());
+pub(super) fn uses_shell(explicit_file: bool, forced: bool) -> bool {
+    explicit_file || !forced
+}
+
+pub(super) fn product_shell() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let forced = READER_FORCE_KEYS
+            .iter()
+            .any(|key| std::env::var(key).is_ok_and(|value| !value.trim().is_empty()));
+        uses_shell(launch_file().is_some(), forced)
+    })
 }
 
 static OPEN: Mutex<Vec<String>> = Mutex::new(Vec::new());

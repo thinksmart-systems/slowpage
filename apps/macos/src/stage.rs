@@ -7,7 +7,6 @@ mod typeset_paint;
 pub(crate) use pdf_position::pdf_index_at;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::CStr;
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -4811,9 +4810,10 @@ struct Stage {
 impl Stage {
     fn new(context: ComponentContext) -> Self {
         let mtm = MainThreadMarker::new().expect("main");
+        let product = crate::books::in_app_bundle();
         let state = Rc::new(RefCell::new(State {
             context,
-            mode: Mode::Pdfium,
+            mode: Mode::Empty,
             scale: PixelScale::Retina1x,
             offset: 0.0,
             pinch: 0.0,
@@ -4829,7 +4829,7 @@ impl Stage {
             pdf_glide: None,
             pdf_card: (0.0, 0.0),
             pdf_swipe: crate::visit::Swipe::default(),
-            product: false,
+            product,
             pdf_saved_page: 0,
             pdf_saved_offset: 0,
             page_total: None,
@@ -4904,49 +4904,14 @@ impl Stage {
             msg_send![super(view), initWithFrame: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0))]
         };
         unsafe { msg_send![&*view, setWantsLayer: true] }
-        let product = crate::books::in_app_bundle();
-        {
-            let mut state = state.borrow_mut();
-            state.product = product;
-            state.chrome.product.set(product);
-            if product {
-                state.chrome.lights.set(1.0);
-                state.mode = Mode::Empty;
-            }
+        state.borrow().chrome.product.set(product);
+        if product {
+            state.borrow().chrome.lights.set(1.0);
         }
-        // An explicit file is decided before the shelf. A bare launch is Full
-        // and does not consume `place`. The stored page is for this file and
-        // for 继续阅读, not for opening the book on its own.
-        let explicit = std::env::var("SUPERREADER_OPEN_PATH").ok().and_then(|raw| {
-            let path = raw.trim().to_string();
-            if path.is_empty() || !std::path::Path::new(&path).exists() {
-                None
-            } else {
-                Some(path)
-            }
-        });
-        let stored = explicit
-            .as_deref()
-            .map(|path| crate::settings::resume_page(&crate::settings::path(), path));
-        let shelf = crate::launches_full();
-        let target =
-            crate::launch_target(explicit.is_some(), crate::reader_forcing_launch(), stored);
-        if target.engages_shell() {
+        if crate::launch::product_shell() {
             crate::chrome::engage_shell();
-        }
-        match target {
-            crate::LaunchTarget::File { page } if product => {
-                if let Some(path) = explicit {
-                    state.borrow_mut().open_at(&view, &path, page);
-                }
-            }
-            crate::LaunchTarget::Shelf => {
-                state.borrow_mut().mode = Mode::Empty;
-                state.borrow_mut().publish();
-            }
-            crate::LaunchTarget::File { .. } | crate::LaunchTarget::Forced => {}
-        }
-        if !product && !shelf {
+            state.borrow_mut().publish();
+        } else if !product {
             let engine = match std::env::var("SPIKE_ENGINE").as_deref() {
                 Ok("hayro") => PdfEngine::Hayro,
                 _ => PdfEngine::Pdfium,

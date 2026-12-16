@@ -24,7 +24,7 @@ publisher identity by itself.
 | Alan | stable `latest.json`, rolling `beta.json`, optional `apps` targets | Native CLI or desktop updater |
 | M3 | `latest.json` on the stable release or beta tag | Native updater for the bundle and CLI |
 | Cadio | stable `latest.json` or `beta.json`, versioned archive URL | Same native installer for bootstrap and updates |
-| Slowpage | `distribution.json` on the selected release | Manual signed DMG replacement only |
+| Slowpage | `distribution.json` on the selected release | User-initiated signed DMG download and replacement since 0.1.0, manual installation on older versions |
 
 Channel selection is explicit. Preserve existing feed names and legacy
 receipts for installed clients. A manual catalog cannot enable automatic

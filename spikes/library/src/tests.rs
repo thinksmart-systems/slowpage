@@ -470,29 +470,23 @@ fn permission_denied_on_apple_does_not_list_calibre_in_same_tree() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if fs::metadata(&apple_dir)
-            .map(|meta| meta.permissions().mode() & 0o222 == 0)
-            .unwrap_or(true)
-        {
-            let mut perms = fs::metadata(&apple_dir).unwrap().permissions();
-            perms.set_mode(0o000);
-            fs::set_permissions(&apple_dir, perms).unwrap();
-            let support = temp_support();
-            let catalog = open(Scope {
-                support,
-                override_root: None,
-                remembered: None,
-                home: Home::Open(home.clone()),
-            });
+        let parent = apple_dir.parent().expect("Documents");
+        let original = fs::metadata(parent).unwrap().permissions();
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = fs::read_dir(&apple_dir)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        let catalog = open(Scope {
+            support: temp_support(),
+            override_root: None,
+            remembered: None,
+            home: Home::Open(home.clone()),
+        });
+        fs::set_permissions(parent, original).unwrap();
+        if denied {
             assert_eq!(catalog.notice(), Some(Notice::PermissionDenied));
-            assert!(!catalog
-                .books()
-                .iter()
-                .any(|book| book.title() == "Harbor Notes"));
-            let mut perms = fs::metadata(&apple_dir).unwrap().permissions();
-            perms.set_mode(0o755);
-            fs::set_permissions(&apple_dir, perms).unwrap();
+            assert!(catalog.needs_folder());
         }
+        assert!(catalog.books().is_empty());
     }
     let _ = fs::remove_dir_all(&home);
 }

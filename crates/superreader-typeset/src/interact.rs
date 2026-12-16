@@ -56,6 +56,7 @@ pub struct LinkSpan {
 #[derive(Clone, Debug)]
 pub struct ChapterText {
     plain: String,
+    block_starts: Vec<(u32, bool)>,
     nodes: Vec<NodeSpan>,
     anchors: Vec<(String, u32)>,
     links: Vec<LinkSpan>,
@@ -80,7 +81,9 @@ pub fn index_blocks(
     let mut at = Vec::new();
     let mut scalars = Vec::new();
     let mut chars = 0u32;
+    let mut block_starts = Vec::new();
     for block in blocks {
+        block_starts.push((chars, block.heading));
         for chunk in &block.chunks {
             let Chunk::Text(piece) = chunk else {
                 continue;
@@ -139,6 +142,7 @@ pub fn index_blocks(
     }
     ChapterText {
         plain,
+        block_starts,
         nodes,
         anchors,
         links,
@@ -166,6 +170,44 @@ pub fn chapter_plain(xhtml: &str) -> String {
 impl ChapterText {
     pub fn plain(&self) -> &str {
         &self.plain
+    }
+
+    /// A display excerpt can separate paragraphs without adding characters
+    /// to the shared stream used by selections, search and saved positions.
+    pub fn excerpt(&self, offset: u32, limit: usize) -> String {
+        let mut out = String::new();
+        // A chapter number should not be read as the first word of the quote.
+        // Keep a heading when there is no body text to sample.
+        let index = self
+            .block_starts
+            .partition_point(|&(start, _)| start < offset);
+        let mut offset = offset;
+        if self.block_starts.get(index) == Some(&(offset, true)) {
+            if let Some(&(start, _)) = self.block_starts[index..]
+                .iter()
+                .find(|(_, heading)| !heading)
+            {
+                offset = start;
+            }
+        }
+        let mut starts = self.block_starts[index..]
+            .iter()
+            .map(|&(n, _)| n)
+            .skip_while(|&n| n <= offset)
+            .peekable();
+        for (i, ch) in self
+            .plain
+            .chars()
+            .skip(offset as usize)
+            .take(limit)
+            .enumerate()
+        {
+            if starts.next_if_eq(&(offset + i as u32)).is_some() {
+                out.push('\n');
+            }
+            out.push(ch);
+        }
+        out
     }
 
     pub fn locate(&self, node: u32, char_offset: u32) -> u32 {
@@ -353,6 +395,16 @@ mod tests {
         let (node, offset) = text.caret_at(this_at).unwrap();
         assert_eq!(text.locate(node, offset), this_at);
         assert_eq!(chapter_plain(xhtml), plain);
+    }
+
+    #[test]
+    fn excerpt_respects_blocks_without_splitting_inline_words_or_changing_offsets() {
+        let text = chapter_text("<body><h2>I</h2><p>I<em>t</em> is.</p><p>However 😀</p></body>");
+        assert_eq!(text.plain(), "IIt is.However 😀");
+        assert_eq!(text.excerpt(0, 32), "It is.\nHowever 😀");
+        assert_eq!(chapter_text("<h2>Only</h2>").excerpt(0, 10), "Only");
+        assert_eq!(text.excerpt(1, 6), "It is.");
+        assert_eq!(text.excerpt(7, 7), "However");
     }
 
     #[test]

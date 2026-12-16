@@ -35,6 +35,8 @@ sign_item() {
   done
 }
 
+sign_item "$app/Contents/Helpers/SlowpageUpdate"
+
 if [ -d "$app/Contents/Frameworks" ]; then
   while IFS= read -r item; do
     [ -n "$item" ] || continue

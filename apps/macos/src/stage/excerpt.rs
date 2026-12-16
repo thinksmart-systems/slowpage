@@ -26,7 +26,16 @@ impl State {
         {
             return String::new();
         }
-        let place = self.visit_place();
+        let mut place = self.visit_place();
+        if let Some(session) = self.typeset.as_ref().filter(|_| self.mode == Mode::Typeset) {
+            // Leading markup can put the first printed character after body offset 0.
+            // Use the exact history key when both offsets resolve to the same text.
+            if place.page == self.pdf_saved_page
+                && session.local_offset(place.offset) == session.local_offset(self.pdf_saved_offset)
+            {
+                place.offset = self.pdf_saved_offset;
+            }
+        }
         if let Some((key, prior, text)) = &self.cached_excerpt {
             if *key == self.book_path && place == *prior {
                 return text.clone();
@@ -45,7 +54,7 @@ impl State {
                             .map(|c| c.len_utf16() as u32)
                             .sum(),
                     ),
-                    resume::passage(session.plain(), offset, false),
+                    session.resume_excerpt(offset),
                 )
             } else if place.href.is_empty() {
                 if self.pdf.is_none() {

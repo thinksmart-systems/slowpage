@@ -12,9 +12,9 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 | Term | Meaning |
 | --- | --- |
 | **Resume Home** | The launch page with one saved passage and up to two alternative books. |
-| **Library Form** | One collection in a cover grid or a list, with a collapsible sidebar and on-demand chat when window width permits. |
-| **Reading Form** | The focused single-page reading view for one EPUB or PDF book, paired with the line-aligned Annotation Margin. |
-| **Single-Page Reading** | The sole reading layout: one book page at a time on Books-white (`#ffffff`) paper, with the book title in the toolbar and `current/total` plus pages-left-in-chapter in the footer. |
+| **Library Form** | One full-width collection with original covers, digital jackets or a text index. Search and collection actions live in the toolbar. Chat opens on demand. |
+| **Reading Form** | The focused reading view for one EPUB or PDF book, paired with the line-aligned Annotation Margin. |
+| **Reading layout** | Reflowable Typeset EPUBs default to automatic facing pages when the window and type size permit. Readers may lock one column or scroll continuously. PDF and fixed-layout publications retain their page geometry. |
 | **Trim Preset** | A named page geometry preset (such as paperback trim) that adapts reading margins and measure cleanly across window widths. |
 | **Annotation Margin** | The right-hand marginalia stream in Reading Form where highlights, notes, and `@alan` replies align vertically with their highlighted passage and stay collapsed until hovered or selected. |
 | **Headless Typesetter (`superreader-typeset`)** | The pure-Rust EPUB chapter typesetter (`crates/superreader-typeset`) that shapes and breaks glyph runs off the UI thread (selected by default / `SPIKE_TYPESET=1`; `SPIKE_TYPESET=0` or unsupported chapters fall back to `WKWebView`). |

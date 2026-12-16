@@ -4,10 +4,10 @@
 //! from the shelf picture that is drawn now: its columns, the painted
 //! library, the scroll, and the window. The navigation form is not that picture.
 
-use std::cell::RefCell;
+use std::sync::{LazyLock, Mutex};
 
 use crate::form::{self, Rect};
-use crate::tokens::{self, CHAT_W, INSET, SIDEBAR_W};
+use crate::tokens::{self, CHAT_W};
 
 const TRIP_MS: f64 = 160.0;
 /// The shelf grid is gone once progress reaches this.
@@ -35,7 +35,6 @@ struct Pass {
     /// Which painted tile this flight belongs to. `None` is a file open.
     tile: Option<form::CoverFrom>,
     /// Columns of the shelf picture. Returning follows the quiet launch shelf.
-    sidebar: bool,
     chat: bool,
     immersive: bool,
 }
@@ -52,19 +51,18 @@ impl Default for Pass {
             seat: Seat::Shelf,
             path: String::new(),
             tile: None,
-            sidebar: true,
             chat: false,
             immersive: false,
         }
     }
 }
 
-thread_local! {
-    static PASS: RefCell<Pass> = RefCell::new(Pass::default());
-}
+// NSH starts the transition on its UI thread. The AppKit stage advances
+// the same clock and publishes the settled page back to that thread.
+static PASS: LazyLock<Mutex<Pass>> = LazyLock::new(|| Mutex::new(Pass::default()));
 
 fn with_pass<T>(body: impl FnOnce(&mut Pass) -> T) -> T {
-    PASS.with(|pass| body(&mut pass.borrow_mut()))
+    body(&mut PASS.lock().unwrap_or_else(|poison| poison.into_inner()))
 }
 
 pub(crate) fn reset() {
@@ -311,22 +309,16 @@ pub(crate) fn flight(
 
 /// The shelf columns the open trip is drawn from.
 pub(crate) fn note_shelf(form: form::Form) {
-    let form::Form::Full { sidebar, chat } = form else {
+    let form::Form::Full { chat } = form else {
         return;
     };
     with_pass(|pass| {
-        pass.sidebar = sidebar == form::Presence::Shown;
         pass.chat = chat == form::Presence::Shown;
     });
 }
 
 pub(crate) fn shelf_form() -> form::Form {
     with_pass(|pass| form::Form::Full {
-        sidebar: if pass.sidebar {
-            form::Presence::Shown
-        } else {
-            form::Presence::Hidden
-        },
         chat: if pass.chat {
             form::Presence::Shown
         } else {
@@ -337,19 +329,12 @@ pub(crate) fn shelf_form() -> form::Form {
 
 pub(crate) fn shelf_card(width: f64, height: f64, top: f64) -> Rect {
     let top = top.max(0.0);
-    let (sidebar, chat_on) = with_pass(|pass| (pass.sidebar, pass.chat));
-    let sidebar_w = if sidebar { SIDEBAR_W } else { 0.0 };
-    let chat = if chat_on && tokens::chat_fits(width as f32, sidebar_w as f32) {
+    let chat = if with_pass(|pass| pass.chat) && tokens::chat_fits(width as f32) {
         CHAT_W
     } else {
-        0.0
+        0.
     };
-    Rect {
-        x: sidebar_w + INSET,
-        y: top + INSET,
-        w: (width - sidebar_w - chat - INSET * 2.0).max(1.0),
-        h: (height - top - INSET * 2.0).max(1.0),
-    }
+    form::library_rect(width, height, top, chat)
 }
 
 pub(crate) fn reading_card(width: f64, height: f64, top: f64) -> Rect {
@@ -508,6 +493,17 @@ mod tests {
             reset();
             crate::ease::settle(false, false);
         }
+    }
+
+    #[test]
+    fn the_native_pump_lands_the_book_opened_by_the_shell() {
+        let _clean = Clean;
+        reset();
+        intend_reading("essays.epub", None);
+        std::thread::spawn(|| advance(1000)).join().unwrap();
+        assert!(accepts_margin("essays.epub"));
+        assert!(!accepts_margin("other.epub"));
+        assert_eq!(body_alpha(), 1.);
     }
 
     fn origin() -> Rect {
@@ -763,6 +759,7 @@ mod tests {
             top: 0.0,
         };
         let mut library = crate::form::LibraryIn {
+            jackets: false,
             empty: false,
             book_count: 2,
             counts: crate::form::LibraryCounts::default(),
@@ -779,6 +776,7 @@ mod tests {
                 title: title.into(),
                 author: String::new(),
                 cover: None,
+                dimensions: None,
                 open_path: Some(path.into()),
                 pdf: false,
                 percent: None,
@@ -806,7 +804,6 @@ mod tests {
             reset();
             crate::ease::settle(false, false);
             crate::form::publish_reading_sidebar(crate::form::Form::Full {
-                sidebar: crate::form::Presence::Shown,
                 chat: crate::form::Presence::Shown,
             });
         }
@@ -821,6 +818,7 @@ mod tests {
 
     fn seat_library() -> crate::form::LibraryIn {
         crate::form::LibraryIn {
+            jackets: false,
             empty: true,
             book_count: 0,
             counts: crate::form::LibraryCounts::default(),
@@ -989,6 +987,7 @@ mod tests {
             title: "Field Guide".into(),
             author: String::new(),
             cover: None,
+            dimensions: None,
             open_path: Some("guide.epub".into()),
             pdf: false,
             percent: Some(40),
@@ -1000,6 +999,7 @@ mod tests {
             unavailable: None,
         };
         let mut library = crate::form::LibraryIn {
+            jackets: false,
             empty: false,
             book_count: 1,
             counts: crate::form::LibraryCounts::default(),
@@ -1015,10 +1015,7 @@ mod tests {
         let origin = crate::form::drawn_cover(form, window, chrome, &library, "cover.0")
             .expect("painted cover");
         assert!(
-            (origin.x
-                - (INSET + f64::from(tokens::shelf_pad((window.width - INSET * 2.0) as f32))))
-            .abs()
-                < 0.01,
+            (origin.x - f64::from(tokens::shelf_pad(window.width as f32))).abs() < 0.01,
             "{}",
             origin.x
         );

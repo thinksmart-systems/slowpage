@@ -109,7 +109,7 @@ fn introduction(subject: Option<&CoverCard>) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap(px(16.))
-                .tooltip(text(book.title.clone()))
+                .tooltip(hint(book.title.clone()))
                 .child(cover_art(book, 64., 96.))
                 .child(caption),
         );
@@ -215,9 +215,20 @@ pub(super) fn composer(book: &str) -> AnyElement {
             .label("发送");
         if enabled {
             let book = press.clone();
-            button = button.on_press(move || send(talk, &book));
+            button = button
+                .focusable(true)
+                .focus_visible(masthead::focus_ring)
+                .hover(|s| s.bg(rgb(0xd84000).to_hsla()))
+                .active(|s| s.opacity(0.7))
+                .tooltip(hint("发送  ↩"))
+                .on_press(move || send(talk, &book));
         } else {
-            button = button.accessibility_state(library::inactive());
+            button = button
+                .disabled(true)
+                .accessibility_state(AccessibilityState {
+                    busy: talk.busy.get(),
+                    ..library::inactive()
+                });
         }
         if let Some(path) = crate::icons::glyph_ink("arrow-up", "FFFFFF") {
             button = button.child(image(path).size(px(crate::tokens::SEND_ICON)));
@@ -251,6 +262,7 @@ pub(super) fn composer(book: &str) -> AnyElement {
         .p(px(crate::tokens::COMPOSER_PAD))
         .bg(rgb(crate::tokens::CARD).to_hsla())
         .shadow(crate::tokens::composer_shadows())
+        .focus_within(masthead::focus_ring)
         .child(
             nsh_core::element::input()
                 .key("shelf-ask")
@@ -343,7 +355,17 @@ fn chat_head(form: Signal<Form>, stage: Option<ElementRef>) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap(px(crate::tokens::TOOL_CLUSTER_GAP))
-                .child(icon_button("edit", "新对话", crate::tokens::PANEL_ICON))
+                .child(dynamic({
+                    let talk = use_context::<Talk>();
+                    move || {
+                        icon_button(
+                            "edit",
+                            "新对话",
+                            crate::tokens::PANEL_ICON,
+                            talk.is_some_and(|t| t.busy.get()),
+                        )
+                    }
+                }))
                 .child(panel_toggle_button(
                     form,
                     false,
@@ -355,7 +377,7 @@ fn chat_head(form: Signal<Form>, stage: Option<ElementRef>) -> AnyElement {
         .into_element()
 }
 
-fn icon_button(name: &str, label: &str, size: f32) -> AnyElement {
+fn icon_button(name: &str, label: &str, size: f32, busy: bool) -> AnyElement {
     let mut button = view()
         .w(px(crate::tokens::TOGGLE_SIZE))
         .h(px(crate::tokens::TOGGLE_SIZE))
@@ -366,10 +388,21 @@ fn icon_button(name: &str, label: &str, size: f32) -> AnyElement {
         .accessible(true)
         .label(label.to_string())
         .role(AccessibilityRole::Button)
-        .hover(|s| s.bg(wash(0.06)))
-        .active(|s| s.opacity(0.65))
-        .on_press(clear)
-        .tooltip(text("新对话"));
+        .disabled(busy);
+    if busy {
+        button = button
+            .opacity(0.45)
+            .accessibility_state(library::inactive())
+            .tooltip(hint("请等当前回复结束"));
+    } else {
+        button = button
+            .focusable(true)
+            .focus_visible(masthead::focus_ring)
+            .hover(|s| s.bg(wash(0.06)))
+            .active(|s| s.opacity(0.65))
+            .on_press(clear)
+            .tooltip(hint("新对话"));
+    }
     if let Some(path) = crate::icons::glyph_ink(name, "6E6E73") {
         button = button.child(image(path).size(px(size)));
     }

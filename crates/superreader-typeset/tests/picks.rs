@@ -885,3 +885,99 @@ fn tolerance_tune_keeps_hyphen_runs_to_two() {
     );
     assert_eq!(layout.report().overflow_lines, 0);
 }
+
+#[test]
+fn opening_brackets_paint_in_their_own_cell_before_the_next_han_character() {
+    let Some(setter) = fonts() else { return };
+    let layout = lay(
+        &setter,
+        "<html><body><p>《野草》与《朝花夕拾》</p></body></html>",
+        "",
+    );
+    let raster = setter.raster(&layout, 0).expect("first page");
+    let all = glyphs(&layout);
+    let mut checked = 0;
+    for pair in all.windows(2).filter(|pair| pair[0].ch == '《') {
+        let (mark, next) = (&pair[0], &pair[1]);
+        assert!(mark.x + mark.advance <= next.x + 0.1);
+        let left = mark.x.ceil() as usize;
+        let right = next.x.floor() as usize;
+        let top = (mark.baseline_y - mark.size) as usize;
+        let bottom = mark.baseline_y as usize;
+        assert!(
+            (top..bottom).any(|y| (left..right)
+                .any(|x| { raster.rgba[(y * raster.width as usize + x) * 4] < 128 })),
+            "empty bracket cell before {}",
+            next.ch
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
+fn highlight_and_caret_center_on_the_printed_line_at_both_scales() {
+    use superreader_typeset::{Caret, CaretRange};
+    let Some(setter) = fonts() else { return };
+    let layout = lay(
+        &setter,
+        "<html><body><p>《朝日新聞》和《讀賣新聞》</p><p>《東京》</p></body></html>",
+        "p { line-height: 1.85 }",
+    );
+    let run = glyphs(&layout);
+    let start = Caret {
+        node: run[0].node,
+        offset: run[0].offset,
+        at_line_end: false,
+    };
+    let last = run.last().unwrap();
+    let end = Caret {
+        node: last.node,
+        offset: last.offset + 1,
+        at_line_end: true,
+    };
+    let rects = layout.selection_rects(
+        0,
+        CaretRange {
+            start: end,
+            end: start,
+        },
+    );
+    assert_eq!(rects.len(), 2);
+    let edge = rects[1].x + rects[1].width;
+    assert!((edge - last.x - last.size * 0.5 * last.x_scale).abs() < 0.2);
+    let bar = layout.caret_bar(0, start).unwrap();
+    assert_eq!((bar.y, bar.height), (rects[0].y, rects[0].height));
+    for scale in [1, 2] {
+        let image = setter
+            .raster_at(
+                &layout,
+                0,
+                layout.page_width() * scale,
+                layout.page_height() * scale,
+            )
+            .unwrap();
+        for r in &rects {
+            let mid = (r.y + r.height / 2.) * scale as f32;
+            let mut rows = image
+                .rgba
+                .chunks_exact(image.width as usize * 4)
+                .enumerate()
+                .filter_map(|(y, row)| {
+                    ((y as f32 - mid).abs() < r.height * scale as f32 * 0.8
+                        && row.as_chunks::<4>().0.iter().any(|p| p[0] < 150))
+                    .then_some(y as f32)
+                });
+            let first = rows.next().unwrap();
+            let last = rows.next_back().unwrap();
+            assert!(
+                first >= (r.y * scale as f32).floor()
+                    && last < ((r.y + r.height) * scale as f32).ceil()
+            );
+            assert!(
+                ((first + last + 1.) / 2. - mid).abs() <= 1.5 * scale as f32,
+                "ink {first}..{last}, highlight center {mid}"
+            );
+        }
+    }
+}

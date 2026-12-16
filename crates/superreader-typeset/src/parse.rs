@@ -64,6 +64,7 @@ pub enum Chunk {
 
 #[derive(Clone, Debug)]
 pub struct Block {
+    pub heading: bool,
     pub paint: Paint,
     pub chunks: Vec<Chunk>,
 }
@@ -537,6 +538,20 @@ impl<'a> Parser<'a> {
             .as_ref()
             .map(|p| p.prev_tag.clone())
             .unwrap_or_default();
+        // Unstyled headings should not inherit a paragraph indent.
+        // Resolve publisher declarations afterwards so they always win.
+        if is_heading(tag) {
+            if !paint.indent_set {
+                paint.indent = 0.;
+            }
+            if !paint.size_set {
+                paint.size *= if tag == "h1" { 1.5 } else { 1.25 };
+            }
+            if !paint.leading_set {
+                paint.leading = paint.size * 1.35;
+            }
+            paint.margin_bottom = paint.size * 0.6;
+        }
         self.apply(&mut paint, tag, &class, &id, &prev, attrs);
         let inline = is_inline(tag);
         let container = inline || !is_block(tag);
@@ -598,7 +613,7 @@ impl<'a> Parser<'a> {
         }
         if !frame.container {
             let chunks = std::mem::take(&mut self.chunks);
-            self.keep_chunks(frame.paint.clone(), chunks);
+            self.keep_chunks(frame.paint.clone(), chunks, is_heading(&frame.tag));
         } else {
             self.finish_chunks();
         }
@@ -617,17 +632,25 @@ impl<'a> Parser<'a> {
             .map(|f| f.paint.clone())
             .unwrap_or_else(|| self.fallback.clone());
         let chunks = std::mem::take(&mut self.chunks);
-        self.keep_chunks(paint, chunks);
+        self.keep_chunks(
+            paint,
+            chunks,
+            self.stack.last().is_some_and(|f| is_heading(&f.tag)),
+        );
     }
 
     /// A whitespace-only block is not typeset, but an id on it belongs to the
     /// next kept text. That is the following position in the chapter.
-    fn keep_chunks(&mut self, paint: Paint, chunks: Vec<Chunk>) {
+    fn keep_chunks(&mut self, paint: Paint, chunks: Vec<Chunk>, heading: bool) {
         let keep = chunks.iter().any(|chunk| {
             matches!(chunk, Chunk::Text(piece) if piece.text.chars().any(|c| !c.is_whitespace()))
         });
         if keep {
-            self.blocks.push(Block { paint, chunks });
+            self.blocks.push(Block {
+                paint,
+                chunks,
+                heading,
+            });
             return;
         }
         for chunk in chunks {
@@ -933,11 +956,12 @@ fn is_void(tag: &str) -> bool {
     matches!(tag, "br" | "hr" | "img" | "meta" | "link" | "wbr")
 }
 
+fn is_heading(tag: &str) -> bool {
+    matches!(tag, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+}
+
 fn is_block(tag: &str) -> bool {
-    matches!(
-        tag,
-        "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "blockquote" | "li" | "figcaption" | "pre"
-    )
+    is_heading(tag) || matches!(tag, "p" | "blockquote" | "li" | "figcaption" | "pre")
 }
 
 fn is_inline(tag: &str) -> bool {

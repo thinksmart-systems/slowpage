@@ -2,7 +2,7 @@
 
 This note records what the `spike-library` crate reads today. Paths come from the spike brief and need a pass on a live Mac library before we treat them as final.
 
-The bare shelf screen that presses **Import from Apple Books** is temporary. S1 in `docs/design/shell/spec.md` removes that screen and keeps this crate. `Catalog` is what the library card draws.
+Home and Library use the same import queue and display the result from the same `Catalog`.
 
 ## Library database
 
@@ -30,17 +30,25 @@ Typical roots (verify on hardware):
 
 A missing file with a sibling `.{name}.icloud` placeholder, or a path ending in `.icloud`, is listed as not downloaded. The placeholder is not read ([iCloud file status](https://support.apple.com/guide/mac-help/check-icloud-drive-file-folder-status-mac-mchlc994344b/mac), [robotsprocket on EPUB repair](https://robotsprocket.com/fixing-epub-files-from-apple-books/)).
 
-`SUPERREADER_LIBRARY`, when set, is the Apple Books root the import button reads. The shelf does not open it at launch. `SUPERREADER_CALIBRE` is the folder the calibre button reads. A path passed to the app (`open -a` or a dropped file) skips the shelf when it is an EPUB file, an exploded EPUB directory, or a PDF.
+`SUPERREADER_LIBRARY`, when set, is the Apple Books root the import button reads. `SUPERREADER_CALIBRE` is the folder the calibre button reads. A path passed to the app (`open -a` or a dropped file) skips the shelf when it is an EPUB file, an exploded EPUB directory, or a PDF.
+
+## Import and reading
+
+Home and Library show the checked record count and the number of locally readable books. The first readable book is available while the rest of the index is scanned. Cancel or Escape restores the previous collection. PDF cover rendering runs after the collection is available.
+
+The scanner checks the macOS dataless flag before entering EPUB packages or extracting covers. At the end of the scan, iCloud titles join the same searchable collection. Their files are requested individually through [FileManager](https://developer.apple.com/documentation/foundation/filemanager/startdownloadingubiquitousitem%28at%3A%29) only when selected. The reader rechecks availability within the allowed book roots before opening. A failed request can be retried, and a missing file address directs the reader to Apple Books.
 
 ## Permissions
 
-The shelf starts empty. Nothing reads `~/Library/Containers/com.apple.iBooksX` until the user presses **Import from Apple Books**. The snapshot is read once, then each book is classified and shown before the next one. The quiet result line appears after the last book. If that read is permission denied, the same button becomes **Choose Folder** and opens a folder panel in place. A chosen folder is stored as `libraryFolder` in `settings.json`. Listing the container without Full Disk Access returns permission denied ([apple-books-mcp](https://github.com/ragmha/apple-books-mcp)).
+On first use, Slowpage reads the Apple Books container only when the reader chooses Apple Books. Subsequent launches restore previously connected sources from `settings.json`. A permission failure does not add a new source or remove books already on the shelf.
+
+The Mac bundle supplies a localized [reason for requesting access](https://developer.apple.com/documentation/bundleresources/information-property-list/nsappdatausagedescription). If access is denied, Home and Library explain where to review [Files & Folders](https://support.apple.com/guide/mac-help/mchld5a35146/mac). On either page, **打开系统设置** opens **隐私与安全 → 文件与文件夹**. Allow access for **慢卷** and return to Slowpage. While the notice is open, returning retries the denied source once per activation. A successful import clears the notice. Closing the notice stops automatic retries. You can also choose **选择书籍文件夹** or open a single book. Closing the folder picker without a selection leaves the library alone.
 
 ## Calibre second source
 
 A folder whose root contains `metadata.db` is a Calibre library. Field names follow the [Calibre database API](https://manual.calibre-ebook.com/db_api.html); the SQL and schema are ours, not copied from calibre.
 
-Default when Apple Books is absent: `~/Calibre Library`.
+Choosing calibre uses `~/Calibre Library` when it contains `metadata.db`. Otherwise the folder picker opens.
 
 ## Read-only snapshot
 

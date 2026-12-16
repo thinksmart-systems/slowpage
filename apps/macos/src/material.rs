@@ -168,10 +168,10 @@ pub(crate) fn root_fill(
     immersive_landed: bool,
     reduce_transparency: bool,
 ) -> Fill {
-    if shell && !immersive_landed && !reduce_transparency {
-        Fill::Clear
-    } else if surface_paper || immersive_landed {
+    if surface_paper || immersive_landed {
         Fill::Paper
+    } else if shell && !reduce_transparency {
+        Fill::Clear
     } else {
         Fill::Field
     }
@@ -272,10 +272,6 @@ fn sync_plate(
     let Some(content) = window.contentView() else {
         return;
     };
-    // The plate sits in the anchor's parent, directly under that control.
-    // A full-window container cannot sit between the page and every control,
-    // because those controls do not share a parent. Each plate therefore has
-    // its own container.
     let owned_parent = anchor.and_then(|anchor| unsafe { anchor.superview() });
     let parent = owned_parent.as_deref().unwrap_or(&content);
     match face(slot) {
@@ -368,11 +364,7 @@ fn install_glass(
         NSRect::new(NSPoint::new(0.0, 0.0), frame.size),
     );
     glass.setStyle(NSGlassEffectViewStyle::Regular);
-    glass.setCornerRadius(if plate_id == "slowpage.plate.switcher" {
-        frame.size.height * 0.5
-    } else {
-        f64::from(crate::tokens::TOGGLE_RADIUS)
-    });
+    glass.setCornerRadius(anchors::corner_radius(plate_id, frame.size.height));
     glass.setIdentifier(Some(&NSString::from_str(plate_id)));
     let glass_view = glass.into_super();
     pin_aqua(&glass_view);
@@ -754,16 +746,14 @@ fn assert_inside(frame: NSRect, bounds: NSRect, label: &str) {
 }
 
 /// Plates the chrome layout installs at this content size.
-/// Fullscreen hides the traffic lights, so the contents control is not placed
-/// from the zoom button.
-fn layout_plates(window: &NSWindow, lights_hidden: bool) -> Vec<Plate> {
+fn layout_plates(window: &NSWindow) -> Vec<Plate> {
     let content = window.contentView().expect("content");
     let bounds = content.bounds();
     let width = bounds.size.width;
     let height = bounds.size.height;
     let mut plates = Vec::new();
-    if !lights_hidden {
-        let frame = crate::chrome::contents_control_frame(window, 18.0).expect("zoom button");
+    {
+        let frame = crate::chrome::contents_control_frame(window).expect("content view");
         plates.push(Plate {
             anchor: "books.contents",
             plate: "slowpage.plate.contents",
@@ -872,15 +862,9 @@ fn put_anchor(content: &NSView, id: &str, frame: NSRect) {
 fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
     eprintln!("material host: case fullscreen={fullscreen} {width}x{height}");
     let bounds = size_window(window, fullscreen, width, height);
-    let forbidden = if fullscreen {
+    if fullscreen {
         hide_lights(window);
-        Some(
-            crate::chrome::contents_control_frame(window, 18.0)
-                .expect("hidden lights still have a zoom button"),
-        )
-    } else {
-        None
-    };
+    }
     sync_window(window);
     let content = window.contentView().expect("content");
     let base = find_child(&content, BASE_ID).expect("base view");
@@ -919,15 +903,19 @@ fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
         dismiss(&content, plate);
     }
 
-    let plates = layout_plates(window, fullscreen);
-    if fullscreen {
-        assert!(
-            plates.iter().all(|plate| plate.slot != Slot::Contents),
-            "fullscreen contents plate uses the traffic-light offset"
-        );
+    let plates = layout_plates(window);
+    let contents = plates
+        .iter()
+        .find(|plate| plate.slot == Slot::Contents)
+        .expect("contents with or without traffic lights");
+    let offset = if crate::chrome::shell_on() {
+        f64::from(crate::tokens::READER_CELL)
     } else {
-        assert!(plates.iter().any(|plate| plate.slot == Slot::Contents));
-    }
+        0.
+    };
+    assert!(
+        (contents.frame.origin.x - offset - crate::tokens::leading_edge(fullscreen)).abs() < 0.5
+    );
     let covering = plates.iter().any(|plate| plate.slot == Slot::Drawer);
     assert_eq!(
         covering,
@@ -952,13 +940,6 @@ fn prove_case(window: &NSWindow, fullscreen: bool, width: f64, height: f64) {
     for plate in &plates {
         expect_plate(&content, plate.plate, plate.frame, plate.material);
         assert_inside(plate.frame, content.bounds(), plate.plate);
-        if let Some(forbidden) = forbidden {
-            assert!(
-                !same_frame(plate.frame, forbidden),
-                "{} sits on the hidden traffic-light offset",
-                plate.plate
-            );
-        }
     }
 }
 
@@ -1002,7 +983,7 @@ pub fn prove_material_host() {
     expect_plate(
         &content,
         "slowpage.plate.contents",
-        crate::chrome::contents_control_frame(&window, 18.0).expect("zoom button"),
+        crate::chrome::contents_control_frame(&window).expect("content view"),
         NSVisualEffectMaterial::Popover,
     );
 
@@ -1010,7 +991,7 @@ pub fn prove_material_host() {
     sync_window(&window);
     let base = find_child(&content, BASE_ID).expect("base");
     assert!(base.isHidden(), "reduce transparency hides the field");
-    let plates = layout_plates(&window, false);
+    let plates = layout_plates(&window);
     for plate in &plates {
         sync_anchor_plate(&window, plate.anchor, plate.plate, plate.slot);
         assert!(
@@ -1206,8 +1187,7 @@ mod tests {
         }
         assert!((crate::form::card_radius(false) - 12.0).abs() < 0.5);
         assert!(crate::form::card_radius(true).abs() < 0.5);
-        let (x, y, _, _) = crate::chrome::contents_button_frame(10.0, 20.0, 14.0, 14.0, 18.0);
-        assert!((x - 50.0).abs() < 0.5);
-        assert!((y - 18.0).abs() < 0.5);
+        assert_eq!(crate::tokens::leading_edge(false), 94.);
+        assert_eq!(crate::tokens::leading_edge(true), 16.);
     }
 }

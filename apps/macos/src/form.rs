@@ -36,7 +36,7 @@ impl Presence {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
-    Full { sidebar: Presence, chat: Presence },
+    Full { chat: Presence },
     PageAndPanel { sidebar: Presence, margin: Presence },
     Immersive,
 }
@@ -51,7 +51,6 @@ pub enum Command {
 
 pub fn launch() -> Form {
     Form::Full {
-        sidebar: Presence::Shown,
         chat: Presence::Hidden,
     }
 }
@@ -72,14 +71,8 @@ pub fn step(form: Form, command: Command) -> Form {
         }
         (Form::Immersive, _) => Form::Immersive,
         (_, Command::ToggleImmersive | Command::LeaveImmersive) => form,
-        (Form::Full { sidebar, chat }, Command::ToggleSidebar) => Form::Full {
-            sidebar: sidebar.flip(),
-            chat,
-        },
-        (Form::Full { sidebar, chat }, Command::TogglePanel) => Form::Full {
-            sidebar,
-            chat: chat.flip(),
-        },
+        (Form::Full { .. }, Command::ToggleSidebar) => form,
+        (Form::Full { chat }, Command::TogglePanel) => Form::Full { chat: chat.flip() },
         (Form::PageAndPanel { sidebar, margin }, Command::ToggleSidebar) => Form::PageAndPanel {
             sidebar: sidebar.flip(),
             margin,
@@ -221,6 +214,7 @@ pub struct CoverCard {
     pub title: String,
     pub author: String,
     pub cover: Option<PathBuf>,
+    pub dimensions: Option<(u32, u32)>,
     pub open_path: Option<String>,
     pub pdf: bool,
     pub percent: Option<u8>,
@@ -231,7 +225,7 @@ pub struct CoverCard {
     pub plate: bool,
     /// Fixture plate color from the cover file, when the PNG carries one.
     pub plate_rgb: Option<u32>,
-    pub unavailable: Option<String>,
+    pub unavailable: Option<crate::sources::cloud::Unavailable>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -249,6 +243,7 @@ pub struct ChatLine {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LibraryIn {
+    pub jackets: bool,
     pub empty: bool,
     pub book_count: u32,
     pub counts: LibraryCounts,
@@ -258,7 +253,7 @@ pub struct LibraryIn {
     pub covers: Vec<CoverCard>,
     pub lists: Vec<BookList>,
     pub chat: Vec<ChatLine>,
-    pub notice: Option<String>,
+    pub notice: Option<spike_library::Notice>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -355,6 +350,7 @@ pub fn immersive_on() -> bool {
 }
 
 pub fn publish_immersive(on: bool) {
+    floating::unpin();
     IMMERSIVE.store(on, Ordering::Relaxed);
 }
 
@@ -384,8 +380,8 @@ pub fn publish_reading_sidebar(form: Form) {
 
 pub fn sidebar_open(form: Form) -> bool {
     match form {
-        Form::Full { sidebar, .. } | Form::PageAndPanel { sidebar, .. } => sidebar.shown(),
-        Form::Immersive => false,
+        Form::PageAndPanel { sidebar, .. } => sidebar.shown(),
+        Form::Full { .. } | Form::Immersive => false,
     }
 }
 
@@ -544,61 +540,31 @@ pub fn show_shelf(form: &Signal<Form>) {
     crate::ease::settle(false, false);
 }
 
-/// Where the reading-window back control and the floating sidebar toggle sit.
-/// The contents control stays the native list button. These two clear it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ReadingChromeSeats {
-    pub sidebar_toggle: Option<Rect>,
-    pub back: Rect,
+/// The native Contents button occupies the second cell. Opening a panel
+/// only adds a toggle to the right, never reorders the reader controls.
+struct ReadingChromeSeats {
+    sidebar_toggle: Rect,
+    pair: Rect,
 }
 
-pub fn reading_chrome_seats(
-    chrome: crate::tokens::ChromeIn,
-    sidebar_shown: bool,
-) -> ReadingChromeSeats {
-    let row = crate::tokens::chrome_row(chrome);
-    let y = f64::from(row.toggle_y);
+fn reading_chrome_seats(chrome: crate::tokens::ChromeIn) -> ReadingChromeSeats {
+    let x = f64::from(chrome.bar);
+    let h = f64::from(library::ACTION_H);
+    let w = f64::from(library::ACTION_W);
     let size = f64::from(crate::tokens::TOGGLE_SIZE);
-    let gap = INSET;
-    let back_w = (f64::from(text_width("返回", crate::tokens::BODY_SIZE)) + 16.0).max(size);
-    if sidebar_shown {
-        return ReadingChromeSeats {
-            sidebar_toggle: None,
-            back: Rect {
-                x: SIDEBAR_W + INSET + f64::from(crate::tokens::SIDE_PAD_X),
-                y,
-                w: back_w,
-                h: size,
-            },
-        };
-    }
-    // The contents control is 26 points past the zoom button. `bar` is the
-    // zoom's right edge plus the close button's left edge. On the measured
-    // window that leaves the contents glyph near `bar + 26`. The next control
-    // starts 10 points after that.
-    let toggle_x = reading_toggle_x(chrome);
     ReadingChromeSeats {
-        sidebar_toggle: Some(Rect {
-            x: toggle_x,
-            y,
+        pair: Rect {
+            x,
+            y: (crate::chrome::TOP - h) / 2.,
+            w,
+            h,
+        },
+        sidebar_toggle: Rect {
+            x: x + w + 8.,
+            y: (crate::chrome::TOP - size) / 2.,
             w: size,
             h: size,
-        }),
-        back: Rect {
-            x: toggle_x + size + gap,
-            y,
-            w: back_w,
-            h: size,
         },
-    }
-}
-
-fn reading_toggle_x(chrome: crate::tokens::ChromeIn) -> f64 {
-    let lights = chrome.lights && chrome.bar > 8.0;
-    if lights {
-        f64::from(chrome.bar) + 36.0
-    } else {
-        f64::from(crate::tokens::SIDE_PAD_X)
     }
 }
 
@@ -667,8 +633,8 @@ fn reading_sidebar_column(shown: bool) -> f64 {
     sidebar_column(shown)
 }
 
-fn chat_column(shown: bool, sidebar_w: f64, window_w: f64) -> f64 {
-    let fits = crate::tokens::chat_fits(window_w as f32, sidebar_w as f32);
+fn chat_column(shown: bool, window_w: f64) -> f64 {
+    let fits = crate::tokens::chat_fits(window_w as f32);
     if crate::shelf_pass::moving() || !fits {
         return if shown && fits { CHAT_W } else { 0.0 };
     }
@@ -682,22 +648,11 @@ fn chat_column(shown: bool, sidebar_w: f64, window_w: f64) -> f64 {
     }
 }
 
-/// The back control follows the sidebar edge and stays to the right of the
-/// toggle. `clear_x` is the hidden seat, just past that toggle.
-fn reading_back_x(sidebar_w: f64, clear_x: f64) -> f64 {
-    let edge = sidebar_w + INSET + f64::from(crate::tokens::SIDE_PAD_X);
-    edge.max(clear_x)
-}
-
 fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
     let window = input.window;
     let row = crate::tokens::chrome_row(input.chrome);
-    let (sidebar_w, chat_w, inset, radius, shadow, gray) = match input.form {
-        Form::Full { sidebar, chat } => {
-            let sidebar_w = sidebar_column(sidebar.shown());
-            let chat_w = chat_column(chat.shown(), sidebar_w, window.width);
-            (sidebar_w, chat_w, INSET, RADIUS, true, true)
-        }
+    let chat_w = match input.form {
+        Form::Full { chat } => chat_column(chat.shown(), window.width),
         Form::PageAndPanel { sidebar, margin } => {
             let sidebar_w = reading_sidebar_column(sidebar.shown());
             let frame = reading_frame(
@@ -740,31 +695,21 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
         }
     };
     let top = f64::from(input.chrome.top.max(0.0));
-    let rect = Rect {
-        x: sidebar_w + inset,
-        y: top + inset,
-        w: (window.width - sidebar_w - chat_w - inset * 2.0).max(1.0),
-        h: (window.height - top - inset * 2.0).max(1.0),
-    };
-    let face = match input.form {
-        Form::Full { .. } => {
-            if matches!(library.selected, SelectId::Settings) {
-                CardFace::Placeholder
-            } else if library.empty {
-                CardFace::EmptyPeers
-            } else {
-                CardFace::Grid
-            }
-        }
-        _ => CardFace::Page,
+    let rect = library_rect(window.width, window.height, top, chat_w);
+    let face = if matches!(library.selected, SelectId::Settings) {
+        CardFace::Placeholder
+    } else if library.empty && library.selected == SelectId::AllBooks {
+        CardFace::EmptyPeers
+    } else {
+        CardFace::Grid
     };
     Placement {
-        gray,
-        sidebar: sidebar_rect(sidebar_w, window),
+        gray: false,
+        sidebar: None,
         card: CardBox::Placed {
             rect,
-            radius,
-            shadow,
+            radius: 0.,
+            shadow: false,
         },
         chat: if chat_w > 0.0 {
             Some(Rect {
@@ -780,6 +725,15 @@ fn place_now(input: &PlaceIn, library: &LibraryIn) -> Placement {
         face,
         rows: rows(library),
         groups: groups(),
+    }
+}
+
+pub(crate) fn library_rect(width: f64, height: f64, top: f64, chat: f64) -> Rect {
+    Rect {
+        x: 0.,
+        y: top,
+        w: (width - chat).max(1.),
+        h: (height - top).max(1.),
     }
 }
 
@@ -995,6 +949,7 @@ use gallery::cover_tile;
 mod editions;
 pub(crate) mod home;
 mod library;
+mod marginalia;
 mod masthead;
 pub(crate) mod next;
 mod notebook;
@@ -1027,40 +982,30 @@ pub fn mount(
     on_peer: impl Fn(Peer) + Clone + 'static,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> impl IntoElement {
-    let form_b = form;
-    let selected_b = selected;
-    let window_b = window;
-    let chrome_b = chrome;
-    let library_b = library;
-    let menu_b = menu;
-    let ease_b = ease;
-    let stage_b = stage;
-    let on_peer_b = on_peer;
-    let on_open_b = on_open;
     let home = use_context::<home::Home>();
     let next = use_context::<next::Next>();
     let saved = crate::settings::resume::load(&crate::settings::path());
-    dynamic(move || {
-        let _tick = ease_b.get();
-        let current = form_b.get();
+    let surface = dynamic(move || {
+        let _tick = ease.get();
+        let current = form.get();
         let query = query.clone();
-        let library = library_b.get();
-        let window = window_b.get();
+        let library = library.get();
+        let window = window.get();
         if matches!(current, Form::Full { .. }) {
             if let Some(nav) = next.filter(|n| n.active.get()) {
-                return next::screen(nav, window, &library, on_open_b.clone());
+                return next::screen(nav, window, &library, on_open.clone());
             }
         }
         if matches!(current, Form::Full { .. }) && query.get_untracked().is_empty() {
             if let Some(page) = home.and_then(|nav| {
                 home::screen(
                     window,
-                    chrome_b.get(),
+                    chrome.get(),
                     &library,
                     &saved,
                     nav,
-                    on_open_b.clone(),
-                    on_peer_b.clone(),
+                    on_open.clone(),
+                    on_peer.clone(),
                 )
             }) {
                 return page;
@@ -1070,23 +1015,29 @@ pub fn mount(
             &PlaceIn {
                 form: current,
                 window,
-                chrome: chrome_b.get(),
+                chrome: chrome.get(),
             },
             &library,
         );
         paint(
             placed,
             window,
-            form_b,
-            selected_b,
-            menu_b,
+            form,
+            selected,
+            menu,
             query,
             library,
-            stage_b.clone(),
-            on_peer_b.clone(),
-            on_open_b.clone(),
+            stage.clone(),
+            on_peer.clone(),
+            on_open.clone(),
         )
-    })
+    });
+    view()
+        .absolute()
+        .inset(px(0.))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(surface)
+        .child(library::progress_overlay(form, query))
 }
 
 struct FontNote {
@@ -1166,40 +1117,7 @@ pub(crate) enum CoverFrom {
     Shelf,
 }
 
-/// Cover rectangles in window points, before the shelf scrolls.
-/// Layout nodes and the flight origin both read this.
-fn painted_covers(
-    rect: Rect,
-    chrome: crate::tokens::ChromeIn,
-    library: &LibraryIn,
-) -> (Vec<Rect>, (f64, f64)) {
-    let content_w = crate::tokens::card_content_width(rect.w as f32);
-    let origin_x = rect.x as f32 + crate::tokens::shelf_pad(rect.w as f32);
-    let row = crate::tokens::chrome_row(chrome);
-    let y = rect.y as f32
-        + row.toolbar_h
-        + crate::tokens::CARD_PAD_TOP
-        + crate::tokens::TITLE_ROW_H
-        + crate::tokens::SHELF_TOP;
-    let grid = spike_library::shelf_grid(content_w);
-    let columns = grid.columns.max(1);
-    let row_h = grid.cover_h + grid.caption_h;
-    let grid_origin = (f64::from(origin_x), f64::from(y));
-    let mut grid_covers = Vec::new();
-    for index in 0..library.covers.len() {
-        let col = index as u32 % columns;
-        let row_i = index as u32 / columns;
-        let x = origin_x + col as f32 * (grid.cover_w + grid.column_gap);
-        let cover_y = y + row_i as f32 * (row_h + grid.row_gap);
-        grid_covers.push(Rect {
-            x: f64::from(x),
-            y: f64::from(cover_y),
-            w: f64::from(grid.cover_w),
-            h: f64::from(grid.cover_h),
-        });
-    }
-    (grid_covers, grid_origin)
-}
+use library::painted_covers;
 
 /// The cover the reader clicked, in window points, after the shelf has scrolled.
 pub(crate) fn cover_slot(
@@ -1321,6 +1239,8 @@ fn fonts_write() {
     let _ = std::fs::write(dir.join("fonts.json"), body.to_string());
 }
 
+use masthead::hint;
+
 fn fit_text(
     label: String,
     size: f32,
@@ -1331,7 +1251,6 @@ fn fit_text(
     remember_font(&label, size, weight);
     view()
         .min_w(px(0.0))
-        .tooltip(text(label.clone()).text_size(px(size)).text_color(color))
         .child(
             line!(label.clone(), size, weight, color, tracking)
                 .truncate()
@@ -1394,9 +1313,9 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
     let window_w = if let Some(chat) = placed.chat {
         (chat.x + chat.w) as f32
     } else {
-        (rect.x + rect.w + INSET) as f32
+        (rect.x + rect.w) as f32
     };
-    let window_h = (rect.y + rect.h + INSET) as f32;
+    let window_h = (rect.y + rect.h) as f32;
     let window = [0.0_f32, 0.0, window_w, window_h];
     let content_w = crate::tokens::card_content_width(rect.w as f32);
     let origin_x = rect.x as f32 + crate::tokens::shelf_pad(rect.w as f32);
@@ -1412,108 +1331,6 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
         false,
     )];
     let chrome = crate::tokens::chrome_row(placed.chrome);
-    if let Some(side) = placed.sidebar {
-        let side_frame = [side.x as f32, side.y as f32, side.w as f32, side.h as f32];
-        nodes.push(layout_node(
-            "sidebar",
-            "container",
-            side_frame,
-            [side.w as f32, side.h as f32],
-            window,
-            false,
-            "",
-            false,
-        ));
-        let search_w = (side.w as f32 - crate::tokens::SIDE_PAD_X * 2.0).max(0.0);
-        nodes.push(layout_node(
-            "sidebar.search",
-            "container",
-            [
-                side.x as f32 + crate::tokens::SIDE_PAD_X,
-                side.y as f32 + chrome.height,
-                search_w,
-                crate::tokens::SEARCH_H,
-            ],
-            [search_w, crate::tokens::SEARCH_H],
-            side_frame,
-            false,
-            "搜索",
-            false,
-        ));
-        let row_w = (side.w as f32 - crate::tokens::SIDE_PAD_X * 2.0).max(0.0);
-        let scroll_top = chrome.height + crate::tokens::SEARCH_MB + crate::tokens::SEARCH_H;
-        let settings_h = crate::tokens::ROW_H + crate::tokens::SIDE_PAD_BOTTOM;
-        let settings_y = (side.h as f32 - settings_h).max(scroll_top);
-        let viewport = [
-            side.x as f32,
-            scroll_top,
-            side.w as f32,
-            (settings_y - scroll_top).max(0.0),
-        ];
-        let mut y = scroll_top;
-        let mut index = 0u32;
-        for label in &placed.groups {
-            let label_h =
-                crate::tokens::LABEL_MT + crate::tokens::LABEL_SIZE + crate::tokens::LABEL_MB;
-            if let Some(frame) =
-                clip_frame([crate::tokens::SIDE_PAD_X, y, row_w, label_h], viewport)
-            {
-                nodes.push(layout_node(
-                    &format!("sidebar.group.{index}"),
-                    "text",
-                    frame,
-                    [
-                        text_width(label, crate::tokens::LABEL_SIZE),
-                        crate::tokens::LABEL_SIZE,
-                    ],
-                    viewport,
-                    true,
-                    label,
-                    true,
-                ));
-            }
-            y += label_h;
-            for row in placed.rows.iter().filter(|row| row.group == *label) {
-                let raw = [crate::tokens::SIDE_PAD_X, y, row_w, crate::tokens::ROW_H];
-                if let Some(frame) = clip_frame(raw, viewport) {
-                    nodes.push(layout_node(
-                        &format!("sidebar.row.{index}"),
-                        "sidebar-row",
-                        frame,
-                        [row_w, crate::tokens::ROW_H],
-                        viewport,
-                        true,
-                        &row.label,
-                        true,
-                    ));
-                    if (frame[3] - crate::tokens::ROW_H).abs() < 0.5 {
-                        push_row_pair(&mut nodes, &format!("sidebar.row.{index}"), frame, row);
-                    }
-                }
-                y += crate::tokens::ROW_H;
-                index += 1;
-            }
-        }
-        if let Some(settings) = placed.rows.iter().find(|row| row.id == SelectId::Settings) {
-            let frame = [
-                crate::tokens::SIDE_PAD_X,
-                settings_y,
-                row_w,
-                crate::tokens::ROW_H,
-            ];
-            nodes.push(layout_node(
-                "sidebar.settings",
-                "sidebar-row",
-                frame,
-                [row_w, crate::tokens::ROW_H],
-                side_frame,
-                true,
-                &settings.label,
-                false,
-            ));
-            push_row_pair(&mut nodes, "sidebar.settings", frame, settings);
-        }
-    }
     if let Some(chat) = placed.chat {
         nodes.push(layout_node(
             "chat",
@@ -1527,12 +1344,12 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
         ));
         push_chat_boxes(&mut nodes, chat, library);
     }
-    let grid = spike_library::shelf_grid(content_w);
+    let grid = gallery::grid_for_view(content_w, library.jackets);
     let row_w = spike_library::row_width(grid);
     let header_y = rect.y as f32 + chrome.toolbar_h;
-    let y = header_y + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H;
+    let y = header_y + crate::tokens::shelf_heading_pad(rect.h as f32) + crate::tokens::TITLE_ROW_H;
     let scroll_top = y;
-    let scroll_bottom = rect.y as f32 + rect.h as f32 - crate::tokens::CARD_RADIUS as f32;
+    let scroll_bottom = rect.y as f32 + rect.h as f32;
     if scroll_bottom > scroll_top && !library.covers.is_empty() {
         note_shelf_hit([origin_x, scroll_top, content_w, scroll_bottom - scroll_top]);
     } else {
@@ -1611,6 +1428,9 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
         } else {
             nodes.push(cover);
         }
+        if library.jackets {
+            continue;
+        }
         nodes.push(layout_node(
             &format!("cover.{index}.title"),
             "text",
@@ -1636,66 +1456,6 @@ fn layout_nodes(placed: &Placement, library: &LibraryIn) -> Vec<serde_json::Valu
         library.book_count,
     );
     nodes
-}
-
-fn row_icon_size(row: &SideRow) -> f32 {
-    if row.dot.is_some() {
-        crate::tokens::DOT
-    } else if row.badge.is_some() {
-        crate::tokens::SOURCE_BADGE
-    } else if row.icon == "plus" {
-        crate::tokens::ADD_ICON
-    } else if row.id == SelectId::Settings {
-        crate::tokens::SETTINGS_ICON
-    } else {
-        crate::tokens::ROW_ICON
-    }
-}
-
-fn push_row_pair(nodes: &mut Vec<serde_json::Value>, id: &str, frame: [f32; 4], row: &SideRow) {
-    let icon = row_icon_size(row);
-    let icon_frame = [
-        frame[0] + crate::tokens::ROW_PAD_L + (crate::tokens::ROW_ICON_SLOT - icon) / 2.0,
-        frame[1] + (crate::tokens::ROW_H - icon) / 2.0,
-        icon,
-        icon,
-    ];
-    nodes.push(layout_node(
-        &format!("{id}.icon"),
-        "icon",
-        icon_frame,
-        [icon, icon],
-        frame,
-        false,
-        row.icon,
-        true,
-    ));
-    let line = crate::tokens::BODY_SIZE * 1.2;
-    let label_x =
-        frame[0] + crate::tokens::ROW_PAD_L + crate::tokens::ROW_ICON_SLOT + crate::tokens::ROW_GAP;
-    let label_w = (frame[2]
-        - crate::tokens::ROW_PAD_L
-        - crate::tokens::ROW_ICON_SLOT
-        - crate::tokens::ROW_GAP
-        - crate::tokens::ROW_PAD_R
-        - 24.0)
-        .max(0.0);
-    let label_frame = [
-        label_x,
-        frame[1] + (crate::tokens::ROW_H - line) / 2.0,
-        label_w,
-        line,
-    ];
-    nodes.push(layout_node(
-        &format!("{id}.label"),
-        "text",
-        label_frame,
-        [text_width(&row.label, crate::tokens::BODY_SIZE), line],
-        frame,
-        true,
-        &row.label,
-        true,
-    ));
 }
 
 fn push_chat_boxes(nodes: &mut Vec<serde_json::Value>, chat: Rect, library: &LibraryIn) {
@@ -1909,35 +1669,6 @@ fn push_chrome_boxes(
 ) {
     let card = [rect.x as f32, rect.y as f32, rect.w as f32, rect.h as f32];
     let chrome = crate::tokens::chrome_row(placed.chrome);
-    let button = crate::tokens::TOGGLE_SIZE;
-    if let Some(side) = placed.sidebar {
-        nodes.push(layout_node(
-            "sidebar.toggle",
-            "chrome",
-            [
-                side.x as f32 + chrome.toggle_x,
-                side.y as f32 + chrome.toggle_y,
-                button,
-                button,
-            ],
-            [button, button],
-            [side.x as f32, side.y as f32, side.w as f32, side.h as f32],
-            false,
-            "侧边栏",
-            false,
-        ));
-    } else if !matches!(placed.face, CardFace::Page) {
-        nodes.push(layout_node(
-            "sidebar.toggle",
-            "chrome",
-            [chrome.toggle_x, chrome.toggle_y, button, button],
-            [button, button],
-            card,
-            false,
-            "侧边栏",
-            false,
-        ));
-    }
     let toolbar_h = chrome.toolbar_h;
     let toolbar = [rect.x as f32, rect.y as f32, rect.w as f32, toolbar_h];
     nodes.push(layout_node(
@@ -1953,21 +1684,20 @@ fn push_chrome_boxes(
     let sort_w = gallery::OPEN_W;
     let view_w = crate::tokens::SEG_PAD * 2.0 + crate::tokens::SEG_BTN_W * gallery::MODE_COUNT;
     let view_h = crate::tokens::SEG_BTN_H + crate::tokens::SEG_PAD * 2.0;
-    let view_x = rect.x as f32 + rect.w as f32 - library::toolbar_right(placed) - view_w;
-    let sort_x = view_x - crate::tokens::TOOLBAR_GAP - sort_w;
+    let view_x = rect.x as f32 + rect.w as f32 - library::VIEW_TRAILING - view_w;
     nodes.push(layout_node(
-        "toolbar.sort",
+        "toolbar.actions",
         "chrome",
         [
-            sort_x,
-            rect.y as f32 + (toolbar_h - crate::tokens::TOOL_H) / 2.0,
-            sort_w,
-            crate::tokens::TOOL_H,
+            (rect.x + rect.w) as f32 - library::TRAILING - library::ACTION_W,
+            rect.y as f32 + (toolbar_h - library::ACTION_H) / 2.,
+            library::ACTION_W,
+            library::ACTION_H,
         ],
-        [sort_w, crate::tokens::TOOL_H],
+        [library::ACTION_W, library::ACTION_H],
         toolbar,
         false,
-        "最近阅读",
+        "更多",
         false,
     ));
     nodes.push(layout_node(
@@ -1987,7 +1717,7 @@ fn push_chrome_boxes(
     ));
     let header = [
         origin_x,
-        header_y + crate::tokens::CARD_PAD_TOP,
+        header_y + crate::tokens::shelf_heading_pad(rect.h as f32),
         content_w,
         crate::tokens::TITLE_ROW_H,
     ];
@@ -2007,14 +1737,33 @@ fn push_chrome_boxes(
         .find(|row| row.selected)
         .map(|row| row.id.clone())
         .unwrap_or(SelectId::AllBooks);
-    let title = selected_title(&selected);
-    let title_h = crate::tokens::H1_SIZE;
-    let count = format!("{book_count} 本");
-    let count_h = crate::tokens::COUNT_SIZE;
+    let title = if selected == SelectId::AllBooks {
+        "书库".to_owned()
+    } else {
+        selected_title(&selected)
+    };
+    let title_h = library::title_size(rect.w as f32);
+    let count = format!("{book_count:02}");
+    let count_h = 15.;
+    nodes.push(layout_node(
+        "shelf.sort",
+        "control",
+        [
+            origin_x + content_w - sort_w,
+            header[1] + title_h * 0.875 - crate::tokens::TOOL_H / 2.,
+            sort_w,
+            crate::tokens::TOOL_H,
+        ],
+        [sort_w, crate::tokens::TOOL_H],
+        header,
+        false,
+        "最近阅读",
+        false,
+    ));
     let count_w = text_width(&count, count_h);
     let title_w =
         text_width(&title, title_h).min((content_w - count_w - crate::tokens::TITLE_GAP).max(0.0));
-    let title_y = header[1] + (crate::tokens::TITLE_ROW_H - title_h) / 2.0;
+    let title_y = header[1] + title_h * 0.125;
     nodes.push(layout_node(
         "shelf.header.title",
         "text",
@@ -2030,7 +1779,7 @@ fn push_chrome_boxes(
         "text",
         [
             origin_x + title_w + crate::tokens::TITLE_GAP,
-            title_y + title_h - count_h,
+            title_y,
             count_w,
             count_h,
         ],
@@ -2114,17 +1863,6 @@ fn light_node(
     ))
 }
 
-fn clip_frame(frame: [f32; 4], view: [f32; 4]) -> Option<[f32; 4]> {
-    let top = frame[1].max(view[1]);
-    let bottom = (frame[1] + frame[3]).min(view[1] + view[3]);
-    let height = bottom - top;
-    if height < 1.0 {
-        None
-    } else {
-        Some([frame[0], top, frame[2], height])
-    }
-}
-
 fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
     let CardBox::Placed { rect, .. } = placed.card else {
         return;
@@ -2132,9 +1870,9 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
     let window_w = if let Some(chat) = placed.chat {
         chat.x + chat.w
     } else {
-        rect.x + rect.w + INSET
+        rect.x + rect.w
     };
-    let window_h = rect.y + rect.h + INSET;
+    let window_h = rect.y + rect.h;
     let mut nodes = layout_nodes(placed, library);
     if list {
         nodes.retain(|node| {
@@ -2147,7 +1885,7 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
         for (i, card) in library.covers.iter().enumerate() {
             let frame = [
                 x as f32,
-                y as f32 + crate::tokens::SHELF_TOP + i as f32 * gallery::ROW_H,
+                y as f32 + i as f32 * gallery::ROW_H,
                 width,
                 gallery::ROW_H,
             ];
@@ -2167,7 +1905,7 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
     let body = serde_json::json!({
         "window": [window_w, window_h],
         "chrome_center": crate::tokens::chrome_center(),
-        "inset": INSET,
+        "inset": if placed.face==CardFace::Page {INSET} else {0.},
         "sidebar_pad_x": crate::tokens::SIDE_PAD_X,
         "card_pad_x": crate::tokens::shelf_pad(rect.w as f32),
         "chat_pad_x": crate::tokens::CHAT_PAD_X,
@@ -2261,6 +1999,7 @@ fn paint(
             talk::pane(Some(rect), form, &library, stage.clone()),
         ));
     }
+    let actions = on_peer.clone();
     // A keystroke invalidates the results, never the active native text input.
     root = root.child(dynamic({
         let placed = placed.clone();
@@ -2291,7 +2030,7 @@ fn paint(
                 }
                 root = root.child(fade_layer(
                     grid,
-                    card_face(
+                    library::surface(
                         &placed,
                         &library,
                         query,
@@ -2322,27 +2061,13 @@ fn paint(
             root
         }
     }));
-    if placed.sidebar.is_none() && !matches!(form.get(), Form::Immersive) {
-        if let Some(field) = gallery::header_search(&placed, query) {
+    if matches!(form.get(), Form::Full { .. }) && !crate::shelf_pass::moving() {
+        if let Some(field) = library::header_search(&placed, query) {
             root = root.child(field);
         }
-        root = root.child(sidebar_toggle_button(
-            crate::tokens::chrome_row(placed.chrome),
-            form,
-            stage.clone(),
-            None,
-        ));
-    }
-    if placed.chat.is_none() && matches!(form.get(), Form::Full { .. }) {
-        let sidebar_w = placed.sidebar.map(|side| side.w).unwrap_or(0.0);
-        let fits = crate::tokens::chat_fits(window.width as f32, sidebar_w as f32);
-        root = root.child(panel_toggle_button(
-            form,
-            true,
-            fits,
-            stage,
-            crate::tokens::chrome_row(placed.chrome),
-        ));
+        if let Some(browse) = use_context::<gallery::Browse>().filter(|b| b.tools.get()) {
+            root = root.child(library::tools(&placed, browse, form, stage, actions));
+        }
     }
     root.into_element()
 }
@@ -2514,11 +2239,6 @@ fn source_menu(
     on_peer: impl Fn(Peer) + Clone + 'static,
     stage: Option<ElementRef>,
 ) -> AnyElement {
-    let choices = [
-        ("Apple Books", Peer::AppleBooks),
-        ("calibre", Peer::Calibre),
-        ("添加文件夹", Peer::AddFolder),
-    ];
     let unit = crate::ease::menu_amount();
     let menu_box = source_menu_frame(unit);
     let pad = source_menu_pad(unit) as f32;
@@ -2536,7 +2256,7 @@ fn source_menu(
         crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
     };
     list = list.shadow_lg().p(px(pad)).flex().flex_col().justify_end();
-    for (label, peer) in choices {
+    for (label, _, peer) in SOURCES {
         let menu = menu.clone();
         let on_peer = on_peer.clone();
         let stage = stage.clone();
@@ -2569,24 +2289,11 @@ fn sidebar_top(
     stage: Option<ElementRef>,
     toggle_x: Option<f64>,
 ) -> AnyElement {
-    let mut top = view()
+    view()
         .h(px(row.height))
         .w_full()
-        .child(sidebar_toggle_button(row, form, stage, toggle_x));
-    let x = row.toggle_x + crate::tokens::TOGGLE_SIZE + 10.;
-    if matches!(form.get(), Form::Full { .. }) && x + 96. <= SIDEBAR_W as f32 {
-        top = top.child(
-            view()
-                .absolute()
-                .left(px(x))
-                .top(px(row.toggle_y))
-                .h(px(crate::tokens::TOGGLE_SIZE))
-                .flex()
-                .justify_center()
-                .child(masthead::brand(15.)),
-        );
-    }
-    top.into_element()
+        .child(sidebar_toggle_button(row, form, stage, toggle_x))
+        .into_element()
 }
 
 fn sidebar_toggle_button(
@@ -2601,14 +2308,25 @@ fn sidebar_toggle_button(
         .top(px(row.toggle_y))
         .w(px(crate::tokens::TOGGLE_SIZE))
         .h(px(crate::tokens::TOGGLE_SIZE))
-        .rounded(px(crate::tokens::TOGGLE_RADIUS))
         .flex()
         .items_center()
         .justify_center()
         .accessible(true)
         .label("侧边栏")
+        .bg(wash(0.045))
+        .rounded(px(16.))
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .transition_colors()
+        .duration(masthead::feedback_ms())
         .role(AccessibilityRole::Button)
-        .tooltip(text("侧边栏"))
+        .tooltip(hint(
+            if matches!(form.get_untracked(), Form::PageAndPanel {sidebar, ..} if sidebar.shown()) {
+                "收起侧边栏"
+            } else {
+                "显示侧边栏"
+            },
+        ))
         .hover(|s| s.bg(wash(0.06)))
         .active(|s| s.opacity(0.6))
         .on_press(move || {
@@ -2630,12 +2348,8 @@ fn sidebar_toggle_button(
 fn panel_command(current: Form, floating: bool) -> Form {
     match current {
         Form::Full {
-            sidebar,
             chat: Presence::Shown,
-        } if floating => Form::Full {
-            sidebar,
-            chat: Presence::Shown,
-        },
+        } if floating => current,
         _ => step(current, Command::TogglePanel),
     }
 }
@@ -2887,7 +2601,7 @@ pub fn apply_find_status(
     spike_library::column::on_scan_publish(column, &scan, here)
 }
 
-/// Back control and the library sidebar while the library card is unmounted.
+/// Back control and the optional contents sidebar while reading.
 /// The root ignores hits, so page clicks reach the native stage.
 pub fn reading_chrome(
     form: Signal<Form>,
@@ -2918,21 +2632,16 @@ pub fn reading_chrome(
         let _tick = ease_b.get();
         let current = form_b.get();
         let size = window_b.get();
-        let chrome_now = chrome_b.get();
+        let chrome_now = quiet::reading_row(chrome_b.get());
+        let seats = reading_chrome_seats(chrome_now);
+        let mut root = view()
+            .absolute()
+            .inset(px(0.0))
+            .pointer_events(PointerEvents::BoxNone);
+        let pair = reading_back_button(seats.pair, on_back_b.clone(), title_opacity);
         if current == Form::Immersive {
-            let seat = reading_chrome_seats(chrome_now, false).back;
-            return view()
-                .absolute()
-                .inset(px(0.0))
-                .pointer_events(PointerEvents::BoxNone)
-                .child(reading_back_button(
-                    seat,
-                    on_back_b.clone(),
-                    Some(title_opacity),
-                ));
+            return root.child(pair);
         }
-        let shown = matches!(current, Form::PageAndPanel { sidebar, .. } if sidebar.shown());
-        let mut seats = reading_chrome_seats(chrome_now, shown && !crate::ease::sidebar_moving());
         let searched = library_b.get();
         let placed = place(
             &PlaceIn {
@@ -2942,14 +2651,7 @@ pub fn reading_chrome(
             },
             &searched,
         );
-        let mut root = view()
-            .absolute()
-            .inset(px(0.0))
-            .pointer_events(PointerEvents::BoxNone);
         if let Some(rect) = placed.sidebar {
-            let clear = reading_chrome_seats(chrome_now, false).back.x;
-            seats.sidebar_toggle = None;
-            seats.back.x = reading_back_x(rect.w, clear);
             if !crate::material::base_shows() {
                 root = root.child(
                     view()
@@ -2974,9 +2676,10 @@ pub fn reading_chrome(
                 on_peer_b.clone(),
                 Some(stage_b.clone()),
                 on_back_b.clone(),
-                Some(reading_toggle_x(chrome_now)),
+                Some(seats.sidebar_toggle.x),
             ));
-        } else if let Some(seat) = seats.sidebar_toggle {
+        } else {
+            let seat = seats.sidebar_toggle;
             root = root.child(sidebar_toggle_button(
                 crate::tokens::chrome_row(chrome_now),
                 form_b,
@@ -2984,43 +2687,50 @@ pub fn reading_chrome(
                 Some(seat.x),
             ));
         }
-        root = root.child(reading_back_button(seats.back, on_back_b.clone(), None));
-        root
+        root.child(pair)
     })
 }
 
 fn reading_back_button(
     seat: Rect,
     on_back: impl Fn() + Clone + 'static,
-    fade: Option<Signal<f32>>,
+    alpha: Signal<f32>,
 ) -> AnyElement {
-    let mut button = view();
-    if let Some(alpha) = fade {
-        button = button
-            .opacity(alpha)
-            .pointer_events(move || chrome_events(alpha.get()));
-    }
-    button
+    let group = view()
+        .test_id("slowpage.anchor.back")
+        .opacity(alpha)
+        .pointer_events(move || chrome_events(alpha.get()))
         .absolute()
         .left(px(seat.x as f32))
         .top(px(seat.y as f32))
         .w(px(seat.w as f32))
         .h(px(seat.h as f32))
-        .rounded(px(crate::tokens::TOGGLE_RADIUS))
+        .rounded(px(seat.h as f32 / 2.))
+        .bg(wash(0.045));
+    let back = view()
+        .h_full()
+        .rounded(px(seat.h as f32 / 2.))
         .flex()
         .items_center()
         .justify_center()
         .accessible(true)
         .label("返回")
+        .role(AccessibilityRole::Button)
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .hover(|s| s.bg(wash(0.06)))
+        .active(|s| s.opacity(0.65))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
         .on_press(move || on_back())
-        .child(fit_text(
-            "返回".into(),
-            crate::tokens::BODY_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            ink(),
-            crate::tokens::BODY_TRACK_EM,
-        ))
-        .into_element()
+        .w(px(crate::tokens::READER_CELL))
+        .tooltip(hint("返回"))
+        .child(
+            view()
+                .rotate(deg(90.))
+                .child(glyph_box("chevron-down", false, 17., None)),
+        );
+    group.child(back).into_element()
 }
 
 pub fn reading_margin(
@@ -3032,6 +2742,7 @@ pub fn reading_margin(
     live: Signal<spike_library::margin::LivePage>,
     hold: Signal<spike_library::margin::Hold>,
     fault: Signal<String>,
+    writing: Signal<bool>,
     note: Signal<spike_library::margin::MarginInk>,
     book_gen: Signal<u64>,
     measures: Signal<Vec<spike_library::margin::FreshMeasure>>,
@@ -3044,9 +2755,8 @@ pub fn reading_margin(
     let _note = note.get();
     let size = window.get();
     let row = chrome.get();
-    let top = f64::from(row.top.max(0.0));
     let trip = crate::ease::current();
-    let frame = crate::ease::present(size.width, size.height, top, trip);
+    let frame = marginalia::stage_frame(size, trip);
     let expired = spike_library::column::expire_undo(&column.get(), now_ms());
     if expired != column.get() {
         column.set(expired);
@@ -3108,27 +2818,26 @@ pub fn reading_margin(
         .absolute()
         .size_full()
         .pointer_events(PointerEvents::BoxNone);
-    if _form == Form::Immersive
-        && column_rect.is_none()
-        && !live_for_page.moving
-        && live_now.page > 0
-    {
-        let fit = settled.fit;
-        let markers = spike_library::margin::cards_from(&notes, fit);
-        let selected = ink_now.new_note.passage.as_ref().is_some_and(|p| {
-            p.book == live_now.book && p.page == live_now.page && p.spine == live_now.spine
-        });
-        root = root.child(quiet::controls(
+    if _form == Form::Immersive {
+        return floating::Reader {
             size,
-            turns.get(),
-            stage.clone(),
+            stage,
             form,
             hold,
+            note,
+            live,
+            column,
+            writing,
+            book_gen,
+        }
+        .layer(
             &notes,
-            &markers,
-            fit.origin_x + fit.scale * live_now.page_w,
-            selected,
-        ));
+            settled.fit,
+            turns.get(),
+            title_opacity,
+            live_for_page.moving,
+            1.0,
+        );
     }
     if let Some(rect) = column_rect {
         let mut field = view()
@@ -3144,9 +2853,10 @@ pub fn reading_margin(
                 crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => field,
             }
         } else {
-            field.bg(rgb(FIELD_HEX).to_hsla())
+            field.bg(rgb(crate::tokens::CARD).to_hsla())
         };
-        root = root.child(field);
+        root = root.child(field.child(view().w(px(0.5)).h_full().bg(wash(0.13))));
+        root = root.child(marginalia::heading(rect, mode, notes.len(), column));
         root = root.child(column_tabs(
             rect,
             column.clone(),
@@ -3154,7 +2864,11 @@ pub fn reading_margin(
             live.clone(),
             stage.clone(),
         ));
-        for placed in &scene.cards {
+        for placed in scene
+            .cards
+            .iter()
+            .filter(|_| mode == spike_library::column::Mode::Notes)
+        {
             for seg in &placed.segments {
                 if seg.w < 0.5 && seg.h < 0.5 {
                     continue;
@@ -3169,10 +2883,10 @@ pub fn reading_margin(
                         .absolute()
                         .left(px(seg.x as f32))
                         .top(px(seg.y as f32))
-                        .w(px(seg.w.max(1.0) as f32))
-                        .h(px(seg.h.max(1.0) as f32))
-                        .bg(ink())
-                        .opacity(alpha)
+                        .w(px(seg.w.max(0.5) as f32))
+                        .h(px(seg.h.max(0.5) as f32))
+                        .bg(rgb(masthead::ORANGE).to_hsla())
+                        .opacity(alpha * 0.65)
                         .pointer_events(PointerEvents::BoxNone),
                 );
             }
@@ -3201,10 +2915,11 @@ pub fn reading_margin(
                 }
             });
         let ink_signal = note.clone();
-        for placed in &scene.cards {
+        for (index, placed) in scene.cards.iter().enumerate() {
             if let Some(stored) = notes.iter().find(|stored| stored.id == placed.id) {
                 clip = clip.child(margin_card(
                     stored,
+                    index + 1,
                     placed,
                     hold.clone(),
                     ink_signal.clone(),
@@ -3221,6 +2936,7 @@ pub fn reading_margin(
                 book_gen.clone(),
                 rect,
                 composer_top,
+                stage.clone(),
             ));
         } else {
             root = root.child(column_body(
@@ -3243,7 +2959,7 @@ pub fn reading_margin(
     }
     root = root.child(immersive_button(
         form,
-        crate::ease::button_seat(size.width, top),
+        crate::ease::button_seat(size.width, f64::from(row.top.max(0.0))),
         frame.plate,
         title_opacity,
         stage,
@@ -3251,55 +2967,8 @@ pub fn reading_margin(
     root.into_element()
 }
 
-fn column_tabs(
-    rect: Rect,
-    column: Signal<spike_library::column::Column>,
-    note: Signal<spike_library::margin::MarginInk>,
-    live: Signal<spike_library::margin::LivePage>,
-    stage: ElementRef,
-) -> AnyElement {
-    let mode = column.get().mode;
-    let mut row = view()
-        .absolute()
-        .left(px(rect.x as f32 + 12.0))
-        .top(px(rect.y as f32 + 8.0))
-        .h(px(28.0))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(12.0));
-    for (label, next_mode) in [
-        ("笔记", spike_library::column::Mode::Notes),
-        ("书签", spike_library::column::Mode::Marks),
-        ("搜索", spike_library::column::Mode::Find),
-    ] {
-        let column = column.clone();
-        let note = note.clone();
-        let live = live.clone();
-        let stage = stage.clone();
-        let active = mode == next_mode;
-        row = row.child(
-            view()
-                .on_press(move || press_column_mode(next_mode, &column, &note, &live, &stage))
-                .child(
-                    line!(
-                        label,
-                        crate::tokens::BODY_SIZE,
-                        if active {
-                            crate::tokens::NAME_WEIGHT
-                        } else {
-                            crate::tokens::BODY_WEIGHT
-                        },
-                        if active { ink() } else { quiet() },
-                        0.0_f32
-                    )
-                    .line_height(px(18.0)),
-                ),
-        );
-    }
-    row.into_element()
-}
-
+pub(crate) mod floating;
+use marginalia::column_tabs;
 fn press_column_mode(
     mode: spike_library::column::Mode,
     column: &Signal<spike_library::column::Column>,
@@ -3319,9 +2988,7 @@ fn press_column_mode(
             note.set(ink);
         }
         spike_library::column::Mode::Find => {
-            let (next, ink) = spike_library::column::enter_find(&current, &note.get(), &live.get());
-            column.set(next);
-            note.set(ink);
+            floating::open_search(*column, *note, *live, stage);
         }
     }
     if was_find && mode != spike_library::column::Mode::Find {
@@ -3329,225 +2996,7 @@ fn press_column_mode(
     }
 }
 
-fn column_body(
-    column: Signal<spike_library::column::Column>,
-    live: Signal<spike_library::margin::LivePage>,
-    stage: ElementRef,
-    rect: Rect,
-    window_h: f64,
-) -> AnyElement {
-    let mode = column.get().mode;
-    let top = rect.y + 44.0;
-    let height = (window_h - top - 12.0).max(1.0);
-    let mut body = view()
-        .absolute()
-        .left(px(rect.x as f32))
-        .top(px(top as f32))
-        .w(px(rect.w as f32))
-        .h(px(height as f32))
-        .px(px(12.0))
-        .overflow_hidden()
-        .flex()
-        .flex_col();
-    if mode == spike_library::column::Mode::Marks {
-        body = body.child(mark_list(column, live, stage));
-    } else {
-        body = body.child(find_list(column, live, stage));
-    }
-    body.into_element()
-}
-
-fn mark_list(
-    column: Signal<spike_library::column::Column>,
-    live: Signal<spike_library::margin::LivePage>,
-    stage: ElementRef,
-) -> AnyElement {
-    let place = reading_place(&live.get());
-    let current = column.get();
-    let here = current
-        .marks
-        .iter()
-        .any(|mark| spike_library::column::same_place(mark, place.page, &place.href, place.offset));
-    let label = if here {
-        "取消当前位置书签"
-    } else {
-        "添加当前位置书签"
-    };
-    let mut list = view().w_full().flex().flex_col().gap(px(8.0)).child(
-        view()
-            .on_press({
-                let column = column.clone();
-                let live = live.clone();
-                move || {
-                    let path = crate::settings::support_dir().join("annotations.sqlite");
-                    let Ok(marks) = spike_library::column::Marks::open(&path) else {
-                        return;
-                    };
-                    let place = reading_place(&live.get());
-                    let label = spike_library::column::bookmark_label(
-                        &place,
-                        &crate::web::reading_excerpt(),
-                    );
-                    let Ok(next) = spike_library::column::toggle_mark(
-                        &column.get(),
-                        &marks,
-                        &place,
-                        &label,
-                        now_ms(),
-                    ) else {
-                        return;
-                    };
-                    column.set(next);
-                }
-            })
-            .child(
-                line!(
-                    label,
-                    crate::tokens::BODY_SIZE,
-                    crate::tokens::NAME_WEIGHT,
-                    ink(),
-                    0.0_f32
-                )
-                .line_height(px(18.0)),
-            ),
-    );
-    if let Some(mark) = current.undo.clone() {
-        list = list.child(
-            view()
-                .flex()
-                .flex_row()
-                .justify_between()
-                .child(
-                    line!(
-                        "已删除书签",
-                        crate::tokens::LABEL_SIZE,
-                        crate::tokens::BODY_WEIGHT,
-                        quiet(),
-                        0.0_f32
-                    )
-                    .line_height(px(16.0)),
-                )
-                .child(
-                    view()
-                        .on_press({
-                            let column = column.clone();
-                            move || {
-                                let path =
-                                    crate::settings::support_dir().join("annotations.sqlite");
-                                let Ok(marks) = spike_library::column::Marks::open(&path) else {
-                                    return;
-                                };
-                                let Ok(next) =
-                                    spike_library::column::undo_delete(&column.get(), &marks)
-                                else {
-                                    return;
-                                };
-                                column.set(next);
-                            }
-                        })
-                        .child(
-                            line!(
-                                "撤销",
-                                crate::tokens::LABEL_SIZE,
-                                crate::tokens::NAME_WEIGHT,
-                                ink(),
-                                0.0_f32
-                            )
-                            .line_height(px(16.0)),
-                        ),
-                ),
-        );
-        let _ = mark;
-    }
-    for mark in current.marks {
-        let at = spike_library::column::same_place(&mark, place.page, &place.href, place.offset);
-        let id = mark.id;
-        list = list.child(
-            view()
-                .flex()
-                .flex_row()
-                .justify_between()
-                .items_center()
-                .on_press({
-                    let column = column.clone();
-                    let stage = stage.clone();
-                    let live = live.clone();
-                    let mark = mark.clone();
-                    move || {
-                        let here = reading_place(&live.get());
-                        let dest = spike_library::column::Place {
-                            href: mark.href.clone(),
-                            page: mark.page,
-                            offset: mark.offset,
-                        };
-                        let mut next = spike_library::column::release_landing(&column.get());
-                        if dest != here {
-                            next.find.navigated = true;
-                        }
-                        column.set(next);
-                        stage.command(
-                            "jump",
-                            serde_json::json!({
-                                "href": mark.href,
-                                "page": mark.page,
-                                "offset": mark.offset,
-                                "end": mark.offset,
-                                "intent": "bookmark",
-                            }),
-                        );
-                    }
-                })
-                .child(
-                    line!(
-                        mark.label.clone(),
-                        crate::tokens::BODY_SIZE,
-                        if at {
-                            crate::tokens::NAME_WEIGHT
-                        } else {
-                            crate::tokens::BODY_WEIGHT
-                        },
-                        ink(),
-                        0.0_f32
-                    )
-                    .line_height(px(18.0)),
-                )
-                .child(
-                    view()
-                        .on_press({
-                            let column = column.clone();
-                            move || {
-                                let path =
-                                    crate::settings::support_dir().join("annotations.sqlite");
-                                let Ok(marks) = spike_library::column::Marks::open(&path) else {
-                                    return;
-                                };
-                                let Ok(next) = spike_library::column::delete_mark(
-                                    &column.get(),
-                                    &marks,
-                                    id,
-                                    now_ms(),
-                                ) else {
-                                    return;
-                                };
-                                column.set(next);
-                            }
-                        })
-                        .child(
-                            line!(
-                                "×",
-                                crate::tokens::BODY_SIZE,
-                                crate::tokens::BODY_WEIGHT,
-                                quiet(),
-                                0.0_f32
-                            )
-                            .line_height(px(18.0)),
-                        ),
-                ),
-        );
-    }
-    list.into_element()
-}
-
+use marginalia::column_body;
 mod find;
 use find::find_list;
 pub(crate) struct MarginView {
@@ -3571,6 +3020,11 @@ pub(crate) fn settle_margin(
     let mut next = spike_library::margin::reconcile(hold, &live_now);
     let fit = margin_fit(page_box, live_now.page_w, live_now.page_h);
     let mut cards = spike_library::margin::cards_from(notes, fit);
+    // Reserve one control row plus its gap only when edit/reply are shown.
+    for card in &mut cards {
+        card.selected_h += f64::from(crate::tokens::ROW_GAP + crate::tokens::SEG_BTN_H)
+            - spike_library::margin::LINE_H;
+    }
     if let Some((id, height)) = editor {
         if let Some(card) = cards.iter_mut().find(|card| card.id == id) {
             card.selected_h = height;
@@ -3819,6 +3273,7 @@ fn margin_composer(
     book_gen: Signal<u64>,
     rect: Rect,
     composer_top: f64,
+    stage: ElementRef,
 ) -> AnyElement {
     let held = note.get();
     let mut row = view()
@@ -3831,13 +3286,20 @@ fn margin_composer(
             (rect.w - f64::from(crate::tokens::COMPOSER_INSET) * 2.0).max(1.0) as f32,
         ))
         .h(px(crate::tokens::MARGIN_COMPOSER_H))
-        .rounded(px(crate::tokens::COMPOSER_RADIUS))
-        .bg(rgb(crate::tokens::CARD).to_hsla())
-        .shadow(crate::tokens::margin_ring())
-        .px(px(crate::tokens::COMPOSER_PAD))
+        .border_t(px(0.5))
+        .border_color(wash(0.4))
+        .pt(px(10.))
         .flex()
         .flex_col()
-        .justify_center();
+        .gap(px(6.));
+    if held
+        .parked
+        .as_ref()
+        .is_none_or(|draft| draft.body.trim().is_empty())
+        && !matches!(held.face, spike_library::margin::Face::Card(_))
+    {
+        row = row.child(marginalia::composer_label(held.new_note.passage.is_some()));
+    }
     if matches!(held.face, spike_library::margin::Face::Card(_)) {
         return row
             .pointer_events(PointerEvents::BoxNone)
@@ -3883,7 +3345,7 @@ fn margin_composer(
         );
     }
     row.pointer_events(PointerEvents::Auto)
-        .child(margin_note_input(note, live, book_gen))
+        .child(margin_note_input(note, live, book_gen, stage, None))
         .into_element()
 }
 
@@ -3891,6 +3353,8 @@ fn margin_note_input(
     note: Signal<spike_library::margin::MarginInk>,
     live: Signal<spike_library::margin::LivePage>,
     book_gen: Signal<u64>,
+    stage: ElementRef,
+    writing: Option<Signal<bool>>,
 ) -> AnyElement {
     let write = note.clone();
     let compose = note.clone();
@@ -3900,8 +3364,11 @@ fn margin_note_input(
     let focus = note.get().focus_new;
     nsh_core::element::input()
         .key(format!("margin-note-{focus}"))
-        .auto_focus(focus > 0)
-        .flex_1()
+        .auto_focus(writing.is_some() || focus > 0)
+        .w_full()
+        .h(px(if writing.is_some() { 42. } else { 34. }))
+        .px(px(if writing.is_some() { 0. } else { 8. }))
+        .rounded(px(7.))
         .min_w(px(0.0))
         .font_family(SharedString::from(crate::tokens::FONT_STACK))
         .text_size(px(crate::tokens::BODY_SIZE))
@@ -3914,11 +3381,15 @@ fn margin_note_input(
         .placeholder(if note.get().new_note.passage.is_some() {
             "写下你的想法…"
         } else {
-            "选中原文后写笔记"
+            "先在书中选一段文字"
         })
         .auto_correct(false)
-        .bg(transparent_black())
-        .submit_behavior(SubmitBehavior::Submit)
+        .bg(if writing.is_some() {
+            transparent_black()
+        } else {
+            wash(0.045)
+        })
+        .submit_behavior(SubmitBehavior::BlurAndSubmit)
         // NSH `return_key` returns before submit while `hasMarkedText` is set.
         // This field's composition flag is the second guard. AppKit was not run.
         .value(move || note.get().new_note.body.clone())
@@ -3935,21 +3406,7 @@ fn margin_note_input(
             }
         })
         .on_submit(move |text: &str| {
-            let current = submit_live.get();
-            let next = commit_ink(
-                &submit.get(),
-                text,
-                &spike_library::margin::Visible {
-                    book: spike_library::margin::LiveBook {
-                        book: current.book,
-                        gen: submit_gen.get(),
-                    },
-                    page: current.page,
-                    spine: current.spine,
-                    moving: current.moving,
-                },
-            );
-            submit.set(next);
+            floating::save(submit, submit_live, submit_gen, &stage, writing, text);
         })
         .into_element()
 }
@@ -3959,6 +3416,10 @@ pub(crate) use notebook::{load_margin, load_spine};
 fn margin_action(label: &'static str, press: impl Fn() + 'static) -> AnyElement {
     view()
         .mr(px(12.0))
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .hover(|s| s.opacity(0.76))
+        .active(|s| s.opacity(0.55))
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(label)
@@ -4108,6 +3569,7 @@ fn margin_card_field(
 
 fn margin_card(
     note: &spike_library::margin::StoredNote,
+    ordinal: usize,
     placed: &spike_library::margin::Placed,
     hold: Signal<spike_library::margin::Hold>,
     margin: Signal<spike_library::margin::MarginInk>,
@@ -4127,17 +3589,11 @@ fn margin_card(
         }
         _ => None,
     };
-    let mut column = view().w_full().flex().flex_col().child(
-        line!(
-            note.author.clone(),
-            crate::tokens::BODY_SIZE,
-            crate::tokens::NAME_WEIGHT,
-            ink(),
-            0.0_f32
-        )
-        .line_height(px(18.0))
-        .truncate(),
-    );
+    let mut column = view().w_full().flex().flex_col().child(marginalia::byline(
+        ordinal,
+        &note.author,
+        placed.open,
+    ));
     if let Some(key) = open_key.clone() {
         match key.kind {
             spike_library::margin::CardKind::Edit => {
@@ -4231,6 +3687,8 @@ fn margin_card(
                     .flex()
                     .flex_row()
                     .mt(px(8.0))
+                    .h(px(crate::tokens::SEG_BTN_H))
+                    .items_center()
                     .child(margin_action("编辑", move || {
                         let mut current = edit_hold.get();
                         current.selected = Some(id);
@@ -4280,13 +3738,20 @@ fn margin_card(
         .top(px(top))
         .w(px(crate::tokens::MARGIN_CARD_W))
         .h(px(placed.h as f32))
-        .rounded(px(crate::tokens::CARD_RADIUS as f32))
-        .bg(rgb(crate::tokens::CARD).to_hsla())
-        .shadow(crate::tokens::margin_ring())
+        .bg(wash(if placed.open { 0.035 } else { 0. }))
         .overflow_hidden()
         .px(px(12.0))
-        .pt(px(8.0))
-        .pb(px(8.0))
+        .py(px(8.0))
+        .border_l(px(1.))
+        .border_color(if placed.open {
+            rgb(masthead::ORANGE).to_hsla()
+        } else {
+            wash(0.22)
+        })
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .transition_colors()
+        .duration(masthead::feedback_ms())
         .pointer_events(PointerEvents::Auto)
         .on_mouse_enter({
             let hold = hold.clone();
@@ -4361,6 +3826,20 @@ fn immersive_button(
         .justify_center()
         .accessible(true)
         .label("Immersive Reading")
+        .role(AccessibilityRole::Button)
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .tooltip(hint(if plate {
+            "退出沉浸阅读    ⌃⌘I"
+        } else {
+            "沉浸阅读    ⌃⌘I"
+        }))
+        .rounded(px(16.))
+        .bg(wash(0.035))
+        .hover(|s| s.bg(wash(0.09)))
+        .active(|s| s.opacity(0.62))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
         .test_id("slowpage.anchor.immersive");
     // Share the title clock, including focus loss and Reduce Motion. Bind
     // only the control so a hover never reloads the annotation column.
@@ -4378,7 +3857,7 @@ fn immersive_button(
     button = button.on_press(move || {
         apply_immersive(&form, true, false, &stage);
     });
-    if let Some(path) = crate::icons::glyph_ink("maximize", "6E6E73") {
+    if let Some(path) = crate::icons::glyph_ink("maximize", "1D1D1F") {
         button = button.child(image(path).size(px(crate::tokens::IMMERSIVE_ICON)));
     }
     button.into_element()
@@ -4404,6 +3883,20 @@ fn margin_toggle(
         .justify_center()
         .accessible(true)
         .label("页边笔记")
+        .role(AccessibilityRole::Button)
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .tooltip(hint(if margin_shown() {
+            "收起页边栏"
+        } else {
+            "显示页边栏"
+        }))
+        .rounded(px(16.))
+        .bg(wash(0.035))
+        .hover(|s| s.bg(wash(0.09)))
+        .active(|s| s.opacity(0.62))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
         .test_id("slowpage.anchor.margin")
         .on_press(move || {
             let (next, released) = press_margin_toggle(form.get(), &note.get());
@@ -4415,7 +3908,7 @@ fn margin_toggle(
             publish_margin(shown);
             stage.command("margin", serde_json::json!(shown));
         });
-    if let Some(path) = crate::icons::glyph_ink("sidebar-right", "6E6E73") {
+    if let Some(path) = crate::icons::glyph_ink("sidebar-right", "1D1D1F") {
         button = button.child(image(path).size(px(crate::tokens::PANEL_ICON)));
     }
     button.into_element()
@@ -4452,11 +3945,17 @@ fn panel_toggle_button(
         });
     if fits {
         button = button
-            .tooltip(text("与 Alan 对话"))
+            .focusable(true)
+            .focus_visible(masthead::focus_ring)
+            .tooltip(hint(if floating {
+                "与 Alan 对话"
+            } else {
+                "收起对话"
+            }))
             .hover(|s| s.bg(wash(0.06)))
             .active(|s| s.opacity(0.6));
     } else {
-        button = button.opacity(0.5).tooltip(text("放宽窗口以显示对话"));
+        button = button.opacity(0.5).tooltip(hint("放宽窗口以显示对话"));
     }
     if floating {
         button = button
@@ -4657,93 +4156,12 @@ fn glyph_box(name: &str, solid: bool, size: f32, hex: Option<&str>) -> AnyElemen
         name.to_string()
     };
     let ink = hex.unwrap_or("1D1D1F");
-    let path = crate::icons::glyph_ink(&key, ink).or_else(|| crate::icons::glyph_ink(name, ink));
+    let path = crate::icons::glyph_at_size(&key, ink, size)
+        .or_else(|| crate::icons::glyph_at_size(name, ink, size));
     match path {
         Some(path) => image(path).size(px(size)).into_element(),
         None => view().size(px(size)).into_element(),
     }
-}
-
-fn card_face(
-    placed: &Placement,
-    library: &LibraryIn,
-    query: Signal<String>,
-    list: bool,
-    on_peer: impl Fn(Peer) + Clone + 'static,
-    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
-) -> AnyElement {
-    let CardBox::Placed { rect, radius, .. } = placed.card;
-    let face = placed.face;
-    let pad = crate::tokens::shelf_pad(rect.w as f32);
-    let full =
-        face == CardFace::Grid && library.selected != SelectId::Notes && !library.covers.is_empty();
-    let mut body = view()
-        .flex_1()
-        .rounded(px(radius as f32))
-        .bg(rgb(crate::tokens::CARD).to_hsla())
-        .shadow(if gallery::standalone(placed) {
-            vec![]
-        } else {
-            crate::tokens::card_shadows()
-        })
-        .overflow_hidden()
-        .flex()
-        .flex_col()
-        .absolute()
-        .left(px(rect.x as f32))
-        .top(px(rect.y as f32))
-        .w(px(rect.w as f32))
-        .h(px(rect.h as f32));
-    let filtering = !query.get().trim().is_empty();
-    let modes_by_title = full && !filtering && library::modes_by_title(placed);
-    if !matches!(face, CardFace::Page) {
-        let toolbar = library::card_toolbar(placed, query, filtering, full, modes_by_title);
-        body = body.child(toolbar);
-    }
-    let mut column = view()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .px(px(if full { 0.0 } else { pad }))
-        .pt(px(crate::tokens::CARD_PAD_TOP));
-    if matches!(face, CardFace::Grid) {
-        column = column.pb(px(crate::tokens::CARD_RADIUS as f32));
-    }
-    if !matches!(face, CardFace::Page) {
-        column = column.child(
-            view()
-                .px(px(if full { pad } else { 0.0 }))
-                .child(library::card_header(library, placed, modes_by_title)),
-        );
-    }
-    if let Some(notice) = &library.notice {
-        column = column.child(
-            view().px(px(if full { pad } else { 0.0 })).child(
-                line!(
-                    notice.clone(),
-                    crate::tokens::BODY_SIZE,
-                    crate::tokens::BODY_WEIGHT,
-                    quiet(),
-                    crate::tokens::BODY_TRACK_EM
-                )
-                .accessible(true)
-                .label(notice.clone()),
-            ),
-        );
-    }
-    column = match face {
-        CardFace::EmptyPeers => column.child(empty_peers(on_peer)),
-        CardFace::Grid if library.selected == SelectId::Notes => {
-            column.child(notebook::list(library, &query.get(), on_open))
-        }
-        CardFace::Grid if library.covers.is_empty() => {
-            column.child(library::empty_message(&library.selected, filtering))
-        }
-        CardFace::Grid => column.child(gallery::viewport(library, rect, list, on_open)),
-        CardFace::Placeholder => column.child(library::empty_message(&library.selected, false)),
-        CardFace::Page => column,
-    };
-    body.child(column).into_element()
 }
 
 fn cover_id(card: &CoverCard) -> String {
@@ -4759,7 +4177,11 @@ fn content_origin(rect: Rect, chrome: crate::tokens::ChromeIn) -> (f64, f64) {
     (
         rect.x + f64::from(crate::tokens::shelf_pad(rect.w as f32)),
         rect.y
-            + f64::from(row.toolbar_h + crate::tokens::CARD_PAD_TOP + crate::tokens::TITLE_ROW_H),
+            + f64::from(
+                row.toolbar_h
+                    + crate::tokens::shelf_heading_pad(rect.h as f32)
+                    + crate::tokens::TITLE_ROW_H,
+            ),
     )
 }
 
@@ -4844,7 +4266,7 @@ fn moving_covers(
 ) -> AnyElement {
     let frames = crate::cover_move::frames();
     let (origin_x, origin_y) = grid_origin();
-    let grid = spike_library::shelf_grid(width);
+    let grid = gallery::grid_for_view(width, library.jackets);
     let tile_h = grid.cover_h + grid.caption_h;
     let columns = grid.columns.max(1) as usize;
     let rows = if library.covers.is_empty() {
@@ -4872,7 +4294,7 @@ fn moving_covers(
         if frame.role == crate::cover_move::CoverRole::Arrive || frame.alpha < 0.04 {
             tile = tile.pointer_events(PointerEvents::BoxNone);
         }
-        stage = stage.child(tile.child(cover_tile(&card, on_open.clone(), grid)));
+        stage = stage.child(tile.child(cover_tile(&card, on_open.clone(), grid, library.jackets)));
     }
     stage.into_element()
 }
@@ -4884,70 +4306,27 @@ pub enum Peer {
     AddFolder,
 }
 
-fn empty_peers(on_peer: impl Fn(Peer) + Clone + 'static) -> AnyElement {
-    view()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(22.0))
-        .child(
-            text("从这些来源加入书籍")
-                .text_size(px(13.0))
-                .text_color(quiet()),
-        )
-        .child(
-            view()
-                .w_full()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .justify_center()
-                .gap(px(16.0))
-                .child(peer_tile(
-                    "Apple Books",
-                    "book",
-                    Peer::AppleBooks,
-                    on_peer.clone(),
-                ))
-                .child(peer_tile(
-                    "calibre",
-                    "library",
-                    Peer::Calibre,
-                    on_peer.clone(),
-                ))
-                .child(peer_tile("添加文件夹", "folder", Peer::AddFolder, on_peer)),
-        )
-        .into_element()
-}
+const SOURCES: [(&str, &str, Peer); 3] = [
+    ("Apple Books", "book", Peer::AppleBooks),
+    ("calibre", "library", Peer::Calibre),
+    ("添加文件夹", "folder", Peer::AddFolder),
+];
 
-fn peer_tile(label: &str, icon: &str, peer: Peer, on_peer: impl Fn(Peer) + 'static) -> AnyElement {
-    view()
-        .w(px(148.0))
-        .h(px(112.0))
-        .rounded(px(12.0))
-        .bg(rgb(0x00F6_F6F8).to_hsla())
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(10.0))
-        .accessible(true)
-        .label(label.to_string())
-        .on_press(move || on_peer(peer))
-        .child(glyph_box(
-            icon,
-            false,
-            crate::tokens::ROW_ICON,
-            Some("6E6E73"),
-        ))
-        .child(
-            text(label.to_string())
-                .text_size(px(13.0))
-                .text_color(ink()),
-        )
-        .into_element()
+#[cfg(test)]
+pub(crate) fn empty_library() -> LibraryIn {
+    LibraryIn {
+        jackets: false,
+        empty: true,
+        book_count: 0,
+        counts: LibraryCounts::default(),
+        sources: Vec::new(),
+        selected: SelectId::AllBooks,
+        continue_reading: Vec::new(),
+        covers: Vec::new(),
+        lists: Vec::new(),
+        chat: Vec::new(),
+        notice: None,
+    }
 }
 
 #[cfg(test)]
@@ -4998,31 +4377,12 @@ mod tests {
             bar: 98.0,
             top: 0.0,
         };
-        let hidden = reading_chrome_seats(dark, false);
-        let toggle = hidden.sidebar_toggle.expect("floating toggle");
-        assert!((toggle.x - f64::from(crate::tokens::SIDE_PAD_X)).abs() < 0.01);
-        assert!((hidden.back.x - (toggle.x + toggle.w + INSET)).abs() < 0.01);
-        assert!((hidden.back.w - 42.0).abs() < 0.01);
-        let lit = reading_chrome_seats(lights, false);
-        let lit_toggle = lit
-            .sidebar_toggle
-            .expect("toggle past the contents control");
-        assert!((lit_toggle.x - 134.0).abs() < 0.01);
-        assert!(lit_toggle.x > f64::from(lights.bar) + 26.0);
-        let shown = reading_chrome_seats(lights, true);
-        assert!(shown.sidebar_toggle.is_none());
-        assert!(
-            (shown.back.x - (SIDEBAR_W + INSET + f64::from(crate::tokens::SIDE_PAD_X))).abs()
-                < 0.01
-        );
-        for width in [578.0, 1440.0] {
-            let seat = reading_chrome_seats(lights, false);
-            let button = crate::ease::button_seat(width, 0.0);
-            assert!(
-                seat.back.x + seat.back.w < button.x,
-                "back {:?} immersive {button:?}",
-                seat.back
-            );
+        for chrome in [dark, lights] {
+            let seats = reading_chrome_seats(quiet::reading_row(chrome));
+            for width in [578.0, 1440.0] {
+                let button = crate::ease::button_seat(width, 0.);
+                assert!(seats.sidebar_toggle.x + seats.sidebar_toggle.w < button.x);
+            }
         }
         crate::shelf_pass::reset();
         crate::ease::settle(false, true);
@@ -5057,53 +4417,26 @@ mod tests {
         );
     }
 
-    fn rects_overlap(a: Rect, b: Rect) -> bool {
-        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
-    }
-
     #[test]
     fn the_back_control_stays_clear_of_the_sidebar_toggle() {
-        let lights = crate::tokens::ChromeIn {
-            lights: true,
-            bar: 98.0,
-            top: 0.0,
-        };
-        let hidden = reading_chrome_seats(lights, false);
-        let toggle = hidden.sidebar_toggle.expect("toggle");
-        assert!((toggle.x - 134.0).abs() < 0.01, "{toggle:?}");
-        let shown = reading_chrome_seats(lights, true);
-        assert!(
-            (reading_back_x(0.0, hidden.back.x) - hidden.back.x).abs() < 0.01,
-            "the open starts on the hidden seat"
-        );
-        assert!(
-            (reading_back_x(SIDEBAR_W, hidden.back.x) - shown.back.x).abs() < 0.01,
-            "the open lands on the shown seat"
-        );
-        assert!(reading_back_x(110.0, hidden.back.x) >= toggle.x + toggle.w);
-        for width in [40.0, 80.0, 110.0, 140.0, 160.0, 200.0, SIDEBAR_W] {
-            let back = Rect {
-                x: reading_back_x(width, hidden.back.x),
-                y: hidden.back.y,
-                w: hidden.back.w,
-                h: hidden.back.h,
-            };
-            assert!(!rects_overlap(back, toggle), "{width} {back:?} {toggle:?}");
+        for full in [true, false] {
+            let edge = crate::tokens::leading_edge(full);
+            for lights in [false, true] {
+                let chrome = crate::tokens::ChromeIn {
+                    lights,
+                    bar: edge as f32,
+                    top: 0.,
+                };
+                let seats = reading_chrome_seats(quiet::reading_row(chrome));
+                let pair = seats.pair;
+                let toggle = seats.sidebar_toggle;
+                assert_eq!(pair.x, edge);
+                assert_eq!(pair.w, 2. * f64::from(crate::tokens::READER_CELL));
+                assert_eq!(pair.y + pair.h / 2., toggle.y + toggle.h / 2.);
+                assert!(toggle.x > pair.x + pair.w);
+                assert!(toggle.x + toggle.w <= SIDEBAR_W);
+            }
         }
-        let dark = reading_chrome_seats(chrome_off(), false);
-        let dark_toggle = dark.sidebar_toggle.expect("toggle");
-        let dark_shown = reading_chrome_seats(chrome_off(), true);
-        assert!((reading_back_x(SIDEBAR_W, dark.back.x) - dark_shown.back.x).abs() < 0.01);
-        let narrow = Rect {
-            x: reading_back_x(20.0, dark.back.x),
-            y: dark.back.y,
-            w: dark.back.w,
-            h: dark.back.h,
-        };
-        assert!(
-            !rects_overlap(narrow, dark_toggle),
-            "{narrow:?} {dark_toggle:?}"
-        );
     }
 
     #[test]
@@ -5131,21 +4464,6 @@ mod tests {
         assert!(!shelf_hit_contains(700.0, 40.0));
     }
 
-    fn empty_library() -> LibraryIn {
-        LibraryIn {
-            empty: true,
-            book_count: 0,
-            counts: LibraryCounts::default(),
-            sources: Vec::new(),
-            selected: SelectId::AllBooks,
-            continue_reading: Vec::new(),
-            covers: Vec::new(),
-            lists: Vec::new(),
-            chat: Vec::new(),
-            notice: None,
-        }
-    }
-
     fn near(got: f64, want: f64) {
         assert!((got - want).abs() < 0.01, "{got} vs {want}");
     }
@@ -5155,7 +4473,6 @@ mod tests {
         assert_eq!(
             launch(),
             Form::Full {
-                sidebar: Presence::Shown,
                 chat: Presence::Hidden
             }
         );
@@ -5172,8 +4489,8 @@ mod tests {
             },
             &empty_library(),
         );
-        let sidebar = placed.sidebar.expect("sidebar");
-        near(sidebar.w, 220.0);
+        assert!(placed.sidebar.is_none());
+        assert_eq!(step(launch(), Command::ToggleSidebar), launch());
         let chat = placed.chat.expect("chat");
         near(chat.w, 320.0);
         let CardBox::Placed {
@@ -5184,12 +4501,12 @@ mod tests {
         else {
             panic!("card");
         };
-        near(rect.x, 226.0);
-        near(rect.y, 6.0);
-        near(rect.w, 1440.0 - 220.0 - 320.0 - 12.0);
-        near(rect.h, 900.0 - 12.0);
-        near(radius, 12.0);
-        assert!(shadow);
+        near(rect.x, 0.);
+        near(rect.y, 0.);
+        near(rect.w, 1440. - 320.);
+        near(rect.h, 900.);
+        near(radius, 0.);
+        assert!(!shadow);
         assert_eq!(placed.face, CardFace::EmptyPeers);
         assert_eq!(placed.groups, ["书库", "笔记", "书单", "来源"]);
     }
@@ -5210,7 +4527,7 @@ mod tests {
     }
 
     #[test]
-    fn a_minimum_window_hides_chat_and_keeps_two_columns() {
+    fn a_minimum_window_hides_chat_and_fits_three_columns() {
         let mut library = guide_library();
         let mut second = library.covers[0].clone();
         second.title = "第二本".into();
@@ -5238,12 +4555,12 @@ mod tests {
         let CardBox::Placed { rect, .. } = placed.card else {
             panic!("card");
         };
-        assert!((rect.x - (220.0 + INSET)).abs() < 0.5);
+        assert_eq!(rect.x, 0.);
         let content = crate::tokens::card_content_width(rect.w as f32);
-        assert_eq!(content, 266.0);
+        assert_eq!(content, 498.0);
         let grid = spike_library::shelf_grid(content);
-        assert_eq!(grid.columns, 2);
-        assert!((grid.cover_w - 112.0).abs() < 0.5);
+        assert_eq!(grid.columns, 3);
+        near(spike_library::row_width(grid) as f64, content as f64);
         let nodes = layout_nodes(&placed, &library);
         assert!(nodes.iter().any(|node| node["id"] == "shelf.row"));
         for id in ["cover.0", "cover.1", "cover.0.title", "cover.1.title"] {
@@ -5265,36 +4582,14 @@ mod tests {
                 "{node} leaves the window"
             );
         }
-        let settings = nodes.iter().find(|node| node["id"] == "sidebar.settings");
-        let reading = nodes.iter().find(|node| node["label"] == "正在读");
-        let settings = settings.expect("settings row");
-        let reading = reading.expect("正在读");
-        assert!(
-            !frames_overlap(
-                settings["frame"].as_array().unwrap(),
-                reading["frame"].as_array().unwrap()
-            ),
-            "正在读 overlaps 设置"
-        );
-        assert!((rect.h - (crate::tokens::library_min_height() - 2.0 * INSET)).abs() < 0.5);
-    }
-
-    fn frames_overlap(a: &[serde_json::Value], b: &[serde_json::Value]) -> bool {
-        let box_of = |items: &[serde_json::Value]| {
-            (
-                items[0].as_f64().unwrap_or(0.0),
-                items[1].as_f64().unwrap_or(0.0),
-                items[2].as_f64().unwrap_or(0.0),
-                items[3].as_f64().unwrap_or(0.0),
-            )
-        };
-        let (ax, ay, aw, ah) = box_of(a);
-        let (bx, by, bw, bh) = box_of(b);
-        ax < bx + bw - 0.5 && bx < ax + aw - 0.5 && ay < by + bh - 0.5 && by < ay + ah - 0.5
+        assert!(nodes
+            .iter()
+            .all(|node| !node["id"].as_str().unwrap().starts_with("sidebar")));
+        near(rect.h, crate::tokens::library_min_height());
     }
 
     #[test]
-    fn hiding_a_column_keeps_the_six_point_inset() {
+    fn library_fills_the_space_beside_optional_chat() {
         let hidden_side = step(expanded_shelf(), Command::ToggleSidebar);
         let placed = place(
             &PlaceIn {
@@ -5312,8 +4607,8 @@ mod tests {
         let CardBox::Placed { rect, .. } = placed.card else {
             panic!("card");
         };
-        near(rect.x, 6.0);
-        near(rect.w, 1440.0 - 320.0 - 12.0);
+        near(rect.x, 0.);
+        near(rect.w, 1440.0 - 320.0);
         let hidden_chat = launch();
         let placed = place(
             &PlaceIn {
@@ -5331,10 +4626,10 @@ mod tests {
         let CardBox::Placed { rect, .. } = placed.card else {
             panic!("card");
         };
-        near(rect.x, 226.0);
-        near(rect.w, 1440.0 - 220.0 - 12.0);
+        near(rect.x, 0.);
+        near(rect.w, 1440.0);
         let right = window().width - (rect.x + rect.w);
-        near(right, 6.0);
+        near(right, 0.);
     }
 
     #[test]
@@ -5584,6 +4879,7 @@ mod tests {
             title: "Field Guide".into(),
             author: String::new(),
             cover: None,
+            dimensions: None,
             open_path: Some("guide.epub".into()),
             pdf: false,
             percent: Some(40),
@@ -5656,6 +4952,7 @@ mod tests {
             title: "Field Guide".into(),
             author: String::new(),
             cover: None,
+            dimensions: None,
             open_path: Some("guide.epub".into()),
             pdf: false,
             percent: Some(40),
@@ -5724,7 +5021,10 @@ mod tests {
             CoverFrom::Shelf,
         )
         .expect("open shelf");
-        near(open.x, 226.0 + f64::from(crate::tokens::CARD_PAD_X));
+        near(
+            open.x,
+            f64::from(crate::tokens::shelf_pad(wide.width as f32 - 320.)),
+        );
         let hidden_side = step(expanded_shelf(), Command::ToggleSidebar);
         let tucked = cover_slot(
             wide,
@@ -5735,11 +5035,8 @@ mod tests {
             CoverFrom::Shelf,
         )
         .expect("sidebar closed");
-        near(
-            tucked.x,
-            6.0 + f64::from(crate::tokens::shelf_pad(wide.width as f32 - 332.0)),
-        );
-        assert!(tucked.x < open.x);
+        near(tucked.x, open.x);
+        assert_eq!(tucked, open);
         let hidden_chat = launch();
         let wide_grid = cover_slot(
             wide,
@@ -5752,7 +5049,7 @@ mod tests {
         .expect("chat closed");
         near(
             wide_grid.x,
-            226.0 + f64::from(crate::tokens::shelf_pad(wide.width as f32 - 232.0)),
+            f64::from(crate::tokens::shelf_pad(wide.width as f32)),
         );
         assert!(
             (wide_grid.w - open.w).abs() > 1.0,
@@ -5848,6 +5145,7 @@ mod tests {
                 title: title.into(),
                 author: String::new(),
                 cover: None,
+                dimensions: None,
                 open_path: Some(path.into()),
                 pdf: false,
                 percent: Some(12),
@@ -5918,6 +5216,7 @@ mod tests {
                 title: title.into(),
                 author: author.into(),
                 cover: None,
+                dimensions: None,
                 open_path: Some(path.into()),
                 pdf: false,
                 percent: Some(12),
@@ -6084,7 +5383,7 @@ mod tests {
         );
         let nodes = layout_nodes(&placed, &library);
         let center = crate::tokens::chrome_center();
-        let mut ids = vec!["sidebar.toggle", "toolbar", "toolbar.sort", "toolbar.view"];
+        let mut ids = vec!["toolbar", "toolbar.view", "toolbar.actions"];
         if placed.chat.is_some() {
             ids.extend([
                 "chat.head",
@@ -6104,8 +5403,7 @@ mod tests {
             let controls = frame_of(&nodes, "toolbar.view");
             assert!(controls[0] + controls[2] + crate::tokens::TOOLBAR_GAP <= toggle_left);
         }
-        let toggle = frame_of(&nodes, "sidebar.toggle");
-        assert!((toggle[0] - 92.0).abs() < 0.01);
+        assert!(nodes.iter().all(|n| n["id"] != "sidebar.toggle"));
         if placed.chat.is_some() {
             let name = frame_of(&nodes, "chat.name");
             let sub = frame_of(&nodes, "chat.sub");
@@ -6139,24 +5437,12 @@ mod tests {
             assert!((attach[1] + attach[3] / 2.0 - (send[1] + send[3] / 2.0)).abs() < 0.01);
             assert!((attach[3] - send[3]).abs() < 0.01);
         }
-        let settings = frame_of(&nodes, "sidebar.settings");
-        let settings_gap = height as f32 - (settings[1] + settings[3]);
-        assert!(
-            (settings_gap - crate::tokens::WINDOW_CORNER).abs() < 0.5,
-            "{settings_gap}"
-        );
-        let search = frame_of(&nodes, "sidebar.search");
-        assert!((search[0] - crate::tokens::SIDE_PAD_X).abs() < 0.01);
-        let row = frame_of(&nodes, "sidebar.row.0");
-        let icon = frame_of(&nodes, "sidebar.row.0.icon");
-        let label = frame_of(&nodes, "sidebar.row.0.label");
-        assert!((row[0] - crate::tokens::SIDE_PAD_X).abs() < 0.01);
-        let row_mid = row[1] + row[3] / 2.0;
-        assert!((icon[1] + icon[3] / 2.0 - row_mid).abs() < 0.5);
-        assert!((label[1] + label[3] / 2.0 - row_mid).abs() < 0.5);
+        let sort = frame_of(&nodes, "shelf.sort");
+        let actions = frame_of(&nodes, "toolbar.actions");
+        assert!(sort[1] > actions[1] + actions[3]);
         let title = frame_of(&nodes, "shelf.header.title");
         let count = frame_of(&nodes, "shelf.header.count");
-        assert!((title[1] + title[3] - (count[1] + count[3])).abs() < 0.01);
+        assert!((title[1] - count[1]).abs() < 0.01 && count[3] < title[3]);
         let header = frame_of(&nodes, "shelf.header");
         let row = frame_of(&nodes, "shelf.row");
         assert!((header[0] - row[0]).abs() < 0.01);
@@ -6174,6 +5460,7 @@ mod tests {
             title: "Pride and Prejudice".into(),
             author: String::new(),
             cover: None,
+            dimensions: None,
             open_path: None,
             pdf: false,
             percent: None,
@@ -6211,7 +5498,7 @@ mod tests {
     }
 
     #[test]
-    fn hidden_lights_use_the_sidebar_pad() {
+    fn hidden_lights_preserve_library_origin() {
         let placed = place(
             &PlaceIn {
                 form: launch(),
@@ -6228,14 +5515,10 @@ mod tests {
             &empty_library(),
         );
         let nodes = layout_nodes(&placed, &empty_library());
-        let toggle = frame_of(&nodes, "sidebar.toggle");
-        let search = frame_of(&nodes, "sidebar.search");
         let title = frame_of(&nodes, "shelf.header.title");
         let card = frame_of(&nodes, "card");
-        assert!((toggle[0] - crate::tokens::SIDE_PAD_X).abs() < 0.01);
-        assert!((toggle[0] - 78.0).abs() > 1.0);
-        assert!(search[1] >= toggle[1] + toggle[3] - 0.5);
-        assert!(search[1] + search[3] <= 949.0);
+        near(card[0] as f64, 0.);
+        assert!(nodes.iter().all(|n| n["id"] != "sidebar.toggle"));
         assert!(title[1] >= card[1]);
         assert!(title[1] + title[3] <= card[1] + card[3]);
         let dropped = place(
@@ -6403,7 +5686,7 @@ mod tests {
         );
         assert!(refused.scene.scroll_max.abs() < 0.01);
         assert!(refused.hold.scroll.abs() < 0.01);
-        assert!((refused.scene.cards[0].y - 60.0).abs() < 0.01);
+        assert!((refused.scene.cards[0].y - spike_library::margin::BAND_TOP).abs() < 0.01);
         assert!(!refused.scene.cards[0].segments.is_empty());
         assert!((refused.scene.cards[0].segments[0].x - 190.0).abs() < 0.01);
         let cards = spike_library::margin::cards_from(&[note.clone()], moving.fit);
@@ -6412,7 +5695,7 @@ mod tests {
         assert!(cards[0].line.highlight_right < cards[0].line.text_right);
         assert!(cards[0].hover_h > spike_library::margin::open_height("", &[]));
         let placed = &moving.scene.cards[0];
-        assert!((placed.y - 60.0).abs() < 0.01);
+        assert!((placed.y - spike_library::margin::BAND_TOP).abs() < 0.01);
         assert!((placed.segments[0].x - 190.0).abs() < 0.01);
         let mut tall_note = note.clone();
         tall_note.passage = "word ".repeat(160);

@@ -44,7 +44,7 @@ fn logical_path(path: &Path) -> PathBuf {
     out
 }
 
-fn under_roots(path: &Path, allowed_roots: &[PathBuf]) -> bool {
+pub(crate) fn under_roots(path: &Path, allowed_roots: &[PathBuf]) -> bool {
     if allowed_roots.is_empty() {
         return true;
     }
@@ -52,6 +52,22 @@ fn under_roots(path: &Path, allowed_roots: &[PathBuf]) -> bool {
     allowed_roots
         .iter()
         .any(|root| canonical.starts_with(logical_path(root)))
+}
+
+// File Provider placeholders can look like regular files or entire EPUB
+// packages. Descending into a package can materialize it from iCloud.
+pub(crate) fn dataless(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const SF_DATALESS: u32 = 0x4000_0000; // Darwin sys/stat.h
+        metadata.st_flags() & SF_DATALESS != 0
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = metadata;
+        false
+    }
 }
 
 /// Shared disk classification. Store id and series rows stay in `apple`.
@@ -72,7 +88,7 @@ pub(crate) fn from_disk(
         return Availability::NotDownloaded;
     }
 
-    if !path.exists() {
+    let Ok(metadata) = path.metadata() else {
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
         let file_name = path
             .file_name()
@@ -83,12 +99,20 @@ pub(crate) fn from_disk(
             return Availability::NotDownloaded;
         }
         return Availability::Unreadable(Unreadable::Missing);
+    };
+    if dataless(&metadata) {
+        return Availability::NotDownloaded;
     }
 
-    if path.is_dir() {
+    if metadata.is_dir() {
         let marker = path.join("META-INF/container.xml");
-        if marker.is_file() {
-            return Availability::EpubDir(BookPath::new(path.to_path_buf()));
+        if let Ok(file) = marker.metadata() {
+            if dataless(&file) {
+                return Availability::NotDownloaded;
+            }
+            if file.is_file() {
+                return Availability::EpubDir(BookPath::new(path.to_path_buf()));
+            }
         }
         return Availability::Unreadable(Unreadable::Unsupported);
     }

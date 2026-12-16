@@ -1,6 +1,6 @@
 #!/bin/bash
 # The disk image version is the semver in nsh.json.
-# Updates stay off. A config without publicKey is refused.
+# Automatic updates stay off. A config without publicKey is refused.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,7 +10,7 @@ if [ "$version" != "0.1.1-alpha.1" ]; then
   echo "candidate version is $version" >&2
   exit 1
 fi
-if [ "$build" != "1" ]; then
+if [ "$build" != "2" ]; then
   echo "candidate build is $build" >&2
   exit 1
 fi

@@ -18,6 +18,12 @@ pub(crate) struct SettingsFile {
     pub trim: Option<String>,
     #[serde(
         default,
+        rename = "readingLayout",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reading_layout: Option<serde_json::Value>,
+    #[serde(
+        default,
         rename = "boldWordStarts",
         skip_serializing_if = "Option::is_none"
     )]

@@ -35,11 +35,11 @@ fn pride_chapter_one_breakpoints_match_the_javascript_breaker() {
     let mut compared = 0;
     for block in &prepared.blocks {
         let recs = shape_block(&setter.faces, block, prepared.cjk, false);
-        for (seg_i, seg) in split_forced(&recs).into_iter().enumerate() {
+        for (seg, first, _) in split_forced(&recs) {
             if seg.is_empty() {
                 continue;
             }
-            let indent = if seg_i == 0 { block.paint.indent } else { 0.0 };
+            let indent = if first { block.paint.indent } else { 0.0 };
             let measure = frame_for(false, None, None).measure;
             let mut lengths = vec![measure as f64; 512];
             lengths[0] = (measure as f64 - indent as f64).max(1.0);
@@ -139,4 +139,36 @@ fn fi_ligature_width_equals_the_harfrust_advances() {
         "placed {placed_sum} shaped {shaped_sum} glyphs {}",
         shaped.len()
     );
+}
+
+#[test]
+fn indented_hard_wrap_starts_a_paragraph_without_changing_anchors() {
+    let Some(setter) = fonts() else {
+        return;
+    };
+    let body = "甲乙\n丙丁。\u{e4c2}\n　　第二段。";
+    let html = format!("<p>{body}</p>");
+    let page = setter
+        .compose_reader(
+            ChapterInput {
+                xhtml: &html,
+                stylesheet: "",
+                base_href: "",
+                measure: None,
+                font_size: Some(18.),
+                tune: BreakTune::default(),
+                bold_word_starts: false,
+            },
+            (480., 736.),
+        )
+        .unwrap();
+    let lines = &page.pages[0].lines;
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1].glyphs[0].ch, '第');
+    assert!((lines[1].glyphs[0].x - lines[0].glyphs[0].x).abs() < 0.5);
+    let offset = body.chars().position(|ch| ch == '第').unwrap() as u32;
+    let (from, to) = page.from_note_span(offset, offset + 3);
+    assert_eq!(page.sentence_slice(from, to), "第二段");
+    assert_eq!(page.to_web_span(from, to), (offset, offset + 3));
+    assert_eq!(page.to_note_span(from, to), (offset, offset + 3));
 }

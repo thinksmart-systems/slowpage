@@ -456,12 +456,13 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
     note_fullscreen_hook(window, rt);
     request_fullscreen(window, rt, fullscreen, armed, stable_fit);
     if fullscreen {
+        // The title bar belongs to AppKit. Undo any windowed reading fade
+        // before the user reveals it from the top of the screen.
+        if shell_on() {
+            paint_lights(window, 1.);
+        }
         if shell_on() && rt.reading.get() && !flag("SPIKE_LIGHTS") {
-            // The shell covers the screen, so AppKit's fullscreen title bar
-            // never receives the hover. The buttons stay on the same content
-            // coordinates and fade with the shared reading alpha.
             let alpha = reading_chrome_alpha(window, rt);
-            place_fullscreen_lights(window, alpha);
             rt.lights.set(alpha);
             remember_shared(rt, alpha);
             clear_shell_chrome(window);
@@ -470,7 +471,6 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
         } else {
             let shown = hover_target(window);
             if shell_on() {
-                place_fullscreen_lights(window, if shown > 0.5 { 1.0 } else { 0.0 });
                 rt.lights.set(shown);
                 clear_shell_chrome(window);
                 crate::material::dismiss_plate(window, "slowpage.plate.title");
@@ -487,14 +487,10 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
             }
         }
         rt.full.set(true);
-        crate::material::sync_hud_plates(window);
+        crate::material::sync_hud_plates(window, rt.lights.get());
         write_json(window, rt, true);
         return;
     }
-    // layout() publishes the new style mask before sync, so full is already
-    // false on the exit frame. Put any reparented buttons back whenever this
-    // window is not fullscreen. An empty home list is a no-op.
-    restore_fullscreen_lights();
     if rt.full.replace(false) {
         rt.settled.set(false);
         rt.stable.set(0);
@@ -588,17 +584,11 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
     if shell_on() && window.isVisible() {
         rt.shown.set(true);
     }
-    // After a fullscreen exit the buttons are back in the title bar. AppKit
-    // then lays the reader toolbar out and can leave the zoom button on the
-    // system row while close and minimize sit in the 48pt bar. Align to the
-    // shared center, for the reader and the shelf, once that restore is done.
-    align_traffic_centers(window);
-    // settle_bar stored the buttons before this nudge. Write the frames
-    // the buttons actually have, or the green one still reads 8pt high.
     if let Some(measured) = measure_traffic_bar(window) {
+        rt.bar_w.set(measured.width);
         *rt.traffic.borrow_mut() = Some(measured);
     }
-    crate::material::sync_hud_plates(window);
+    crate::material::sync_hud_plates(window, rt.lights.get());
     write_json(window, rt, false);
 }
 
@@ -639,148 +629,6 @@ fn style_window(window: &NSWindow, rt: &Runtime) {
         let _: () = msg_send![&*app, activateIgnoringOtherApps: true];
     }
     rt.mark_bar_dirty();
-}
-
-/// How far each window-space center must move to share one vertical center.
-/// The shared center is the median, so the button AppKit left on a different
-/// row moves to the other two, and a row that already agrees is not shifted.
-pub(crate) fn traffic_center_deltas(centers: &[f64]) -> Vec<f64> {
-    if centers.len() < 2 || centers.iter().any(|center| !center.is_finite()) {
-        return vec![0.0; centers.len()];
-    }
-    let mut ordered: Vec<f64> = centers.to_vec();
-    ordered.sort_by(|left, right| left.partial_cmp(right).unwrap_or(std::cmp::Ordering::Equal));
-    let shared = ordered[ordered.len() / 2];
-    centers.iter().map(|center| shared - center).collect()
-}
-
-/// The three system buttons, in window coordinates, onto one center.
-/// A button outside the title-bar band is left where it is: fullscreen parks
-/// one there, and a fixed green-only offset would not survive the next layout.
-fn align_traffic_centers(window: &NSWindow) {
-    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
-        return;
-    }
-    let top = window.frame().size.height;
-    if !top.is_finite() || top < TOP {
-        return;
-    }
-    let band = f64::from(crate::tokens::CHROME_H) + 16.0;
-    let mut buttons = Vec::new();
-    for kind in [
-        NSWindowButton::CloseButton,
-        NSWindowButton::MiniaturizeButton,
-        NSWindowButton::ZoomButton,
-    ] {
-        let Some(button) = window.standardWindowButton(kind) else {
-            continue;
-        };
-        let frame = button_window_frame(&button);
-        if frame.size.height < 1.0 || frame.size.width < 1.0 {
-            continue;
-        }
-        let mid = frame.origin.y + frame.size.height / 2.0;
-        let from_top = top - mid;
-        if !from_top.is_finite() || !(-1.0..=band).contains(&from_top) {
-            continue;
-        }
-        buttons.push((button, mid));
-    }
-    if buttons.len() < 2 {
-        return;
-    }
-    let deltas = traffic_center_deltas(&buttons.iter().map(|(_, mid)| *mid).collect::<Vec<_>>());
-    for ((button, _), delta) in buttons.iter().zip(deltas) {
-        if !delta.is_finite() || delta.abs() <= 0.5 {
-            continue;
-        }
-        let view = view_of(button);
-        let Some(parent) = (unsafe { view.superview() }) else {
-            continue;
-        };
-        let frame = button_window_frame(button);
-        let shifted = NSPoint::new(frame.origin.x, frame.origin.y + delta);
-        let local: NSPoint = unsafe {
-            msg_send![
-                &*parent,
-                convertPoint: shifted,
-                fromView: std::ptr::null::<NSView>()
-            ]
-        };
-        button.setFrameOrigin(local);
-    }
-}
-
-thread_local! {
-    static LIGHT_HOME: RefCell<Vec<(Retained<NSButton>, Retained<NSView>, NSRect)>> =
-        const { RefCell::new(Vec::new()) };
-}
-
-fn view_of(button: &NSButton) -> &NSView {
-    let view: &NSView = unsafe { &*std::ptr::from_ref(button).cast::<NSView>() };
-    view
-}
-
-fn place_fullscreen_lights(window: &NSWindow, alpha: f64) {
-    let Some(content) = window.contentView() else {
-        return;
-    };
-    let height = content.frame().size.height;
-    for (index, kind) in [
-        NSWindowButton::CloseButton,
-        NSWindowButton::MiniaturizeButton,
-        NSWindowButton::ZoomButton,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let Some(button) = window.standardWindowButton(kind) else {
-            continue;
-        };
-        let view = view_of(&button);
-        if alpha < 0.02 {
-            unsafe {
-                let _: () = msg_send![&*button, setAlphaValue: 0.0_f64];
-                let _: () = msg_send![&*button, setHidden: true];
-            }
-            continue;
-        }
-        LIGHT_HOME.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            let known = slot
-                .iter()
-                .any(|(saved, _, _)| std::ptr::eq(saved.as_ref(), &*button));
-            if !known {
-                if let Some(parent) = unsafe { view.superview() } {
-                    if !std::ptr::eq::<NSView>(&*parent, &*content) {
-                        // The frame is in the title-bar view. Reparenting
-                        // keeps it, so the exit path has to put this back.
-                        slot.push((button.clone(), parent, view.frame()));
-                    }
-                }
-            }
-        });
-        content.addSubview(view);
-        let x = 9.0 + index as f64 * 22.0;
-        let button_h = 14.0;
-        let y = height - (f64::from(crate::tokens::chrome_center()) + button_h / 2.0);
-        view.setFrame(NSRect::new(NSPoint::new(x, y), NSSize::new(14.0, 14.0)));
-        unsafe {
-            let _: () = msg_send![&*button, setHidden: false];
-            let _: () = msg_send![&*button, setAlphaValue: alpha];
-            let _: () = msg_send![&*button, setEnabled: true];
-        }
-    }
-}
-
-fn restore_fullscreen_lights() {
-    LIGHT_HOME.with(|slot| {
-        for (button, parent, frame) in slot.borrow_mut().drain(..) {
-            let view = view_of(&button);
-            parent.addSubview(view);
-            view.setFrame(frame);
-        }
-    });
 }
 
 /// A full-size content view fills the window frame. A child that kept the
@@ -1122,7 +970,7 @@ fn unix_ms() -> u64 {
 
 fn button_alpha(window: &NSWindow) -> Option<f64> {
     let button = window.standardWindowButton(NSWindowButton::CloseButton)?;
-    let alpha: f64 = unsafe { msg_send![&*button, alphaValue] };
+    let alpha = light_opacity(&button);
     alpha.is_finite().then_some(alpha)
 }
 
@@ -1451,37 +1299,32 @@ fn apply_frame(window: &NSWindow, screen: &NSScreen, frame: &Frame, animate: boo
 }
 
 mod fade;
-use fade::{hover_target, near_top, reading_chrome_alpha};
+use fade::{hover_target, near_top, reading_chrome_alpha, sync_contents_background};
 
 fn approach(current: f64, target: f64) -> f64 {
     let delta = (target - current).clamp(-0.25, 0.25);
     (current + delta).clamp(0.0, 1.0)
 }
 
+// Setting alpha on a standard button makes AppKit lay out the entire
+// title bar at its default height and inset. Fade their shared title view
+// instead, leaving NSH in charge of the frames and AppKit of enabled state.
 fn paint_lights(window: &NSWindow, alpha: f64) {
-    for button in [
-        NSWindowButton::CloseButton,
-        NSWindowButton::MiniaturizeButton,
-        NSWindowButton::ZoomButton,
-    ] {
-        let Some(button) = window.standardWindowButton(button) else {
-            continue;
-        };
-        // Fade with alpha while the lights are showing. Hide them only once
-        // they are gone, so a capture does not keep the colored discs, and
-        // hide them after the contents item has already taken its slot.
-        unsafe {
-            if alpha < 0.02 {
-                let _: () = msg_send![&*button, setAlphaValue: 0.0_f64];
-                let _: () = msg_send![&*button, setHidden: true];
-                let _: () = msg_send![&*button, setEnabled: false];
-            } else {
-                let _: () = msg_send![&*button, setHidden: false];
-                let _: () = msg_send![&*button, setAlphaValue: alpha];
-                let _: () = msg_send![&*button, setEnabled: true];
-            }
-        }
+    let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else {
+        return;
+    };
+    let Some(row) = (unsafe { close.superview() }) else {
+        return;
+    };
+    let opacity = if alpha < 0.02 { 0. } else { alpha };
+    if row.alphaValue() != opacity {
+        row.setAlphaValue(opacity);
     }
+}
+
+fn light_opacity(button: &NSButton) -> f64 {
+    let row = unsafe { button.superview() };
+    button.alphaValue() * row.map_or(1., |view| view.alphaValue())
 }
 
 fn place_title(window: &NSWindow, rt: &Runtime, alpha: f64) {
@@ -1491,9 +1334,7 @@ fn place_title(window: &NSWindow, rt: &Runtime, alpha: f64) {
     if !shown.is_empty() && !rt.product.get() {
         window.setTitle(&NSString::from_str(&shown));
     }
-    // The toolbar field is created only after the contents icon exists. The
-    // hover label does not wait for that, and a hidden title bar does not
-    // draw the toolbar item anyway.
+    // The hover title can be visible before there is a toolbar field.
     place_hover_title(window, rt, &shown, alpha);
     let Some(field) = rt.field.borrow().clone() else {
         return;
@@ -1513,44 +1354,33 @@ fn place_title(window: &NSWindow, rt: &Runtime, alpha: f64) {
     }
 }
 
-/// The contents control in window coordinates. Its leading edge is 26pt past
-/// the zoom button, and it shares that button's vertical center.
-pub(crate) fn contents_button_frame(
-    zoom_x: f64,
-    zoom_y: f64,
-    zoom_w: f64,
-    zoom_h: f64,
-    icon: f64,
-) -> (f64, f64, f64, f64) {
-    let x = zoom_x + zoom_w + 26.0;
-    let y = zoom_y + (zoom_h - icon) / 2.0;
-    (x, y, icon, icon)
+/// Both halves of the reader capsule share a stable origin, even when
+/// AppKit repositions its standard buttons during a fade or screen capture.
+fn contents_button_frame(fullscreen: bool, paired: bool, top: f64) -> (f64, f64, f64, f64) {
+    let cell = f64::from(crate::tokens::READER_CELL);
+    let height = f64::from(crate::tokens::SEG_BTN_H + 2. * crate::tokens::SEG_PAD);
+    let x = crate::tokens::leading_edge(fullscreen) + if paired { cell } else { 0. };
+    (
+        x,
+        top - (TOP + height) / 2.,
+        if paired { cell } else { height },
+        height,
+    )
 }
 
 fn retire_contents_plate(window: &NSWindow, rt: &Runtime) {
     if let Some(button) = rt.contents_button.borrow().clone() {
         button.setHidden(true);
     }
-    crate::material::sync_anchor_plate(
-        window,
-        CONTENTS_ID,
-        "slowpage.plate.contents",
-        crate::material::Slot::Contents,
-    );
+    crate::material::dismiss_plate(window, "slowpage.plate.contents");
 }
 
-/// The contents control in the content view. This is the frame
-/// `place_contents_button` installs. It is the zoom button plus 26 points.
-pub(crate) fn contents_control_frame(window: &NSWindow, icon: f64) -> Option<NSRect> {
+pub(crate) fn contents_control_frame(window: &NSWindow) -> Option<NSRect> {
     let content = window.contentView()?;
-    let zoom = window.standardWindowButton(NSWindowButton::ZoomButton)?;
-    let zoom_frame = button_window_frame(&zoom);
     let (x, y, width, height) = contents_button_frame(
-        zoom_frame.origin.x,
-        zoom_frame.origin.y,
-        zoom_frame.size.width,
-        zoom_frame.size.height,
-        icon,
+        window.styleMask().contains(NSWindowStyleMask::FullScreen),
+        shell_on(),
+        window.frame().size.height,
     );
     let host = content_window_frame(&content);
     let local_x = x - host.origin.x;
@@ -1582,7 +1412,8 @@ fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
         let created = unsafe { NSButton::buttonWithImage_target_action(&image, None, None, mtm) };
         created.setBordered(false);
         created.setImageScaling(NSImageScaling::ScaleNone);
-        let label = NSString::from_str("Contents");
+        let label = NSString::from_str("目录");
+        created.setToolTip(Some(&label));
         unsafe {
             let _: () = msg_send![&*created, setAccessibilityLabel: &*label];
         }
@@ -1592,7 +1423,7 @@ fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
         created
     };
     button.setImage(Some(&image));
-    let Some(frame) = contents_control_frame(window, image.size().width.max(18.0)) else {
+    let Some(frame) = contents_control_frame(window) else {
         return;
     };
     let _ = mtm;
@@ -1600,13 +1431,10 @@ fn place_contents_button(window: &NSWindow, rt: &Runtime, alpha: f64) {
     button.setAlphaValue(alpha);
     button.setHidden(alpha < 0.02);
     button.setEnabled(alpha >= 0.9);
-    content.addSubview(&button);
-    crate::material::sync_anchor_plate(
-        window,
-        CONTENTS_ID,
-        "slowpage.plate.contents",
-        crate::material::Slot::Contents,
-    );
+    if unsafe { button.superview() }.is_none() {
+        content.addSubview(&button);
+    }
+    sync_contents_background(window);
 }
 
 pub fn bind_contents(rt: &Runtime, target: &AnyObject) {
@@ -2056,8 +1884,8 @@ fn light_box(window: &NSWindow, kind: NSWindowButton, window_h: f64) -> crate::t
             shown: false,
         };
     };
-    let hidden: bool = unsafe { msg_send![&*button, isHidden] };
-    let alpha: f64 = unsafe { msg_send![&*button, alphaValue] };
+    let hidden = button.isHiddenOrHasHiddenAncestor();
+    let alpha = light_opacity(&button);
     let rect = button_window_frame(&button);
     let y = window_h - (rect.origin.y + rect.size.height);
     crate::tokens::LightBox {
@@ -2398,15 +2226,16 @@ mod tests {
     }
 
     #[test]
-    fn the_contents_control_sits_26pt_past_the_zoom_button() {
-        let (x, y, width, height) = contents_button_frame(40.0, 800.0, 14.0, 16.0, 18.0);
-        close(x, 80.0);
-        close(y, 799.0);
-        close(width, 18.0);
-        close(height, 18.0);
-        let zoom_mid = 800.0 + 8.0;
-        let icon_mid = y + height / 2.0;
-        close(icon_mid, zoom_mid);
+    fn contents_and_back_share_a_row_with_or_without_lights() {
+        for (full, edge) in [(false, 94.), (true, 16.)] {
+            for paired in [false, true] {
+                let (x, y, w, h) = contents_button_frame(full, paired, 800.);
+                close(x, edge + if paired { 35. } else { 0. });
+                close(y + h / 2., 776.);
+                close(h, 32.);
+                close(w, if paired { 35. } else { 32. });
+            }
+        }
     }
 
     #[test]
@@ -2438,22 +2267,6 @@ mod tests {
         close(page_mid, area_mid);
         assert!(content_page_x(1100.0, 400.0, 0.0).is_none());
         assert!(content_page_x(200.0, 180.0, 98.0).is_none());
-    }
-
-    #[test]
-    fn the_high_button_joins_the_other_two_centers() {
-        // Window y grows upward. The zoom button in the reader shot sits
-        // about 8pt closer to the top, so its center is 8pt greater.
-        let deltas = traffic_center_deltas(&[806.0, 806.0, 814.0]);
-        assert!(deltas[0].abs() <= 0.5);
-        assert!(deltas[1].abs() <= 0.5);
-        close(deltas[2], -8.0);
-        let agreed = traffic_center_deltas(&[806.0, 806.0, 806.2]);
-        assert!(agreed.iter().all(|delta| delta.abs() <= 0.5));
-        assert!(
-            traffic_center_deltas(&[806.0]).is_empty()
-                || traffic_center_deltas(&[806.0]) == vec![0.0]
-        );
     }
 
     #[test]

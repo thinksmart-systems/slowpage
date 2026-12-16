@@ -17,7 +17,7 @@ harness = false
 alan-ap = { git = "https://github.com/thinksmart-systems/alan.git", rev = "49327adec9757009b652f38cc822b03fed44ba18" }
 alan-app-sdk = { git = "https://github.com/thinksmart-systems/alan.git", rev = "49327adec9757009b652f38cc822b03fed44ba18" }
 async-trait = "0.1"
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync", "macros"] }
 spike-report = { path = "../../spikes/report" }
 spike-pdf = { path = "../../spikes/pdf" }
 spike-epub = { path = "../../spikes/epub" }

@@ -15,6 +15,7 @@ path = "src/bin/library-fixture.rs"
 required-features = ["fixture"]
 
 [dependencies]
+imagesize = "0.15"
 png = "0.18"
 rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 serde = { version = "1", features = ["derive"] }

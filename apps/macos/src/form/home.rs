@@ -11,16 +11,16 @@ pub(crate) struct Home {
     visited: Signal<bool>,
     pub focus_search: Signal<bool>,
     arrival: Signal<(u64, String)>,
-    pending: Signal<bool>,
+    pub(super) dismissed: Signal<bool>,
 }
 
-pub(crate) fn install(arrival: Signal<(u64, String)>, pending: Signal<bool>, form: Signal<Form>) {
+pub(crate) fn install(arrival: Signal<(u64, String)>, dismissed: Signal<bool>, form: Signal<Form>) {
     provide_context(Home {
+        dismissed,
         form,
         visited: signal(false),
         focus_search: signal(false),
         arrival,
-        pending,
         shown: signal(std::env::var("SUPERREADER_FORM_FIXTURE").as_deref() != Ok("1")),
         pick: signal(String::new()),
     });
@@ -75,6 +75,8 @@ pub(super) fn button(title: &'static str, primary: bool, press: impl Fn() + 'sta
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(title)
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
         .hover(move |s| {
             if primary {
                 s.opacity(0.72)
@@ -83,6 +85,8 @@ pub(super) fn button(title: &'static str, primary: bool, press: impl Fn() + 'sta
             }
         })
         .active(|s| s.opacity(0.55))
+        .transition_colors()
+        .duration(masthead::feedback_ms())
         .on_press(press);
     if primary {
         if let Some(path) = crate::icons::glyph_ink("arrow-up", "FFFFFF") {
@@ -108,16 +112,21 @@ pub(super) fn button(title: &'static str, primary: bool, press: impl Fn() + 'sta
 }
 
 impl Home {
-    fn browse(self, stocked: bool, search: bool) {
+    pub(super) fn browse(self, stocked: bool, search: bool) {
         batch(|| {
             if search || (stocked && !self.visited.get_untracked()) {
                 self.form.set(Form::Full {
-                    sidebar: Presence::Hidden,
                     chat: Presence::Hidden,
                 });
             }
+            if let Some(browse) = use_context::<gallery::Browse>() {
+                browse.tools.set(false);
+            }
             self.focus_search.set(search);
-            self.visited.set(true);
+            // Source setup must not consume the first visit to a stocked collection.
+            if stocked {
+                self.visited.set(true);
+            }
             self.shown.set(false);
         });
     }
@@ -139,31 +148,24 @@ fn header(
         .flex_row()
         .items_center()
         .pt(px(chrome.top.max(0.)))
-        .pl(px(layout.toggle_x + 12.))
-        .pr(px(14.));
+        .window_drag(true)
+        .pl(px(layout.toggle_x))
+        .pr(px(library::TRAILING));
     if stocked && (w - masthead::WIDTH) * 0.5 > layout.toggle_x + 138. {
         bar = bar.child(masthead::brand(19.));
     }
     bar = bar.child(view().flex_1());
     if let Some(path) = source {
-        bar = bar
-            .child(
-                view()
-                    .size(px(32.))
-                    .rounded(px(16.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .accessible(true)
-                    .role(AccessibilityRole::Button)
-                    .label("搜索书库")
-                    .tooltip(text("搜索书库"))
-                    .hover(|s| s.bg(wash(0.06)))
-                    .active(|s| s.opacity(0.6))
-                    .on_press(move || home.browse(true, true))
-                    .child(glyph_box("search", false, 17., Some("121211"))),
-            )
-            .child(next::entry(path));
+        bar = bar.child(
+            masthead::pill("slowpage.anchor.tools")
+                .child(library::tool(
+                    "搜索书库",
+                    false,
+                    glyph_box("search", false, 17., None),
+                    move || home.browse(true, true),
+                ))
+                .child(next::entry(path)),
+        );
     }
     bar.child(masthead::switcher(
         w * 0.5,
@@ -174,13 +176,145 @@ fn header(
     .into_element()
 }
 
+fn open_arrow(home: Home) -> AnyElement {
+    const WIDTH: f32 = 144.;
+    const HEIGHT: f32 = 46.;
+    const DIAMETER: f32 = 36.;
+    const EDGE: f32 = (HEIGHT - DIAMETER) / 2.;
+    const SLIDE_MS: u64 = 240;
+
+    let over = signal(false);
+    let moving = signal(false);
+    let reduced = crate::material::reduce_motion();
+    let track = view()
+        .absolute()
+        .inset(px(0.))
+        .rounded(px(HEIGHT / 2.))
+        .pointer_events(PointerEvents::None)
+        .opacity(move || {
+            if over.get() || moving.get() {
+                1_f32
+            } else {
+                0.
+            }
+        })
+        .transition_opacity()
+        .duration(if reduced { 0. } else { 140. })
+        .ease_out();
+    let track = if crate::material::glass_runtime() && !crate::material::reduce_transparency() {
+        track.glass_effect(crate::material::glass()).bg(wash(0.035))
+    } else {
+        track.bg(rgb(0xe8e8e8).to_hsla())
+    };
+    let knob = view()
+        .absolute()
+        .left(px(EDGE))
+        .top(px(EDGE))
+        .size(px(DIAMETER))
+        .rounded(px(DIAMETER / 2.))
+        .bg(ink())
+        .flex()
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::None)
+        .translate_x(move || {
+            DefiniteLength::from(px(if moving.get() && !reduced {
+                WIDTH - HEIGHT
+            } else {
+                0.
+            }))
+        })
+        .transition_transform()
+        .duration(if reduced { 0. } else { SLIDE_MS as f32 })
+        .ease_in_out()
+        .child(view().size(px(19.)).rotate(deg(90.)).child(glyph_box(
+            "arrow-up",
+            false,
+            19.,
+            Some("FFFFFF"),
+        )));
+    let title = view()
+        .absolute()
+        .left(px(EDGE + DIAMETER + 12.))
+        .top(px(0.))
+        .h(px(HEIGHT))
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .pointer_events(PointerEvents::None)
+        .opacity(move || if moving.get() && !reduced { 0_f32 } else { 1. })
+        .transition_opacity()
+        .duration(if reduced { 0. } else { 75. })
+        .child(
+            text("打开一本书")
+                .text_size(px(16.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(ink()),
+        );
+
+    // Only the knob travels. Keep the hit area and dialog owner stable until dismissal.
+    view()
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
+        .rounded(px(HEIGHT / 2.))
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label("打开一本书")
+        .focusable(true)
+        .focus_visible(masthead::focus_ring)
+        .active(|s| s.bg(wash(0.065)))
+        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| over.set(false))
+        .on_press(move || {
+            if moving.get_untracked() {
+                return;
+            }
+            moving.set(true);
+            spawn(async move {
+                if !reduced {
+                    timer(std::time::Duration::from_millis(SLIDE_MS + 20)).await;
+                }
+                if moving.try_get() == Some(true) && home.shown.try_get() == Some(true) {
+                    crate::pick_book(home.arrival).await;
+                }
+                moving.try_set(false);
+            });
+        })
+        .child(track)
+        .child(title)
+        .child(knob)
+        .into_element()
+}
+
+fn import_corner(
+    chrome: crate::tokens::ChromeIn,
+    peer: impl Fn(Peer) + Clone + 'static,
+) -> AnyElement {
+    let mut corner = view()
+        .absolute()
+        .right(px(14.))
+        .top(px(crate::tokens::chrome_row(chrome).toggle_y - 1.))
+        .flex()
+        .flex_col()
+        .items_end()
+        .gap(px(8.));
+    if crate::sources::importing() {
+        return corner.into_element();
+    }
+    corner = corner.child(button("从 Apple Books 导入", false, move || {
+        peer(Peer::AppleBooks)
+    }));
+    corner.into_element()
+}
+
 fn first_visit(
     size: Window,
     chrome: crate::tokens::ChromeIn,
     library: &LibraryIn,
     home: Home,
     open: impl Fn(String, CoverFrom) + Clone + 'static,
-    peer: impl Fn(Peer) + 'static,
+    peer: impl Fn(Peer) + Clone + 'static,
 ) -> AnyElement {
     let small = size.height < 680.0 || size.width < 700.0;
 
@@ -212,24 +346,9 @@ fn first_visit(
         }
     });
     if books.is_empty() {
-        body = body.child(masthead::brand(if small { 42. } else { 62. }));
-        if home.pending.get() {
-            body = body.child(label("正在整理书籍…".into(), 14.0, false));
-        } else {
-            body = body.child(
-                view()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(14.0))
-                    .child(button("打开一本书", true, move || {
-                        crate::choose_book(home.arrival)
-                    }))
-                    .child(button("从 Apple Books 导入", false, move || {
-                        peer(Peer::AppleBooks)
-                    })),
-            );
-        }
+        body = body
+            .child(masthead::brand(if small { 42. } else { 62. }))
+            .child(open_arrow(home));
     } else {
         let cover = if small { 94.0 } else { 132.0 };
         let mut row = view()
@@ -245,8 +364,10 @@ fn first_visit(
             } else {
                 book.position.clone()
             };
+            let title = gallery::Title::new();
             row = row.child(
-                view()
+                title
+                    .bind(view())
                     .w(px((width / 3.0 - 24.0).max(100.0)))
                     .flex()
                     .flex_col()
@@ -255,10 +376,21 @@ fn first_visit(
                     .accessible(true)
                     .role(AccessibilityRole::Button)
                     .label(book.title.clone())
-                    .hover(|style| style.opacity(0.8))
+                    .focusable(true)
+                    .focus_visible(masthead::focus_ring)
+                    .hover(|style| style.opacity(0.88))
+                    .transition_opacity()
+                    .duration(masthead::feedback_ms())
                     .active(|style| style.opacity(0.65))
                     .on_press(move || press(path.clone(), CoverFrom::Home))
-                    .child(cover_art(book, cover, cover * 1.5))
+                    .child(
+                        view()
+                            .h(px(cover * 1.5))
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .child(cover_art(book, cover, cover * 1.5)),
+                    )
                     .child(
                         view()
                             .w_full()
@@ -266,7 +398,12 @@ fn first_visit(
                             .flex_col()
                             .items_center()
                             .gap(px(4.0))
-                            .child(label(book.title.clone(), 14.0, true))
+                            .child(title.show(
+                                &book.title,
+                                14.,
+                                crate::tokens::NAME_WEIGHT,
+                                label(book.title.clone(), 14.0, true),
+                            ))
                             .child(label(detail, 12.0, false)),
                     ),
             );
@@ -277,10 +414,8 @@ fn first_visit(
                 crate::choose_book(home.arrival)
             }));
     }
-    if let Some(message) = &library.notice {
-        body = body.child(label(message.clone(), 13.0, false));
-    }
-    view()
+    let empty = source.is_none();
+    let mut screen = view()
         .absolute()
         .inset(px(0.))
         .bg(rgb(0xffffff).to_hsla())
@@ -294,10 +429,20 @@ fn first_visit(
                 .flex()
                 .items_center()
                 .justify_center()
-                .pb(px(40.))
+                .pb(px(if small && crate::sources::importing() {
+                    0.
+                } else {
+                    40.
+                }))
                 .child(body),
-        )
-        .into_element()
+        );
+    if empty {
+        screen = screen.child(import_corner(chrome, peer.clone()));
+    }
+    if let Some(panel) = library::import_feedback(library, home, empty && !library.empty, peer) {
+        screen = screen.child(panel);
+    }
+    screen.into_element()
 }
 
 // Only reflow a short excerpt when complete clauses will fit comfortably.
@@ -444,7 +589,7 @@ pub(super) fn screen(
     saved: &[Passage],
     home: Home,
     open: impl Fn(String, CoverFrom) + Clone + 'static,
-    peer: impl Fn(Peer) + 'static,
+    peer: impl Fn(Peer) + Clone + 'static,
 ) -> Option<AnyElement> {
     if library.selected != SelectId::AllBooks || !home.shown.get() {
         return None;
@@ -678,33 +823,38 @@ pub(super) fn screen(
             } else {
                 52.
             };
+            let title = gallery::Title::new();
             let mut meta = view()
                 .min_w(px(0.))
                 .flex_1()
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(label(
-                    other.title.clone(),
+                .child(title.show(
+                    &other.title,
                     if compact { 14. } else { 17. },
-                    true,
+                    crate::tokens::NAME_WEIGHT,
+                    label(other.title.clone(), if compact { 14. } else { 17. }, true),
                 ));
             if !other.author.is_empty() {
                 meta = meta.child(label(other.author.clone(), 13., false));
             }
-            let alternative = view()
+            let alternative = title
+                .bind(view())
                 .w(px(measure * 0.5))
-                .tooltip(
-                    text(other.title.clone())
-                        .text_size(px(13.))
-                        .text_color(ink()),
-                )
+                .accessible(true)
+                .label(other.title.clone())
+                .role(AccessibilityRole::Button)
                 .h(px(cover * 1.5 + 6.))
                 .pr(px(14.))
                 .flex()
                 .flex_row()
                 .gap(px(if short { 8. } else { 14. }))
-                .hover(|s| s.opacity(0.72))
+                .focusable(true)
+                .focus_visible(masthead::focus_ring)
+                .hover(|s| s.opacity(0.78))
+                .transition_opacity()
+                .duration(masthead::feedback_ms())
                 .active(|s| s.opacity(0.55))
                 .child(label(format!("{:02}", i + 1), 12., false))
                 .child(cover_art(other, cover, cover * 1.5))
@@ -726,6 +876,9 @@ pub(super) fn screen(
                 .pl(px(pad))
                 .child(parts.bind_group_with_test_id(rail)),
         );
+    }
+    if let Some(panel) = library::import_feedback(library, home, false, peer) {
+        root = root.child(panel);
     }
     Some(fade_layer(
         crate::shelf_pass::shelf_veil() as f32,

@@ -148,7 +148,13 @@ impl SourceCache {
             return None;
         }
         let files = self.files(&saved.books)?;
-        let fresh = self.before.as_ref() == Some(&saved.revision) && files == saved.files;
+        let untracked_local = saved
+            .books
+            .iter()
+            .any(|b| matches!(b.availability, crate::Availability::Unreadable(_)));
+        let fresh = !untracked_local
+            && self.before.as_ref() == Some(&saved.revision)
+            && files == saved.files;
         for book in &mut saved.books {
             if book.is_cloud() && book.cover.is_none() {
                 book.cover = crate::cover::cloud_cover(&self.scope, &book.id);

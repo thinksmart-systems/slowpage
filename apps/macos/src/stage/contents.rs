@@ -74,7 +74,7 @@ impl State {
                 .map(|(i, m)| Row {
                     title: m.title.trim_start().into(),
                     depth: (m.title.len() - m.title.trim_start().len()) / 2,
-                    enabled: m.page > 0 && m.page as usize <= pdf.sizes.len(),
+                    enabled: m.page > 0 && m.page as usize <= pdf.doc.page_count(),
                     current: current == Some(i),
                 })
                 .collect();

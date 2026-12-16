@@ -247,7 +247,15 @@ impl Session {
 
     /// Only a committed page turn at a chapter boundary may leave the current document.
     pub fn neighbor(&self, delta: i32) -> Option<usize> {
-        if delta == 0 || self.page != turned_page(self.page, self.page_count(), delta) {
+        if delta == 0 {
+            return None;
+        }
+        let at_edge = if self.scrolling() {
+            self.at_scroll_edge(delta)
+        } else {
+            self.page == turned_page(self.page, self.page_count(), delta)
+        };
+        if !at_edge {
             return None;
         }
         let current = self.spine.iter().position(|item| item == &self.href)?;

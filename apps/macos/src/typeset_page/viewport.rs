@@ -75,6 +75,15 @@ impl Session {
     pub fn scrolling(&self) -> bool {
         self.flow.is_some_and(|f| f.scroll)
     }
+    pub(super) fn at_scroll_edge(&self, delta: i32) -> bool {
+        if delta > 0 {
+            self.stream.offset >= self.stream.end - 0.5
+        } else if delta < 0 {
+            self.stream.offset <= 0.5
+        } else {
+            false
+        }
+    }
     pub fn columns(&self) -> u32 {
         self.flow.map_or(1, |f| f.columns)
     }

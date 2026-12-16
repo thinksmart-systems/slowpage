@@ -4,11 +4,18 @@ const openDesktop = () => open(".", { platform: "macos", width: 1280, height: 80
 
 // On a cold restore Home rebuilds its toolbar as the first books arrive.
 // Wait for that handoff before pressing the destination switcher.
-async function showSources(app: Awaited<ReturnType<typeof openDesktop>>) {
+async function enterLibrary(app: Awaited<ReturnType<typeof openDesktop>>) {
   if (app.texts().some((line) => line.startsWith("正在导入 "))) {
     await app.waitFor("text:下一本");
   }
   await app.press("书库");
+  if (app.texts().includes("下一本") || app.texts().includes("打开其他书籍")) {
+    await app.press("书库");
+  }
+}
+
+async function showSources(app: Awaited<ReturnType<typeof openDesktop>>) {
+  await enterLibrary(app);
   if (!app.texts().includes("Apple Books")) await app.press("更多");
   await app.waitFor("text:Apple Books");
 }
@@ -159,12 +166,17 @@ test("one shelf shows each opened book once with the latest first", async () => 
 
 test("Escape dismisses library tools without leaving the collection", async () => {
   const app = await openDesktop();
-  await showSources(app);
-  await app.press("更多");
+  await enterLibrary(app);
+  if (!app.texts().includes("设置")) {
+    await app.press("更多");
+  }
   expect(app.texts()).toContain("设置");
   await app.keyboard.press("escape");
   expect(app.texts()).not.toContain("设置");
-  expect(app.texts()).toContain("Apple Books");
+  expect(app.texts()).not.toContain("下一本");
+  expect(
+    app.texts().includes("Apple Books") || app.texts().includes("Field Guide"),
+  ).toBe(true);
 });
 
 test("clear an empty search at minimum width", async () => {

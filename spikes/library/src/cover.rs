@@ -19,6 +19,15 @@ pub(crate) fn cached_cover(book: &Path, support: &Path, id: &BookId) -> Option<C
     let covers = support.join("covers");
     let name = id.0.replace(':', "_");
     let book_mtime = std::fs::metadata(book).ok().and_then(|m| m.modified().ok());
+    let sibling_mtime = sibling(book)
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok());
+    let latest_source = match (book_mtime, sibling_mtime) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
     for ext in ["png", "jpg", "img"] {
         let candidate = covers.join(format!("{name}.{ext}"));
         let Ok(meta) = std::fs::metadata(&candidate) else {
@@ -27,8 +36,8 @@ pub(crate) fn cached_cover(book: &Path, support: &Path, id: &BookId) -> Option<C
         if !meta.is_file() || meta.len() == 0 {
             continue;
         }
-        if let (Some(bm), Ok(cm)) = (book_mtime, meta.modified()) {
-            if cm < bm {
+        if let (Some(src_mtime), Ok(cm)) = (latest_source, meta.modified()) {
+            if cm < src_mtime {
                 continue;
             }
         }

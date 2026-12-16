@@ -22,13 +22,17 @@ pub const MODES: [(Mode, &str); 3] = [
 #[serde(default)]
 pub struct Preferences {
     pub mode: Mode,
-    pub size: u8,
+    /// None follows the page. Older settings with a numeric size stay manual.
+    pub size: Option<u8>,
 }
+pub const MIN_SIZE: u8 = 15;
+pub const MAX_SIZE: u8 = 28;
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             mode: Mode::Auto,
-            size: 19,
+            size: None,
         }
     }
 }
@@ -38,7 +42,7 @@ impl Preferences {
             .reading_layout
             .and_then(|v| serde_json::from_value::<Self>(v).ok())
             .unwrap_or_default();
-        p.size = p.size.clamp(15, 28);
+        p.size = p.size.map(|n| n.clamp(MIN_SIZE, MAX_SIZE));
         p
     }
     fn save(self, path: &Path) -> Result<(), String> {
@@ -50,6 +54,8 @@ impl Preferences {
 #[derive(Clone, Copy)]
 pub struct Controls {
     pub prefs: Signal<Preferences>,
+    pub draft: Signal<Option<u8>>,
+    pub effective: Signal<u8>,
     pub open: Signal<bool>,
     pub available: Signal<bool>,
     pub chapter: Signal<String>,
@@ -62,6 +68,8 @@ impl Controls {
     pub fn install(bold: Signal<bool>) -> Self {
         let c = Self {
             prefs: signal(Preferences::load(&crate::settings::path())),
+            draft: signal(None),
+            effective: signal(19),
             open: signal(false),
             available: signal(false),
             chapter: signal(String::new()),
@@ -73,21 +81,51 @@ impl Controls {
         provide_context(c);
         c
     }
+    pub fn preview(self, size: u8, stage: &ElementRef) {
+        let current = self
+            .draft
+            .get_untracked()
+            .or(self.prefs.get_untracked().size)
+            .unwrap_or_else(|| self.effective.get_untracked());
+        if !self.open.get_untracked() || current == size {
+            return;
+        }
+        self.draft.set(Some(size));
+        stage.command("preview-size", serde_json::json!(size));
+    }
+    pub fn dismiss(self, stage: &ElementRef) {
+        self.open.set(false);
+        if self.draft.get_untracked().is_some() {
+            self.draft.set(None);
+            stage.command(
+                "reading-layout",
+                serde_json::json!(self.prefs.get_untracked()),
+            );
+        }
+    }
     pub fn apply(self, next: Preferences, stage: &ElementRef) {
-        if next == self.prefs.get_untracked() {
+        let current = self.prefs.get_untracked();
+        let previewed = self.draft.get_untracked().is_some();
+        if !previewed && next == current {
             return;
         }
-        if let Err(err) = next.save(&crate::settings::path()) {
-            eprintln!("Could not store reading layout: {err}");
-            return;
+        self.draft.set(None);
+        if next != current {
+            match next.save(&crate::settings::path()) {
+                Ok(()) => self.prefs.set(next),
+                Err(err) => eprintln!("Could not store reading layout: {err}"),
+            }
         }
-        self.prefs.set(next);
-        stage.command("reading-layout", serde_json::json!(next));
+        stage.command(
+            "reading-layout",
+            serde_json::json!(self.prefs.get_untracked()),
+        );
     }
     pub fn receive(self, data: &serde_json::Value) {
         let visible = data["reading_fraction"].is_number();
         if self.available.get_untracked() != visible {
             self.available.set(visible);
+            self.draft.set(None);
             self.open.set(false);
         }
         let chapter = data["section_title"].as_str().unwrap_or_default();
@@ -95,6 +133,11 @@ impl Controls {
             self.chapter.set(chapter.into());
         }
         if visible {
+            if let Some(n) = data["reading_size"].as_u64() {
+                if self.effective.get_untracked() != n as u8 {
+                    self.effective.set(n as u8);
+                }
+            }
             let span = (
                 data["text_span"].as_f64().unwrap_or_default() as f32,
                 data["spread"].as_bool().unwrap_or(false),
@@ -120,9 +163,16 @@ impl Controls {
 fn layout_survives_reopen_alongside_history_and_bold() {
     let temp = tempfile::tempdir().unwrap();
     let file = temp.path().join("settings.json");
-    assert_eq!(Preferences::load(&file).mode, Mode::Auto);
+    assert_eq!(Preferences::load(&file), Preferences::default());
+    let legacy: Preferences = serde_json::from_str(r#"{"mode":"auto","size":19}"#).unwrap();
+    assert_eq!(legacy.size, Some(19));
+    Preferences::default().save(&file).unwrap();
+    assert_eq!(Preferences::load(&file).size, None);
     for (mode, _) in MODES {
-        let p = Preferences { mode, size: 23 };
+        let p = Preferences {
+            mode,
+            size: Some(23),
+        };
         p.save(&file).unwrap();
         crate::settings::store_bold(&file, true).unwrap();
         crate::settings::record_open(&file, "test.epub", 4, Some(17), 18).unwrap();

@@ -1154,11 +1154,7 @@ impl State {
                 };
                 self.publish();
             }
-            "reading-layout" => {
-                if let Ok(p) = serde_json::from_value(args.clone()) {
-                    self.change_layout(p);
-                }
-            }
+            "reading-layout" | "preview-size" => self.change_layout(name, args),
             "reading-seek" => {
                 if let Some(r) = args.as_f64() {
                     self.seek_fraction(r as f32);
@@ -3453,6 +3449,7 @@ impl State {
             .as_ref()
             .filter(|s| self.mode == Mode::Typeset && s.declared().is_none());
         let mut status = json!({
+            "reading_size":flow.and_then(|s| s.reading_size()),
             "section_title":flow.map(|s|s.chapter()),"text_span":flow.map(|s|s.text_span()),"spread":flow.is_some_and(|s|s.columns()==2),
             "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.map(|s|s.chapter_pages().0),"leaves":flow.map(|s|s.chapter_pages().1),
             "title": title,

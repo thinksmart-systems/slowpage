@@ -14,10 +14,17 @@ pub(crate) struct Geometry {
     pub size: f32,
 }
 impl Geometry {
+    pub(super) fn type_size(size: u8, english: bool) -> f32 {
+        f32::from(size) + if english { 2. } else { 0. }
+    }
     pub fn fit(width: f32, height: f32, prefs: Preferences, english: bool, fixed: bool) -> Self {
-        let size = prefs.size as f32 + if english { 2. } else { 0. };
         let scroll = !fixed && prefs.mode == Mode::Scroll;
-        let spread = !fixed && prefs.mode == Mode::Auto && width >= (size * 45. + 112.).max(820.);
+        // Pick the column count first so automatic size cannot oscillate at
+        // the spread boundary. A manual size keeps the existing fit rule.
+        let split = prefs.size.map_or(1160., |n| {
+            (Self::type_size(n, english) * 45. + 112.).max(820.)
+        });
+        let spread = !fixed && prefs.mode == Mode::Auto && width >= split;
         let gap = if spread {
             (width * 0.066).min(100.).round()
         } else {
@@ -33,11 +40,26 @@ impl Geometry {
         };
         let available = (width - (0.16 * width).min(124.) - gap) / columns as f32;
         // The compositor has a 4.5% inset on each side.
-        let measure = measure.min((available / size).floor().max(1.));
+        // Target 26–32 em per line and roughly 20 lines at 1.7 em.
+        // These are bounded reading defaults, not an estimate of visual acuity.
+        let base = prefs.size.unwrap_or_else(|| {
+            if fixed {
+                return 19;
+            }
+            let by_width = available / measure;
+            let by_height = height / (20. * 1.7);
+            by_width.min(by_height).round().clamp(17., 22.) as u8
+        });
+        let size = Self::type_size(base, english);
         let leaf = if fixed {
             width
+        } else if spread {
+            // Both edges of each leaf belong to the window grid. Limit very
+            // wide monitors to 26 em at the largest automatic CJK size.
+            available.min(572.) / 0.91
         } else {
-            (available.min(measure * size) / 0.91).min((width - gap) / columns as f32)
+            let ems = measure.min((available / size).floor().max(1.));
+            (available.min(ems * size) / 0.91).min(width)
         };
         let gap = (gap - leaf * 0.09).round().max(0.);
         Self {
@@ -386,14 +408,76 @@ impl Session {
 mod tests {
     use super::*;
     #[test]
+    fn auto_size_respects_height_and_column_measure_but_never_overrides_manual_size() {
+        let fit = |w, h, size, latin| {
+            Geometry::fit(
+                w,
+                h,
+                Preferences {
+                    size,
+                    ..Default::default()
+                },
+                latin,
+                false,
+            )
+        };
+        assert_eq!(fit(640., 740., None, false).size, 18.);
+        assert_eq!(fit(1280., 700., None, false).size, 21.);
+        assert_eq!(fit(1280., 520., None, false).size, 17.);
+        assert_eq!(fit(1680., 960., None, false).size, 22.);
+        for width in [578., 640., 900., 1160., 1280., 1680.] {
+            for latin in [false, true] {
+                let g = fit(width, 740., None, latin);
+                assert!((20.0..=32.).contains(&(g.width * 0.91 / g.size)));
+                assert_eq!(
+                    fit(width, 740., Some(23), latin).size,
+                    if latin { 25. } else { 23. }
+                );
+            }
+        }
+    }
+    #[test]
+    fn changing_type_never_moves_either_leaf_of_a_spread() {
+        for width in [1160., 1280., 1440., 2560.] {
+            for english in [false, true] {
+                let fit = |size| {
+                    Geometry::fit(
+                        width,
+                        740.,
+                        Preferences {
+                            size,
+                            ..Default::default()
+                        },
+                        english,
+                        false,
+                    )
+                };
+                let grid = fit(None);
+                assert_eq!(grid.columns, 2);
+                assert!(grid.span() <= width);
+                for n in crate::layout::MIN_SIZE..=crate::layout::MAX_SIZE {
+                    let g = fit(Some(n));
+                    if g.columns == 2 {
+                        assert_eq!(
+                            (g.width, g.gap, g.span()),
+                            (grid.width, grid.gap, grid.span())
+                        );
+                        assert!(g.width * 0.91 / g.size < 40.);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn auto_only_splits_when_both_columns_fit() {
         let mut p = Preferences::default();
         let geometry = |w, p| Geometry::fit(w, 740., p, false, false);
         assert_eq!(geometry(640., p).columns, 1);
         assert_eq!(geometry(1360., p).columns, 2);
-        assert_eq!(geometry(640., p).size, geometry(1360., p).size);
+        assert!(geometry(640., p).size < geometry(1360., p).size);
         assert_eq!(Geometry::fit(1360., 740., p, false, true).columns, 1);
-        p.size = 28;
+        p.size = Some(28);
         assert_eq!(geometry(1280., p).columns, 1);
         p.mode = Mode::Single;
         assert_eq!(geometry(2000., p).columns, 1);

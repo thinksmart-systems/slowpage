@@ -56,6 +56,9 @@ impl State {
             device.size.width.abs().round().max(1.) as u32,
             device.size.height.abs().round().max(1.) as u32,
         ));
+        if session.composing() {
+            schedule_chrome_pump(view, 0.008);
+        }
         let page = session.page();
         match paint {
             TypesetPaint::Rest => self.paint_viewport(ctx, frame, page, 0., true),

@@ -370,7 +370,7 @@ fn ShellRoot() -> impl IntoElement {
             move |_| {
                 form::clear_find_escape();
                 if controls.open.get_untracked() {
-                    controls.open.set(false);
+                    controls.dismiss(&stage);
                     form::hold_find_escape();
                     return;
                 }
@@ -1146,12 +1146,7 @@ fn ShellRoot() -> impl IntoElement {
                     .bind_opacity(&body_opacity)
                     .child(dynamic(move || {
                         layout();
-                        let _ = (
-                            controls.available.get(),
-                            controls.open.get(),
-                            controls.prefs.get(),
-                            controls.bold.get(),
-                        );
+                        let _ = (controls.available.get(), controls.open.get());
                         let _ = (
                             shell_form.get(),
                             shell_window.get(),
@@ -1186,6 +1181,9 @@ fn ShellRoot() -> impl IntoElement {
                     }))
             }
         }))
+        .child(form::floating::appearance::overlay(
+            controls, stage, body_on,
+        ))
         .child(when(move || show_text.get(), {
             let html = html.clone();
             move || {

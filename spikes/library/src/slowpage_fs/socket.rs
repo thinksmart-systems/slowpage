@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
 
 use super::server::SlowpageFs;
 use super::wire::{
@@ -79,7 +78,6 @@ impl SlowpageApListener {
 
     /// Spawns a background accept loop thread and returns a lifecycle-bound handle.
     pub fn spawn(self) -> io::Result<SlowpageApServerHandle> {
-        self.listener.set_nonblocking(true)?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
         let connections: Arc<Mutex<Vec<ActiveConn>>> = Arc::new(Mutex::new(Vec::new()));
@@ -121,9 +119,7 @@ impl SlowpageApListener {
                                 let _ = shutdown_handle.shutdown(Shutdown::Both);
                             }
                         }
-                        Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(10));
-                        }
+                        Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
                     }
                 }

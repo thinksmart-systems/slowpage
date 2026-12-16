@@ -194,8 +194,9 @@ fn break_lines_with(
         let mut last_active: Option<usize> = None;
         let mut best_positions = BTreeMap::<_, usize>::new();
         let mut best_nodes: Vec<usize> = Vec::new();
-        let snapshot = active.clone();
-        for a_id in snapshot {
+        let mut write = 0usize;
+        for read in 0..active.len() {
+            let a_id = active[read];
             let a = &nodes[a_id];
             let ideal = line_len(line_lengths, a.line);
             let metrics = line_metrics(&sums, items, &next_content, a.index, b);
@@ -217,8 +218,10 @@ fn break_lines_with(
                     .as_ref()
                     .is_some_and(|floor| floor[b] > ideal + metrics.start_offset);
             if forced || prune {
-                active.retain(|&id| id != a_id);
                 last_active = Some(a_id);
+            } else {
+                active[write] = a_id;
+                write += 1;
             }
             if !too_tight && ratio <= current_max {
                 let penalty = if item.kind == Kind::Penalty {
@@ -263,6 +266,7 @@ fn break_lines_with(
                 }
             }
         }
+        active.truncate(write);
         for id in best_nodes {
             active.push(id);
         }
@@ -624,6 +628,71 @@ pub(crate) fn line_content_start(items: &[Item], start_break: isize, end_break: 
         .position(starts_with_content)
         .map_or(items.len(), |offset| start + offset)
         .min(end_break + 1)
+}
+
+/// O(N) greedy line breaker using prefix sums of box+glue widths.
+pub fn greedy_breaks(items: &[Item], lengths: &[f64]) -> Vec<usize> {
+    let mut out = vec![0usize];
+    if items.len() < 2 {
+        return out;
+    }
+    let mut prefix = Vec::with_capacity(items.len() + 1);
+    prefix.push(0.0_f64);
+    for item in items {
+        let add = match item.kind {
+            Kind::Box | Kind::Glue => item.width,
+            Kind::Penalty => 0.0,
+        };
+        prefix.push(prefix.last().copied().unwrap_or(0.0) + add);
+    }
+    let mut from = 0usize;
+    let mut line = 0usize;
+    loop {
+        let ideal = lengths[line.min(lengths.len() - 1)];
+        let mut best = None;
+        for b in (from + 1)..items.len() {
+            if !feasible(items, b) {
+                continue;
+            }
+            let start_break = if from == 0 && out.len() == 1 {
+                -1
+            } else {
+                from as isize
+            };
+            let start = line_content_start(items, start_break, b);
+            let mut width = if start < b {
+                prefix[b] - prefix[start]
+            } else {
+                0.0
+            };
+            if items[b].kind == Kind::Penalty {
+                width += items[b].width;
+            }
+            if width <= ideal + 0.51 {
+                best = Some(b);
+            } else if best.is_some() {
+                break;
+            }
+        }
+        let next = best.unwrap_or_else(|| {
+            (from + 1..items.len())
+                .find(|b| feasible(items, *b))
+                .unwrap_or(items.len() - 1)
+        });
+        if next <= from {
+            break;
+        }
+        out.push(next);
+        if next + 1 >= items.len() {
+            break;
+        }
+        from = next;
+        line += 1;
+        if line > items.len() {
+            break;
+        }
+    }
+    out
 }
 
 #[cfg(test)]

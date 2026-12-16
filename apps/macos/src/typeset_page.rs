@@ -139,6 +139,7 @@ pub struct SelectionMark {
 
 pub struct Session {
     setter: Typesetter,
+    prepared: superreader_typeset::PreparedChapter,
     layout: ChapterLayout,
     epub_path: String,
     href: String,
@@ -156,7 +157,7 @@ pub struct Session {
     caret: Option<Caret>,
     range: Option<CaretRange>,
     find: Vec<FindSpan>,
-    clean: Option<(u32, PageRaster)>,
+    clean: Vec<(u32, PageRaster)>,
 }
 
 impl Session {
@@ -186,16 +187,13 @@ impl Session {
         };
         let href = spine_href(&packed.spine, &loaded.href);
         let bold = bold_ready && crate::settings::bold_word_starts(&crate::settings::path());
-        let layout = compose_chapter(
-            &setter,
-            &loaded.xhtml,
-            &loaded.stylesheet,
-            &href,
-            None,
-            bold,
-        )?;
+        let prepared = setter
+            .prepare_chapter(&loaded.xhtml, &loaded.stylesheet, None, bold)
+            .map_err(|err| err.to_string())?;
+        let layout = setter.layout_chapter(&prepared, None, BreakTune::default(), None);
         Ok(Self {
             setter,
+            prepared,
             layout,
             epub_path: epub_path.to_string(),
             href,
@@ -213,7 +211,7 @@ impl Session {
             caret: None,
             range: None,
             find: Vec::new(),
-            clean: None,
+            clean: Vec::new(),
         })
     }
 
@@ -333,7 +331,6 @@ impl Session {
         self.page = if count == 0 { 0 } else { page.min(count - 1) };
         self.caret = None;
         self.range = None;
-        self.clean = None;
     }
 
     pub fn page_of_sentence(&self, sentence: u32) -> u32 {
@@ -345,27 +342,31 @@ impl Session {
         self.held = sentence;
         self.caret = None;
         self.range = None;
-        self.clean = None;
     }
 
     /// `shared` is the WKWebView body offset. The session then holds the scalar.
     pub fn open_href(&mut self, href: &str, shared: u32) -> Result<(), String> {
         let loaded = open_chapter(&self.epub_path, href, href)?;
         let href = spine_href(&self.spine, &loaded.href);
-        let layout = compose_chapter(
-            &self.setter,
-            &loaded.xhtml,
-            &loaded.stylesheet,
-            &href,
-            self.flow,
-            self.bold && self.bold_ready,
-        )?;
+        let prepared = self
+            .setter
+            .prepare_chapter(
+                &loaded.xhtml,
+                &loaded.stylesheet,
+                None,
+                self.bold && self.bold_ready,
+            )
+            .map_err(|err| err.to_string())?;
+        let layout = self
+            .setter
+            .layout_chapter(&prepared, None, BreakTune::default(), self.flow);
         let local = layout.from_web(shared);
+        self.prepared = prepared;
         self.layout = layout;
         self.xhtml = loaded.xhtml;
         self.stylesheet = loaded.stylesheet;
         self.href = href;
-        self.clean = None;
+        self.clean.clear();
         self.show_sentence(local);
         self.generation = self.generation.saturating_add(1);
         Ok(())
@@ -382,12 +383,8 @@ impl Session {
         }
         let sentence = self.held;
         let page = self.page;
-        let previous = self.flow;
         self.flow = Some(next);
-        if self.compose_current().is_err() {
-            self.flow = previous;
-            return false;
-        }
+        self.reflow_current();
         self.keep_place(sentence, page);
         self.generation = self.generation.saturating_add(1);
         true
@@ -402,7 +399,7 @@ impl Session {
         let page = self.page;
         let previous = self.bold;
         self.bold = on;
-        if self.compose_current().is_err() {
+        if self.reprepare_current().is_err() {
             self.bold = previous;
             return false;
         }
@@ -435,7 +432,6 @@ impl Session {
 
     pub fn set_find(&mut self, spans: Vec<FindSpan>) {
         self.find = spans;
-        self.clean = None;
     }
 
     pub fn selection_mark(&self) -> Option<SelectionMark> {
@@ -494,27 +490,42 @@ impl Session {
     }
 
     pub fn image(&mut self, page: u32) -> Option<PageRaster> {
-        if self
-            .clean
-            .as_ref()
-            .is_some_and(|(shown, _)| *shown == page && self.find.is_empty())
-        {
-            return self.clean.as_ref().map(|(_, image)| image.clone());
+        if let Some(pos) = self.clean.iter().position(|(shown, _)| *shown == page) {
+            let entry = self.clean.remove(pos);
+            let out = entry.1.clone();
+            self.clean.push(entry);
+            return Some(out);
         }
-        self.setter.raster(&self.layout, page)
+        let image = self.setter.raster(&self.layout, page)?;
+        if self.clean.len() >= 6 {
+            self.clean.remove(0);
+        }
+        self.clean.push((page, image.clone()));
+        Some(image)
     }
 
-    fn compose_current(&mut self) -> Result<(), String> {
-        let layout = compose_chapter(
-            &self.setter,
-            &self.xhtml,
-            &self.stylesheet,
-            &self.href,
-            self.flow,
-            self.bold && self.bold_ready,
-        )?;
-        self.layout = layout;
-        self.clean = None;
+    fn reflow_current(&mut self) {
+        self.layout =
+            self.setter
+                .layout_chapter(&self.prepared, None, BreakTune::default(), self.flow);
+        self.clean.clear();
+    }
+
+    fn reprepare_current(&mut self) -> Result<(), String> {
+        let prepared = self
+            .setter
+            .prepare_chapter(
+                &self.xhtml,
+                &self.stylesheet,
+                None,
+                self.bold && self.bold_ready,
+            )
+            .map_err(|err| err.to_string())?;
+        self.layout = self
+            .setter
+            .layout_chapter(&prepared, None, BreakTune::default(), self.flow);
+        self.prepared = prepared;
+        self.clean.clear();
         Ok(())
     }
 
@@ -585,16 +596,7 @@ impl Session {
     }
 
     fn clean_page(&mut self) -> Option<PageRaster> {
-        if self
-            .clean
-            .as_ref()
-            .is_some_and(|(page, _)| *page == self.page)
-        {
-            return self.clean.as_ref().map(|(_, image)| image.clone());
-        }
-        let image = self.setter.raster(&self.layout, self.page)?;
-        self.clean = Some((self.page, image.clone()));
-        Some(image)
+        self.image(self.page)
     }
 }
 

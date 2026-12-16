@@ -1,5 +1,102 @@
 use super::*;
-use spike_library::margin::{overview::Reference, Notes};
+use spike_library::margin::{overview::Reference, Notes, StoredNote};
+
+type NotesStamp = (u64, u64, u64, u64, u64, u64, u64);
+type MarginCacheEntry = (
+    std::path::PathBuf,
+    NotesStamp,
+    String,
+    u32,
+    String,
+    Vec<StoredNote>,
+);
+
+fn notes_db_stamp(path: &std::path::Path) -> Option<NotesStamp> {
+    let stamp = |p: &std::path::Path| {
+        let m = std::fs::metadata(p).ok()?;
+        let t = m
+            .modified()
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_nanos() as u64;
+        Some((m.len(), t))
+    };
+    let (l1, t1) = stamp(path)?;
+    let (l2, t2) =
+        stamp(&std::path::PathBuf::from(format!("{}-wal", path.display()))).unwrap_or((0, 0));
+    let (l3, t3) =
+        stamp(&std::path::PathBuf::from(format!("{}-shm", path.display()))).unwrap_or((0, 0));
+    Some((
+        spike_library::margin::overview::write_epoch(),
+        l1,
+        t1,
+        l2,
+        t2,
+        l3,
+        t3,
+    ))
+}
+
+fn margin_query_cache() -> &'static std::sync::Mutex<Option<MarginCacheEntry>> {
+    static C: std::sync::OnceLock<std::sync::Mutex<Option<MarginCacheEntry>>> =
+        std::sync::OnceLock::new();
+    C.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+pub(crate) fn load_margin(book: &str, page: u32, spine: &str) -> Result<Vec<StoredNote>, String> {
+    if book.is_empty() || page == 0 {
+        return Ok(Vec::new());
+    }
+    let path = crate::settings::support_dir().join("annotations.sqlite");
+    let stamp = notes_db_stamp(&path);
+    if let (Some(stamp), Ok(g)) = (stamp, margin_query_cache().lock()) {
+        if let Some((p, s, b, pg, sp, rows)) = g.as_ref() {
+            if p == &path && *s == stamp && b == book && *pg == page && sp == spine {
+                return Ok(rows.clone());
+            }
+        }
+    }
+    let rows = Notes::open(&path)?.list(book, page, spine)?;
+    if let (Some(after), Ok(mut g)) = (notes_db_stamp(&path), margin_query_cache().lock()) {
+        *g = Some((
+            path,
+            after,
+            book.to_string(),
+            page,
+            spine.to_string(),
+            rows.clone(),
+        ));
+    }
+    Ok(rows)
+}
+
+pub(crate) fn load_spine(book: &str, spine: &str) -> Result<Vec<StoredNote>, String> {
+    if book.is_empty() || spine.is_empty() {
+        return Ok(Vec::new());
+    }
+    let path = crate::settings::support_dir().join("annotations.sqlite");
+    let stamp = notes_db_stamp(&path);
+    if let (Some(stamp), Ok(g)) = (stamp, margin_query_cache().lock()) {
+        if let Some((p, s, b, pg, sp, rows)) = g.as_ref() {
+            if p == &path && *s == stamp && b == book && *pg == 0 && sp == spine {
+                return Ok(rows.clone());
+            }
+        }
+    }
+    let rows = Notes::open(&path)?.list_spine(book, spine)?;
+    if let (Some(after), Ok(mut g)) = (notes_db_stamp(&path), margin_query_cache().lock()) {
+        *g = Some((
+            path,
+            after,
+            book.to_string(),
+            0,
+            spine.to_string(),
+            rows.clone(),
+        ));
+    }
+    Ok(rows)
+}
 
 fn entries<'a>(
     library: &'a LibraryIn,

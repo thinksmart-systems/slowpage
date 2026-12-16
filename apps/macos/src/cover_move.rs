@@ -94,9 +94,14 @@ impl CoverGlide {
 
     pub(crate) fn frames_at(&self, elapsed: u32) -> Vec<CoverFrame> {
         let u = cosine(elapsed, self.span);
-        let mut frames = Vec::new();
+        let to_map: std::collections::HashMap<&str, &CoverSeat> =
+            self.to.iter().map(|s| (s.id.as_str(), s)).collect();
+        let mut from_ids: std::collections::HashSet<&str> =
+            std::collections::HashSet::with_capacity(self.from.len());
+        let mut frames = Vec::with_capacity(self.from.len().max(self.to.len()));
         for pose in &self.from {
-            if let Some(seat) = self.to.iter().find(|seat| seat.id == pose.id) {
+            from_ids.insert(pose.id.as_str());
+            if let Some(seat) = to_map.get(pose.id.as_str()) {
                 frames.push(CoverFrame {
                     id: pose.id.clone(),
                     x: pose.x + (seat.x - pose.x) * u,
@@ -118,7 +123,7 @@ impl CoverGlide {
             }
         }
         for seat in &self.to {
-            if self.from.iter().any(|pose| pose.id == seat.id) {
+            if from_ids.contains(seat.id.as_str()) {
                 continue;
             }
             frames.push(CoverFrame {

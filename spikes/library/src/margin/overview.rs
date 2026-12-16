@@ -1,7 +1,46 @@
 //! A shelf row is a reference into the local annotation store, never a
 //! position saved in reading history. Always resolve against the owning book.
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use super::{Notes, StoredNote};
 use rusqlite::{params, OptionalExtension};
+
+static WRITE_EPOCH: AtomicU64 = AtomicU64::new(1);
+
+pub fn write_epoch() -> u64 {
+    WRITE_EPOCH.load(Ordering::Acquire)
+}
+
+pub(super) fn bump_write_epoch() {
+    WRITE_EPOCH.fetch_add(1, Ordering::Release);
+}
+
+pub(super) fn attach_replies(
+    conn: &rusqlite::Connection,
+    notes: &mut [StoredNote],
+) -> Result<(), String> {
+    if notes.is_empty() {
+        return Ok(());
+    }
+    let by_id: std::collections::HashMap<i64, usize> =
+        notes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+    let qs = vec!["?"; notes.len()].join(",");
+    let q = format!("SELECT note_id, body FROM replies WHERE note_id IN ({qs}) ORDER BY id");
+    let mut rstmt = conn.prepare(&q).map_err(|err| err.to_string())?;
+    let ids = notes.iter().map(|n| rusqlite::types::Value::Integer(n.id));
+    let rrows = rstmt
+        .query_map(rusqlite::params_from_iter(ids), |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|err| err.to_string())?;
+    for r in rrows {
+        let (nid, body) = r.map_err(|err| err.to_string())?;
+        if let Some(&idx) = by_id.get(&nid) {
+            notes[idx].replies.push(body);
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reference {

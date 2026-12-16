@@ -172,18 +172,10 @@ define_class!(
 
         #[unsafe(method(pollSettings))]
         fn poll_settings(&self) {
+            if !crate::verify_session::ipc_enabled() { return; }
             let changed = self.ivars().state.borrow_mut().reload_trim_from_file();
-            if changed {
-                let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
-            }
-            let _: () = unsafe {
-                msg_send![
-                    self,
-                    performSelector: sel!(pollSettings),
-                    withObject: std::ptr::null::<objc2::runtime::AnyObject>(),
-                    afterDelay: 0.4_f64
-                ]
-            };
+            if changed { let _: () = unsafe { msg_send![self, setNeedsDisplay: true] }; }
+            let _: () = unsafe { msg_send![self, performSelector: sel!(pollSettings), withObject: std::ptr::null::<objc2::runtime::AnyObject>(), afterDelay: 0.4_f64] };
         }
 
         #[unsafe(method(drawRect:))]
@@ -661,6 +653,9 @@ impl State {
     }
 
     fn note_probe(&self, view: &StageView) {
+        if !crate::verify_session::ipc_enabled() {
+            return;
+        }
         let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
         let Some(window) = window else {
             return;
@@ -787,23 +782,24 @@ impl State {
                     let started = std::time::Instant::now();
                     if let Ok(image) = pdf.doc.raster(index, self.scale) {
                         pdf.frame_ms.push(started.elapsed().as_secs_f64() * 1000.0);
+                        bitmap::evict_furthest(&mut pdf.cache, index);
                         pdf.cache.insert(key, image);
                     }
                 }
                 let image = pdf.cache.get(&key).cloned();
-                if let Some(image) = image {
-                    let mut shown = image;
+                if let Some(mut shown) = image {
                     decorate_page(&mut shown, index, &decoration);
-                    let bytes = bitmap::flip_rows(shown.width, &shown.bytes);
-                    if let Some(cg) = bitmap::rgba_image(
+                    bitmap::draw_top_down(
+                        &ctx,
                         shown.width,
                         shown.height,
-                        bytes,
+                        shown.bytes,
                         matches!(self.mode, Mode::Hayro),
-                    ) {
-                        let rect = NSRect::new(NSPoint::new(origin_x, y), NSSize::new(dw, dh));
-                        unsafe { CGContext::draw_image(Some(&ctx), rect, Some(&cg)) };
-                    }
+                        origin_x,
+                        y,
+                        dw,
+                        dh,
+                    );
                 }
             }
             y = next + 16.0;
@@ -2308,25 +2304,25 @@ impl State {
         };
         if !pdf.cache.contains_key(&key) {
             if let Ok(image) = pdf.doc.raster(index, self.scale) {
+                bitmap::evict_furthest(&mut pdf.cache, index);
                 pdf.cache.insert(key, image);
             }
         }
-        let image = pdf.cache.get(&key).cloned();
-        let Some(image) = image else {
+        let Some(mut shown) = pdf.cache.get(&key).cloned() else {
             return;
         };
-        let mut shown = image;
         decorate_page(&mut shown, index, &decoration);
-        let bytes = bitmap::flip_rows(shown.width, &shown.bytes);
-        if let Some(cg) = bitmap::rgba_image(
+        bitmap::draw_top_down(
+            ctx,
             shown.width,
             shown.height,
-            bytes,
+            shown.bytes,
             matches!(self.mode, Mode::Hayro),
-        ) {
-            let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(dw, dh));
-            unsafe { CGContext::draw_image(Some(ctx), rect, Some(&cg)) };
-        }
+            x,
+            y,
+            dw,
+            dh,
+        );
     }
 
     fn finish_pdf_motion(&mut self) -> bool {
@@ -2730,7 +2726,10 @@ impl State {
         if let Some(frame) = self.typeset_raster_frame() {
             self.note_typeset_card(frame.w, frame.h);
         }
-        self.reflow_typeset();
+        let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
+        if !window.is_some_and(|w| w.inLiveResize()) {
+            self.reflow_typeset();
+        }
         let Some(frame) = self.typeset_raster_frame() else {
             return;
         };
@@ -2759,7 +2758,7 @@ impl State {
                 let Some(image) = image else {
                     return;
                 };
-                self.blit_typeset(ctx, &image, frame.x, frame.y, frame.w, frame.h, None);
+                self.blit_typeset(ctx, image, frame.x, frame.y, frame.w, frame.h, None);
             }
             TypesetPaint::Ease(shift) => {
                 let page = self
@@ -2774,7 +2773,7 @@ impl State {
                 if let Some(image) = image {
                     self.blit_typeset(
                         ctx,
-                        &image,
+                        image,
                         frame.x + shift,
                         frame.y,
                         frame.w,
@@ -2799,7 +2798,7 @@ impl State {
                 if let Some(image) = departing {
                     self.blit_typeset(
                         ctx,
-                        &image,
+                        image,
                         frame.x - shift,
                         frame.y,
                         frame.w,
@@ -2810,7 +2809,7 @@ impl State {
                 if let Some(image) = incoming {
                     self.blit_typeset(
                         ctx,
-                        &image,
+                        image,
                         frame.x - shift + step,
                         frame.y,
                         frame.w,
@@ -2828,18 +2827,13 @@ impl State {
     fn blit_typeset(
         &self,
         ctx: &CGContext,
-        image: &superreader_typeset::PageRaster,
+        image: superreader_typeset::PageRaster,
         x: f64,
         y: f64,
         w: f64,
         h: f64,
         clip: Option<crate::typeset_page::PageFrame>,
     ) {
-        let bytes = bitmap::flip_rows(image.width, &image.rgba);
-        let Some(cg) = bitmap::rgba_image(image.width, image.height, bytes, true) else {
-            return;
-        };
-        let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
         unsafe {
             CGContext::save_g_state(Some(ctx));
             if let Some(frame) = clip {
@@ -2852,7 +2846,7 @@ impl State {
                 );
             }
             CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
-            CGContext::draw_image(Some(ctx), rect, Some(&cg));
+            bitmap::draw_top_down(ctx, image.width, image.height, image.rgba, true, x, y, w, h);
             CGContext::restore_g_state(Some(ctx));
         }
     }

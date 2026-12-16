@@ -174,15 +174,11 @@ impl Marks {
             std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
         }
         let conn = Connection::open(path).map_err(|err| err.to_string())?;
+        let _ = conn.execute_batch(
+            "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
+        );
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS bookmarks (
-                id INTEGER PRIMARY KEY,
-                book TEXT NOT NULL,
-                page INTEGER NOT NULL,
-                href TEXT NOT NULL,
-                offset INTEGER NOT NULL,
-                label TEXT NOT NULL
-            );
+            "CREATE TABLE IF NOT EXISTS bookmarks (id INTEGER PRIMARY KEY, book TEXT NOT NULL, page INTEGER NOT NULL, href TEXT NOT NULL, offset INTEGER NOT NULL, label TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS bookmarks_book ON bookmarks(book);",
         )
         .map_err(|err| err.to_string())?;

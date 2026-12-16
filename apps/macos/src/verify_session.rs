@@ -10,6 +10,46 @@ pub const SESSION_ENV: &str = "SUPERREADER_VERIFY_SESSION";
 pub const IPC_DIR_ENV: &str = "SLOWPAGE_IPC_DIR";
 pub const LOG_CAP_BYTES: u64 = 262_144;
 pub const DEFAULT_IPC_DIR: &str = "/tmp/superreader-spike";
+pub const IPC_DUMP_ENV: &str = "SLOWPAGE_IPC_DUMP";
+
+/// True only when a verification/test/fixture session is active and expects
+/// IPC JSON dumps (`chrome.json`, `layout.json`, `reader.json`, etc.).
+///
+/// Normal production launches return `false` and skip all verification disk I/O.
+pub fn ipc_enabled() -> bool {
+    #[cfg(not(test))]
+    {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(compute_ipc_enabled)
+    }
+    #[cfg(test)]
+    {
+        compute_ipc_enabled()
+    }
+}
+
+fn compute_ipc_enabled() -> bool {
+    for key in [
+        SESSION_ENV,
+        IPC_DIR_ENV,
+        IPC_DUMP_ENV,
+        "SUPERREADER_SUPPORT_DIR",
+        "SUPERREADER_FORM_FIXTURE",
+        "SUPERREADER_LIBRARY",
+        "SUPERREADER_CALIBRE",
+        "SUPERREADER_FOLDER",
+    ] {
+        if std::env::var_os(key).is_some_and(|v| !v.is_empty()) {
+            return true;
+        }
+    }
+    if std::env::vars_os()
+        .any(|(k, v)| !v.is_empty() && k.to_str().is_some_and(|name| name.starts_with("SPIKE_")))
+    {
+        return true;
+    }
+    Path::new(DEFAULT_IPC_DIR).join("support-dir").is_file()
+}
 
 /// Root directory for verification IPC JSON/flag files.
 ///
@@ -33,6 +73,9 @@ pub fn ipc_path(name: &str) -> PathBuf {
 
 /// Create [`ipc_dir`] if needed and write `contents` to `name` inside it.
 pub fn write_ipc(name: &str, contents: impl AsRef<[u8]>) {
+    if !ipc_enabled() {
+        return;
+    }
     let dir = ipc_dir();
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join(name), contents);

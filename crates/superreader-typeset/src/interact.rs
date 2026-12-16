@@ -169,8 +169,12 @@ impl ChapterText {
     }
 
     pub fn locate(&self, node: u32, char_offset: u32) -> u32 {
-        let Some(span) = self.nodes.iter().find(|span| span.node == node) else {
-            return 0;
+        let span = match self.nodes.binary_search_by_key(&node, |s| s.node) {
+            Ok(idx) => &self.nodes[idx],
+            Err(_) => match self.nodes.iter().find(|s| s.node == node) {
+                Some(s) => s,
+                None => return 0,
+            },
         };
         span.start + char_offset.min(span.chars)
     }
@@ -179,15 +183,15 @@ impl ChapterText {
         if self.nodes.is_empty() {
             return None;
         }
-        for (index, span) in self.nodes.iter().enumerate() {
-            let end = span.start + span.chars;
-            let last = index + 1 == self.nodes.len();
-            if sentence < end || (last && sentence >= span.start) {
-                return Some((
-                    span.node,
-                    sentence.saturating_sub(span.start).min(span.chars),
-                ));
-            }
+        let idx = self
+            .nodes
+            .partition_point(|span| span.start + span.chars <= sentence);
+        let span = self.nodes.get(idx).or_else(|| self.nodes.last())?;
+        if sentence < span.start + span.chars || idx >= self.nodes.len() - 1 {
+            return Some((
+                span.node,
+                sentence.saturating_sub(span.start).min(span.chars),
+            ));
         }
         None
     }

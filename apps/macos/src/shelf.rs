@@ -321,7 +321,22 @@ pub fn register_agent_controls(
 }
 
 pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord]) -> LibraryIn {
-    let mut paths = std::collections::HashSet::new();
+    let mut history_map: std::collections::HashMap<&str, &ReadingRecord> =
+        std::collections::HashMap::with_capacity(history.len());
+    for row in history {
+        history_map.entry(row.path.as_str()).or_insert(row);
+    }
+    let lookup = |book: &Book| -> Option<&ReadingRecord> {
+        let cmd = book.open_command()?;
+        let path = cmd.path().as_path();
+        if let Some(s) = path.to_str() {
+            history_map.get(s).copied()
+        } else {
+            let owned = path.display().to_string();
+            history_map.get(owned.as_str()).copied()
+        }
+    };
+    let mut paths = std::collections::HashSet::with_capacity(catalog.books().len());
     let ready: Vec<&Book> = catalog
         .books()
         .iter()
@@ -331,12 +346,12 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         all: ready.len() as u32,
         reading: ready
             .iter()
-            .filter(|book| record_for(book, history).is_some_and(|row| !finished(book, row)))
+            .filter(|book| lookup(book).is_some_and(|row| !finished(book, row)))
             .count() as u32,
         want: 0,
         done: ready
             .iter()
-            .filter(|book| record_for(book, history).is_some_and(|row| finished(book, row)))
+            .filter(|book| lookup(book).is_some_and(|row| finished(book, row)))
             .count() as u32,
         pdf: ready
             .iter()
@@ -371,24 +386,28 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
     let mut shown: Vec<&Book> = catalog
         .books()
         .iter()
-        .filter(|book| shown_in(book, &selected, record_for(book, history)))
+        .filter(|book| shown_in(book, &selected, lookup(book)))
         .filter(|book| book_path(book).is_none_or(|path| paths.insert(path)))
         .collect();
-    shown.sort_by(|left, right| {
-        let left_at = opened_key(left, history);
-        let right_at = opened_key(right, history);
-        right_at
-            .cmp(&left_at)
-            .then_with(|| left.title().cmp(right.title()))
+    shown.sort_by_cached_key(|book| {
+        let opened = lookup(book)
+            .map(|row| row.opened_at)
+            .unwrap_or_else(|| form_rank(book.title()).unwrap_or(0));
+        (std::cmp::Reverse(opened), book.title().to_string())
     });
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|stamp| stamp.as_millis() as i64)
+        .unwrap_or(0);
+    let zone = NSTimeZone::localTimeZone();
     let covers = shown
         .iter()
-        .map(|book| card(book, history))
+        .map(|book| card_with(book, lookup(book), now, &zone))
         .collect::<Vec<_>>();
     let continue_reading = covers
         .iter()
         .zip(&shown)
-        .filter(|(_, book)| matches_selection(book, &SelectId::Reading, record_for(book, history)))
+        .filter(|(_, book)| matches_selection(book, &SelectId::Reading, lookup(book)))
         .map(|(card, _)| card)
         .cloned()
         .collect();
@@ -519,8 +538,12 @@ fn book_path(book: &Book) -> Option<String> {
     Some(book.open_command()?.path().as_path().display().to_string())
 }
 
-fn card(book: &Book, history: &[ReadingRecord]) -> CoverCard {
-    let record = record_for(book, history);
+fn card_with(
+    book: &Book,
+    record: Option<&ReadingRecord>,
+    now: i64,
+    zone: &NSTimeZone,
+) -> CoverCard {
     let pdf = book
         .open_command()
         .is_some_and(|command| command.kind() == OpenKind::Pdf);
@@ -537,7 +560,7 @@ fn card(book: &Book, history: &[ReadingRecord]) -> CoverCard {
             .and_then(percent),
         page: record.map(|row| row.page),
         position: position_line(record, pdf),
-        opened: opened_line(record),
+        opened: opened_line_with(record, now, zone),
         plate: plate_rgb.is_some() || book.cover().is_none(),
         plate_rgb,
         unavailable: book.unavailable_label().map(str::to_string),
@@ -568,7 +591,7 @@ fn position_line(record: Option<&ReadingRecord>, pdf: bool) -> String {
     }
 }
 
-fn opened_line(record: Option<&ReadingRecord>) -> String {
+fn opened_line_with(record: Option<&ReadingRecord>, now: i64, zone: &NSTimeZone) -> String {
     let Some(record) = record else {
         return String::new();
     };
@@ -582,11 +605,7 @@ fn opened_line(record: Option<&ReadingRecord>) -> String {
     if record.opened_at < 1_000_000_000_000 {
         return String::new();
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|stamp| stamp.as_millis() as i64)
-        .unwrap_or(0);
-    local_opened_line(record.opened_at, now, &NSTimeZone::localTimeZone())
+    local_opened_line(record.opened_at, now, zone)
 }
 
 fn local_opened_line(opened: i64, now: i64, zone: &NSTimeZone) -> String {

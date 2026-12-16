@@ -1,9 +1,49 @@
 use std::ffi::c_void;
 
-use objc2_core_foundation::{CFRetained, CGFloat};
+use objc2_core_foundation::{CFRetained, CGFloat, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
+    CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGContext, CGDataProvider, CGImage,
+    CGImageAlphaInfo,
 };
+
+pub fn evict_furthest<V>(cache: &mut std::collections::HashMap<(usize, u8), V>, current: usize) {
+    if cache.len() >= 12 {
+        if let Some(far) = cache
+            .keys()
+            .max_by_key(|(p, _)| p.abs_diff(current))
+            .copied()
+        {
+            cache.remove(&far);
+        }
+    }
+}
+
+pub fn draw_top_down(
+    ctx: &CGContext,
+    width: u32,
+    height: u32,
+    bytes: Vec<u8>,
+    premultiplied: bool,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) {
+    let Some(cg) = rgba_image(width, height, bytes, premultiplied) else {
+        return;
+    };
+    unsafe {
+        CGContext::save_g_state(Some(ctx));
+        CGContext::translate_ctm(Some(ctx), x, y + h);
+        CGContext::scale_ctm(Some(ctx), 1.0, -1.0);
+        CGContext::draw_image(
+            Some(ctx),
+            CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h)),
+            Some(&cg),
+        );
+        CGContext::restore_g_state(Some(ctx));
+    }
+}
 
 unsafe extern "C-unwind" fn release_bytes(
     info: *mut c_void,
@@ -57,7 +97,7 @@ pub fn rgba_image(
             len,
             Some(release_bytes),
         )?;
-        let space = CGColorSpace::new_device_rgb()?;
+        let space = cached_rgb_space()?;
         CGImage::new(
             width as usize,
             height as usize,
@@ -72,4 +112,17 @@ pub fn rgba_image(
             CGColorRenderingIntent::RenderingIntentDefault,
         )
     }
+}
+
+fn cached_rgb_space() -> Option<CFRetained<CGColorSpace>> {
+    thread_local! {
+        static SPACE: std::cell::RefCell<Option<CFRetained<CGColorSpace>>> = const { std::cell::RefCell::new(None) };
+    }
+    SPACE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = CGColorSpace::new_device_rgb();
+        }
+        slot.clone()
+    })
 }

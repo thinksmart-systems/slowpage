@@ -160,8 +160,26 @@ fn named_svg(name: &str) -> Option<&'static str> {
     })
 }
 
+fn toolbar_png_cache() -> &'static Mutex<HashMap<usize, Vec<u8>>> {
+    static CACHE: OnceLock<Mutex<HashMap<usize, Vec<u8>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 fn image(svg: &str) -> Option<Retained<NSImage>> {
-    let png = raster_png(svg, PIXELS).ok()?;
+    let key = svg.as_ptr() as usize;
+    let png = if let Some(hit) = toolbar_png_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(&key).cloned())
+    {
+        hit
+    } else {
+        let rendered = raster_png(&paint(svg), PIXELS).ok()?;
+        if let Ok(mut map) = toolbar_png_cache().lock() {
+            map.insert(key, rendered.clone());
+        }
+        rendered
+    };
     let data = NSData::with_bytes(&png);
     let image = NSImage::initWithData(NSImage::alloc(), &data)?;
     image.setSize(NSSize::new(POINTS, POINTS));
@@ -175,7 +193,11 @@ fn raster_png(svg: &str, px: u32) -> Result<Vec<u8>, String> {
 }
 
 fn raster(svg: &str, px: u32) -> Result<resvg::tiny_skia::Pixmap, String> {
-    let painted = paint(svg);
+    let painted = if svg.contains("currentColor") {
+        std::borrow::Cow::Owned(paint(svg))
+    } else {
+        std::borrow::Cow::Borrowed(svg)
+    };
     let tree = resvg::usvg::Tree::from_str(&painted, &resvg::usvg::Options::default())
         .map_err(|err| err.to_string())?;
     let pixmap = draw(&tree, px)?;

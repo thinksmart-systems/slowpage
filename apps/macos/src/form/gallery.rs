@@ -441,14 +441,88 @@ fn list(
 pub(super) fn viewport(
     library: &LibraryIn,
     rect: Rect,
-    list: bool,
+    list_mode: bool,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
     let shelf = element_ref();
     remember_shelf(&shelf);
     let saved = shelf_scroll();
     let width = t::card_content_width(rect.w as f32);
-    let content = if list {
+    let pad_x = t::shelf_pad(rect.w as f32);
+    if library.covers.len() > 36 && !crate::cover_move::moving() {
+        let covers = std::sync::Arc::new(library.covers.clone());
+        if list_mode {
+            let count = covers.len();
+            let wide = width >= 540.0;
+            return nsh_core::prelude::list(count, move |at| {
+                let covers = std::sync::Arc::clone(&covers);
+                let open = on_open.clone();
+                dynamic(move || {
+                    let index = at.index();
+                    let Some(card) = covers.get(index) else {
+                        return view().h(px(ROW_H)).into_element();
+                    };
+                    view()
+                        .w_full()
+                        .px(px(pad_x))
+                        .child(list_row(index, card, wide, open.clone()))
+                        .into_element()
+                })
+            })
+            .estimated_item_size(px(ROW_H))
+            .content_offset(point(px(0.0), px(saved)))
+            .on_scroll(|scroll: &ScrollEvent| note_shelf_offset(scroll.offset.y.0))
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .element_ref(&shelf)
+            .into_element();
+        }
+        let grid = spike_library::shelf_grid(width);
+        write_geometry(
+            &grid,
+            library.covers.last().map(|card| card.title.as_str()),
+            rect.w as f32,
+        );
+        let columns = grid.columns.max(1) as usize;
+        let row_count = covers.len().div_ceil(columns);
+        let row_w = spike_library::row_width(grid);
+        let row_est = grid.cover_h + grid.caption_h + grid.row_gap;
+        return nsh_core::prelude::list(row_count, move |at| {
+            let covers = std::sync::Arc::clone(&covers);
+            let open = on_open.clone();
+            dynamic(move || {
+                let row_idx = at.index();
+                let start = row_idx * columns;
+                let end = (start + columns).min(covers.len());
+                let mut row = view()
+                    .w(px(row_w))
+                    .mb(px(grid.row_gap))
+                    .flex()
+                    .flex_row()
+                    .gap(px(grid.column_gap));
+                if start < end {
+                    for card in &covers[start..end] {
+                        row = row.child(cover_tile(card, open.clone(), grid));
+                    }
+                }
+                let mut wrap = view().w_full().px(px(pad_x)).child(row);
+                if row_idx == 0 {
+                    wrap = wrap.pt(px(t::SHELF_TOP));
+                }
+                wrap.into_element()
+            })
+        })
+        .estimated_item_size(px(row_est))
+        .content_offset(point(px(0.0), px(saved)))
+        .on_scroll(|scroll: &ScrollEvent| note_shelf_offset(scroll.offset.y.0))
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .element_ref(&shelf)
+        .into_element();
+    }
+    let content = if list_mode {
         self::list(library, width, on_open)
     } else {
         book_grid(library, rect, on_open)
@@ -467,13 +541,72 @@ pub(super) fn viewport(
         .scrollable(true)
         .content_offset(point(px(0.0), px(saved)))
         .on_scroll(|scroll: &ScrollEvent| note_shelf_offset(scroll.offset.y.0))
-        .child(
-            view()
-                .w_full()
-                .px(px(t::shelf_pad(rect.w as f32)))
-                .child(content),
-        )
+        .child(view().w_full().px(px(pad_x)).child(content))
         .into_element()
+}
+
+fn list_row(
+    index: usize,
+    card: &CoverCard,
+    wide: bool,
+    open: impl Fn(String, CoverFrom) + Clone + 'static,
+) -> AnyElement {
+    let mut row = target(card, open)
+        .w_full()
+        .h(px(ROW_H))
+        .flex()
+        .flex_row()
+        .gap(px(16.0))
+        .items_center()
+        .rounded(px(8.0));
+    if card.unavailable.is_none() {
+        row = row.hover(|s| s.bg(wash(0.035)));
+    }
+    let mut name = view()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(caption(card.title.clone(), true, if wide { 2 } else { 1 }));
+    if !card.author.is_empty() {
+        name = name.child(caption(card.author.clone(), false, 1));
+    }
+    let info = detail(card);
+    if !wide && !info.is_empty() {
+        name = name.child(caption(info.clone(), false, 1));
+    }
+    row = row
+        .child(
+            view().w(px(THUMB)).child(
+                text(format!("{:02}", index + 1))
+                    .font_family(SharedString::from("Menlo"))
+                    .text_size(px(13.))
+                    .text_color(icon_ink()),
+            ),
+        )
+        .child(name);
+    if wide {
+        row = row
+            .child(view().w(px(150.0)).child(caption(info, false, 2)))
+            .child(
+                view()
+                    .w(px(100.0))
+                    .child(caption(card.opened.clone(), false, 1)),
+            );
+    }
+    if index > 0 {
+        row = row.child(
+            view()
+                .absolute()
+                .left(px(THUMB + 16.0))
+                .right(px(0.0))
+                .top(px(0.0))
+                .h(px(1.0))
+                .bg(wash(0.055)),
+        );
+    }
+    row.into_element()
 }
 
 fn book_grid(
@@ -528,6 +661,9 @@ fn book_grid(
 }
 
 fn write_geometry(grid: &spike_library::ShelfGrid, last_title: Option<&str>, card_width: f32) {
+    if !crate::verify_session::ipc_enabled() {
+        return;
+    }
     let body = serde_json::json!({
         "presentation": if has_jackets() {"editions"}else{"grid"},
         "cover_w": grid.cover_w,

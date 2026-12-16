@@ -644,29 +644,25 @@ fn read_pdfium(doc: &PdfiumDoc, index: usize) -> Result<PageText, String> {
         .map_err(|err| format!("pdfium page: {err}"))?;
     let height = page.height().value;
     let text = page.text().map_err(|err| format!("pdfium text: {err}"))?;
-    let mut glyphs = Vec::new();
-    let mut plain = String::new();
+    let (mut glyphs, mut plain, mut char_count) = (Vec::new(), String::new(), 0u32);
     for ch in text.chars().iter() {
-        let Some(c) = ch.unicode_char() else {
+        let (Some(c), Ok(bounds)) = (ch.unicode_char(), ch.tight_bounds()) else {
             continue;
         };
-        let Ok(bounds) = ch.tight_bounds() else {
-            continue;
-        };
-        let index = plain.chars().count() as u32;
+        let w = bounds.width().value.max(0.0);
         plain.push(c);
-        let top = height - bounds.top().value;
         glyphs.push(Glyph {
-            index,
+            index: char_count,
             ch: c,
             quad: Quad {
                 x: bounds.left().value,
-                y: top,
-                w: bounds.width().value.max(0.0),
+                y: height - bounds.top().value,
+                w,
                 h: (bounds.top().value - bounds.bottom().value).abs().max(0.0),
             },
-            advance: bounds.width().value.max(0.0),
+            advance: w,
         });
+        char_count += 1;
     }
     Ok(PageText { plain, glyphs })
 }
@@ -700,34 +696,36 @@ fn reading_order(mut glyphs: Vec<Glyph>) -> PageText {
             .total_cmp(&b.quad.y)
             .then(a.quad.x.total_cmp(&b.quad.x))
     });
-    let mut lines: Vec<Vec<Glyph>> = Vec::new();
+    let mut lines: Vec<(f32, Vec<Glyph>)> = Vec::new();
     for glyph in glyphs {
-        if let Some(last) = lines.last_mut().filter(|line| {
-            let top = line.iter().map(|g| g.quad.y).fold(f32::MAX, f32::min);
-            glyph.quad.y - top <= HAYRO_LINE_SLACK
-        }) {
+        if let Some((top, last)) = lines
+            .last_mut()
+            .filter(|(top, _)| glyph.quad.y - *top <= HAYRO_LINE_SLACK)
+        {
+            *top = (*top).min(glyph.quad.y);
             last.push(glyph);
         } else {
-            lines.push(vec![glyph]);
+            lines.push((glyph.quad.y, vec![glyph]));
         }
     }
 
-    let mut plain = String::new();
-    let mut ordered = Vec::new();
-    for line in &mut lines {
+    let (mut plain, mut ordered, mut char_count) = (String::new(), Vec::new(), 0u32);
+    for (_, mut line) in lines {
         line.sort_by(|a, b| a.quad.x.total_cmp(&b.quad.x));
-        for i in 0..line.len() {
-            if i > 0 {
-                let extra = line[i].quad.x - line[i - 1].quad.x - line[i - 1].advance;
-                if extra > HAYRO_WORD_EXTRA {
-                    plain.push(' ');
-                }
+        let mut prev_end = f32::NAN;
+        for mut g in line {
+            if prev_end.is_finite() && g.quad.x - prev_end > HAYRO_WORD_EXTRA {
+                plain.push(' ');
+                char_count += 1;
             }
-            line[i].index = plain.chars().count() as u32;
-            plain.push(line[i].ch);
-            ordered.push(line[i].clone());
+            g.index = char_count;
+            plain.push(g.ch);
+            char_count += 1;
+            prev_end = g.quad.x + g.advance;
+            ordered.push(g);
         }
         plain.push('\n');
+        char_count += 1;
     }
     PageText {
         plain,

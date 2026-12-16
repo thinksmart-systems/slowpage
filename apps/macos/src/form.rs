@@ -1302,6 +1302,9 @@ pub fn nudge_shelf(delta: f32) {
 }
 
 fn fonts_write() {
+    if !crate::verify_session::ipc_enabled() {
+        return;
+    }
     let Ok(notes) = font_notes().lock() else {
         return;
     };
@@ -1339,16 +1342,14 @@ fn fit_text(
 }
 
 fn write_layout(placed: &Placement, library: &LibraryIn, list: bool) {
+    if !crate::verify_session::ipc_enabled() {
+        return;
+    }
     let CardBox::Placed { rect, .. } = placed.card;
     let card = serde_json::json!([rect.x, rect.y, rect.w, rect.h]);
     let sidebar = placed.sidebar.map(|rect| rect.w).unwrap_or(0.0);
     let chat = placed.chat.map(|rect| rect.w).unwrap_or(0.0);
-    let body = serde_json::json!({
-        "sidebar_w": sidebar,
-        "chat_w": chat,
-        "card": card,
-        "gray": placed.gray,
-    });
+    let body = serde_json::json!({ "sidebar_w": sidebar, "chat_w": chat, "card": card, "gray": placed.gray });
     let path = crate::verify_session::ipc_path("shell-layout.json");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -3103,14 +3104,10 @@ pub fn reading_margin(
         hold.set(settled.hold);
     }
     let scene = settled.scene;
-    let fade = crate::shelf_pass::body_alpha() as f32;
     let mut root = view()
         .absolute()
         .size_full()
         .pointer_events(PointerEvents::BoxNone);
-    if fade < 0.999 {
-        root = root.opacity(fade);
-    }
     if _form == Form::Immersive
         && column_rect.is_none()
         && !live_for_page.moving
@@ -3957,30 +3954,7 @@ fn margin_note_input(
         .into_element()
 }
 
-pub(crate) fn load_margin(
-    book: &str,
-    page: u32,
-    spine: &str,
-) -> Result<Vec<spike_library::margin::StoredNote>, String> {
-    if book.is_empty() || page == 0 {
-        return Ok(Vec::new());
-    }
-    let path = crate::settings::support_dir().join("annotations.sqlite");
-    let notes = spike_library::margin::Notes::open(&path)?;
-    notes.list(book, page, spine)
-}
-
-pub(crate) fn load_spine(
-    book: &str,
-    spine: &str,
-) -> Result<Vec<spike_library::margin::StoredNote>, String> {
-    if book.is_empty() || spine.is_empty() {
-        return Ok(Vec::new());
-    }
-    let path = crate::settings::support_dir().join("annotations.sqlite");
-    let notes = spike_library::margin::Notes::open(&path)?;
-    notes.list_spine(book, spine)
-}
+pub(crate) use notebook::{load_margin, load_spine};
 
 fn margin_action(label: &'static str, press: impl Fn() + 'static) -> AnyElement {
     view()

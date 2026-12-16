@@ -161,8 +161,69 @@ impl StoredChatRow {
     }
 }
 
+pub(crate) fn cached_support_dir(resolve: impl FnOnce() -> PathBuf) -> PathBuf {
+    #[cfg(not(test))]
+    {
+        static CACHED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        CACHED.get_or_init(resolve).clone()
+    }
+    #[cfg(test)]
+    {
+        resolve()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<std::time::SystemTime>,
+    len: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+        #[cfg(unix)]
+        ino: std::os::unix::fs::MetadataExt::ino(&meta),
+    })
+}
+
+struct SettingsCache {
+    path: PathBuf,
+    stamp: Option<FileStamp>,
+    settings: SettingsFile,
+}
+
+fn settings_cache() -> &'static std::sync::Mutex<Option<SettingsCache>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<SettingsCache>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 #[tracing::instrument(level = "debug", skip_all)]
 pub(crate) fn read_settings(path: &Path) -> SettingsFile {
+    let stamp = file_stamp(path);
+    if let Ok(guard) = settings_cache().lock() {
+        if let Some(entry) = guard.as_ref() {
+            if entry.path == path && entry.stamp == stamp {
+                return entry.settings.clone();
+            }
+        }
+    }
+    if stamp.is_none() {
+        let default = SettingsFile::default();
+        if let Ok(mut guard) = settings_cache().lock() {
+            *guard = Some(SettingsCache {
+                path: path.to_path_buf(),
+                stamp: None,
+                settings: default.clone(),
+            });
+        }
+        return default;
+    }
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return SettingsFile::default(),
@@ -171,7 +232,7 @@ pub(crate) fn read_settings(path: &Path) -> SettingsFile {
             return SettingsFile::default();
         }
     };
-    match serde_json::from_str::<SettingsFile>(&text) {
+    let parsed = match serde_json::from_str::<SettingsFile>(&text) {
         Ok(settings) => settings,
         Err(err) => {
             tracing::warn!(
@@ -179,9 +240,17 @@ pub(crate) fn read_settings(path: &Path) -> SettingsFile {
                 error = %err,
                 "failed to parse settings file; falling back to defaults"
             );
-            SettingsFile::default()
+            return SettingsFile::default();
         }
+    };
+    if let Ok(mut guard) = settings_cache().lock() {
+        *guard = Some(SettingsCache {
+            path: path.to_path_buf(),
+            stamp,
+            settings: parsed.clone(),
+        });
     }
+    parsed
 }
 
 fn temp_sibling_path(path: &Path) -> PathBuf {
@@ -236,6 +305,14 @@ pub(crate) fn write_settings(path: &Path, settings: &SettingsFile) -> Result<(),
         let _ = std::fs::remove_file(&tmp_path);
         tracing::warn!(path = %path.display(), error = %err, "atomic settings rename failed");
         return Err(err.to_string());
+    }
+
+    if let Ok(mut guard) = settings_cache().lock() {
+        *guard = Some(SettingsCache {
+            path: path.to_path_buf(),
+            stamp: file_stamp(path),
+            settings: settings.clone(),
+        });
     }
 
     tracing::debug!(path = %path.display(), "persisted settings atomically");

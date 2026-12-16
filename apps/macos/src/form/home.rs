@@ -109,15 +109,17 @@ pub(super) fn button(title: &'static str, primary: bool, press: impl Fn() + 'sta
 
 impl Home {
     fn browse(self, stocked: bool, search: bool) {
-        if search || (stocked && !self.visited.get_untracked()) {
-            self.form.set(Form::Full {
-                sidebar: Presence::Hidden,
-                chat: Presence::Hidden,
-            });
-        }
-        self.focus_search.set(search);
-        self.visited.set(true);
-        self.shown.set(false);
+        batch(|| {
+            if search || (stocked && !self.visited.get_untracked()) {
+                self.form.set(Form::Full {
+                    sidebar: Presence::Hidden,
+                    chat: Presence::Hidden,
+                });
+            }
+            self.focus_search.set(search);
+            self.visited.set(true);
+            self.shown.set(false);
+        });
     }
 }
 

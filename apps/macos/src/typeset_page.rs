@@ -12,8 +12,10 @@
 //! stay WKWebView UTF-16 body offsets. A margin note stores body Unicode
 //! scalars.
 
+mod resize;
 mod viewport;
 use std::path::Path;
+use std::sync::Arc;
 use viewport::Geometry;
 
 use superreader_typeset::{
@@ -146,7 +148,8 @@ pub struct Session {
     spreads: Vec<u32>,
     breaks: Vec<u32>,
     pub(crate) sections: Vec<spike_epub::Section>,
-    setter: Typesetter,
+    setter: Arc<Typesetter>,
+    resize: resize::Resize,
     layout: ChapterLayout,
     epub_path: String,
     href: String,
@@ -213,7 +216,8 @@ impl Session {
             spreads: Vec::new(),
             breaks: Vec::new(),
             sections,
-            setter,
+            setter: Arc::new(setter),
+            resize: Default::default(),
             english: !superreader_typeset::parse::cjk_book(&loaded.xhtml),
             stream: Default::default(),
             caret_leaf: 0,
@@ -402,6 +406,7 @@ impl Session {
             self.bold && self.bold_ready,
         )?;
         let local = layout.from_web(shared);
+        self.resize = Default::default();
         self.layout = layout;
         self.rebuild_stream();
         self.english = !superreader_typeset::parse::cjk_book(&loaded.xhtml);
@@ -587,6 +592,7 @@ impl Session {
             self.flow,
             self.bold && self.bold_ready,
         )?;
+        self.resize = Default::default();
         self.layout = layout;
         self.rebuild_stream();
         self.clean.clear();

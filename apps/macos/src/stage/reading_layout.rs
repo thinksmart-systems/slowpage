@@ -33,16 +33,36 @@ impl State {
         let (w, h) = self.typeset.as_ref()?.page_size();
         Some(crate::typeset_page::contained_frame(outer, w, h))
     }
-    pub(super) fn change_layout(&mut self, mut prefs: crate::layout::Preferences) {
-        prefs.size = prefs.size.clamp(15, 28);
-        self.prefs = prefs;
+    pub(super) fn change_layout(&mut self, name: &str, args: &Value) {
+        use crate::layout::{MAX_SIZE, MIN_SIZE};
+        let draft = if name == "preview-size" {
+            let Ok(size) = serde_json::from_value::<u8>(args.clone()) else {
+                return;
+            };
+            Some(size.clamp(MIN_SIZE, MAX_SIZE))
+        } else {
+            let Ok(mut prefs) = serde_json::from_value::<crate::layout::Preferences>(args.clone())
+            else {
+                return;
+            };
+            prefs.size = prefs.size.map(|n| n.clamp(MIN_SIZE, MAX_SIZE));
+            self.prefs = prefs;
+            None
+        };
         if self.mode != Mode::Typeset || self.declared.is_some() {
             return;
         }
         self.flush_scroll(true);
         self.drop_typeset_gesture();
-        self.reflow_typeset();
-        self.publish();
+        if let Some(s) = self.typeset.as_mut() {
+            let was_preview = s.draft_size().is_some();
+            s.set_draft_size(draft);
+            // If the final frame already landed while dragging, there is
+            // no geometry change left to trigger the usual location write.
+            if was_preview && draft.is_none() && s.reading_size() == self.prefs.size {
+                self.save_viewport();
+            }
+        }
     }
     pub(super) fn reflow_typeset(&mut self) {
         if crate::visit::on_library()
@@ -58,12 +78,20 @@ impl State {
         let Some(session) = self.typeset.as_mut() else {
             return;
         };
-        let g = session.geometry(frame.w as f32, frame.h as f32, self.prefs);
-        if !session.configure(g) {
+        let draft = session.draft_size();
+        let mut prefs = self.prefs;
+        prefs.size = draft.or(prefs.size);
+        let g = session.geometry(frame.w as f32, frame.h as f32, prefs);
+        if !session.reconcile(g) {
             return;
         }
         self.clear_selection();
-        self.save_viewport();
+        if draft.is_some() {
+            self.sync_typeset_counts();
+            self.publish();
+        } else {
+            self.save_viewport();
+        }
     }
     pub(super) fn is_stream(&self) -> bool {
         self.typeset.as_ref().is_some_and(|s| s.scrolling())

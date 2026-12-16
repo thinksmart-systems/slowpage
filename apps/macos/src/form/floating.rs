@@ -1,7 +1,7 @@
 //! Contextual tools never participate in page fit. The full notebook remains
 //! reachable from a note, the View menu, and the reading shortcut.
 use super::*;
-mod appearance;
+pub(crate) mod appearance;
 use crate::tokens as t;
 use spike_library::{
     column::{self, Column, Mode},
@@ -302,6 +302,7 @@ impl Reader {
             );
         }
         if let Some(c) = use_context::<crate::layout::Controls>().filter(|c| c.available.get()) {
+            let stage = self.stage;
             row = row.child(
                 tool(
                     "阅读版式",
@@ -310,7 +311,13 @@ impl Reader {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(ink())
                         .into_element(),
-                    move || c.open.update(|open| *open = !*open),
+                    move || {
+                        if c.open.get_untracked() {
+                            c.dismiss(&stage)
+                        } else {
+                            c.open.set(true)
+                        }
+                    },
                 )
                 .w(px(TOOL_W))
                 .h(px(t::SEG_BTN_H)),
@@ -359,8 +366,8 @@ impl Reader {
         if mode != Mode::Find || !inline_search(self.size) {
             layer = layer.child(self.toolbar(alpha, active, notes, passage.is_some()));
         }
-        if let Some(c) = display {
-            return layer.child(appearance::panel(c, self.stage)).into_element();
+        if display.is_some() {
+            return layer.into_element();
         }
         if mode == Mode::Find {
             return layer.child(self.search()).into_element();

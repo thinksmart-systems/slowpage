@@ -22,6 +22,12 @@ pub(crate) fn resolve_cover(book: &Path, support: &Path, id: &BookId) -> Option<
 }
 
 pub(crate) fn cached_cover(book: &Path, support: &Path, id: &BookId) -> Option<CoverFile> {
+    if book
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    {
+        return None;
+    }
     let covers = support.join("covers");
     let name = id.0.replace(':', "_");
     let book_mtime = std::fs::metadata(book).ok().and_then(|m| m.modified().ok());

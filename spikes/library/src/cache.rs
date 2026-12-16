@@ -113,6 +113,17 @@ impl SourceCache {
                 {
                     return None;
                 }
+                if let Some(command) = book.open_command() {
+                    if book.is_pdf()
+                        && !path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("pdf960-"))
+                        && crate::cover::sibling(command.path().as_path()).is_none()
+                    {
+                        return None;
+                    }
+                }
             }
             let file = if let Some(command) = book.open_command() {
                 let path = command.path().as_path();

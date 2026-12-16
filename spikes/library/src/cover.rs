@@ -3,19 +3,31 @@ use std::path::{Path, PathBuf};
 use crate::{install_cover, store_cover_bytes, BookId, CoverFile};
 
 /// Cached cover first (valid while newer than the book file), then embedded EPUB
-/// cover, then a sibling `cover.jpg` or `cover.png`. PDF page 1 is rastered by the
-/// shell on first scan, which calls `Catalog::attach_png` and populates this cache.
+/// cover, then a sibling `cover.jpg` or `cover.png`. PDF page 1 is rastered at 960px
+/// by `resolve_pdf_covers` into `pdf960-<hash>.png`, so PDFs skip the legacy
+/// `<id>.{png,jpg,img}` cache lookup and only check for a sibling cover image here.
 pub(crate) fn resolve_cover(book: &Path, support: &Path, id: &BookId) -> Option<CoverFile> {
-    if let Some(hit) = cached_cover(book, support, id) {
-        return Some(hit);
-    }
-    if let Some(bytes) = embedded_epub(book) {
-        return store_cover_bytes(&bytes, support, id);
+    let is_pdf = book
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"));
+    if !is_pdf {
+        if let Some(hit) = cached_cover(book, support, id) {
+            return Some(hit);
+        }
+        if let Some(bytes) = embedded_epub(book) {
+            return store_cover_bytes(&bytes, support, id);
+        }
     }
     sibling(book).and_then(|src| install_cover(&src, support, id))
 }
 
 pub(crate) fn cached_cover(book: &Path, support: &Path, id: &BookId) -> Option<CoverFile> {
+    if book
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    {
+        return None;
+    }
     let covers = support.join("covers");
     let name = id.0.replace(':', "_");
     let book_mtime = std::fs::metadata(book).ok().and_then(|m| m.modified().ok());
@@ -57,7 +69,7 @@ fn embedded_epub(book: &Path) -> Option<Vec<u8>> {
     spike_epub::cover_bytes(book)
 }
 
-fn sibling(book: &Path) -> Option<PathBuf> {
+pub(crate) fn sibling(book: &Path) -> Option<PathBuf> {
     let dir = book.parent()?;
     for name in ["cover.jpg", "cover.png"] {
         let candidate = dir.join(name);
@@ -143,6 +155,53 @@ fn unchanged_pdf_is_not_rendered_twice() {
     assert!(first.pdfs_missing_cover().is_empty());
     original.resolve_pdf_covers(support.path(), |_| panic!("re-render"));
     assert_eq!(first, original);
+}
+
+#[test]
+fn pdf_ignores_legacy_id_cover_cache_and_uses_pdf960() {
+    let root = tempfile::tempdir().expect("source");
+    let support = tempfile::tempdir().expect("support");
+    crate::fixture::write_apple(root.path());
+    let covers = support.path().join("covers");
+    std::fs::create_dir_all(&covers).expect("covers dir");
+    let legacy = covers.join("apple_guide-1.png");
+    std::fs::write(&legacy, [0x89, b'P', b'N', b'G', 0, 0, 0, 0]).expect("legacy cover");
+
+    let mut catalog = crate::open(crate::Scope {
+        support: support.path().into(),
+        override_root: Some(root.path().into()),
+        remembered: None,
+        home: crate::Home::Closed,
+    });
+    assert!(
+        !catalog.pdfs_missing_cover().is_empty(),
+        "PDF should ignore legacy <id>.png cache so resolve_pdf_covers can render pdf960"
+    );
+    catalog.resolve_pdf_covers(support.path(), |_| {
+        let mut bytes = vec![];
+        let encoder = png::Encoder::new(&mut bytes, 2, 2);
+        encoder
+            .write_header()
+            .expect("header")
+            .write_image_data(&[0, 0, 0, 0])
+            .expect("pixels");
+        Some(bytes)
+    });
+    let pdf = catalog
+        .books()
+        .iter()
+        .find(|b| b.id.as_str() == "apple:guide-1")
+        .expect("guide-1");
+    let cover_name = pdf
+        .cover
+        .as_ref()
+        .and_then(|c| c.as_path().file_name())
+        .and_then(|n| n.to_str())
+        .unwrap_or("");
+    assert!(
+        cover_name.starts_with("pdf960-"),
+        "expected pdf960 cover, got {cover_name}"
+    );
 }
 
 /// Never probe a book URL for a thumbnail. Only use local art with an

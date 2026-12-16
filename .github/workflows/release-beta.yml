@@ -43,6 +43,7 @@ jobs:
         id: meta
         env:
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
           GITHUB_SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
@@ -72,12 +73,19 @@ jobs:
           commit_sha = target_sha[:7]
 
           event_name = os.environ["EVENT_NAME"]
+          git_ref = os.environ.get("GITHUB_REF", "")
           if event_name == "push":
               should_publish = True
           elif event_name == "workflow_dispatch":
               should_publish = os.environ.get("INPUT_DRY_RUN", "true").lower() != "true"
           else:
               raise SystemExit(f"Unsupported trigger: {event_name}")
+
+          if should_publish and git_ref != "refs/heads/main":
+              raise SystemExit(
+                  f"Publishing beta releases is restricted to refs/heads/main (got {git_ref!r}). "
+                  "Merge via /tm first, or set dry_run=true."
+              )
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"name={name}\n")

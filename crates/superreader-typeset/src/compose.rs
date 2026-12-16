@@ -227,7 +227,7 @@ impl Typesetter {
         pixmap.fill(face::paper());
         for line in &page.lines {
             for glyph in &line.glyphs {
-                self.faces.draw(
+                self.faces.draw_exact(
                     &mut pixmap,
                     glyph.font.0 as u8,
                     glyph.glyph_id,

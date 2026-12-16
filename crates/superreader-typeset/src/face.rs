@@ -204,6 +204,71 @@ impl Faces {
         }
     }
 
+    /// Exact uncached vector rasterization for byte-exact golden PNG crops.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_exact(
+        &self,
+        pixmap: &mut Pixmap,
+        face: u8,
+        gid: u32,
+        x: f32,
+        baseline: f32,
+        size: f32,
+        x_scale: f32,
+        color: Color,
+    ) {
+        if gid == 0 {
+            return;
+        }
+        let x_scale = if x_scale.is_finite() && x_scale > 0.0 {
+            x_scale
+        } else {
+            1.0
+        };
+        let owned = match face {
+            1 => &self.italic,
+            2 => &self.cjk,
+            BOLD_FACE => match &self.bold {
+                Some(face) => face,
+                None => return,
+            },
+            BOLD_ITALIC_FACE => match &self.bold_italic {
+                Some(face) => face,
+                None => return,
+            },
+            _ => &self.latin,
+        };
+        let Ok(font) = FontRef::from_index(owned.bytes, owned.index) else {
+            return;
+        };
+        let Some(outline) = font.outline_glyphs().get(GlyphId::new(gid)) else {
+            return;
+        };
+        let mut pen = Pen {
+            path: PathBuilder::new(),
+            x,
+            baseline,
+            x_scale,
+        };
+        let settings = DrawSettings::unhinted(Size::new(size), LocationRef::default());
+        if outline.draw(settings, &mut pen).is_err() {
+            return;
+        }
+        let Some(path) = pen.path.finish() else {
+            return;
+        };
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        paint.anti_alias = true;
+        pixmap.fill_path(
+            &path,
+            &paint,
+            FillRule::Winding,
+            Transform::identity(),
+            None,
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,

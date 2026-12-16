@@ -1,4 +1,12 @@
 use super::*;
+mod live;
+
+enum PageInk {
+    Marked,
+    Clean,
+    Interpolated,
+}
+
 impl State {
     pub(super) fn draw_typeset(&mut self, view: &StageView) {
         if self
@@ -64,13 +72,27 @@ impl State {
             device.size.width.abs().round().max(1.) as u32,
             device.size.height.abs().round().max(1.) as u32,
         ));
-        if session.composing() {
+        let pending = session.composing();
+        if matches!(paint, TypesetPaint::Rest) {
+            if let Some(ink) = session.animated_ink() {
+                let page = session.page();
+                if live::paint(ctx, frame, scale, session, &ink) {
+                    self.paint_viewport(ctx, frame, page, 0., PageInk::Interpolated);
+                    schedule_chrome_pump(view, 0.006);
+                    return;
+                }
+            }
+        }
+        if pending {
             schedule_chrome_pump(view, 0.008);
         }
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
         let page = session.page();
         match paint {
-            TypesetPaint::Rest => self.paint_viewport(ctx, frame, page, 0., true),
-            TypesetPaint::Ease(x) => self.paint_viewport(ctx, frame, page, x, false),
+            TypesetPaint::Rest => self.paint_viewport(ctx, frame, page, 0., PageInk::Marked),
+            TypesetPaint::Ease(x) => self.paint_viewport(ctx, frame, page, x, PageInk::Clean),
             TypesetPaint::Slide {
                 from,
                 to,
@@ -78,8 +100,8 @@ impl State {
                 forward,
             } => {
                 let step = if forward { frame.w } else { -frame.w };
-                self.paint_viewport(ctx, frame, from as u32, -shift, false);
-                self.paint_viewport(ctx, frame, to as u32, -shift + step, false);
+                self.paint_viewport(ctx, frame, from as u32, -shift, PageInk::Clean);
+                self.paint_viewport(ctx, frame, to as u32, -shift + step, PageInk::Clean);
             }
         }
         if self.typeset_motion.is_some() || self.typeset_glide.is_some() {
@@ -93,7 +115,7 @@ impl State {
         frame: crate::typeset_page::PageFrame,
         page: u32,
         shift: f64,
-        marks: bool,
+        ink: PageInk,
     ) {
         let Some(session) = self.typeset.as_ref() else {
             return;
@@ -134,17 +156,17 @@ impl State {
             let opening = session
                 .opening(tile.index)
                 .map(|pos| (pos, session.author.clone(), session.scrolling()));
-            let image = if marks {
-                session.marked_leaf(tile.index, preview)
-            } else {
-                session.image(tile.index)
+            let clip = crate::typeset_page::PageFrame {
+                y: frame.y + f64::from(tile.top) * scale,
+                h: f64::from(tile.bottom - tile.top) * scale,
+                ..frame
+            };
+            let image = match ink {
+                PageInk::Interpolated => None,
+                PageInk::Marked => session.marked_leaf(tile.index, preview),
+                PageInk::Clean => session.image(tile.index),
             };
             if let Some(image) = image {
-                let clip = crate::typeset_page::PageFrame {
-                    y: frame.y + f64::from(tile.top) * scale,
-                    h: f64::from(tile.bottom - tile.top) * scale,
-                    ..frame
-                };
                 self.blit_typeset(
                     ctx,
                     image,
@@ -154,53 +176,52 @@ impl State {
                     f64::from(h) * scale,
                     Some(clip),
                 );
-                if let Some(((top, rule_y), author, scroll)) = opening {
-                    let y = frame.y + f64::from(tile.y + top) * scale;
-                    let width = f64::from(w) * scale;
-                    let left = x + width * 0.045;
-                    let measure = width * 0.91;
-                    unsafe {
-                        CGContext::save_g_state(Some(ctx));
-                        CGContext::clip_to_rect(
-                            Some(ctx),
-                            NSRect::new(NSPoint::new(clip.x, clip.y), NSSize::new(clip.w, clip.h)),
+            }
+            if let Some(((top, rule_y), author, scroll)) = opening {
+                let y = frame.y + f64::from(tile.y + top) * scale;
+                let width = f64::from(w) * scale;
+                let left = x + width * 0.045;
+                let measure = width * 0.91;
+                unsafe {
+                    CGContext::save_g_state(Some(ctx));
+                    CGContext::clip_to_rect(
+                        Some(ctx),
+                        NSRect::new(NSPoint::new(clip.x, clip.y), NSSize::new(clip.w, clip.h)),
+                    );
+                    if let Some(name) = author.filter(|s| !s.trim().is_empty()) {
+                        use objc2_app_kit::{
+                            NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
+                            NSStringDrawing,
+                        };
+                        use objc2_foundation::NSDictionary;
+                        let font = NSFont::systemFontOfSize_weight(11., 0.23);
+                        let ink = NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.24, 0., 1.);
+                        let attrs = NSDictionary::from_slices(
+                            &[NSFontAttributeName, NSForegroundColorAttributeName],
+                            &[font.as_ref() as &AnyObject, ink.as_ref() as &AnyObject],
                         );
-                        if let Some(name) = author.filter(|s| !s.trim().is_empty()) {
-                            use objc2_app_kit::{
-                                NSColor, NSFont, NSFontAttributeName,
-                                NSForegroundColorAttributeName, NSStringDrawing,
-                            };
-                            use objc2_foundation::NSDictionary;
-                            let font = NSFont::systemFontOfSize_weight(11., 0.23);
-                            let ink =
-                                NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.24, 0., 1.);
-                            let attrs = NSDictionary::from_slices(
-                                &[NSFontAttributeName, NSForegroundColorAttributeName],
-                                &[font.as_ref() as &AnyObject, ink.as_ref() as &AnyObject],
-                            );
-                            NSString::from_str(&name.to_uppercase()).drawInRect_withAttributes(
-                                NSRect::new(
-                                    NSPoint::new(left, y - if scroll { 39. } else { 37. }),
-                                    NSSize::new(measure, 17.),
-                                ),
-                                Some(&attrs),
-                            );
-                        }
-                        if scroll {
-                            CGContext::set_rgb_fill_color(Some(ctx), 0.17, 0.17, 0.17, 1.);
-                            CGContext::fill_rect(
-                                Some(ctx),
-                                NSRect::new(
-                                    NSPoint::new(
-                                        left,
-                                        (frame.y + f64::from(tile.y + rule_y) * scale).round(),
-                                    ),
-                                    NSSize::new(measure, 1.),
-                                ),
-                            );
-                        }
-                        CGContext::restore_g_state(Some(ctx));
+                        NSString::from_str(&name.to_uppercase()).drawInRect_withAttributes(
+                            NSRect::new(
+                                NSPoint::new(left, y - if scroll { 39. } else { 37. }),
+                                NSSize::new(measure, 17.),
+                            ),
+                            Some(&attrs),
+                        );
                     }
+                    if scroll {
+                        CGContext::set_rgb_fill_color(Some(ctx), 0.17, 0.17, 0.17, 1.);
+                        CGContext::fill_rect(
+                            Some(ctx),
+                            NSRect::new(
+                                NSPoint::new(
+                                    left,
+                                    (frame.y + f64::from(tile.y + rule_y) * scale).round(),
+                                ),
+                                NSSize::new(measure, 1.),
+                            ),
+                        );
+                    }
+                    CGContext::restore_g_state(Some(ctx));
                 }
             }
         }

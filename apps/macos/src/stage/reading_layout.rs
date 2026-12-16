@@ -82,7 +82,7 @@ impl State {
         let mut prefs = self.prefs;
         prefs.size = draft.or(prefs.size);
         let g = session.geometry(frame.w as f32, frame.h as f32, prefs);
-        if !session.reconcile(g) {
+        if !session.reconcile(g, !crate::material::reduce_motion()) {
             return;
         }
         self.clear_selection();

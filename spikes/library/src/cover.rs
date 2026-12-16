@@ -63,7 +63,7 @@ fn embedded_epub(book: &Path) -> Option<Vec<u8>> {
     spike_epub::cover_bytes(book)
 }
 
-fn sibling(book: &Path) -> Option<PathBuf> {
+pub(crate) fn sibling(book: &Path) -> Option<PathBuf> {
     let dir = book.parent()?;
     for name in ["cover.jpg", "cover.png"] {
         let candidate = dir.join(name);

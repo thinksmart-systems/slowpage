@@ -282,7 +282,7 @@ test("toolbar and library layout stay aligned within 0.5pt without clipping at 5
     }
     assertToolbarAlignedAndUnclipped(app, ["首页", "书库", "搜索书库", "更多"], width, height);
 
-    for (const label of ["text:Field Guide", "text:Plain Essay"]) {
+    for (const label of ["text:Plain Essay", "text:Folder Book"]) {
       const box = app.layout(label);
       expect(box).not.toBeNull();
       expect(box!.hidden).toBe(false);

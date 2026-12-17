@@ -28,6 +28,18 @@ pub struct Book {
     pub chapters: Vec<Chapter>,
 }
 
+/// Read only the package metadata. A missing or unsupported spine need not
+/// prevent an imported book from having a byline.
+pub fn creators(path: &std::path::Path) -> Vec<String> {
+    let Ok(epub) = Epub::open(path) else {
+        return Vec::new();
+    };
+    epub.metadata()
+        .creators()
+        .map(|c| c.value().to_owned())
+        .collect()
+}
+
 /// Cover bytes from the OPF cover meta or a `cover-image` manifest item.
 pub fn cover_bytes(path: &std::path::Path) -> Option<Vec<u8>> {
     let epub = Epub::open(path).ok()?;

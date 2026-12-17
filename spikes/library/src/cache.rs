@@ -260,3 +260,47 @@ fn reopen_only_reuses_the_last_complete_unchanged_library() {
     fs::write(&first.path, b"{").expect("damage");
     assert!(cache().restore().is_none());
 }
+
+#[test]
+fn old_snapshot_recovers_missing_authors_once_without_reimporting() {
+    let root = tempfile::tempdir().expect("root");
+    let support = tempfile::tempdir().expect("support");
+    super::fixture::write_apple(root.path());
+    let scope = Scope {
+        override_root: Some(root.path().into()),
+        support: support.path().into(),
+        remembered: None,
+        home: super::Home::Closed,
+    };
+    let cache = SourceCache::new(scope.clone(), SourceName::AppleBooks).expect("scope");
+    let catalog = super::open(scope);
+    assert!(cache.commit(&catalog).expect("commit"));
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&fs::read(&cache.path).expect("snapshot")).expect("json");
+    for row in old["books"].as_array_mut().expect("books") {
+        row.as_object_mut().expect("row").remove("author_checked");
+        if row["title"] == "Field Guide" {
+            row["author"] = "\u{e83a}UnknownAuthor".into();
+        }
+    }
+    fs::write(&cache.path, old.to_string()).expect("old snapshot");
+    let (mut restored, fresh) = cache.restore().expect("warm restore");
+    assert!(fresh);
+    let byline = |books: &Catalog| {
+        books
+            .books()
+            .iter()
+            .find(|b| b.title() == "Field Guide")
+            .expect("PDF")
+            .author()
+            .map(str::to_owned)
+    };
+    assert_eq!(byline(&restored), None);
+    assert!(restored.resolve_authors(|_| Some("Jane Doe".into())));
+    assert_eq!(byline(&restored).as_deref(), Some("Jane Doe"));
+    assert!(cache.commit(&restored).expect("save"));
+    let (mut reopened, fresh) = cache.restore().expect("reopen");
+    assert!(fresh);
+    assert!(!reopened.resolve_authors(|_| panic!("repeated lookup")));
+    assert_eq!(byline(&reopened).as_deref(), Some("Jane Doe"));
+}

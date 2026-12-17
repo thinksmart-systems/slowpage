@@ -186,7 +186,7 @@ impl Cursor {
         } else {
             raw.title
         };
-        let author = raw.author.filter(|value| super::known_author(value));
+        let author = raw.author;
         let id = BookId::apple(&raw.asset_id);
         if raw
             .store_id

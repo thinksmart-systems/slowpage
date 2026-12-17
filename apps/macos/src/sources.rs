@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
+mod author;
+use author::pdf_author;
 pub(crate) mod cloud;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,7 +238,13 @@ impl Imports {
                         Job::Files(paths) => {
                             let support = settings::support_dir();
                             let base = catalog.get_untracked();
-                            let load = move || base.read_files(paths, &support);
+                            let load = move || {
+                                let mut books = base.read_files(paths, &support);
+                                for book in &mut books {
+                                    book.resolve_author(pdf_author);
+                                }
+                                books
+                            };
                             if let Some(additions) = worker(load).await.filter(|v| !v.is_empty()) {
                                 let mut current = catalog.get_untracked();
                                 current.merge_files(additions);
@@ -330,13 +338,17 @@ impl Imports {
             let saved = cache
                 .as_ref()
                 .filter(|_| intent == Intent::Restore)
-                .and_then(SourceCache::restore);
+                .and_then(SourceCache::restore)
+                .map(|(mut books, fresh)| {
+                    let changed = fresh && books.resolve_authors(pdf_author);
+                    (books, fresh, changed)
+                });
             (cache, saved)
         })
         .await?;
-        if let Some((saved, fresh)) = saved {
+        if let Some((saved, fresh, changed)) = saved {
             if fresh {
-                return Some((saved, None));
+                return Some((saved, cache.filter(|_| changed)));
             }
             catalog.set(catalog.get_untracked().admit(source.clone(), saved));
         }
@@ -394,7 +406,8 @@ fn advance(mut cursor: Import, first: bool) -> Batch {
                     }
                 }
             }
-            ImportStep::Finished(done) => {
+            ImportStep::Finished(mut done) => {
+                done.resolve_authors(pdf_author);
                 finished = Some(done);
                 break;
             }

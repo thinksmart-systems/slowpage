@@ -272,7 +272,7 @@ pub fn register_agent_controls(
 }
 
 pub fn paper_u32() -> u32 {
-    u32::from_str_radix(PAPER.trim_start_matches('#'), 16).expect("paper hex")
+    u32::from_str_radix(PAPER.trim_start_matches('#'), 16).unwrap_or(0x00ff_ffff)
 }
 
 pub fn paper_rgb() -> (f64, f64, f64) {

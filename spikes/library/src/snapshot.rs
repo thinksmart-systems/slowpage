@@ -7,24 +7,23 @@ use crate::Notice;
 
 static COPY_SERIAL: AtomicU64 = AtomicU64::new(0);
 
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 pub(crate) struct Snapshot {
+    // Dropped before `_dir` (field drop order), closing SQLite handles before directory removal.
     conn: Connection,
-    dir: PathBuf,
+    _dir: TempDirGuard,
 }
 
 impl Snapshot {
     pub(crate) fn connection(&self) -> &Connection {
         &self.conn
-    }
-}
-
-impl Drop for Snapshot {
-    fn drop(&mut self) {
-        drop(std::mem::replace(
-            &mut self.conn,
-            Connection::open_in_memory().expect("in-memory sqlite"),
-        ));
-        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -88,5 +87,8 @@ pub(crate) fn snapshot(src: &Path, support: &Path) -> Result<Snapshot, Notice> {
         Ok(conn) => conn,
         Err(_) => return copy_failed(&dir),
     };
-    Ok(Snapshot { conn, dir })
+    Ok(Snapshot {
+        conn,
+        _dir: TempDirGuard(dir),
+    })
 }

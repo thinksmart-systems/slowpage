@@ -53,10 +53,13 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
 }
 
 pub(crate) fn search_action() -> impl Fn() {
-    let browse = use_context::<Browse>().expect("library installed");
-    let home = use_context::<home::Home>().expect("home installed");
+    let browse = use_context::<Browse>();
+    let home = use_context::<home::Home>();
     let next = use_context::<next::Next>();
     move || {
+        let (Some(browse), Some(home)) = (browse, home) else {
+            return;
+        };
         if next.is_some_and(|nav| nav.active.get_untracked()) {
             return;
         }
@@ -78,11 +81,14 @@ pub(crate) fn dismiss_action(
     query: Signal<String>,
     catalog: Signal<spike_library::Catalog>,
 ) -> impl Fn() -> bool + Copy {
-    let browse = use_context::<Browse>().expect("library installed");
-    let home = use_context::<home::Home>().expect("home installed");
+    let browse = use_context::<Browse>();
+    let home = use_context::<home::Home>();
     let next = use_context::<next::Next>();
     let activity = use_context::<crate::sources::Activity>();
     move || {
+        let (Some(browse), Some(home)) = (browse, home) else {
+            return false;
+        };
         if let Some(nav) = next.filter(|nav| nav.active.get_untracked()) {
             nav.close();
             return true;

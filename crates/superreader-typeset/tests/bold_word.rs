@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use spike_bold_word_starts::{bold_prefix_len, LetterRun};
 use superreader_typeset::{load_chapter, ChapterInput, Typesetter, BOLD_FACE, BOLD_ITALIC_FACE};

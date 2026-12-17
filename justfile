@@ -48,6 +48,8 @@ fmt-check:
 
 lint:
     scripts/lint-no-fast-models.sh
+    scripts/lint-ui-design.sh
+    scripts/check-python-size.sh
     scripts/check-rust-source-size.sh
     scripts/check-rust-architecture.sh
     cargo clippy --locked --manifest-path {{manifest}} -p spike-report --lib -- -D warnings
@@ -72,6 +74,12 @@ deny:
 
 source-size:
     scripts/check-rust-source-size.sh
+
+python-size:
+    scripts/check-python-size.sh
+
+ui-design:
+    scripts/lint-ui-design.sh
 
 arch:
     scripts/check-rust-architecture.sh

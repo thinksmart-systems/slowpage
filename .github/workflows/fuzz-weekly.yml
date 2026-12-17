@@ -1,0 +1,55 @@
+name: Fuzzing (Weekly)
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: "Bounded fuzz duration in seconds per target"
+        required: false
+        type: string
+        default: "60"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install nightly Rust toolchain (required by cargo-fuzz)
+        run: rustup toolchain install nightly --profile minimal
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+
+      - name: Install cargo-fuzz
+        uses: taiki-e/install-action@cargo-fuzz
+
+      - name: Run bounded fuzz campaign (typeset_parse)
+        env:
+          MAX_TOTAL_TIME: ${{ inputs.max_total_time || '60' }}
+        working-directory: fuzz
+        run: |
+          set -euo pipefail
+          cargo +nightly fuzz run typeset_parse -- \
+            -max_total_time="${MAX_TOTAL_TIME}" \
+            -max_len=65536
+
+      - name: Upload crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: warn
+          retention-days: 14

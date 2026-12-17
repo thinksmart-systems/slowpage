@@ -902,7 +902,7 @@ impl WebChapter {
         let book_id = crate::breaks::book_id(&packed.files);
         store.prepare(&book_id, &stamp);
         let breaks = Rc::new(RefCell::new(store));
-        let mtm = nsh_platform_macos::objc2::MainThreadMarker::new().expect("main");
+        let mtm = nsh_platform_macos::objc2::MainThreadMarker::new().ok_or("main thread")?;
         let handler = mtm.alloc::<WebHandler>().set_ivars(HandlerIvars {
             files: Rc::new(Files { book: packed }),
             inbox: inbox.clone(),

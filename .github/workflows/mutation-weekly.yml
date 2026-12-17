@@ -82,6 +82,23 @@ jobs:
               echo "::error::No complete, nonempty mutation result for $workdir/$file"
               status=1
             fi
+            if [ -f "$out_dir/mutants.out/outcomes.json" ]; then
+              missed="$(jq -r '.missed // 0' "$out_dir/mutants.out/outcomes.json")"
+              timeout="$(jq -r '.timeout // 0' "$out_dir/mutants.out/outcomes.json")"
+              caught="$(jq -r '.caught // 0' "$out_dir/mutants.out/outcomes.json")"
+              total="$(jq -r '.total_mutants // 0' "$out_dir/mutants.out/outcomes.json")"
+              echo "Mutation summary ($workdir/$file): caught=$caught missed=$missed timeout=$timeout total=$total"
+              if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+                printf '| `%s/%s` | %s | %s | %s | %s |\n' \
+                  "$workdir" "$file" "$caught" "$missed" "$timeout" "$total" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              if [ "$missed" -ne 0 ] || [ "$timeout" -ne 0 ]; then
+                echo "::error::Mutation gate failed for $workdir/$file: missed=$missed timeout=$timeout"
+                jq -r '.outcomes[] | select(.summary == "MissedMutant" or .summary == "Timeout") | "  - \(.summary): \(.scenario.Mutant.function.function_name // "unknown") (\(.scenario.Mutant.replacement // ""))"' \
+                  "$out_dir/mutants.out/outcomes.json" >&2 || true
+                status=1
+              fi
+            fi
           }
 
           if [ -n "$MUTATE_FILE" ]; then

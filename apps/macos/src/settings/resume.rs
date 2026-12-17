@@ -28,6 +28,7 @@ pub(crate) fn load(path: &Path) -> Vec<Passage> {
                     && row.offset == p.offset
             })
         })
+        .filter(|p| !is_contents(&p.text))
         .take(3)
         .collect()
 }
@@ -38,7 +39,7 @@ pub(crate) fn save(
     place: &ReadingPlace,
     text: String,
 ) -> Result<(), String> {
-    if text.is_empty() || book.is_empty() || place.page == 0 {
+    if book.is_empty() || place.page == 0 {
         return Ok(());
     }
     let mut store = read_settings(path);
@@ -51,6 +52,17 @@ pub(crate) fn save(
     };
     if row.page != place.page || row.offset != place.offset || row.href != place.href {
         return Ok(());
+    }
+    if text.trim().is_empty() || is_contents(&text) {
+        // Supersede a previously saved TOC at this exact position, without
+        // clearing the reading history or moving the reader to a new book.
+        let before = store.passages.len();
+        store.passages.retain(|p| p.path != book);
+        return if before != store.passages.len() {
+            write_settings(path, &store)
+        } else {
+            Ok(())
+        };
     }
     let passage = Passage {
         path: book.into(),
@@ -66,6 +78,60 @@ pub(crate) fn save(
     store.passages.insert(0, passage);
     store.passages.truncate(3);
     write_settings(path, &store)
+}
+
+// Older saves, WebKit and PDF can have only flattened text. Require
+// repeated section labels without prose, not just the word "contents".
+fn is_contents(text: &str) -> bool {
+    let text = text.trim();
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if matches!(compact.as_str(), "目录" | "目錄")
+        || text.eq_ignore_ascii_case("contents")
+        || text.eq_ignore_ascii_case("table of contents")
+    {
+        return true;
+    }
+    let heading = compact.starts_with("目录") || compact.starts_with("目錄");
+    let cjk = compact
+        .split('第')
+        .skip(1)
+        .filter(|part| {
+            let rest = part.trim_start_matches(|c: char| {
+                c.is_ascii_digit() || "零〇一二三四五六七八九十百千两兩".contains(c)
+            });
+            rest.len() < part.len() && rest.starts_with(['章', '篇', '部', '卷', '节', '節', '回'])
+        })
+        .count();
+    let lower = text.to_ascii_lowercase();
+    let english = lower.starts_with("table of contents") || lower.starts_with("contents ");
+    let mut words = lower.split_whitespace().peekable();
+    let mut labels = 0;
+    let mut numbered_periods = 0;
+    while let Some(word) = words.next() {
+        if matches!(word, "chapter" | "part" | "section")
+            && words.peek().is_some_and(|s| {
+                let n = s.trim_end_matches(['.', ':']);
+                !n.is_empty()
+                    && n.chars()
+                        .all(|c| c.is_ascii_digit() || "ivxlcdm".contains(c))
+            })
+        {
+            labels += 1;
+            if words.peek().is_some_and(|n| n.ends_with('.')) {
+                numbered_periods += 1;
+            }
+        }
+    }
+    let leaders = text.matches("...").count() >= 2 || text.matches("……").count() >= 2;
+    let prose = text.contains(['。', '！', '？', '!', '?'])
+        || text.matches(". ").count() > numbered_periods && !leaders;
+    (!prose && (cjk >= 3 || labels >= 3 || (heading || english) && (cjk + labels > 0 || leaders)))
+        || (leaders
+            && text
+                .split_whitespace()
+                .filter(|s| s.parse::<u32>().is_ok())
+                .count()
+                >= 2)
 }
 
 // WebKit anchors count UTF-16 code units. The native typesetter counts
@@ -140,6 +206,28 @@ pub(crate) fn passage(text: &str, offset: u32, utf16: bool) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn flattened_contents_are_not_passages() {
+        for toc in [
+            "译 序 序 言 第一篇 阅读的层次 第一章 阅读的活力与艺术 第二章 阅读的层次 第三章 阅读的第一个层次",
+            "目 录",
+            "目 錄 第 1 章 初見",
+            "Chapter 1. London Chapter 2. Paris Chapter 3. Rome",
+            "Contents Chapter I London Chapter II Paris",
+            "Introduction .... 3 Methods .... 14",
+        ] {
+            assert!(is_contents(toc), "{toc}");
+        }
+        for body in [
+            "第一章 夜雨",
+            "在第一章、第二章和第三章里，我们讨论过这个问题。",
+            "Contents of the letter were lost.",
+            "Chapter 2 A fresh start",
+        ] {
+            assert!(!is_contents(body), "{body}");
+        }
+    }
+
+    #[test]
     fn both_engines_resume_after_the_same_astral_character() {
         let text = "一😀\n 此处  接着读。";
         assert_eq!(passage(text, 2, false), "此处 接着读。");
@@ -159,6 +247,29 @@ mod tests {
         let long = format!("{}3.14米。", "长".repeat(70));
         assert_eq!(passage(&long, 0, false), long);
     }
+    #[test]
+    fn legacy_contents_and_new_empty_excerpts_keep_history_and_other_books() {
+        let file = std::env::temp_dir().join(format!("resume-toc-{}.json", std::process::id()));
+        std::fs::write(&file, "{}").unwrap();
+        let here = ReadingPlace {
+            page: 2,
+            offset: 8,
+            href: "part.xhtml".into(),
+        };
+        for book in ["body", "toc"] {
+            super::super::record_progress(&file, book, 2, None, 8, &here.href).unwrap();
+            save(&file, book, &here, "A saved sentence.".into()).unwrap();
+        }
+        let mut legacy = read_settings(&file);
+        legacy.passages[0].text = "第一篇 阅读 第一章 目录 第二章 精读".into();
+        write_settings(&file, &legacy).unwrap();
+        assert_eq!(load(&file), legacy.passages[1..]);
+        save(&file, "toc", &here, String::new()).unwrap();
+        assert_eq!(read_settings(&file).passages, legacy.passages[1..]);
+        assert_eq!(super::super::load_history(&file)[0].offset, 8);
+        std::fs::remove_file(&file).unwrap();
+    }
+
     #[test]
     fn no_excerpt_at_a_different_place_or_after_clear() {
         let file = std::env::temp_dir().join(format!("resume-place-{}.json", std::process::id()));

@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use superreader_typeset::{ChapterInput, Typesetter, PAPERBACK_HEIGHT, PAPERBACK_WIDTH};
 
 fn fonts() -> Option<Typesetter> {

@@ -13,8 +13,8 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-t
 | Recipe | Action |
 |--------|--------|
 | `just build` | Release `spike-shell` |
-| `just test` | Headless Rust tests (`spike-report`, `spike-epub --lib`, `spike-bold-word-starts`, `spike-library`, `spike-icon`, `spike-pdf --lib`, `spike-shell --lib settings::`, `superreader-typeset`, using `cargo nextest` when installed) plus JS, reader-bundle, and governance script tests |
-| `just fmt` / `just fmt-check` | `cargo fmt` across all workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
+| `just test` | Headless Rust tests (`spike-report`, `spike-epub --lib`, `spike-bold-word-starts`, `spike-library`, `spike-icon`, `spike-pdf --lib`, `spike-shell --lib --test-threads 1`, `spike-shell --test material_host`, `superreader-typeset`, using `cargo nextest` when installed) plus JS, reader-bundle, and governance script tests |
+| `just fmt` / `just fmt-check` | `cargo fmt --all` across the root workspace and `crates/superreader-typeset` |
 | `just lint` | Fast-model scan, source-size ratchet, crate-DAG architecture ratchet, and `clippy -D warnings` across all workspace crates and `crates/superreader-typeset` |
 | `just doc` | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` (`spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`) |
 | `just bold-word-starts-ip` | Prefix-length tests plus the name and input IP scan (`scripts/lint-bold-word-starts.sh`) |
@@ -31,7 +31,7 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-t
 | `just clean-worktrees` | `scripts/cleanup-worktrees.sh` |
 | `just app` / `just dmg` / `just install` | Package `Slowpage.app`, build DMG, or install locally |
 
-Use the Rust version in `rust-toolchain.toml`. NSH CLI/core compatibility is pinned in CI and `apps/macos/Cargo.toml` (0.9.0); `nsh-ui-sdk` is versioned separately (0.11). Full macOS verify also needs fixtures from `spikes/fetch-fixtures.sh`.
+Use the Rust version in `rust-toolchain.toml`. NSH CLI/core compatibility is pinned in CI and `apps/macos/Cargo.toml` (0.10.0); `nsh-ui-sdk` is versioned separately (0.14). Full macOS verify also needs fixtures from `spikes/fetch-fixtures.sh`.
 
 ### Verify serialization (morris-mac)
 
@@ -45,8 +45,8 @@ Do not invoke `scripts/verify` directly; always use **`just verify`** so the loc
 
 | File | Lines | Purpose | Replacement | Keep? |
 |------|------:|---------|-------------|-------|
-| `scripts/verify` | 3518 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
-| `spikes/epub/fixtures/build_books.py` | 186 | Build minimal EPUB fixtures with Literata for epub crate tests | Fixture generator (low churn) or Rust in `xtask` | **Keep** |
+| `scripts/verify` | 12147 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
+| `spikes/epub/fixtures/build_books.py` | 376 | Build minimal EPUB fixtures with Literata for epub crate tests | Fixture generator (low churn) or Rust in `xtask` | **Keep** |
 
 Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask`) instead.
 
@@ -56,7 +56,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs from the repository root (and `
 
 | Job | Scope |
 |-----|-------|
-| `fmt` | All workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
+| `fmt` | `cargo fmt --all` across the root workspace and `crates/superreader-typeset` |
 | `clippy` | `-D warnings` across all workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
 | `test` | Shell/JS tests, `scripts/test-governance-scripts.sh`, headless workspace crates, `spike-pdf --lib` (with fetched pdfium), `spike-shell` unit/settings/material_host tests, admitted EPUB chapter check, `crates/superreader-typeset`, and both NSH tree suites when shell inputs change |
 | `doc` | `RUSTDOCFLAGS=-D warnings` on `spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`, and `crates/superreader-typeset` |

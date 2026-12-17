@@ -96,7 +96,10 @@ fn main() {
     let mut last = cold;
     for _ in 0..repeats {
         let started = Instant::now();
-        last = setter.compose(input).unwrap();
+        last = setter.compose(input).unwrap_or_else(|err| {
+            eprintln!("{err}");
+            std::process::exit(2);
+        });
         warm.push(started.elapsed().as_secs_f64() * 1000.0);
     }
     warm.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -164,8 +167,8 @@ fn main() {
         json_num(reader_max),
         report.kinsoku_violations,
         report.overflow_lines,
-        warm[0],
-        *warm.last().unwrap(),
+        warm.first().copied().unwrap_or(cold_ms),
+        warm.last().copied().unwrap_or(cold_ms),
         tune.font_expand,
         tune.letter_space,
         json_num(reader.number(&["owned", "paragraphs_owned"])),
@@ -184,7 +187,10 @@ fn main() {
     if let Some(parent) = std::path::Path::new(&out).parent() {
         fs::create_dir_all(parent).ok();
     }
-    fs::write(&out, &body).unwrap();
+    fs::write(&out, &body).unwrap_or_else(|err| {
+        eprintln!("write {out}: {err}");
+        std::process::exit(2);
+    });
     println!("{body}");
     if !passed {
         std::process::exit(1);
@@ -425,6 +431,9 @@ fn text_column(pixmap: &Pixmap) -> Column {
 fn whiten_paper(pixmap: &mut Pixmap) {
     let width = pixmap.width() as i32;
     let height = pixmap.height() as i32;
+    let Some(white) = PremultipliedColorU8::from_rgba(255, 255, 255, 255) else {
+        return;
+    };
     for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
         let x = (index as i32) % width;
         let y = (index as i32) / width;
@@ -435,7 +444,7 @@ fn whiten_paper(pixmap: &mut Pixmap) {
         let canvas = red.abs_diff(0x2a) < 8 && green.abs_diff(0x27) < 8 && blue.abs_diff(0x23) < 8;
         let edge = x < 24 || y < 24 || x + 24 >= width || y + 24 >= height;
         if light || (canvas && edge) {
-            *pixel = PremultipliedColorU8::from_rgba(255, 255, 255, 255).unwrap();
+            *pixel = white;
         }
     }
 }
@@ -443,7 +452,9 @@ fn whiten_paper(pixmap: &mut Pixmap) {
 fn whiten_rim(pixmap: &mut Pixmap, rim: i32) {
     let width = pixmap.width() as i32;
     let height = pixmap.height() as i32;
-    let white = PremultipliedColorU8::from_rgba(255, 255, 255, 255).unwrap();
+    let Some(white) = PremultipliedColorU8::from_rgba(255, 255, 255, 255) else {
+        return;
+    };
     for (index, pixel) in pixmap.pixels_mut().iter_mut().enumerate() {
         let x = (index as i32) % width;
         let y = (index as i32) / width;
@@ -487,8 +498,7 @@ fn downscale(src: &Pixmap, scale: f32) -> Option<Pixmap> {
                 (green / count) as u8,
                 (blue / count) as u8,
                 255,
-            )
-            .unwrap();
+            )?;
         }
     }
     Some(dst)
@@ -525,7 +535,9 @@ fn draw_label(canvas: &mut Pixmap, text: &str, origin_x: i32, panel_w: i32, y: i
 }
 
 fn draw_text(canvas: &mut Pixmap, text: &str, mut x: i32, y: i32, scale: i32) {
-    let ink = PremultipliedColorU8::from_rgba(0x1c, 0x19, 0x15, 0xff).unwrap();
+    let Some(ink) = PremultipliedColorU8::from_rgba(0x1c, 0x19, 0x15, 0xff) else {
+        return;
+    };
     for ch in text.chars() {
         let glyph = glyph(ch);
         for row in 0..7i32 {

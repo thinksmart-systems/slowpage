@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use proptest::prelude::*;
 use superreader_typeset::kp::{break_lines, BreakOpts, Item, Kind};
 

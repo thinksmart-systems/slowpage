@@ -19,7 +19,18 @@ fn root() -> Root {
     root
 }
 
+fn init_tracing() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(true)
+        .with_writer(std::io::stderr)
+        .try_init();
+}
+
 fn main() {
+    init_tracing();
     spike_shell::mark_process_start();
     // The census sets this. A GitHub-hosted runner's default 1024×768 frame
     // cannot host the documented columns, and a mode set by another process

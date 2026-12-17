@@ -27,7 +27,11 @@ proptest = "1"
 name = "typeset-gate"
 path = "src/bin/gate.rs"
 
+[lints.rust]
+unsafe_code = "deny"
+
 [lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
 unimplemented = "deny"
+unwrap_used = "deny"

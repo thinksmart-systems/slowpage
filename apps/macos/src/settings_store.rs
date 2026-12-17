@@ -22,9 +22,9 @@ pub(crate) struct SettingsFile {
         rename = "readingLayout",
         skip_serializing_if = "Option::is_none"
     )]
-    pub reading_layout: Option<serde_json::Value>,
+    pub reading_layout: Option<StoredReadingLayout>,
     #[serde(default, rename = "pdfFit", skip_serializing_if = "Option::is_none")]
-    pub pdf_fit: Option<serde_json::Value>,
+    pub pdf_fit: Option<StoredPdfFit>,
     #[serde(
         default,
         rename = "boldWordStarts",
@@ -92,6 +92,129 @@ fn deserialize_opt_nonzero_u32<'de, D: Deserializer<'de>>(
 ) -> Result<Option<NonZeroU32>, D::Error> {
     let raw = Option::<u32>::deserialize(deserializer)?;
     Ok(raw.and_then(NonZeroU32::new))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct StoredReadingLayoutKnown {
+    #[serde(default)]
+    mode: crate::layout::Mode,
+    #[serde(default)]
+    size: Option<u8>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Typed `readingLayout` entry that preserves unrecognized future modes or
+/// additional object fields across unrelated settings writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StoredReadingLayout {
+    Known {
+        prefs: crate::layout::Preferences,
+        extra: serde_json::Map<String, serde_json::Value>,
+    },
+    Unknown(serde_json::Value),
+}
+
+impl StoredReadingLayout {
+    pub(crate) fn from_preferences(prefs: crate::layout::Preferences) -> Self {
+        Self::Known {
+            prefs,
+            extra: serde_json::Map::new(),
+        }
+    }
+
+    pub(crate) fn as_preferences(&self) -> Option<crate::layout::Preferences> {
+        match self {
+            Self::Known { prefs, .. } => Some(*prefs),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+impl Serialize for StoredReadingLayout {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Known { prefs, extra } => StoredReadingLayoutKnown {
+                mode: prefs.mode,
+                size: prefs.size,
+                extra: extra.clone(),
+            }
+            .serialize(serializer),
+            Self::Unknown(value) => value.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for StoredReadingLayout {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        if value.is_object() {
+            match serde_json::from_value::<StoredReadingLayoutKnown>(value.clone()) {
+                Ok(known) => {
+                    return Ok(Self::Known {
+                        prefs: crate::layout::Preferences {
+                            mode: known.mode,
+                            size: known.size,
+                        },
+                        extra: known.extra,
+                    });
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        error = %err,
+                        "preserving unrecognized readingLayout payload; falling back to default on load"
+                    );
+                }
+            }
+        } else {
+            tracing::warn!(
+                "preserving non-object readingLayout payload; falling back to default on load"
+            );
+        }
+        Ok(Self::Unknown(value))
+    }
+}
+
+/// Typed `pdfFit` entry that preserves unrecognized future values across
+/// unrelated settings writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StoredPdfFit {
+    Known(crate::layout::pdf::Fit),
+    Unknown(serde_json::Value),
+}
+
+impl StoredPdfFit {
+    pub(crate) fn as_fit(&self) -> Option<crate::layout::pdf::Fit> {
+        match self {
+            Self::Known(fit) => Some(*fit),
+            Self::Unknown(_) => None,
+        }
+    }
+}
+
+impl Serialize for StoredPdfFit {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Known(fit) => fit.serialize(serializer),
+            Self::Unknown(value) => value.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for StoredPdfFit {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        match serde_json::from_value::<crate::layout::pdf::Fit>(value.clone()) {
+            Ok(fit) => Ok(Self::Known(fit)),
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    "preserving unrecognized pdfFit payload; falling back to default on load"
+                );
+                Ok(Self::Unknown(value))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,5 +615,71 @@ mod tests {
         let full_rec = history[2].clone().into_record().unwrap();
         assert_eq!(full_rec.page, 2);
         assert_eq!(full_rec.total, Some(12));
+    }
+
+    #[test]
+    fn typed_reading_layout_and_pdf_fit_round_trip_and_preserve_unknown_payloads() {
+        use crate::layout::{pdf::Fit, Mode, Preferences};
+
+        let legacy: SettingsFile = serde_json::from_str(
+            r#"{
+                "trim": "trade",
+                "readingLayout": {"size": 23, "futureOption": true},
+                "pdfFit": "column"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy
+                .reading_layout
+                .as_ref()
+                .and_then(StoredReadingLayout::as_preferences),
+            Some(Preferences {
+                mode: Mode::Auto,
+                size: Some(23),
+            })
+        );
+        assert_eq!(
+            legacy.pdf_fit.as_ref().and_then(StoredPdfFit::as_fit),
+            Some(Fit::Column)
+        );
+
+        let serialized: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&legacy).unwrap()).unwrap();
+        assert_eq!(
+            serialized["readingLayout"]["futureOption"],
+            serde_json::json!(true)
+        );
+        assert_eq!(serialized["pdfFit"], serde_json::json!("column"));
+
+        let mut future: SettingsFile = serde_json::from_str(
+            r#"{
+                "trim": "paperback",
+                "readingLayout": {"mode": "future-mode", "size": 21},
+                "pdfFit": "future-fit",
+                "boldWordStarts": true
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(future.trim.as_deref(), Some("paperback"));
+        assert_eq!(future.bold_word_starts, Some(true));
+        assert_eq!(
+            future
+                .reading_layout
+                .as_ref()
+                .and_then(StoredReadingLayout::as_preferences),
+            None
+        );
+        assert_eq!(future.pdf_fit.as_ref().and_then(StoredPdfFit::as_fit), None);
+
+        // An unrelated write (e.g. changing trim) must preserve unknown layout payloads verbatim.
+        future.trim = Some("trade".into());
+        let rewritten: serde_json::Value =
+            serde_json::from_str(&serde_json::to_string(&future).unwrap()).unwrap();
+        assert_eq!(
+            rewritten["readingLayout"],
+            serde_json::json!({"mode": "future-mode", "size": 21})
+        );
+        assert_eq!(rewritten["pdfFit"], serde_json::json!("future-fit"));
     }
 }

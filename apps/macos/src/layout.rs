@@ -41,14 +41,16 @@ impl Preferences {
     pub fn load(path: &Path) -> Self {
         let mut p = crate::settings::store::read_settings(path)
             .reading_layout
-            .and_then(|v| serde_json::from_value::<Self>(v).ok())
+            .as_ref()
+            .and_then(crate::settings::store::StoredReadingLayout::as_preferences)
             .unwrap_or_default();
         p.size = p.size.map(|n| n.clamp(MIN_SIZE, MAX_SIZE));
         p
     }
     fn save(self, path: &Path) -> Result<(), String> {
         let mut s = crate::settings::store::read_settings(path);
-        s.reading_layout = Some(serde_json::json!(self));
+        s.reading_layout =
+            Some(crate::settings::store::StoredReadingLayout::from_preferences(self));
         crate::settings::store::write_settings(path, &s)
     }
 }

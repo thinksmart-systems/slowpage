@@ -1,4 +1,7 @@
 target
-corpus
+corpus/*
+!corpus/typeset_parse/
+corpus/typeset_parse/*
+!corpus/typeset_parse/*.seed
 artifacts
 coverage

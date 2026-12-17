@@ -101,6 +101,19 @@ formal-check:
 fuzz-check:
     cargo check --locked --manifest-path fuzz/Cargo.toml
 
+ast-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if command -v ast-grep >/dev/null 2>&1; then
+        AST_GREP=ast-grep
+    elif command -v sg >/dev/null 2>&1; then
+        AST_GREP=sg
+    else
+        echo "error: ast-grep (sg) is not installed (install with: brew install ast-grep or cargo install ast-grep)" >&2
+        exit 1
+    fi
+    "$AST_GREP" scan -c ast-grep/sgconfig.yml apps crates spikes
+
 unused-deps:
     #!/usr/bin/env bash
     set -euo pipefail

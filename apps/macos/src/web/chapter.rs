@@ -15,12 +15,7 @@ pub fn take_epub_wheel(phase: u64, momentum: u64, dx: f64, dy: f64) -> bool {
     let effect = SESSION.with(|session| {
         crate::visit::offer_while_reading(
             &mut session.borrow_mut().reader.swipe,
-            crate::visit::WheelTick {
-                finger: crate::visit::finger_bits(phase),
-                momentum: momentum != 0,
-                dx,
-                dy,
-            },
+            crate::layout::page_wheel(phase, momentum, dx, dy),
             page,
             pages,
             crate::ease::current(),

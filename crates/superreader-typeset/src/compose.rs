@@ -8,6 +8,7 @@ use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWor
 use icu_segmenter::LineSegmenter;
 use std::collections::HashSet;
 use std::time::Instant;
+mod contents;
 mod raster;
 
 mod punctuation;
@@ -113,12 +114,18 @@ impl Typesetter {
                 cursor = frame.top;
             }
             let shape_at = Instant::now();
-            let recs = shape_block(&self.faces, block, prepared.cjk, bold_word_starts);
+            let mut recs = shape_block(&self.faces, block, prepared.cjk, bold_word_starts);
             shape_ms += shape_at.elapsed().as_secs_f64() * 1000.0;
             if recs.iter().all(|rec| rec.forced || rec.space) {
                 continue;
             }
-            cursor += block.paint.margin_top;
+            let mut paint = block.paint.clone();
+            let inset = prepared.reader_size.map_or(0., |em| {
+                contents::inset(&mut paint, &mut recs, frame.measure, em)
+            });
+            if paint.contents.is_none() || cursor > frame.top {
+                cursor += paint.margin_top;
+            }
             let segments = split_forced(&recs);
             // The last line is the last line of the paragraph, matching the
             // reader's `g === groups.length - 1`. A forced break earlier in
@@ -137,8 +144,8 @@ impl Typesetter {
                     segmenter,
                     hyphen,
                     seg,
-                    &block.paint,
-                    frame.measure,
+                    &paint,
+                    frame.measure - inset,
                     indent && !(seg_i == 0 && index > 0 && prepared.starts.contains(&(index - 1))),
                     tune,
                 );
@@ -157,18 +164,31 @@ impl Typesetter {
                 for (line, span) in spans.into_iter().enumerate() {
                     if cursor > frame.top + 0.5
                         && (cursor + leading > frame.bottom
-                            || (prepared.paged && frame.strands_line(cursor, leading, line, lines)))
+                            || (prepared.paged
+                                && (frame.strands_line(cursor, leading, line, lines)
+                                    || contents::strands_heading(
+                                        &prepared.blocks,
+                                        index,
+                                        line,
+                                        lines,
+                                        frame.bottom - cursor,
+                                    ))))
                         && pages.last().is_some_and(|page| !page.lines.is_empty())
                     {
                         pages.push(Page::default());
                         cursor = frame.top;
                     }
                     let baseline = cursor + block.paint.size * 0.8;
+                    let line_inset = if span.first && paint.indent < 0. {
+                        0.
+                    } else {
+                        inset
+                    };
                     let placed = place_line(
                         &atoms,
                         &span,
-                        frame.left,
-                        frame.measure,
+                        frame.left + line_inset,
+                        frame.measure - line_inset,
                         baseline,
                         &block.paint,
                         span.first,
@@ -316,10 +336,17 @@ impl ChapterLayout {
     }
 
     pub fn link_href(&self, page: u32, point: Point) -> Option<String> {
-        let caret = self.hit_test(page, point)?;
+        // Selection snaps to the nearest caret. Links own only their actual
+        // line and glyphs, leaving the surrounding paper free for page turns.
+        let line = self
+            .pages
+            .get(page as usize)?
+            .lines
+            .iter()
+            .find(|l| point.y >= l.top && point.y < l.top + l.height)?;
         self.text
-            .link_at(self.sentence_of(caret))
-            .map(str::to_string)
+            .link_in_line(&line.glyphs, point.x)
+            .map(str::to_owned)
     }
 
     pub fn sentence_on_page(&self, page: u32) -> u32 {
@@ -659,7 +686,7 @@ fn shape_block(faces: &Faces, block: &Block, cjk_book: bool, bold_word_starts: b
     while recs.last().is_some_and(|rec| rec.space) {
         recs.pop();
     }
-    tie_ambiguous_quotes(&mut recs);
+    punctuation::tie_ambiguous_quotes(&mut recs);
     if bold_word_starts {
         mark_bold_prefixes(&mut recs);
     }
@@ -895,7 +922,7 @@ fn break_segment(
     let plain = itemize(faces, hyphen, recs, paint, &allow, false, tune);
     if cjk_heavy {
         let breaks = greedy_breaks(&plain, &lengths);
-        return spans_from(plain, breaks, &lengths, true);
+        return spans_from(plain, breaks, &lengths, paint.contents.is_none());
     }
     if tune.tolerance {
         return tolerance_tune(faces, hyphen, recs, paint, &allow, &plain, &lengths, tune);
@@ -1955,38 +1982,6 @@ fn counts_word_gap(
     stretch: f64,
 ) -> bool {
     justify && !paragraph_last && !cjk && width > 1.0 && (stretch - width).abs() < 0.05
-}
-
-fn tie_ambiguous_quotes(recs: &mut [Rec]) {
-    for i in 0..recs.len() {
-        if recs[i].space || recs[i].forced || !is_ambiguous_quote(recs[i].ch) {
-            continue;
-        }
-        if neighbor_is_cjk(recs, i, false) || neighbor_is_cjk(recs, i, true) {
-            recs[i].cjk = true;
-            recs[i].font = 2;
-        }
-    }
-}
-
-fn neighbor_is_cjk(recs: &[Rec], index: usize, forward: bool) -> bool {
-    let mut cursor = index;
-    loop {
-        if forward {
-            cursor += 1;
-            if cursor >= recs.len() {
-                return false;
-            }
-        } else if cursor == 0 {
-            return false;
-        } else {
-            cursor -= 1;
-        }
-        if recs[cursor].space || recs[cursor].forced || is_ambiguous_quote(recs[cursor].ch) {
-            continue;
-        }
-        return recs[cursor].cjk;
-    }
 }
 
 #[cfg(test)]

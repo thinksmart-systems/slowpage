@@ -276,3 +276,37 @@ fn short_swipes_need_recent_velocity_in_the_same_direction() {
     f.speed = -0.75;
     assert_eq!(f.threshold(1000., true), 140.);
 }
+
+/// AppKit already applies the user's scrolling preference. It reports
+/// content motion. A leftward motion reveals the page on the right.
+pub(crate) fn page_wheel(phase: u64, momentum: u64, dx: f64, dy: f64) -> crate::visit::WheelTick {
+    crate::visit::WheelTick {
+        finger: crate::visit::finger_bits(phase),
+        momentum: momentum != 0,
+        dx: -dx,
+        dy,
+    }
+}
+
+#[test]
+fn content_follows_the_swipe_and_momentum_cannot_turn_twice() {
+    use crate::visit::{Swipe, WheelMove};
+    for (dx, turn) in [(-180., 1), (180., -1)] {
+        let mut swipe = Swipe::default();
+        assert_eq!(
+            swipe.offer(page_wheel(1, 0, dx, 0.), 3, 7),
+            WheelMove::Follow(-dx)
+        );
+        assert_eq!(
+            swipe.offer(page_wheel(8, 0, 0., 0.), 3, 7),
+            WheelMove::Commit(turn)
+        );
+        assert!(!matches!(
+            swipe.offer(page_wheel(0, 4, dx, 0.), 3, 7),
+            WheelMove::Commit(_)
+        ));
+    }
+    let vertical = page_wheel(4, 0, 1., -72.);
+    assert_eq!(vertical.dy, -72.);
+    assert_eq!(Swipe::default().offer(vertical, 3, 7), WheelMove::Pass);
+}

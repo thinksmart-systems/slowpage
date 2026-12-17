@@ -749,8 +749,8 @@ pub fn wheel_points(precise: bool, scrolling: f64, lines: f64) -> f64 {
 pub struct WheelTick {
     pub finger: Finger,
     pub momentum: bool,
-    /// Positive moves toward the next page. That is AppKit `scrollingDeltaX`:
-    /// positive is to the right, which is the sign the old wheel handler used.
+    /// Positive advances one page, moving its ink to the left.
+    /// AppKit content deltas are converted before entering the recognizer.
     pub dx: f64,
     pub dy: f64,
 }

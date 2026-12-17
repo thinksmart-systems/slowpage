@@ -9,6 +9,13 @@ pub enum Align {
     Right,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Contents {
+    Navigation,
+    Title,
+    Entry(usize),
+}
+
 #[derive(Clone, Debug)]
 pub struct Paint {
     pub size: f32,
@@ -22,6 +29,7 @@ pub struct Paint {
     pub hanging: bool,
     pub margin_top: f32,
     pub margin_bottom: f32,
+    pub(crate) contents: Option<Contents>,
     size_set: bool,
     leading_set: bool,
     indent_set: bool,
@@ -126,6 +134,7 @@ fn fallback_paint(cjk: bool, font_size: Option<f32>) -> Paint {
         hanging: true,
         margin_top: 0.0,
         margin_bottom: 0.0,
+        contents: None,
         size_set: false,
         leading_set: false,
         indent_set: false,
@@ -554,8 +563,13 @@ impl<'a> Parser<'a> {
         }
         self.apply(&mut paint, tag, &class, &id, &prev, attrs);
         let inline = is_inline(tag);
-        let container = inline || !is_block(tag);
-        if !container {
+        let role = contents_role(tag, &class, attrs, paint.contents);
+        if let Some(role) = role {
+            paint.contents = Some(role);
+        }
+        let container = inline || (!is_block(tag) && role.is_none());
+        // A nested list starts after its parent's label, even without a <p>.
+        if !container || (paint.contents.is_some() && matches!(tag, "ol" | "ul")) {
             self.finish_chunks();
         }
         let href = if tag == "a" {
@@ -950,6 +964,48 @@ fn decode_entities(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+// Match explicitly marked navigation only. An ordinary list (including
+// footnotes or a chapter with many links) must retain its own typography.
+fn contents_role(
+    tag: &str,
+    class: &str,
+    attrs: &str,
+    parent: Option<Contents>,
+) -> Option<Contents> {
+    use Contents::*;
+    if tag == "nav"
+        && (attr(attrs, "epub:type").is_some_and(|v| v.split_whitespace().any(|t| t == "toc"))
+            || attr(attrs, "role").as_deref() == Some("doc-toc"))
+    {
+        return Some(Navigation);
+    }
+    if parent == Some(Navigation) && is_heading(tag) {
+        return Some(Title);
+    }
+    if tag == "li" {
+        return match parent {
+            Some(Navigation) => Some(Entry(0)),
+            Some(Entry(level)) => Some(Entry(level + 1)),
+            _ => None,
+        };
+    }
+    if tag == "div" || is_heading(tag) || tag == "p" {
+        for token in class.split_whitespace() {
+            if token == "sgc-toc-title" {
+                return Some(Title);
+            }
+            if let Some(level) = token.strip_prefix("sgc-toc-level") {
+                return Some(Entry(if level.is_empty() {
+                    0
+                } else {
+                    level.parse::<u8>().ok()? as usize
+                }));
+            }
+        }
+    }
+    None
 }
 
 fn is_void(tag: &str) -> bool {

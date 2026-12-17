@@ -11,6 +11,7 @@
 //! offset 0 so the stored sentence stays.
 
 use crate::parse::{Block, Chunk};
+use crate::types::PlacedGlyph;
 
 pub const SLIDE_MS: u32 = 160;
 
@@ -261,6 +262,23 @@ impl ChapterText {
             .iter()
             .find(|link| sentence >= link.start && sentence < link.end)
             .map(|link| link.href.as_str())
+    }
+
+    pub(crate) fn link_in_line(&self, glyphs: &[PlacedGlyph], x: f32) -> Option<&str> {
+        let link = |g: &PlacedGlyph| self.link_at(self.locate(g.node, g.offset));
+        let mut previous = None;
+        for glyph in glyphs {
+            if x < glyph.x {
+                // An interior space belongs to a link only when both sides agree.
+                let left = link(previous?)?;
+                return (link(glyph) == Some(left)).then_some(left);
+            }
+            if x < glyph.x + glyph.advance {
+                return link(glyph);
+            }
+            previous = Some(glyph);
+        }
+        None
     }
 
     /// The WKWebView body offset for a typesetter sentence.

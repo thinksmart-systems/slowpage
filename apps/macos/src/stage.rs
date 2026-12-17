@@ -831,12 +831,7 @@ impl State {
         // Leave painting and page numbers in chapter-local coordinates.
         let prior = u32::from(session.neighbor(-1).is_some());
         let next = u32::from(session.neighbor(1).is_some());
-        let tick = crate::visit::WheelTick {
-            finger: crate::visit::finger_bits(phase),
-            momentum: momentum != 0,
-            dx,
-            dy,
-        };
+        let tick = crate::layout::page_wheel(phase, momentum, dx, dy);
         let tick = self.flick.track(tick, width, &mut self.typeset_swipe);
         let effect = crate::visit::offer_while_reading(
             &mut self.typeset_swipe,
@@ -962,12 +957,7 @@ impl State {
         let turns = self.pdf_turns();
         let (page, pages) = turns.range(index, pages as usize);
         let width = self.fitted_width(index);
-        let tick = crate::visit::WheelTick {
-            finger: crate::visit::finger_bits(phase),
-            momentum: momentum != 0,
-            dx,
-            dy,
-        };
+        let tick = crate::layout::page_wheel(phase, momentum, dx, dy);
         let tick = self.flick.track(tick, width, &mut self.pdf_swipe);
         if self.pan_pdf(tick.dx, tick.dy) {
             return;
@@ -2672,19 +2662,6 @@ impl State {
             return;
         };
         let click = !crate::visit::click_is_drag(end.0 - start.0, end.1 - start.1);
-        if click {
-            match crate::visit::page_edge(end.0, end.1, frame.x, frame.y, frame.w, frame.h) {
-                crate::visit::PageEdge::Back => {
-                    self.command("page", &json!({"delta": -1, "intent": "edge"}));
-                    return;
-                }
-                crate::visit::PageEdge::Forward => {
-                    self.command("page", &json!({"delta": 1, "intent": "edge"}));
-                    return;
-                }
-                crate::visit::PageEdge::None => {}
-            }
-        }
         let (page_w, page_h) = self
             .typeset
             .as_ref()
@@ -2705,6 +2682,19 @@ impl State {
         if let Some(raw) = link {
             self.follow_typeset_link(&raw);
             return;
+        }
+        if click {
+            match crate::visit::page_edge(end.0, end.1, frame.x, frame.y, frame.w, frame.h) {
+                crate::visit::PageEdge::Back => {
+                    self.command("page", &json!({"delta": -1, "intent": "edge"}));
+                    return;
+                }
+                crate::visit::PageEdge::Forward => {
+                    self.command("page", &json!({"delta": 1, "intent": "edge"}));
+                    return;
+                }
+                crate::visit::PageEdge::None => {}
+            }
         }
         let mark = {
             let Some(session) = self.typeset.as_mut() else {
@@ -3213,10 +3203,16 @@ impl State {
         self.expire_selection();
         self.sync_anchors();
         let mut title_opacity = 1.0_f32;
-        let mut footer_opacity = 1.0_f32;
         let mut bars_row = false;
         let mut shown_page = 0_u32;
         let mut shown_pages = 0_u32;
+        let margin_order = self
+            .typeset
+            .as_ref()
+            .map(|book| book.spine().to_vec())
+            .or_else(|| self.web.as_ref().map(|web| web.spine()))
+            .unwrap_or_default();
+        let shell = crate::chrome::shell_on();
         let (title, variant, left, right, show_text, html) = match self.mode {
             Mode::Empty => {
                 bars_row = true;
@@ -3275,7 +3271,6 @@ impl State {
                     .map(|session| session.title().to_string())
                     .unwrap_or_default();
                 title_opacity = crate::reading::title_alpha(elapsed_ms(self.shown_at));
-                footer_opacity = 1.0;
                 bars_row = true;
                 let (left, right) = self
                     .typeset
@@ -3299,9 +3294,9 @@ impl State {
                     .or_else(|| spike_epub::open_book(&path).ok().map(|book| book.title))
                     .unwrap_or_default();
                 title_opacity = crate::reading::title_alpha(elapsed_ms(self.shown_at));
-                footer_opacity = 1.0;
                 bars_row = true;
-                let (left, right) = crate::reading::footer_zh(page as u32, pages as u32);
+                let (left, right) =
+                    crate::reading::web_footer(shell, margin_order.len(), shown_page, shown_pages);
                 (title, String::new(), left, right, false, String::new())
             }
             Mode::Text | Mode::Blitz => {
@@ -3334,7 +3329,7 @@ impl State {
             }
         };
         let entered = crate::reading::enter_reading_chrome(
-            crate::chrome::shell_on(),
+            shell,
             self.chrome.reading.get(),
             self.chrome.lights.get() as f32,
             title_opacity,
@@ -3351,17 +3346,11 @@ impl State {
             .map(|a| serde_json::to_value(a).unwrap_or(Value::Null))
             .unwrap_or(Value::Null);
         self.chrome.set_title(&title);
-        if self.mode == Mode::WebKit {
+        if self.mode == Mode::WebKit && !shell {
             if let Some(web) = &self.web {
                 web.set_footer(&left, &right);
             }
         }
-        let margin_order = self
-            .typeset
-            .as_ref()
-            .map(|book| book.spine().to_vec())
-            .or_else(|| self.web.as_ref().map(|web| web.spine()))
-            .unwrap_or_default();
         let chapter = margin_order.iter().position(|href| href == &margin_spine);
         let margin_excerpt = self.reading_excerpt();
         let flow = self
@@ -3382,7 +3371,7 @@ impl State {
             "anchor": anchor,
             "title_opacity": title_opacity,
             "chrome_shared": entered.chrome_shared,
-            "footer_opacity": footer_opacity,
+            "footer_opacity": 1.0,
             "bars_row": bars_row,
             "trim": self.trim_id,
             "page": shown_page,

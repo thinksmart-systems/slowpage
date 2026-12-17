@@ -966,10 +966,7 @@ pub(super) fn screen(
     if let Some(panel) = library::import_feedback(library, home, false, peer) {
         root = root.child(panel);
     }
-    Some(fade_layer(
-        crate::shelf_pass::shelf_veil() as f32,
-        root.into_element(),
-    ))
+    Some(root.into_element())
 }
 
 // Saved PDF text can have a printed folio and a chapter number flattened

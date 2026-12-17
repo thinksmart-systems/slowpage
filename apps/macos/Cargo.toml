@@ -24,10 +24,10 @@ spike-epub = { path = "../../spikes/epub" }
 spike-bold-word-starts = { path = "../../spikes/bold-word-starts" }
 spike-library = { path = "../../spikes/library" }
 superreader-typeset = { path = "../../crates/superreader-typeset" }
-nsh-core = "=0.9.0"
-nsh-base = "=0.9.0"
-nsh-platform-macos = { version = "=0.9.0", default-features = false }
-nsh-ui-sdk = "0.11"
+nsh-core = "=0.10.0"
+nsh-base = "=0.10.0"
+nsh-platform-macos = { version = "=0.10.0", default-features = false }
+nsh-ui-sdk = "0.14"
 objc2 = "=0.6.5"
 objc2-app-kit = "=0.3.2"
 objc2-foundation = "=0.3.2"

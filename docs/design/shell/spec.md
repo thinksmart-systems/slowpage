@@ -15,7 +15,7 @@ Use the approved December 12 Window-04 study for the native window and the [bran
 
 Empty Home centers only the mark, wordmark and **打开一本书**. Hover reveals the entire glass track. Activate anywhere on the track to slide the black arrow to the right and open the file picker. Reduce Motion skips the slide. Reduce Transparency uses a solid track. Apple Books import and recovery stay at the upper right without shifting the primary action.
 
-The Library fills the available window with white paper. The heading has a raised two-digit minimum count. Sorting sits above the rule. View, search and more actions stay in the toolbar. **更多** contains collections, notes, settings, sources and on-demand chat. Empty Library uses the index rows for Apple Books, calibre and folder import.
+The Library fills the available window with white paper. The heading has a raised two-digit minimum count. Sorting sits above the rule. View, search and more actions stay in the toolbar. **更多** groups filters and notes above connected sources, with chat and settings last. Each source filters the collection and shows its count on the right. **添加来源** expands in place to offer Apple Books, calibre and folder import. Empty Library uses the index rows for Apple Books, calibre and folder import.
 
 ## Reading
 
@@ -170,7 +170,7 @@ Icons on the rows come from IconMCP. The parameters are outline, stroke 1.25, an
 
 The window buttons, orange page mark, lowercase slowpage wordmark and navigation occupy one horizontal band. **续读** and **书库** share the center of the window. Leave room to drag between groups. When space is tight, hide the mark before it can collide with navigation. The library keeps navigation on the window centerline where it fits, then moves it away from adjacent controls. A smaller Home action takes its place in restricted space and during search. The reader has no masthead.
 
-Home opens with a passage from a saved position. A leading folio and book details occupy roughly 27% of the text area. Below 850 points they move above the passage. A rule separates up to two other books from the main text. Selecting a book changes the excerpt in place. **继续阅读** opens it. The short display copy preserves the original wording. The complete saved passage remains available to assistive technology. A collection without saved passages offers books directly. An empty collection offers import.
+Home opens with a passage from a saved position. A leading folio and book details occupy roughly 27% of the text area. Below 850 points they move above the passage. A rule separates up to two other books from the main text. Selecting another saved passage changes the excerpt in place. **继续阅读** opens it. When fewer than three passages are available, other local books in progress and then unopened local titles fill the remaining places. These open directly and have no excerpt number. The short display copy omits recognizable leading chapter numbers and paired PDF folios while preserving the original wording. The complete saved passage remains available to assistive technology. A collection without saved passages offers books directly. An empty collection offers import.
 
 The library opens with chat closed and shows each file once. Returning to Home keeps the chosen passage. **下一本** is an explicit action. A page boundary never starts a recommendation.
 

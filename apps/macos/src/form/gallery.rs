@@ -13,6 +13,7 @@ pub(super) struct Browse {
     order: Signal<String>,
     mode: Signal<String>,
     pub(super) tools: Signal<bool>,
+    pub(super) adding: Signal<bool>,
     pub(super) sorting: Signal<bool>,
 }
 
@@ -23,6 +24,7 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
         order: signal("recent".into()),
         mode: signal("grid".into()),
         tools: signal(false),
+        adding: signal(false),
         sorting: signal(false),
     };
     provide_context(browse);

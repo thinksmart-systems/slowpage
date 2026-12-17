@@ -3563,12 +3563,13 @@ def ratio_within(width, height, want_w, want_h):
 class _ScriptedAdaptive:
     """A desktop stand-in. It records launches and writes one frame per size."""
 
-    def __init__(self, fail_1440=False, fail_plates=False, always_raise=False, drop_nodes=False, blank_windowed=False, stale_minimum=False):
+    def __init__(self, fail_1440=False, fail_plates=False, always_raise=False, drop_nodes=False, blank_windowed=False, stale_minimum=False, minimum_chat_width=0):
         self.fail_1440 = fail_1440
         self.fail_plates = fail_plates
         self.always_raise = always_raise
         self.drop_nodes = drop_nodes
         self.blank_windowed = blank_windowed
+        self.minimum_chat_width = minimum_chat_width
         self.stale_minimum = stale_minimum
         self._raised = False
         self._blanked = False
@@ -3633,6 +3634,9 @@ class _ScriptedAdaptive:
         return body
 
     def read_shell(self):
+        if self.launches and self.launches[-1][0] == "form-minimum":
+            width = self.minimum_chat_width
+            return {"chat_w": width, "card": [0, 0, 578 - width, library_min_height()], "sidebar_w": 0}
         return {"chat_w": 320, "card": [0, 0, 1120, 855], "sidebar_w": 0}
 
     def read_geometry(self):
@@ -4204,6 +4208,14 @@ def self_test():
         ok, detail, _state = adaptive_layout(clean_out, None, root, libs, state, clean_shot, io=clean)
         assert ok, detail
         assert (clean_out / "form-fullscreen.png").read_bytes() != clean_shot.read_bytes()
+        chat_out = root / "chat-open"
+        chat_out.mkdir()
+        chat_shot = chat_out / "form-fixture.png"
+        chat_shot.write_bytes(clean_shot.read_bytes())
+        ok, detail, _state = adaptive_layout(
+            chat_out, None, root, libs, state, chat_shot, io=_ScriptedAdaptive(minimum_chat_width=320)
+        )
+        assert not ok and "chat still open" in detail, detail
         plate_out = root / "plates"
         plate_out.mkdir()
         plate_shot = plate_out / "form-fixture.png"

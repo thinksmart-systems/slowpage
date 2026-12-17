@@ -100,13 +100,19 @@ fn main() {
             _ => i += 1,
         }
     }
-    let loaded = load_chapter(&epub, &href).unwrap_or_else(|err| panic!("{err}"));
+    let loaded = unwrap_or_exit(load_chapter(&epub, &href));
     let setter = if bold.is_empty() {
-        Typesetter::open(&latin, &italic, &cjk).unwrap()
+        unwrap_or_exit(Typesetter::open(&latin, &italic, &cjk))
     } else if bold_italic.is_empty() {
-        Typesetter::open_bold(&latin, &italic, &bold, &cjk).unwrap()
+        unwrap_or_exit(Typesetter::open_bold(&latin, &italic, &bold, &cjk))
     } else {
-        Typesetter::open_bold_italic(&latin, &italic, &bold, &bold_italic, &cjk).unwrap()
+        unwrap_or_exit(Typesetter::open_bold_italic(
+            &latin,
+            &italic,
+            &bold,
+            &bold_italic,
+            &cjk,
+        ))
     };
     let input = ChapterInput {
         xhtml: &loaded.xhtml,
@@ -118,17 +124,19 @@ fn main() {
         bold_word_starts,
     };
     let cold_at = std::time::Instant::now();
-    let cold = setter.compose(input).unwrap();
+    let cold = unwrap_or_exit(setter.compose(input));
     let cold_ms = cold_at.elapsed().as_secs_f64() * 1000.0;
     let mut warm = Vec::new();
     let mut last = cold;
     for _ in 0..repeats {
         let started = std::time::Instant::now();
-        last = setter.compose(input).unwrap();
+        last = unwrap_or_exit(setter.compose(input));
         warm.push(started.elapsed().as_secs_f64() * 1000.0);
     }
-    warm.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let median = warm[warm.len() / 2];
+    warm.sort_by(f64::total_cmp);
+    let median = warm.get(warm.len() / 2).copied().unwrap_or(cold_ms);
+    let warm_min = warm.first().copied().unwrap_or(cold_ms);
+    let warm_max = warm.last().copied().unwrap_or(cold_ms);
     let report = last.report();
     std::fs::create_dir_all(&out).ok();
     let mut written = Vec::new();
@@ -136,7 +144,7 @@ fn main() {
         for page in 0..pages {
             if let Some(bytes) = setter.png(&last, page) {
                 let path = format!("{out}/page-{}.png", page + 1);
-                std::fs::write(&path, bytes).unwrap();
+                unwrap_or_exit(std::fs::write(&path, bytes));
                 written.push(path);
             }
         }
@@ -151,7 +159,7 @@ fn main() {
         let page = page_with(&loaded.xhtml, &last, &find).unwrap_or(0);
         if let Some(bytes) = setter.png(&last, page) {
             let path = format!("{out}/page.png");
-            std::fs::write(&path, bytes).unwrap();
+            unwrap_or_exit(std::fs::write(&path, bytes));
             written.push(path);
         }
     }
@@ -162,18 +170,22 @@ fn main() {
         &loaded.href,
         cold_ms,
         median,
-        warm[0],
-        *warm.last().unwrap(),
+        warm_min,
+        warm_max,
         &written,
         width,
         font_size,
         stats,
     );
-    std::fs::write(format!("{out}/metrics.json"), body).unwrap();
-    println!(
-        "{}",
-        std::fs::read_to_string(format!("{out}/metrics.json")).unwrap()
-    );
+    unwrap_or_exit(std::fs::write(format!("{out}/metrics.json"), &body));
+    println!("{body}");
+}
+
+fn unwrap_or_exit<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
+    result.unwrap_or_else(|err| {
+        eprintln!("{err}");
+        std::process::exit(2);
+    })
 }
 
 fn page_with(

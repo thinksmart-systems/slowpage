@@ -589,12 +589,12 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
         ));
     }
     let bounds = content.bounds();
+    let mtm = MainThreadMarker::from(window);
+    let screen = window
+        .screen()
+        .or_else(|| NSScreen::mainScreen(mtm))
+        .expect("screen");
     if fullscreen {
-        let mtm = MainThreadMarker::from(window);
-        let screen = window
-            .screen()
-            .or_else(|| NSScreen::mainScreen(mtm))
-            .expect("screen");
         let full = screen.frame().size;
         let visible = screen.visibleFrame().size;
         eprintln!(
@@ -627,9 +627,15 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
             bounds.size.height
         );
     } else {
+        let visible = screen.visibleFrame().size;
+        let want_w = width.min(visible.width);
+        let want_h = height.min(visible.height);
         assert!(
-            (bounds.size.width - width).abs() < 0.5 && (bounds.size.height - height).abs() < 0.5,
-            "content is {width}x{height}, got {}x{}, window {}x{}",
+            (bounds.size.width - want_w).abs() < 0.5
+                && (bounds.size.height - want_h).abs() < 0.5
+                && (bounds.size.width - window_size.width).abs() < 0.5
+                && (bounds.size.height - window_size.height).abs() < 0.5,
+            "content is {want_w}x{want_h} (requested {width}x{height}), got {}x{}, window {}x{}",
             bounds.size.width,
             bounds.size.height,
             window_size.width,

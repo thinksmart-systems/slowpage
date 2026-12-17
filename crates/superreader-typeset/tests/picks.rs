@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use superreader_typeset::{
     load_chapter, ChapterInput, Typesetter, PAPERBACK_HEIGHT, PAPERBACK_WIDTH, PAPER_RGB,
     TEX_HYPHEN_LEFT_MIN, TEX_HYPHEN_PENALTY, TEX_HYPHEN_RIGHT_MIN,

@@ -9,27 +9,29 @@ default:
     @just --list
 
 build:
-    cargo build --manifest-path {{manifest}} -p spike-shell --release
+    cargo build --locked --manifest-path {{manifest}} -p spike-shell --release
 
 test:
     #!/usr/bin/env bash
     set -euo pipefail
     if cargo nextest --version >/dev/null 2>&1; then
-        cargo nextest run --manifest-path {{manifest}} -p spike-report -p spike-epub --lib
-        cargo nextest run --manifest-path {{manifest}} -p spike-bold-word-starts
-        cargo nextest run --manifest-path {{manifest}} -p spike-library
-        cargo nextest run --manifest-path {{manifest}} -p spike-icon
-        cargo nextest run --manifest-path {{manifest}} -p spike-pdf --lib
-        cargo nextest run --manifest-path {{manifest}} -p spike-shell --lib settings::
-        cargo nextest run --manifest-path {{typeset_manifest}}
+        cargo nextest run --locked --manifest-path {{manifest}} -p spike-report -p spike-epub --lib
+        cargo nextest run --locked --manifest-path {{manifest}} -p spike-bold-word-starts
+        cargo nextest run --locked --manifest-path {{manifest}} -p spike-library
+        cargo nextest run --locked --manifest-path {{manifest}} -p spike-icon
+        cargo nextest run --locked --manifest-path {{manifest}} -p spike-pdf --lib
+        cargo nextest run --locked --manifest-path {{manifest}} -p spike-shell --lib --test-threads 1
+        cargo test --locked --manifest-path {{manifest}} -p spike-shell --test material_host
+        cargo nextest run --locked --manifest-path {{typeset_manifest}}
     else
-        cargo test --manifest-path {{manifest}} -p spike-report -p spike-epub --lib
-        cargo test --manifest-path {{manifest}} -p spike-bold-word-starts
-        cargo test --manifest-path {{manifest}} -p spike-library
-        cargo test --manifest-path {{manifest}} -p spike-icon
-        cargo test --manifest-path {{manifest}} -p spike-pdf --lib
-        cargo test --manifest-path {{manifest}} -p spike-shell --lib settings::
-        cargo test --manifest-path {{typeset_manifest}}
+        cargo test --locked --manifest-path {{manifest}} -p spike-report -p spike-epub --lib
+        cargo test --locked --manifest-path {{manifest}} -p spike-bold-word-starts
+        cargo test --locked --manifest-path {{manifest}} -p spike-library
+        cargo test --locked --manifest-path {{manifest}} -p spike-icon
+        cargo test --locked --manifest-path {{manifest}} -p spike-pdf --lib
+        cargo test --locked --manifest-path {{manifest}} -p spike-shell --lib -- --test-threads=1
+        cargo test --locked --manifest-path {{manifest}} -p spike-shell --test material_host
+        cargo test --locked --manifest-path {{typeset_manifest}}
     fi
     if [[ "$(uname -s)" == Darwin ]]; then bash scripts/test-updater.sh; fi
     node spikes/justify/harvest.test.js
@@ -37,31 +39,29 @@ test:
     bash scripts/test-governance-scripts.sh
 
 fmt:
-    cargo fmt --manifest-path {{manifest}} -p spike-report -p spike-bold-word-starts -p spike-library -p spike-icon -p spike-epub -p spike-pdf -p spike-measure
-    cargo fmt --manifest-path {{manifest}} -p spike-shell
+    cargo fmt --manifest-path {{manifest}} --all
     cargo fmt --manifest-path {{typeset_manifest}}
 
 fmt-check:
-    cargo fmt --manifest-path {{manifest}} -p spike-report -p spike-bold-word-starts -p spike-library -p spike-icon -p spike-epub -p spike-pdf -p spike-measure -- --check
-    cargo fmt --manifest-path {{manifest}} -p spike-shell -- --check
+    cargo fmt --manifest-path {{manifest}} --all -- --check
     cargo fmt --manifest-path {{typeset_manifest}} -- --check
 
 lint:
     scripts/lint-no-fast-models.sh
     scripts/check-rust-source-size.sh
     scripts/check-rust-architecture.sh
-    cargo clippy --manifest-path {{manifest}} -p spike-report --lib -- -D warnings
-    cargo clippy --manifest-path {{manifest}} -p spike-bold-word-starts --all-targets -- -D warnings
-    cargo clippy --manifest-path {{manifest}} -p spike-library --all-targets --features fixture -- -D warnings
-    cargo clippy --manifest-path {{manifest}} -p spike-icon --all-targets -- -D warnings
-    cargo clippy --manifest-path {{manifest}} -p spike-epub --all-targets -- -D warnings
-    cargo clippy --manifest-path {{manifest}} -p spike-pdf --lib -- -D warnings
-    cargo clippy --manifest-path {{manifest}} -p spike-measure --all-targets -- -D warnings
-    cargo clippy --manifest-path {{manifest}} -p spike-shell --all-targets -- -D warnings
-    cargo clippy --manifest-path {{typeset_manifest}} --all-targets -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-report --lib -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-bold-word-starts --all-targets -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-library --all-targets --features fixture -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-icon --all-targets -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-epub --all-targets -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-pdf --lib -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-measure --all-targets -- -D warnings
+    cargo clippy --locked --manifest-path {{manifest}} -p spike-shell --all-targets -- -D warnings
+    cargo clippy --locked --manifest-path {{typeset_manifest}} --all-targets -- -D warnings
 
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path {{manifest}} -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path {{manifest}} -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
 
 bold-word-starts-ip:
     scripts/lint-bold-word-starts.sh
@@ -91,7 +91,7 @@ formal-check:
     quint run --backend=typescript formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
 
 fuzz-check:
-    cargo check --manifest-path fuzz/Cargo.toml
+    cargo check --locked --manifest-path fuzz/Cargo.toml
 
 unused-deps:
     #!/usr/bin/env bash

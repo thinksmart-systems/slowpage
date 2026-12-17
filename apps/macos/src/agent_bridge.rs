@@ -17,7 +17,9 @@ use serde_json::json;
 
 use crate::{form, reading, settings, shelf, visit};
 
-pub use nsh_ui_sdk::AgentIpcReceiver;
+pub use nsh_ui_sdk::{
+    use_live_agent_bridge, AgentIpcReceiver, LiveAgentBridge, LiveBridgeError, LiveSnapshotOptions,
+};
 
 pub const AGENT_SOCKET_ENV: &str = "SLOWPAGE_AGENT_SOCKET";
 pub const DEFAULT_SOCKET_FILE: &str = "agent.sock";
@@ -90,6 +92,21 @@ pub fn mount_without_appearance(handles: BridgeHandles) -> AgentRegistry {
     );
 
     registry
+}
+
+/// Installs the ambient [`AgentRegistry`] and a lifecycle-bound [`LiveAgentBridge`]
+/// (auto-detaching on owner cleanup), registering Library, Reader, Settings, and
+/// `offPage` Appearance stubs.
+pub fn mount_live_without_appearance(handles: BridgeHandles) -> LiveAgentBridge {
+    let _registry = mount_without_appearance(handles);
+    use_live_agent_bridge()
+}
+
+/// Installs the ambient [`AgentRegistry`] and a lifecycle-bound [`LiveAgentBridge`]
+/// (auto-detaching on owner cleanup) with all sections mounted.
+pub fn mount_live(handles: BridgeHandles) -> LiveAgentBridge {
+    let _registry = mount(handles);
+    use_live_agent_bridge()
 }
 
 /// Registers Slowpage's controls into an existing ambient [`AgentRegistry`].
@@ -704,5 +721,48 @@ mod tests {
         });
 
         let _ = harness.commit();
+    }
+
+    #[test]
+    fn live_agent_bridge_snapshots_acts_and_detaches_on_unmount() {
+        let guard = SupportDirGuard::new("live_bridge");
+        let dir = guard.dir.clone();
+        let (mut harness, (owner, bridge, handles)) = AgentCoreHarness::mount_with(move || {
+            let mut mounted: Option<(LiveAgentBridge, BridgeHandles)> = None;
+            let (owner, ()) = nsh_core::element::create_root(|| {
+                let stage = Arc::new(MockStage::default());
+                let (handles, _) = make_handles(&dir, stage);
+                let bridge = mount_live_without_appearance(handles.clone());
+                mounted = Some((bridge, handles));
+            });
+            let (bridge, handles) = mounted.expect("live bridge mounted");
+            (view(), (owner, bridge, handles))
+        });
+
+        harness.with_agent(move |_registry| {
+            assert!(bridge.is_attached());
+            let library = bridge
+                .snapshot(LiveSnapshotOptions::default().with_section("Library"))
+                .expect("live snapshot for Library section");
+            assert!(
+                !library.is_empty()
+                    && library
+                        .iter()
+                        .all(|c| c.section.as_deref() == Some("Library"))
+            );
+
+            let act = bridge
+                .act(&[AgentStep::new("Library Search", "setQuery").with_arg("Austen")])
+                .expect("live bridge act");
+            assert!(act.iter().all(|s| s.ok), "live act failed: {act:?}");
+            assert_eq!(handles.search_query.get_untracked(), "Austen");
+
+            owner.dispose();
+            assert!(!bridge.is_attached());
+            assert_eq!(
+                bridge.snapshot(LiveSnapshotOptions::default()),
+                Err(LiveBridgeError::Detached)
+            );
+        });
     }
 }

@@ -3,10 +3,11 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{ReadingRecord, StoredChat, StoredList};
 
@@ -56,17 +57,55 @@ pub(crate) struct SettingsFile {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+/// A 1-based persisted page number.
+///
+/// Deserializes `0` as `None` so one invalid legacy entry never corrupts the
+/// whole `SettingsFile`, while valid entries carry a typed [`NonZeroU32`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StoredPage(Option<NonZeroU32>);
+
+impl StoredPage {
+    pub(crate) fn from_raw(raw: u32) -> Self {
+        Self(NonZeroU32::new(raw))
+    }
+
+    pub(crate) fn get(self) -> Option<NonZeroU32> {
+        self.0
+    }
+}
+
+impl Serialize for StoredPage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.0.map_or(0, NonZeroU32::get))
+    }
+}
+
+impl<'de> Deserialize<'de> for StoredPage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = u32::deserialize(deserializer)?;
+        Ok(Self::from_raw(raw))
+    }
+}
+
+fn deserialize_opt_nonzero_u32<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<NonZeroU32>, D::Error> {
+    let raw = Option::<u32>::deserialize(deserializer)?;
+    Ok(raw.and_then(NonZeroU32::new))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StoredPlace {
     pub path: String,
-    pub page: u32,
+    pub page: StoredPage,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct StoredHistoryRow {
     pub path: String,
-    pub page: u32,
-    pub total: Option<u32>,
+    pub page: StoredPage,
+    #[serde(default, deserialize_with = "deserialize_opt_nonzero_u32")]
+    pub total: Option<NonZeroU32>,
     #[serde(default, rename = "openedAt")]
     pub opened_at: i64,
     #[serde(default)]
@@ -116,8 +155,8 @@ impl StoredHistoryRow {
     pub(crate) fn from_record(row: &ReadingRecord) -> Self {
         Self {
             path: row.path.clone(),
-            page: row.page,
-            total: row.total,
+            page: StoredPage::from_raw(row.page),
+            total: row.total.and_then(NonZeroU32::new),
             opened_at: row.opened_at,
             offset: row.offset,
             href: row.href.clone(),
@@ -130,13 +169,14 @@ impl StoredHistoryRow {
     }
 
     pub(crate) fn into_record(self) -> Option<ReadingRecord> {
-        if self.path.is_empty() || self.page == 0 {
+        let page = self.page.get()?.get();
+        if self.path.is_empty() {
             return None;
         }
         Some(ReadingRecord {
             path: self.path,
-            page: self.page,
-            total: self.total.filter(|&total| total > 0),
+            page,
+            total: self.total.map(NonZeroU32::get),
             opened_at: self.opened_at,
             offset: self.offset,
             href: self.href,
@@ -426,5 +466,31 @@ mod tests {
             "failed rename must remove its temp file"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stored_page_validates_nonzero_while_preserving_legacy_zero_json() {
+        let parsed: SettingsFile = serde_json::from_str(
+            r#"{
+                "place": {"path": "/tmp/a.epub", "page": 3},
+                "history": [
+                    {"path": "/tmp/zero.epub", "page": 0, "total": 0},
+                    {"path": "/tmp/ok.epub", "page": 7, "total": 0},
+                    {"path": "/tmp/full.epub", "page": 2, "total": 12}
+                ]
+            }"#,
+        )
+        .unwrap();
+        let place = parsed.place.unwrap();
+        assert_eq!(place.page.get().map(NonZeroU32::get), Some(3));
+        let history = parsed.history.unwrap();
+        assert_eq!(history.len(), 3);
+        assert!(history[0].clone().into_record().is_none());
+        let ok_rec = history[1].clone().into_record().unwrap();
+        assert_eq!(ok_rec.page, 7);
+        assert_eq!(ok_rec.total, None);
+        let full_rec = history[2].clone().into_record().unwrap();
+        assert_eq!(full_rec.page, 2);
+        assert_eq!(full_rec.total, Some(12));
     }
 }

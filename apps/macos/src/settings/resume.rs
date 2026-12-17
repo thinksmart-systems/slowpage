@@ -23,7 +23,7 @@ pub(crate) fn load(path: &Path) -> Vec<Passage> {
         .filter(|p| {
             history.iter().any(|row| {
                 row.path == p.path
-                    && row.page == p.page
+                    && row.page == super::store::StoredPage::from_raw(p.page)
                     && row.href == p.href
                     && row.offset == p.offset
             })
@@ -50,7 +50,10 @@ pub(crate) fn save(
     else {
         return Ok(());
     };
-    if row.page != place.page || row.offset != place.offset || row.href != place.href {
+    if row.page != super::store::StoredPage::from_raw(place.page)
+        || row.offset != place.offset
+        || row.href != place.href
+    {
         return Ok(());
     }
     if text.trim().is_empty() || is_contents(&text) {

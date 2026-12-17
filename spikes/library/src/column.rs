@@ -1984,39 +1984,38 @@ mod tests {
 
     #[test]
     fn navigation_and_bold_share_one_gate() {
-        let stage = include_str!("../../../apps/macos/src/stage.rs");
+        let stage = concat!(
+            include_str!("../../../apps/macos/src/stage/view.rs"),
+            include_str!("../../../apps/macos/src/stage/input.rs"),
+            include_str!("../../../apps/macos/src/stage/commands.rs"),
+            include_str!("../../../apps/macos/src/stage/find.rs"),
+            include_str!("../../../apps/macos/src/stage/open.rs"),
+        );
         let web = include_str!("../../../apps/macos/src/web.rs");
         let shell = include_str!("../../../apps/macos/src/lib.rs");
-        let form = include_str!("../../../apps/macos/src/form.rs");
-
+        let form = include_str!("../../../apps/macos/src/form/reading_view.rs");
         let page = between(stage, "\"page\" =>", "\"immersive\" =>");
         earlier(page, "page_command", "arm_nav");
         earlier(page, "arm_nav", "web.turn");
         earlier(page, "arm_nav", "turn_pdf");
         earlier(page, "arm_nav", "self.publish()");
         assert!(stage.contains("\"intent\": \"edge\""));
-
         let wheel = include_str!("../../../apps/macos/src/web/chapter.rs");
         assert!(wheel.contains("fn take_epub_wheel"));
         assert!(wheel.contains("NavIntent::Trackpad"));
         earlier(wheel, "arm_nav", "web.follow");
         earlier(wheel, "arm_nav", "web.release_swipe");
-
         let glide = between(stage, "fn apply_pdf_wheel", "fn note_card");
         assert!(glide.contains("NavIntent::PdfGlide"));
         earlier(glide, "arm_nav", "pdf_glide = Some");
-
         let scrolled = between(stage, "fn scroll(&mut self", "fn wheel_pdf");
         earlier(scrolled, "arm_nav", "self.publish()");
-
         let chapter = between(stage, "fn apply_chapter", "fn return_saved_place");
         assert!(chapter.contains("NavIntent::Toc"));
         earlier(chapter, "arm_nav", "web.show_chapter");
         earlier(chapter, "arm_nav", "web.choose_sentence");
-
         let back = between(stage, "fn return_saved_place", "fn select_phrase");
         earlier(back, "arm_nav", "show_pdf_page");
-
         let link = between(web, "fn on_link", "fn note_shown");
         assert!(link.contains("NavIntent::Link"));
         earlier(link, "arm_nav", "show_chapter");
@@ -2024,13 +2023,11 @@ mod tests {
         let place = between(stage, "fn jump_place", "fn visit_place");
         assert!(place.contains("choose_sentence"));
         assert!(!place.contains("web.reveal"));
-
         let jump = between(stage, "\"jump\" =>", "fn begin_find");
         assert!(jump.contains("landing"));
         assert!(jump.contains("NavIntent::Bookmark"));
         earlier(jump, "if !landing", "arm_nav");
         earlier(jump, "arm_nav", "jump_place");
-
         assert!(shell.contains("\"intent\": \"key\""));
         let menu = shell
             .find("invalidate_find_text")
@@ -2039,17 +2036,14 @@ mod tests {
             shell[menu..].contains("\"bold\""),
             "invalidate_find_text precedes the bold command"
         );
-
         let bold = between(stage, "\"bold\" =>", "\"epub\" =>");
         earlier(bold, "excerpt_key.clear()", "word_starts_changed");
         earlier(bold, "clear_find()", "word_starts_changed");
         earlier(bold, "set_find_boot", "word_starts_changed");
         earlier(bold, "begin_find", "word_starts_changed");
-
         assert!(form.contains("nav_epoch()"));
         assert!(form.contains("\"landing\": true"));
         assert!(stage.contains("\"nav\":"));
-
         for site in stage.match_indices("TurnSource::Restore") {
             let start = site.0.saturating_sub(240);
             let window = &stage[start..site.0];

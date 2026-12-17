@@ -24,9 +24,11 @@ write_lines() {
     awk -v n="$count" 'BEGIN { for (i = 1; i <= n; i++) print "// line " i }' > "$file"
 }
 
-# 1. Verify all four governance scripts pass on the live repository.
+# 1. Verify all six governance scripts pass on the live repository.
 "$root/scripts/check-rust-source-size.sh" >/dev/null
 "$root/scripts/check-rust-architecture.sh" >/dev/null
+"$root/scripts/lint-ui-design.sh" >/dev/null
+"$root/scripts/check-python-size.sh" >/dev/null
 sh "$root/scripts/lint-no-fast-models.sh" >/dev/null
 sh "$root/scripts/lint-bold-word-starts.sh" >/dev/null
 
@@ -178,9 +180,110 @@ if sh "$ip_repo/scripts/lint-bold-word-starts.sh" >/dev/null 2>"$work/ip-freq.er
 fi
 grep -F -q "frequency or period input" "$work/ip-freq.err"
 
+# 6. Unit tests for lint-ui-design.sh
+ui_repo="$work/ui-repo"
+mkdir -p "$ui_repo/apps/macos/src"
+cat > "$ui_repo/apps/macos/src/ok.rs" << 'EOF'
+pub fn label() {
+    let _ = el().font_family(SharedString::from("Songti SC"));
+    let _ = "✓";
+}
+
+#[cfg(test)]
+mod tests {
+    const _SAMPLE: &str = "A😀B";
+}
+EOF
+SLOWPAGE_QUALITY_ROOT="$ui_repo" "$root/scripts/lint-ui-design.sh" >/dev/null
+
+# Reject emoji icon in production UI code.
+cat > "$ui_repo/apps/macos/src/bad_emoji.rs" << 'EOF'
+pub fn icon() -> &'static str { "📚" }
+EOF
+if SLOWPAGE_QUALITY_ROOT="$ui_repo" "$root/scripts/lint-ui-design.sh" >/dev/null 2>"$work/ui-emoji.err"; then
+    fail "expected emoji icon in apps/macos/src to be rejected"
+fi
+grep -F -q "banned emoji icon" "$work/ui-emoji.err"
+rm -f "$ui_repo/apps/macos/src/bad_emoji.rs"
+
+# Reject emoji icon in production code that appears AFTER an earlier #[cfg(test)] item.
+cat > "$ui_repo/apps/macos/src/after_cfg_test.rs" << 'EOF'
+#[cfg(test)]
+fn test_helper() -> &'static str { "😀" }
+
+pub fn prod_after_test() -> &'static str { "📚" }
+EOF
+if SLOWPAGE_QUALITY_ROOT="$ui_repo" "$root/scripts/lint-ui-design.sh" >/dev/null 2>"$work/ui-after-test.err"; then
+    fail "expected emoji icon after #[cfg(test)] helper to be rejected"
+fi
+grep -F -q "banned emoji icon" "$work/ui-after-test.err"
+rm -f "$ui_repo/apps/macos/src/after_cfg_test.rs"
+
+# Reject unapproved hardcoded font name.
+cat > "$ui_repo/apps/macos/src/bad_font.rs" << 'EOF'
+pub fn view() {
+    let _ = el().font_family(SharedString::from("Comic Sans MS"));
+}
+EOF
+if SLOWPAGE_QUALITY_ROOT="$ui_repo" "$root/scripts/lint-ui-design.sh" >/dev/null 2>"$work/ui-font.err"; then
+    fail "expected unapproved font family in apps/macos/src to be rejected"
+fi
+grep -F -q 'unapproved hardcoded font "Comic Sans MS"' "$work/ui-font.err"
+rm -f "$ui_repo/apps/macos/src/bad_font.rs"
+
+# 7. Unit tests for check-python-size.sh
+py_repo="$work/py-repo"
+mkdir -p "$py_repo/scripts"
+init_git_repo "$py_repo"
+printf '#!/usr/bin/env python3\nprint("ok")\n' > "$py_repo/scripts/legacy.py"
+cat > "$py_repo/scripts/python-size-baseline.txt" << 'EOF'
+# Baseline
+scripts/legacy.py 2
+EOF
+git -C "$py_repo" add .
+git -C "$py_repo" commit -q -m "base"
+
+SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null
+
+# Ignore Python files inside gitignored directories (e.g. nested .worktrees/).
+printf '.worktrees/\n' > "$py_repo/.gitignore"
+mkdir -p "$py_repo/.worktrees/nested/scripts"
+printf 'print("ignored")\n' > "$py_repo/.worktrees/nested/scripts/tool.py"
+SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null
+rm -rf "$py_repo/.worktrees" "$py_repo/.gitignore"
+
+# Reject any new Python file.
+printf 'print("new")\n' > "$py_repo/scripts/new_tool.py"
+if SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null 2>"$work/py-new.err"; then
+    fail "expected new Python file to be rejected"
+fi
+grep -F -q "new Python file scripts/new_tool.py is forbidden" "$work/py-new.err"
+rm -f "$py_repo/scripts/new_tool.py"
+
+# Reject growing an existing Python file even if baseline is edited upward.
+printf '#!/usr/bin/env python3\nprint("ok")\nprint("more")\n' > "$py_repo/scripts/legacy.py"
+cat > "$py_repo/scripts/python-size-baseline.txt" << 'EOF'
+# Baseline
+scripts/legacy.py 3
+EOF
+if SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null 2>"$work/py-grow.err"; then
+    fail "expected grown Python baseline to be rejected"
+fi
+grep -F -q "Python size debt grew for scripts/legacy.py from 2 to 3 lines" "$work/py-grow.err"
+
+# Allow shrinking when baseline is tightened.
+printf 'print("ok")\n' > "$py_repo/scripts/legacy.py"
+cat > "$py_repo/scripts/python-size-baseline.txt" << 'EOF'
+# Baseline
+scripts/legacy.py 1
+EOF
+SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null
+
 # Positive case: all-zero git push `before` SHA falls back cleanly to HEAD.
 SLOWPAGE_QUALITY_BASE_REF="0000000000000000000000000000000000000000" \
     bash "$root/scripts/check-rust-source-size.sh" >/dev/null
+SLOWPAGE_QUALITY_BASE_REF="0000000000000000000000000000000000000000" \
+    bash "$root/scripts/check-python-size.sh" >/dev/null
 SLOWPAGE_QUALITY_BASE_REF="0000000000000000000000000000000000000000" \
     SLOWPAGE_QUALITY_SKIP_CARGO=1 \
     bash "$root/scripts/check-rust-architecture.sh" >/dev/null

@@ -572,7 +572,7 @@ static MENU: Mutex<MenuTrip> = Mutex::new(MenuTrip {
 });
 
 fn menu_lock() -> std::sync::MutexGuard<'static, MenuTrip> {
-    MENU.lock().expect("menu")
+    MENU.lock().unwrap_or_else(|err| err.into_inner())
 }
 
 /// Open or close the source menu from the size already on screen.

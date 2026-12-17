@@ -5,16 +5,20 @@ fn root() -> Root {
     // run_app does not read nsh.json. The core drops file: URLs unless the
     // root claims the file scheme, which is what nsh's generated root does
     // when fileTypes is present.
-    let info: serde_json::Value =
-        serde_json::from_str(include_str!("../nsh.json")).expect("nsh.json");
-    if nsh_core::file_type::declares_file_types(&info) {
-        root = root.url_schemes(["file"]);
-    }
-    // The generated runner reads this object. This main does not, so apply it here.
-    if let Some(application) = info.get("application") {
-        let options = nsh_core::desktop::ApplicationOptions::from_json(application)
-            .expect("nsh.json application");
-        root = root.application(options);
+    match serde_json::from_str::<serde_json::Value>(include_str!("../nsh.json")) {
+        Ok(info) => {
+            if nsh_core::file_type::declares_file_types(&info) {
+                root = root.url_schemes(["file"]);
+            }
+            // The generated runner reads this object. This main does not, so apply it here.
+            if let Some(application) = info.get("application") {
+                match nsh_core::desktop::ApplicationOptions::from_json(application) {
+                    Ok(options) => root = root.application(options),
+                    Err(err) => tracing::warn!(%err, "failed to parse nsh.json application"),
+                }
+            }
+        }
+        Err(err) => tracing::warn!(%err, "failed to parse embedded nsh.json"),
     }
     root
 }

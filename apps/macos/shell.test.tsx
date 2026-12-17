@@ -226,3 +226,71 @@ test("notes and reading settings explain where the actions live", async () => {
   expect(settings).toContain("阅读设置");
   expect(settings).not.toContain("0 本");
 });
+
+const ALIGN_TOLERANCE_PT = 0.5;
+
+function assertToolbarAlignedAndUnclipped(
+  app: Awaited<ReturnType<typeof openDesktop>>,
+  selectors: string[],
+  viewportW: number,
+  viewportH: number,
+) {
+  const boxes = selectors.map((selector) => {
+    const box = app.layout(selector);
+    expect(box).not.toBeNull();
+    const rect = box!;
+    expect(rect.hidden).toBe(false);
+    expect(rect.clipped).toBe(false);
+    expect(rect.width).toBeGreaterThan(0);
+    expect(rect.height).toBeGreaterThan(0);
+    expect(rect.x).toBeGreaterThanOrEqual(-ALIGN_TOLERANCE_PT);
+    expect(rect.y).toBeGreaterThanOrEqual(-ALIGN_TOLERANCE_PT);
+    expect(rect.x + rect.width).toBeLessThanOrEqual(viewportW + ALIGN_TOLERANCE_PT);
+    expect(rect.y + rect.height).toBeLessThanOrEqual(viewportH + ALIGN_TOLERANCE_PT);
+    return { selector, rect };
+  });
+
+  const baselineCenterY = boxes[0].rect.y + boxes[0].rect.height / 2;
+  for (const { rect } of boxes.slice(1)) {
+    const centerY = rect.y + rect.height / 2;
+    expect(Math.abs(centerY - baselineCenterY)).toBeLessThanOrEqual(ALIGN_TOLERANCE_PT);
+  }
+
+  const ordered = [...boxes].sort((a, b) => a.rect.x - b.rect.x);
+  for (let i = 1; i < ordered.length; i++) {
+    const prevRight = ordered[i - 1].rect.x + ordered[i - 1].rect.width;
+    expect(ordered[i].rect.x).toBeGreaterThanOrEqual(prevRight - ALIGN_TOLERANCE_PT);
+  }
+}
+
+test("toolbar and library layout stay aligned within 0.5pt without clipping at 578x528 and 1440x900", async () => {
+  for (const [width, height] of [
+    [578, 528],
+    [1440, 900],
+  ] as const) {
+    const app = await open(".", { platform: "macos", width, height });
+    assertToolbarAlignedAndUnclipped(app, ["续读", "书库"], width, height);
+
+    await enterLibrary(app);
+    if (!app.texts().includes("Field Guide")) {
+      await showSources(app);
+      await app.press("Apple Books");
+      await app.waitFor("text:Field Guide");
+    }
+    if (app.texts().includes("设置")) {
+      await app.keyboard.press("escape");
+    }
+    assertToolbarAlignedAndUnclipped(app, ["首页", "书库", "搜索书库", "更多"], width, height);
+
+    for (const label of ["text:Plain Essay", "text:Folder Book"]) {
+      const box = app.layout(label);
+      expect(box).not.toBeNull();
+      expect(box!.hidden).toBe(false);
+      expect(box!.clipped).toBe(false);
+      expect(box!.x).toBeGreaterThanOrEqual(-ALIGN_TOLERANCE_PT);
+      expect(box!.y).toBeGreaterThanOrEqual(-ALIGN_TOLERANCE_PT);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(width + ALIGN_TOLERANCE_PT);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(height + ALIGN_TOLERANCE_PT);
+    }
+  }
+});

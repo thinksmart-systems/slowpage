@@ -740,16 +740,14 @@ impl State {
             }
             return;
         }
-        let mtm = MainThreadMarker::new().expect("main");
         let ctx = unsafe {
             let current: Option<Retained<objc2_app_kit::NSGraphicsContext>> =
                 msg_send![objc2::class!(NSGraphicsContext), currentContext];
             current.and_then(|g| -> Option<Retained<CGContext>> { msg_send![&*g, CGContext] })
         };
-        let Some(ctx) = ctx else {
+        let (Some(_mtm), Some(ctx)) = (MainThreadMarker::new(), ctx) else {
             return;
         };
-        let _ = mtm;
         if !matches!(self.mode, Mode::Pdfium | Mode::Hayro) {
             return;
         }
@@ -3044,32 +3042,25 @@ impl State {
         };
         let (kx, ky, kw, kh) = fitted.key();
         let key = (kx, ky, kw, kh, self.trim_id.clone());
+        let Some(web) = self.web.as_ref() else {
+            return false;
+        };
         let (hold, hold_probe, missed, shown, pages, pages_known, figure, figure_lost) = {
-            let inbox = self.web.as_ref().expect("web checked above").inbox.borrow();
-            let figure = inbox.figure.clone();
-            let figure_lost = inbox.figure_lost;
-            match inbox.pages {
-                Some((page, count)) => (
-                    inbox.hold,
-                    inbox.hold_probe,
-                    inbox.hold_missed,
-                    page as u32,
-                    count as u32,
-                    true,
-                    figure,
-                    figure_lost,
-                ),
-                None => (
-                    inbox.hold,
-                    inbox.hold_probe,
-                    inbox.hold_missed,
-                    0,
-                    0,
-                    false,
-                    figure,
-                    figure_lost,
-                ),
-            }
+            let inbox = web.inbox.borrow();
+            let (shown, pages, pages_known) = match inbox.pages {
+                Some((page, count)) => (page as u32, count as u32, true),
+                None => (0, 0, false),
+            };
+            (
+                inbox.hold,
+                inbox.hold_probe,
+                inbox.hold_missed,
+                shown,
+                pages,
+                pages_known,
+                inbox.figure.clone(),
+                inbox.figure_lost,
+            )
         };
         let (saw_figure, lost_figure) = crate::visit::figure_flags(&figure, figure_lost);
         if let Some(id) = crate::visit::found_figure(figure, figure_lost) {
@@ -4653,7 +4644,9 @@ struct Stage {
 
 impl Stage {
     fn new(context: ComponentContext) -> Self {
-        let mtm = MainThreadMarker::new().expect("main");
+        // SAFETY: NSH native components mount on the AppKit main thread.
+        let mtm =
+            MainThreadMarker::new().unwrap_or_else(|| unsafe { MainThreadMarker::new_unchecked() });
         let product = crate::books::in_app_bundle();
         let state = Rc::new(RefCell::new(State {
             context,

@@ -285,7 +285,9 @@ fn break_lines_with(
                 }
                 return break_lines_with(items, line_lengths, opts, min_above * 2.0);
             }
-            let last = last_active.expect("fallback needs the last active node");
+            let Some(last) = last_active else {
+                return Err(MaxAdjustmentExceeded);
+            };
             let id = nodes.len();
             nodes.push(Node::after(&nodes, last, b, 1, 1000.0, true));
             active.push(id);

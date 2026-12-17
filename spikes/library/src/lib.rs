@@ -720,7 +720,7 @@ impl Notice {
 }
 
 #[cfg(any(test, feature = "fixture"))]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 pub mod fixture;
 
 pub(crate) fn home_dir(scope: &Scope) -> Option<&PathBuf> {

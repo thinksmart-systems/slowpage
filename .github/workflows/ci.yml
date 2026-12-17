@@ -370,6 +370,14 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
           tool: cargo-machete
+      - name: Check UI design lint (no emoji icons, approved fonts)
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/lint-ui-design.sh
+      - name: Check Python file-count and size ratchet
+        working-directory: ${{ github.workspace }}
+        env:
+          SLOWPAGE_QUALITY_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash scripts/check-python-size.sh
       - name: Check Rust source-size ratchet
         working-directory: ${{ github.workspace }}
         env:

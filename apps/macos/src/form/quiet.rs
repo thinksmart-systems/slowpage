@@ -385,6 +385,10 @@ fn folio(
     let value = signal(String::new());
     let accent = rgb(masthead::ORANGE).to_hsla();
     let counting = move || !scroll && controls.book_total.get().unwrap_or_default() == 0;
+    let preview = signal(None::<f64>);
+    // Keep both captions in layout so hiding the saved location under the
+    // live thumb cannot change the slider's hit geometry.
+    let caption_opacity = move || if preview.get().is_some() { 0_f32 } else { 1. };
     let trigger = dynamic(move || {
         if counting() {
             return view().px(px(9.)).child(
@@ -457,6 +461,7 @@ fn folio(
             })
             .child({
                 let mut label = text(move || left.get())
+                    .opacity(caption_opacity)
                     .text_color(icon_ink())
                     .text_size(px(12.));
                 if !scroll {
@@ -468,8 +473,7 @@ fn folio(
                 label
             })
     });
-    use nsh_base::{slider, SliderThumbContext, SliderValue};
-    let preview = signal(None::<f64>);
+    use nsh_base::{slider, SliderValue};
     let minimum = if scroll { 0. } else { 1. };
     let maximum = move || {
         if scroll {
@@ -480,11 +484,26 @@ fn folio(
     };
     let inactive = move || maximum() <= minimum;
     // The slider owns the whole drag, including excursions off the thin
-    // rail. Defer chapter loading until release, using the previewed page.
+    // rail. Preview in the stage without committing history until release.
+    const HIT: f32 = 26.;
+    const BUBBLE: f32 = 57.;
+    let glass = crate::material::glass_runtime() && !crate::material::reduce_transparency();
+    let reduced = crate::material::reduce_motion();
+    // A pointer moves in points. Only keys and accessibility actions step
+    // in whole pages. Keep the page preview independent of the thumb.
+    let tracking = signal(false);
     let slider = slider()
         .min(minimum)
         .max(maximum)
-        .step(if scroll { 0.1 } else { 1. })
+        .step(move || {
+            if tracking.get() {
+                0.
+            } else if scroll {
+                0.1
+            } else {
+                1.
+            }
+        })
         .accessibility_label("阅读进度")
         .disabled(inactive)
         .value(move || {
@@ -501,38 +520,51 @@ fn folio(
                 rgb(0x424242).to_hsla()
             })
         })
-        .thumb_class("rounded-full hover:scale-125 data-dragging:scale-125 focus-visible:ring-2")
-        .thumb_style(move |s| s.size(px(9.)).bg(accent))
-        .render_thumb(move |_: &SliderThumbContext| {
-            view().child(when(
-                move || preview.get().is_some(),
-                move || {
-                    view()
-                        .absolute()
-                        .top(px(-29.))
-                        .left(px(-24.))
-                        .w(px(57.))
-                        .h(px(22.))
-                        .rounded(px(11.))
-                        .bg(ink())
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            text(move || {
-                                let value = preview.get().unwrap_or_default();
-                                if scroll {
-                                    format!("{value:.0}%")
-                                } else {
-                                    format!("{value:.0}")
-                                }
-                            })
-                            .text_size(px(12.))
-                            .text_color(rgb(0xffffff).to_hsla()),
-                        )
-                },
-            ))
+        // AppKit needs the hit view inside the glass. NSH's render_thumb
+        // decoration ignores pointer events, so put it on the responder.
+        .thumb_class(
+            "rounded-full focus-visible:ring-2 scale-46 hover:scale-54 data-dragging:scale-84",
+        )
+        .thumb_style(move |s| {
+            let s = s.size(px(HIT));
+            let s = if reduced {
+                s
+            } else {
+                s.transition_transform()
+                    .ease_spring(nsh_core::element::Spring {
+                        stiffness: 620.,
+                        damping: 36.,
+                        ..Default::default()
+                    })
+            };
+            if glass {
+                // Clear refracts the rail. Only tint the glass, so its
+                // specular edge stays at full opacity during the drag.
+                let effect = nsh_core::GlassEffect::Clear;
+                let material = if reduced {
+                    effect.into()
+                } else {
+                    effect.interactive()
+                };
+                s.glass_effect(material)
+                    .glass_tint_color(Hsla { a: 0.82, ..accent })
+            } else {
+                s.bg(accent)
+            }
         })
-        .on_change(move |v: &SliderValue| preview.set(Some(v.end())))
+        .on_change(move |v: &SliderValue| {
+            let target = if scroll { v.end() } else { v.end().round() };
+            let previous = preview.get_untracked();
+            preview.set(Some(v.end()));
+            if !scroll && previous.map(f64::round) == Some(target) {
+                return;
+            }
+            if scroll {
+                stage.command("preview-seek", serde_json::json!(target / 100.));
+            } else if !inactive() {
+                stage.command("preview-jump", serde_json::json!(target as u32));
+            }
+        })
         .on_change_end(move |v: &SliderValue| {
             preview.set(None);
             if scroll {
@@ -545,7 +577,43 @@ fn folio(
         .w(px(rail))
         .h(px(28.))
         .opacity(move || if inactive() { 0.0_f32 } else { 1. })
-        .child(slider);
+        .on_touch(move |event: &nsh_core::TouchEvent| {
+            use nsh_core::TouchPhase;
+            match event.phase {
+                TouchPhase::Start => tracking.set(true),
+                TouchPhase::End | TouchPhase::Cancel => tracking.set(false),
+                TouchPhase::Move => {}
+            }
+        })
+        .child(slider)
+        // Interactive glass clips its content. Keep the folio outside its
+        // shape, aligned to the continuous thumb rather than the rounded page.
+        .child(when(
+            move || !scroll && preview.get().is_some(),
+            move || {
+                view()
+                    .absolute()
+                    .pointer_events(PointerEvents::None)
+                    .accessibility_elements_hidden(true)
+                    .top(px(-24.))
+                    .left(move || {
+                        let offset = preview.get().unwrap_or(minimum) - minimum;
+                        let fraction = (offset / (maximum() - minimum).max(1.)).clamp(0., 1.);
+                        px(rail * fraction as f32 - BUBBLE / 2.)
+                    })
+                    .w(px(BUBBLE))
+                    .h(px(22.))
+                    .rounded(px(11.))
+                    .bg(ink())
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(move || format!("{:.0}", preview.get().unwrap_or_default()))
+                            .text_size(px(12.))
+                            .text_color(rgb(0xffffff).to_hsla()),
+                    )
+            },
+        ));
     let bar = view()
         .h(px(FOOTER_H))
         .w_full()
@@ -555,9 +623,20 @@ fn folio(
         .justify_center()
         .pl(px(start))
         .pr(px(end));
-    let label = text(move || right.get())
-        .text_size(px(12.))
-        .text_color(quiet());
+    // Continuous text runs down to the footer. Reuse the percentage slot
+    // so a floating thumb label never obscures the last visible line.
+    let label = text(move || {
+        if scroll {
+            if let Some(percent) = preview.get() {
+                return format!("{percent:.0}%");
+            }
+        }
+        right.get()
+    })
+    .flex_shrink(0.)
+    .opacity(move || if scroll { 1. } else { caption_opacity() })
+    .text_size(px(12.))
+    .text_color(quiet());
     if !spread && !scroll {
         // Center the entire group, including the page button's hover insets.
         return bar.gap(px(15.)).child(trigger).child(track).child(label);

@@ -56,6 +56,7 @@ impl State {
         // The stage's CTM includes the screen backing scale and the view's
         // origin. Align both ends of each blit in device space to avoid a
         // second interpolation on a fractional trim or after a screen change.
+        let outer = self.layout_box().unwrap_or(frame);
         let Some(session) = self.typeset.as_mut() else {
             return;
         };
@@ -74,6 +75,17 @@ impl State {
         ));
         let pending = session.composing();
         if matches!(paint, TypesetPaint::Rest) {
+            if let Some((g, ink)) = session.preview_ink() {
+                // A different script can change the measure and column count.
+                let frame = crate::typeset_page::contained_frame(outer, g.span(), g.height);
+                let scale = frame.w / f64::from(g.span());
+                if live::paint(ctx, frame, scale, session, ink) {
+                    if g.columns == 2 {
+                        paint_gutter(ctx, frame, 0.);
+                    }
+                    return;
+                }
+            }
             if let Some(ink) = session.animated_ink() {
                 let page = session.page();
                 if live::paint(ctx, frame, scale, session, &ink) {
@@ -123,26 +135,7 @@ impl State {
         let scale = frame.w / f64::from(session.page_size().0);
         let (w, h) = session.leaf_size();
         if session.columns() == 2 {
-            let rule = frame.x + shift + frame.w * 0.5;
-            if rule >= frame.x && rule <= frame.x + frame.w {
-                let top = frame.y + 32.;
-                let step = (frame.h - 64.).max(0.) / 64.;
-                unsafe {
-                    CGContext::save_g_state(Some(ctx));
-                    for i in 0..64 {
-                        let fade = (f64::from(i.min(63 - i)) + 0.5).min(8.) / 8.;
-                        CGContext::set_rgb_fill_color(Some(ctx), 0.10, 0.10, 0.10, 0.15 * fade);
-                        CGContext::fill_rect(
-                            Some(ctx),
-                            NSRect::new(
-                                NSPoint::new(rule.round(), top + step * f64::from(i)),
-                                NSSize::new(1., step),
-                            ),
-                        );
-                    }
-                    CGContext::restore_g_state(Some(ctx));
-                }
-            }
+            paint_gutter(ctx, frame, shift);
         }
         let preview = self.typeset_preview(frame);
         for tile in session.visible(page) {
@@ -267,6 +260,29 @@ impl State {
                 rect.size.width,
                 rect.size.height,
             );
+            CGContext::restore_g_state(Some(ctx));
+        }
+    }
+}
+
+fn paint_gutter(ctx: &CGContext, frame: crate::typeset_page::PageFrame, shift: f64) {
+    let rule = frame.x + shift + frame.w * 0.5;
+    if rule >= frame.x && rule <= frame.x + frame.w {
+        let top = frame.y + 32.;
+        let step = (frame.h - 64.).max(0.) / 64.;
+        unsafe {
+            CGContext::save_g_state(Some(ctx));
+            for i in 0..64 {
+                let fade = (f64::from(i.min(63 - i)) + 0.5).min(8.) / 8.;
+                CGContext::set_rgb_fill_color(Some(ctx), 0.10, 0.10, 0.10, 0.15 * fade);
+                CGContext::fill_rect(
+                    Some(ctx),
+                    NSRect::new(
+                        NSPoint::new(rule.round(), top + step * f64::from(i)),
+                        NSSize::new(1., step),
+                    ),
+                );
+            }
             CGContext::restore_g_state(Some(ctx));
         }
     }

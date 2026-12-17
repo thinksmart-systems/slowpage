@@ -32,6 +32,7 @@ use spike_report::{Anchor, PdfEngine, PixelScale};
 use crate::bitmap;
 
 struct Ivars {
+    preview_scheduled: std::cell::Cell<bool>,
     state: Rc<RefCell<State>>,
 }
 
@@ -68,6 +69,11 @@ define_class!(
             let tag: isize = unsafe { msg_send![sender, tag] };
             self.ivars().state.borrow_mut().apply_chapter(tag);
             let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+        }
+
+        #[unsafe(method(pumpPreview))]
+        fn pump_preview(&self) {
+            self.flush_preview();
         }
 
         #[unsafe(method(pumpLights))]
@@ -704,7 +710,6 @@ impl State {
 
     fn draw(&mut self, view: &StageView) {
         self.sync_ease(view);
-        self.sync_menu_plate(view);
         self.poll_web();
         self.bind_swipe();
         self.note_probe(view);
@@ -1155,15 +1160,8 @@ impl State {
                 self.publish();
             }
             "reading-layout" | "preview-size" => self.change_layout(name, args),
-            "reading-seek" => {
-                if let Some(r) = args.as_f64() {
-                    self.seek_fraction(r as f32);
-                }
-            }
-            "reading-jump" => {
-                if let Some(n) = args.as_u64() {
-                    self.jump_leaf(n as u32);
-                }
+            "reading-seek" | "reading-jump" | "preview-jump" | "preview-seek" => {
+                self.move_rail(name, args);
             }
             "bold" => {
                 let on = args
@@ -2057,19 +2055,11 @@ impl State {
             chat_elapsed,
             menu_elapsed,
         );
-        if pumped.trip_moving {
-            schedule_chrome_pump(view, 0.016);
-        }
-        if pumped.shelf_moving {
-            schedule_chrome_pump(view, 0.016);
-        }
-        if pumped.side_moving {
-            schedule_chrome_pump(view, 0.016);
-        }
-        if pumped.chat_moving {
-            schedule_chrome_pump(view, 0.016);
-        }
         if pumped.menu_moving || menu_was {
+            self.sync_menu_plate(view);
+        }
+        let panels_moving = pumped.side_moving || pumped.chat_moving || pumped.menu_moving;
+        if pumped.trip_moving || pumped.shelf_moving || panels_moving || menu_was {
             schedule_chrome_pump(view, 0.016);
         }
         let cover_emit = crate::cover_move::poll();
@@ -4752,6 +4742,7 @@ impl Stage {
             pdf_marks: spike_pdf::PageMarkCache::new(),
         }));
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {
+            preview_scheduled: Default::default(),
             state: state.clone(),
         });
         let view: Retained<StageView> = unsafe {
@@ -4850,6 +4841,10 @@ impl NativeComponent for Stage {
                 .apply_trim(args.as_str().unwrap_or(""));
         } else {
             self.state.borrow_mut().command(name, args);
+            if matches!(name, "preview-jump" | "preview-seek") {
+                self.view.schedule_preview();
+                return;
+            }
         }
         unsafe { msg_send![&*self.view, setNeedsDisplay: true] }
     }

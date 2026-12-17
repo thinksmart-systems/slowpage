@@ -2,7 +2,7 @@
 
 ## Reading layout for reflowable EPUBs
 
-In the Rust reading view, Aa and the View menu share a saved layout preference. Auto shows two leaves when the window can accommodate both at the chosen type size. A turn advances a spread. Single shows one centered leaf. Continuous stacks the lines vertically and accepts momentum scrolling. Keep the text location on resize and when switching layouts. Show a page range or percentage and an interactive progress rail scoped to the current spine document. These rules supersede the earlier single-page restriction for flowing text. Keep the publication aspect ratio for fixed documents.
+In the Rust reading view, Aa and the View menu share a saved layout preference. Auto shows two leaves when the window can accommodate both at the chosen type size. A turn advances a spread. Single shows one centered leaf. Continuous stacks the lines vertically and accepts momentum scrolling. Keep the text location on resize and when switching layouts. Single and Auto show whole-book folios. Continuous shows a percentage within the current spine document. The orange glass thumb stays circular and grows from 12 to about 22 points on press. Follow the pointer continuously, preview the latest position and save only on release. Keyboard and accessibility steps still advance by page in paged modes. These rules supersede the earlier single-page restriction for flowing text. Keep the publication aspect ratio for fixed documents.
 
 
 ## Home and Library

@@ -260,54 +260,6 @@ pub(crate) fn sync_window(window: &NSWindow) {
 mod anchors;
 pub(crate) use anchors::{dismiss_plate, sync_anchor_plate, sync_hud_plates};
 
-fn sync_plate(
-    window: &NSWindow,
-    plate_id: &str,
-    frame: NSRect,
-    slot: Slot,
-    hidden: bool,
-    alpha: f64,
-    anchor: Option<&NSView>,
-) {
-    let Some(content) = window.contentView() else {
-        return;
-    };
-    let owned_parent = anchor.and_then(|anchor| unsafe { anchor.superview() });
-    let parent = owned_parent.as_deref().unwrap_or(&content);
-    match face(slot) {
-        Face::Solid => dismiss(&content, plate_id),
-        Face::Glass if hidden => dismiss(&content, plate_id),
-        Face::Glass => {
-            if let Some(existing) = find_child(&content, plate_id) {
-                if is_kind(&existing, c"NSGlassEffectView") {
-                    place_glass(&existing, frame, anchor, parent, alpha);
-                    return;
-                }
-            }
-            dismiss(&content, plate_id);
-            install_glass(window, parent, plate_id, frame, anchor, alpha);
-        }
-        Face::Vibrancy(_) if hidden => dismiss(&content, plate_id),
-        Face::Vibrancy(backdrop) => {
-            if let Some(existing) = find_child(&content, plate_id) {
-                if is_kind(&existing, c"NSVisualEffectView") {
-                    existing.setFrame(frame);
-                    existing.setHidden(false);
-                    set_alpha(&existing, alpha);
-                    parent.addSubview_positioned_relativeTo(
-                        &existing,
-                        NSWindowOrderingMode::Below,
-                        anchor,
-                    );
-                    return;
-                }
-            }
-            dismiss(&content, plate_id);
-            install_vibrancy(window, parent, plate_id, frame, anchor, backdrop, alpha);
-        }
-    }
-}
-
 fn install_base(window: &NSWindow, frame: NSRect) -> Retained<NSView> {
     let mtm = MainThreadMarker::from(&*window);
     let effect = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), frame);
@@ -452,7 +404,11 @@ fn container_id(plate_id: &str) -> String {
 }
 
 fn dismiss(content: &NSView, plate_id: &str) {
-    let Some(plate) = find_child(content, plate_id) else {
+    remove_plate(find_child(content, plate_id).as_deref(), plate_id);
+}
+
+fn remove_plate(plate: Option<&NSView>, plate_id: &str) {
+    let Some(plate) = plate else {
         return;
     };
     let container_id = container_id(plate_id);
@@ -472,23 +428,26 @@ fn dismiss(content: &NSView, plate_id: &str) {
 }
 
 fn find_child(view: &NSView, id: &str) -> Option<Retained<NSView>> {
-    for sub in view.subviews().iter() {
-        if same_id(&sub, id) {
-            return Some(sub.clone());
+    visit_children(view, &mut |v| same_id(v, id))
+}
+
+// Stop on the first match, or visit the entire tree for a batch lookup.
+// AppKit can expose glass content only via contentView.
+fn visit_children(
+    view: &NSView,
+    visit: &mut impl FnMut(&Retained<NSView>) -> bool,
+) -> Option<Retained<NSView>> {
+    let inner: Option<Retained<NSView>> = if is_kind(view, c"NSGlassEffectContainerView") {
+        unsafe { msg_send![view, contentView] }
+    } else {
+        None
+    };
+    for sub in view.subviews().iter().chain(inner) {
+        if visit(&sub) {
+            return Some(sub);
         }
-        if let Some(found) = find_child(&sub, id) {
+        if let Some(found) = visit_children(&sub, visit) {
             return Some(found);
-        }
-    }
-    if is_kind(view, c"NSGlassEffectContainerView") {
-        let inner: Option<Retained<NSView>> = unsafe { msg_send![view, contentView] };
-        if let Some(inner) = inner {
-            if same_id(&inner, id) {
-                return Some(inner);
-            }
-            if let Some(found) = find_child(&inner, id) {
-                return Some(found);
-            }
         }
     }
     None

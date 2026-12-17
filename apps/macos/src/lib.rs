@@ -863,8 +863,10 @@ fn ShellRoot() -> impl IntoElement {
                                     });
                                     return;
                                 }
-                                if event.name.as_ref() != "status" {
-                                    return;
+                                match event.name.as_ref() {
+                                    "pdf-scroll" => return controls.receive_scroll(&event.data),
+                                    "status" => {}
+                                    _ => return,
                                 }
                                 batch(|| {
                                     history.set(settings::load_history(&settings::path()));
@@ -972,17 +974,14 @@ fn ShellRoot() -> impl IntoElement {
                                     if updated != margin_note.get() {
                                         margin_note.set(updated);
                                     }
-                                    title.set(
-                                        event.data["title"].as_str().unwrap_or("").to_string(),
-                                    );
-                                    variant.set(
-                                        event.data["variant"].as_str().unwrap_or("").to_string(),
-                                    );
+                                    let label = |key: &str| {
+                                        event.data[key].as_str().unwrap_or_default().to_string()
+                                    };
+                                    title.set(label("title"));
+                                    variant.set(label("variant"));
                                     controls.receive(&event.data);
-                                    left.set(event.data["left"].as_str().unwrap_or("").to_string());
-                                    right.set(
-                                        event.data["right"].as_str().unwrap_or("").to_string(),
-                                    );
+                                    left.set(label("left"));
+                                    right.set(label("right"));
                                     show_text
                                         .set(event.data["show_text"].as_bool().unwrap_or(false));
                                     let faded =
@@ -1146,7 +1145,7 @@ fn ShellRoot() -> impl IntoElement {
                     .bind_opacity(&body_opacity)
                     .child(dynamic(move || {
                         layout();
-                        let _ = (controls.available.get(), controls.open.get());
+                        controls.observe_panel();
                         let _ = (
                             shell_form.get(),
                             shell_window.get(),

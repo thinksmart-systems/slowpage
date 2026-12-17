@@ -2783,7 +2783,7 @@ pub fn reading_margin(
     } else {
         load_spine(&page_hold.book, &page_hold.spine)
     };
-    let (notes, error) = match loaded {
+    let (mut notes, error) = match loaded {
         Ok(notes) if page_hold.spine.is_empty() => (notes, String::new()),
         Ok(notes) => (
             spike_library::margin::epub_shown(&notes, &measures.get(), page_hold.page),
@@ -2797,11 +2797,21 @@ pub fn reading_margin(
     let margin_x = frame.margin.map(|rect| rect.x).unwrap_or(0.0);
     let ink_now = note.get();
     let editor = card_editor_height(&ink_now, &notes, &page_hold.book);
+    let paper = use_context::<crate::layout::Controls>()
+        .and_then(|c| c.pdf_view.get_untracked())
+        .filter(|_| live_now.page_w > 0. && live_now.page_h > 0.)
+        .map_or(frame.page, |v| {
+            let p = v.place(frame.page, live_now.page_w, live_now.page_h);
+            for note in &mut notes {
+                note.quads.retain(|q| p.shows(q));
+            }
+            p.paper
+        });
     let settled = settle_margin(
         &hold.get(),
         &live_now,
         trip.moving(),
-        &frame.page,
+        &paper,
         margin_x,
         size.height,
         &notes,
@@ -3018,7 +3028,7 @@ pub(crate) fn settle_margin(
     let mut live_now = live.clone();
     live_now.moving = live_now.moving || ease_moving;
     let mut next = spike_library::margin::reconcile(hold, &live_now);
-    let fit = margin_fit(page_box, live_now.page_w, live_now.page_h);
+    let fit = crate::layout::pdf::margin_fit(page_box, live_now.page_w, live_now.page_h);
     let mut cards = spike_library::margin::cards_from(notes, fit);
     // Reserve one control row plus its gap only when edit/reply are shown.
     for card in &mut cards {
@@ -3091,23 +3101,6 @@ fn with_eased_height(
             }
         })
         .collect()
-}
-
-fn margin_fit(page: &Rect, page_w: f64, page_h: f64) -> spike_library::margin::Fit {
-    if page_w < 1.0 || page_h < 1.0 {
-        return spike_library::margin::Fit {
-            origin_x: 0.0,
-            origin_y: 0.0,
-            scale: 0.0,
-        };
-    }
-    let (x, y, w, _) =
-        spike_report::fitted_pdf_page(page.x, page.y, page.w, page.h, page_w, page_h);
-    spike_library::margin::Fit {
-        origin_x: x,
-        origin_y: y,
-        scale: w / page_w,
-    }
 }
 
 fn saved_note(

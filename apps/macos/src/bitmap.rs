@@ -54,6 +54,10 @@ pub fn draw_top_down(
     let Some(cg) = rgba_image(width, height, bytes, premultiplied) else {
         return;
     };
+    draw_retained(ctx, &cg, x, y, w, h);
+}
+
+pub fn draw_retained(ctx: &CGContext, cg: &CGImage, x: f64, y: f64, w: f64, h: f64) {
     unsafe {
         CGContext::save_g_state(Some(ctx));
         CGContext::translate_ctm(Some(ctx), x, y + h);
@@ -61,7 +65,7 @@ pub fn draw_top_down(
         CGContext::draw_image(
             Some(ctx),
             CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w, h)),
-            Some(&cg),
+            Some(cg),
         );
         CGContext::restore_g_state(Some(ctx));
     }

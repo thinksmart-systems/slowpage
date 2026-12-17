@@ -301,16 +301,20 @@ impl Reader {
                 }),
             );
         }
-        if let Some(c) = use_context::<crate::layout::Controls>().filter(|c| c.available.get()) {
+        if let Some(c) = use_context::<crate::layout::Controls>().filter(|c| c.has_panel()) {
             let stage = self.stage;
             row = row.child(
                 tool(
                     "阅读版式",
-                    text("Aa")
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(ink())
-                        .into_element(),
+                    text(if c.pdf_mode.get().is_some() {
+                        "版式"
+                    } else {
+                        "Aa"
+                    })
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(ink())
+                    .into_element(),
                     move || {
                         if c.open.get_untracked() {
                             c.dismiss(&stage)
@@ -351,7 +355,7 @@ impl Reader {
             _ => None,
         };
         let display =
-            use_context::<crate::layout::Controls>().filter(|c| c.available.get() && c.open.get());
+            use_context::<crate::layout::Controls>().filter(|c| c.has_panel() && c.open.get());
         PIN.store(active.is_some() || display.is_some(), Ordering::Relaxed);
         let mut layer = view()
             .absolute()

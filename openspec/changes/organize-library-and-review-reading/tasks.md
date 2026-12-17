@@ -1,0 +1,38 @@
+# Tasks
+
+## 1. P0 · Trust reading state and retain history
+
+- [ ] 1.1 Introduce work, edition and source identity. Test reimport, verified moves, cloud resolution, duplicate titles and distinct editions.
+- [ ] 1.2 Migrate resume records, explicit finishes and annotation links. Test interruption, retry, rollback and unknown legacy dates with fixtures.
+- [ ] 1.3 Share lifecycle transitions across reader, 续读, shelf, 下一本 and Alan. Replace last-page inference and test inspection, pause, undo, unread and reread.
+- [ ] 1.4 Implement persistent 想读 and single or bulk status actions. Verify counts and that cloud-only changes never fetch content.
+- [ ] 1.5 Record local cycles, reference visits and checkpointed sessions. Calibrate the idle cutoff and test focus, sleep, clock changes, overlapping windows and crash recovery with a controlled clock.
+- [ ] 1.6 Add recording controls and scoped erasure. Verify restart retains positions and notes without recreating cleared history.
+
+## 2. P0 · Find books in a large library
+
+- [ ] 2.1 Ingest material, topics and catalogue fields with provenance from EPUB, PDF, Apple Books and calibre. Test missing metadata, approved lookup and persistent bulk corrections.
+- [ ] 2.2 Implement shared facets, distinct counts, stable sorts, relative dates and edition matching. Test multi-select, zero results and reset.
+- [ ] 2.3 Index local body text, notes and highlights incrementally. Test partial coverage, deletion, exact jumps and return navigation.
+- [ ] 2.4 Integrate the status row, filters and quiet indicators in 网格, 书衣 and 列表. Verify wide and minimum widths, keyboard and VoiceOver against the design authority.
+- [ ] 2.5 Benchmark release title and author searches over 10,000 books against the roadmap median target of under 50 ms. Record fixture, hardware and results separately from full-text timings.
+
+## 3. P1 · Choose the next book
+
+- [ ] 3.1 Add the 书单 entry and filter, manual lists, multiple membership and bulk actions. Test deletion without losing books or personal records.
+- [ ] 3.2 Add saved queries and built-in lists. Test rolling three-month and 30-day rules across midnight, wake, imports and state changes.
+- [ ] 3.3 Build book details with edition choice, corrections and resume actions. Test incomplete metadata and unavailable editions.
+- [ ] 3.4 Integrate explicit time, energy and interest preferences into local 下一本. Verify offline choices, unknown durations and evidence for each suggestion.
+
+## 4. P1 · Revisit reading
+
+- [ ] 4.1 Introduce 回顾 with date, book and topic navigation. Test passage preview, return and missing sources without overwriting resume anchors.
+- [ ] 4.2 Connect book details to sessions, cycle comparison, annotations and editable 读后感. Verify reread separation after restart.
+- [ ] 4.3 Compute drillable monthly and annual summaries. Test midnight, year boundaries, repeated completions, overlapping topics, legacy gaps and erasure.
+- [ ] 4.4 Add 去年的今天 and 重新发现. Verify populated, empty and private histories with a deterministic local clock.
+
+## 5. P2 · Offer optional Alan assistance
+
+- [ ] 5.1 Enforce consent, exclusions, revocation and cache deletion before building Alan requests. Inspect mocked payloads for sensitive or adversarial source material.
+- [ ] 5.2 Add reviewable classification and book suggestions. Test rejection, confirmation, user corrections and offline fallback.
+- [ ] 5.3 Support cross-book and reread reflection with navigable citations. Test missing evidence, revoked access and unsupported claims against mock responses.

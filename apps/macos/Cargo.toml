@@ -27,7 +27,7 @@ superreader-typeset = { path = "../../crates/superreader-typeset" }
 nsh-core = "=0.10.0"
 nsh-base = "=0.10.0"
 nsh-platform-macos = { version = "=0.10.0", default-features = false }
-nsh-ui-sdk = "0.14"
+nsh-ui-sdk = { git = "https://github.com/realmorrisliu/nsh-ui-sdk", rev = "5c09bba52b1f8a37204cdf508530ef60ec4dddd9" }
 objc2 = "=0.6.5"
 objc2-app-kit = "=0.3.2"
 objc2-foundation = "=0.3.2"

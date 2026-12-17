@@ -33,7 +33,7 @@ fn main() {
         // The paper is always white. Aqua keeps template icons and the
         // system chrome dark when the Mac is in Dark Mode.
         appearance: Appearance::Light,
-        background: std::env::var("SLOWPAGE_NSH_BACKGROUND").as_deref() == Ok("1"),
+        background: nsh_ui_sdk::is_background_launch_requested(Some("SLOWPAGE_NSH_BACKGROUND")),
         ..AppOptions::default()
     };
     spike_shell::register(&options.components);

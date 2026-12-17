@@ -2,6 +2,7 @@
 //! identifier, never the source of the page's foreground or background.
 use super::*;
 use crate::settings::resume::Passage;
+mod feature;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Home {
@@ -26,16 +27,32 @@ pub(crate) fn install(arrival: Signal<(u64, String)>, dismissed: Signal<bool>, f
     });
 }
 
-fn choices<'a>(library: &'a LibraryIn, saved: &'a [Passage]) -> Vec<(&'a CoverCard, &'a Passage)> {
+#[derive(Clone, Copy)]
+struct Resume<'a> {
+    book: &'a CoverCard,
+    path: &'a str,
+    excerpt: Option<&'a str>,
+}
+
+// The shelf already orders unfinished books by last open. An excerpt is
+// optional decoration of a place, never a prerequisite for resuming it.
+fn choices<'a>(library: &'a LibraryIn, saved: &'a [Passage]) -> Vec<Resume<'a>> {
     library
         .continue_reading
         .iter()
+        .filter(|b| b.unavailable.is_none())
         .filter_map(|book| {
-            let path = book.open_path.as_ref()?;
-            let excerpt = saved.iter().find(|row| {
-                row.path == *path && Some(row.page) == book.page && !row.text.is_empty()
-            })?;
-            Some((book, excerpt))
+            let path = book.open_path.as_deref()?;
+            let page = book.page.filter(|&n| n > 0)?;
+            let excerpt = saved
+                .iter()
+                .find(|p| p.path == path && p.page == page && !p.text.trim().is_empty())
+                .map(|p| p.text.as_str());
+            Some(Resume {
+                book,
+                path,
+                excerpt,
+            })
         })
         .take(3)
         .collect()
@@ -308,27 +325,23 @@ fn import_corner(
     corner.into_element()
 }
 
-// Keep saved excerpts first. Additional local books can be opened directly,
+// Keep saved places first. Additional local books can be opened directly,
 // without inventing a reading position or downloading a cloud title.
-fn suggestions<'a>(
-    library: &'a LibraryIn,
-    skip: &[(&CoverCard, &Passage)],
-) -> Vec<(&'a CoverCard, String)> {
+fn suggestions<'a>(library: &'a LibraryIn, skip: &[Resume<'_>]) -> Vec<(&'a CoverCard, String)> {
     if skip.len() >= 3 {
         return Vec::new();
     }
-    // A scanned page can have a valid reading place but no selectable text.
     let mut books = Vec::new();
     let shelf = library
         .covers
         .iter()
         .filter(|book| skip.is_empty() || book.page.is_none());
-    for book in library.continue_reading.iter().chain(shelf) {
+    for book in shelf {
         let Some(path) = book.open_path.as_ref() else {
             continue;
         };
         if book.unavailable.is_none()
-            && !skip.iter().any(|(_, p)| &p.path == path)
+            && !skip.iter().any(|p| p.path == path)
             && !books.iter().any(|(_, p)| p == path)
         {
             books.push((book, path.clone()));
@@ -368,14 +381,38 @@ fn one_passage_leaves_two_places_for_distinct_local_books() {
         href: String::new(),
         text: "Saved.".into(),
     }];
+    let without_text = choices(&library, &[]);
+    assert_eq!(without_text.len(), 1);
+    assert_eq!(without_text[0].path, path);
+    assert_eq!(without_text[0].excerpt, None);
     let excerpts = choices(&library, &saved);
     assert_eq!(excerpts.len(), 1);
+    assert_eq!(excerpts[0].excerpt, Some("Saved."));
     let extra = suggestions(&library, &excerpts);
     assert_eq!(extra.len(), 2);
     assert_ne!(extra[0].1, extra[1].1);
     assert!(extra
         .iter()
         .all(|(book, p)| p != &path && book.unavailable.is_none()));
+
+    // A more recent TOC must stay first, even with an older excerpt for
+    // the same book and a current excerpt for another book.
+    let mut recent = extra[0].0.clone();
+    let recent_path = extra[0].1.clone();
+    recent.page = Some(3);
+    library.continue_reading.insert(0, recent);
+    let mut stale = saved[0].clone();
+    stale.path = recent_path.clone();
+    let saved = [stale, saved[0].clone()];
+    let items = choices(&library, &saved);
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0].path, recent_path);
+    assert_eq!(items[0].excerpt, None);
+    assert_eq!(items[1].path, path);
+    assert_eq!(items[1].excerpt, Some("Saved."));
+    let extra = suggestions(&library, &items);
+    assert_eq!(extra.len(), 1);
+    assert_ne!(extra[0].1, recent_path);
 }
 
 fn first_visit(
@@ -604,6 +641,13 @@ fn a_long_first_clause_and_short_second_clause_share_three_lines() {
     );
 }
 
+#[test]
+fn english_display_keeps_the_first_full_sentence_and_its_closing_quote() {
+    let quote = "“The last letter was addressed to my friend Dr. Jane Smith.”";
+    let source = format!("{quote} I opened it.");
+    assert_eq!(display_copy(&source), (quote, false));
+}
+
 // For a short Chinese passage prefer a sentence boundary over a ragged
 // two-line break. Balance a short last line without inserting line breaks.
 fn measure_for_passage(body: &str, font: f32, width: f32) -> f32 {
@@ -661,21 +705,24 @@ pub(super) fn screen(
         home.pick,
         books
             .iter()
-            .map(|(book, p)| (book.title.clone(), p.path.clone()))
+            .map(|item| (item.book.title.clone(), item.path.to_owned()))
             .collect(),
     );
     let selected = home.pick.get();
-    let (book, excerpt) = books
+    let index = books
         .iter()
-        .find(|(_, row)| row.path == selected)
-        .or_else(|| books.first())
-        .copied()?;
-
+        .position(|item| item.path == selected)
+        .unwrap_or(0);
+    let current = books[index];
     let w = size.width as f32;
     let h = size.height as f32;
     let compact = w < 850.;
     let short = h < 660.;
-    let pad = (w * 0.07).min(190.);
+    let pad = if compact {
+        (w * 0.06).round().max(40.)
+    } else {
+        (w * 0.07).min(190.)
+    };
     let span = w - 2. * pad;
     let left = if compact { 0. } else { span * 0.268 };
     let measure = span - left;
@@ -689,184 +736,46 @@ pub(super) fn screen(
         (h * 0.19).clamp(114., 166.)
     };
     let room = h - crate::tokens::chrome_row(chrome).height - foot;
-    let index = books
-        .iter()
-        .position(|(_, row)| row.path == excerpt.path)
-        .unwrap_or_default();
-    let folio = if compact {
-        if short {
-            34.
-        } else {
-            46.
-        }
-    } else {
-        (w * 0.071).min(96.)
-    };
-    let number = view()
+    let press = open.clone();
+    let path = current.path.to_owned();
+    let action = view()
         .flex()
         .flex_row()
-        .items_end()
-        .gap(px(10.))
         .flex_shrink(0.)
-        .child(
-            text(format!("{:02}", index + 1))
-                .font_family(SharedString::from("Helvetica Neue"))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(masthead::ORANGE).to_hsla())
-                .text_size(px(folio))
-                .line_height(px(folio * 1.1)),
-        )
-        .child(view().pb(px(folio * 0.1)).child(label(
-            format!("/ {:02}", books.len()),
-            13.,
-            false,
-        )));
-    let mut byline = vec![book.author.as_str(), book.position.as_str()];
-    byline.retain(|s| !s.is_empty());
-    let mut details = view()
-        .min_w(px(0.))
-        .flex_shrink(1.)
-        .flex()
-        .flex_col()
-        .gap(px(if short { 2. } else { 6. }))
-        .child(label(
-            book.title.clone(),
-            if compact { 18. } else { 23. },
-            true,
-        ));
-    if !byline.is_empty() {
-        details = details.child(label(
-            byline.join("    "),
-            if compact { 13. } else { 15. },
-            false,
-        ));
-    }
-    if !compact {
-        let kind = if book.pdf { "PDF" } else { "EPUB" };
-        details = details.child(label(
-            [book.opened.as_str(), kind]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("   ·   "),
-            13.,
-            false,
-        ));
-    }
-    let source = view()
-        .flex()
-        .gap(px(if compact { 20. } else { 14. }))
-        .flex_shrink(0.);
-    let source = if compact {
-        source.flex_row().items_center().w(px(span))
-    } else {
-        source.flex_col().w(px(left - 20.))
-    };
-    let source = source.child(number).child(details);
-    let (copy, cjk) = display_copy(without_heading_number(&excerpt.text, book.pdf));
-    let available = (room
-        - if compact {
-            if short {
-                152.
-            } else {
-                206.
-            }
-        } else {
-            136.
-        })
-    .max(100.);
-    let count = copy.chars().count();
-    let lines = if cjk && count <= 30 { 3 } else { 4 };
-    let columns = if cjk {
-        (count.div_ceil(lines as usize) as f32 + 0.7).max(10.55)
-    } else {
-        (count as f32 * 0.117).max(13.8)
-    };
-    let ratio = if cjk { 1.31 } else { 1.12 };
-    let font = (measure / columns)
-        .min(available / lines as f32 / ratio)
-        .min(if cjk { 88. } else { 74. })
-        .max(18.);
-    let leading = (font * ratio).floor();
-    let cells = (measure / font).floor() as usize;
-    let phrases = phrase_lines(copy, cells, lines as usize)
-        .or_else(|| balanced_clauses(copy, cells, lines as usize));
-    let width = if phrases.is_some() || !cjk {
-        measure
-    } else {
-        measure_for_passage(copy, font, measure)
-    };
-    let prose = text(phrases.unwrap_or_else(|| copy.to_owned()))
-        .accessible(true)
-        .label(excerpt.text.clone())
-        .w(px(width))
-        .font_family(SharedString::from(if cjk {
-            crate::tokens::FONT_STACK
-        } else {
-            "Baskerville"
+        .child(button("继续阅读", true, move || {
+            home.pick.set(path.clone());
+            press(path.clone(), CoverFrom::Home)
         }))
-        .font_weight(if cjk {
-            FontWeight::MEDIUM
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(ink())
-        .text_size(px(font))
-        .line_height(px(leading))
-        .number_of_lines(lines);
-    let press = open.clone();
-    let path = excerpt.path.clone();
-    let article = view()
-        .w(px(measure))
-        .flex_1()
-        .flex()
-        .flex_col()
-        .child(
-            view()
-                .max_h(px(leading * lines as f32))
-                .overflow_hidden()
-                .child(prose),
-        )
-        .child(view().flex_1())
-        .child(
-            view()
-                .flex()
-                .flex_row()
-                .child(button("继续阅读", true, move || {
-                    home.pick.set(path.clone());
-                    press(path.clone(), CoverFrom::Home)
-                })),
-        );
+        .into_element();
+    let feature = feature::Layout {
+        span,
+        left,
+        room,
+        short,
+        index,
+        count: books.len(),
+    };
     let body = view()
         .flex_1()
         .w_full()
         .px(px(pad))
         .flex()
-        .pt(px(if short {
-            18.
-        } else {
-            (room * if compact { 0.08 } else { 0.15 }).min(140.)
-        }))
-        .pb(px(if short { 16. } else { (room * 0.10).min(90.) }));
-    let body = if compact {
-        body.flex_col().gap(px(if short { 18. } else { 38. }))
-    } else {
-        body.flex_row().gap(px(20.))
-    };
+        .flex_col()
+        .child(feature.show(current, action));
     let mut root = view()
         .absolute()
         .inset(px(0.))
         .bg(rgb(0xffffff).to_hsla())
         .flex()
         .flex_col()
-        .child(header(home, Some(excerpt.path.clone()), chrome, w))
-        .child(body.child(source).child(article));
+        .child(header(home, Some(current.path.to_owned()), chrome, w))
+        .child(body);
     if has_rail {
         let mut rail = view()
             .w(px(span))
             .flex()
             .flex_row()
-            .pt(px(if short { 12. } else { 24. }))
+            .pt(px(if short { 18. } else { 24. }))
             .child(
                 view()
                     .absolute()
@@ -887,7 +796,7 @@ pub(super) fn screen(
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != index)
-            .map(|(i, (book, _))| (*book, Target::Switch(i)));
+            .map(|(i, item)| (item.book, Target::Switch(i)));
         let direct = extra
             .into_iter()
             .map(|(book, path)| (book, Target::Open(path)));
@@ -922,18 +831,20 @@ pub(super) fn screen(
                 .label(other.title.clone())
                 .role(AccessibilityRole::Button)
                 .h(px(cover * 1.5 + 6.))
-                .pr(px(14.))
+                .pr(px(if compact { 10. } else { 14. }))
                 .flex()
                 .flex_row()
-                .gap(px(if short { 8. } else { 14. }))
+                .gap(px(if compact { 10. } else { 14. }))
                 .focusable(true)
                 .focus_visible(masthead::focus_ring)
                 .hover(|s| s.opacity(0.78))
                 .transition_opacity()
                 .duration(masthead::feedback_ms())
                 .active(|s| s.opacity(0.55));
-            if let Target::Switch(i) = target {
-                alternative = alternative.child(label(format!("{:02}", i + 1), 12., false));
+            if !compact {
+                if let Target::Switch(i) = target {
+                    alternative = alternative.child(label(format!("{:02}", i + 1), 12., false));
+                }
             }
             let alternative = alternative
                 .child(cover_art(other, cover, cover * 1.5))
@@ -1061,6 +972,27 @@ fn display_copy(source: &str) -> (&str, bool) {
                 let end = i + c.len_utf8();
                 let rest = source[end..].trim_start_matches(['”', '’', '」', '』']);
                 return (&source[..source.len() - rest.len()], true);
+            }
+        }
+    }
+    if !cjk {
+        for (i, ch) in source.char_indices() {
+            if i >= 42 && matches!(ch, '.' | '?' | '!') {
+                if ch == '.'
+                    && source[..i]
+                        .split_whitespace()
+                        .next_back()
+                        .is_some_and(|word| {
+                            word.len() == 1 && word.starts_with(char::is_uppercase)
+                                || matches!(word, "Dr" | "Mr" | "Mrs" | "Ms" | "Prof" | "St")
+                        })
+                {
+                    continue;
+                }
+                let rest = source[i + 1..].trim_start_matches(['”', '’', '"', ')']);
+                if rest.starts_with(char::is_whitespace) {
+                    return (&source[..source.len() - rest.len()], false);
+                }
             }
         }
     }

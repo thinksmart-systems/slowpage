@@ -55,9 +55,16 @@ pub struct LinkSpan {
 }
 
 #[derive(Clone, Debug)]
+struct BlockStart {
+    offset: u32,
+    heading: bool,
+    contents: bool,
+}
+
+#[derive(Clone, Debug)]
 pub struct ChapterText {
     plain: String,
-    block_starts: Vec<(u32, bool)>,
+    block_starts: Vec<BlockStart>,
     nodes: Vec<NodeSpan>,
     anchors: Vec<(String, u32)>,
     links: Vec<LinkSpan>,
@@ -84,7 +91,11 @@ pub fn index_blocks(
     let mut chars = 0u32;
     let mut block_starts = Vec::new();
     for block in blocks {
-        block_starts.push((chars, block.heading));
+        block_starts.push(BlockStart {
+            offset: chars,
+            heading: block.heading,
+            contents: block.paint.contents.is_some(),
+        });
         for chunk in &block.chunks {
             let Chunk::Text(piece) = chunk else {
                 continue;
@@ -179,21 +190,32 @@ impl ChapterText {
         let mut out = String::new();
         // A chapter number should not be read as the first word of the quote.
         // Keep a heading when there is no body text to sample.
+        // Navigation remains searchable and clickable. It must never run
+        // into prose, even when a saved anchor is halfway down a TOC.
         let index = self
             .block_starts
-            .partition_point(|&(start, _)| start < offset);
-        let mut offset = offset;
-        if self.block_starts.get(index) == Some(&(offset, true)) {
-            if let Some(&(start, _)) = self.block_starts[index..]
+            .partition_point(|b| b.offset <= offset)
+            .saturating_sub(1);
+        let blocks = &self.block_starts[index..];
+        let offset = if blocks
+            .first()
+            .is_some_and(|b| b.heading && b.offset == offset)
+        {
+            blocks
                 .iter()
-                .find(|(_, heading)| !heading)
-            {
-                offset = start;
-            }
-        }
-        let mut starts = self.block_starts[index..]
+                .find(|b| !b.heading || b.contents)
+                .map_or(offset, |b| b.offset)
+        } else {
+            offset
+        };
+        let limit = blocks
             .iter()
-            .map(|&(n, _)| n)
+            .take_while(|b| (b.offset.saturating_sub(offset) as usize) < limit)
+            .find(|b| b.contents)
+            .map_or(limit, |b| b.offset.saturating_sub(offset) as usize);
+        let mut starts = blocks
+            .iter()
+            .map(|b| b.offset)
             .skip_while(|&n| n <= offset)
             .peekable();
         for (i, ch) in self
@@ -423,6 +445,23 @@ mod tests {
         assert_eq!(chapter_text("<h2>Only</h2>").excerpt(0, 10), "Only");
         assert_eq!(text.excerpt(1, 6), "It is.");
         assert_eq!(text.excerpt(7, 7), "However");
+    }
+
+    #[test]
+    fn navigation_has_no_excerpt_even_from_a_link_in_the_middle() {
+        let doc = chapter_text(
+            r#"<p>Before.</p><nav epub:type="toc"><h1>目录</h1><ol><li><a href="x">译序</a></li></ol></nav><p>After.</p>"#,
+        );
+        assert_eq!(doc.excerpt(0, 100), "Before.");
+        assert_eq!(doc.excerpt(7, 100), "");
+        assert_eq!(doc.excerpt(10, 100), "");
+        assert_eq!(doc.link_at(10), Some("x"));
+        assert_eq!(doc.excerpt(11, 100), "After.");
+        let toc = chapter_text(
+            r#"<div class="sgc-toc-title">目录</div><div class="sgc-toc-level"><a href="x">第一篇</a></div>"#,
+        );
+        assert_eq!(toc.excerpt(0, 30), "");
+        assert_eq!(toc.excerpt(3, 30), "");
     }
 
     #[test]

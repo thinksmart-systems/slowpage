@@ -11,7 +11,7 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 
 | Term | Meaning |
 | --- | --- |
-| **Resume Home** | The launch page with one saved passage and up to two alternative books. |
+| **Resume Home** | The launch page with one saved reading position, an optional passage and up to two alternative books. |
 | **Library Form** | One full-width collection with original covers, digital jackets or a text index. Search and collection actions live in the toolbar. Chat opens on demand. |
 | **Reading Form** | The focused reading view for one EPUB or PDF book, paired with the line-aligned Annotation Margin. |
 | **Reading layout** | Reflowable Typeset EPUBs default to automatic facing pages when the window and type size permit. Readers may lock one column or scroll continuously. PDF and fixed-layout publications retain their page geometry. |

@@ -1,5 +1,30 @@
 use super::*;
 use crate::typeset_page::PageFrame;
+
+// Keep the pointer's mount transaction free of page drawing. One common-mode
+// callback takes the latest target, including when the mouse is tracking
+// outside the rail. A pending chapter needs another poll, not another paint.
+impl StageView {
+    pub(super) fn schedule_preview(&self) {
+        if !self.ivars().preview_scheduled.replace(true) {
+            schedule_on_common_modes(self, sel!(pumpPreview), 1. / 120.);
+        }
+    }
+
+    pub(super) fn flush_preview(&self) {
+        self.ivars().preview_scheduled.set(false);
+        let mut state = self.ivars().state.borrow_mut();
+        let Some(session) = state.typeset.as_mut().filter(|s| s.preview_requested()) else {
+            return;
+        };
+        if session.poll_preview() {
+            self.schedule_preview();
+        } else {
+            let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+        }
+    }
+}
+
 impl State {
     pub(super) fn sync_typeset_counts(&mut self) {
         let Some(session) = self.typeset.as_ref() else {
@@ -96,23 +121,30 @@ impl State {
     pub(super) fn is_stream(&self) -> bool {
         self.typeset.as_ref().is_some_and(|s| s.scrolling())
     }
-    pub(super) fn seek_fraction(&mut self, fraction: f32) {
-        if !fraction.is_finite() {
+    pub(super) fn move_rail(&mut self, name: &str, args: &Value) {
+        if self.mode != Mode::Typeset || self.declared.is_some() {
             return;
         }
-        self.navigate(|s| s.seek(fraction));
-    }
-    pub(super) fn jump_leaf(&mut self, n: u32) {
-        self.navigate(|s| s.jump_leaf(n));
-    }
-    fn navigate(&mut self, action: impl FnOnce(&mut crate::typeset_page::Session)) {
-        if self.mode != Mode::Typeset || self.declared.is_some() {
+        let Some(value) = args.as_f64().filter(|n| n.is_finite()) else {
+            return;
+        };
+        let scroll = name.ends_with("-seek");
+        if scroll != self.is_stream() {
             return;
         }
         self.drop_typeset_gesture();
         if let Some(s) = self.typeset.as_mut() {
+            if name.starts_with("preview-") {
+                s.preview_position(value);
+                return;
+            }
             let previous = s.href().to_owned();
-            action(s);
+            if scroll {
+                s.cancel_preview();
+                s.seek(value as f32);
+            } else {
+                s.jump_leaf(value as u32);
+            }
             if s.href() != previous {
                 self.typeset_fragment.clear();
                 self.typeset_land = None;

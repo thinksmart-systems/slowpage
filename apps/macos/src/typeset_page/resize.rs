@@ -29,6 +29,7 @@ impl Session {
     }
 
     pub(crate) fn set_draft_size(&mut self, size: Option<u8>) {
+        self.cancel_preview();
         self.resize.draft = size;
     }
 
@@ -174,11 +175,23 @@ impl Session {
 
     // Express positions relative to the viewport axis. A new measure or a
     // transition between one and two leaves must not move that axis.
-    fn visible_ink(&self) -> Vec<Ink> {
+    pub(super) fn visible_ink(&self) -> Vec<Ink> {
+        Self::tile_ink(
+            &self.layout,
+            self.visible(self.page),
+            self.page_size().0 / 2.,
+        )
+    }
+
+    pub(super) fn tile_ink(
+        layout: &ChapterLayout,
+        tiles: Vec<viewport::Leaf>,
+        center: f32,
+    ) -> Vec<Ink> {
         let mut frame = Vec::new();
-        let center = self.page_size().0 / 2.;
-        for tile in self.visible(self.page) {
-            for run in self.layout.glyph_runs(tile.index) {
+
+        for tile in tiles {
+            for run in layout.glyph_runs(tile.index) {
                 for mut g in run.glyphs {
                     g.x += tile.x - center;
                     g.baseline_y += tile.y;

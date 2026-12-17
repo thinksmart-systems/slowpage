@@ -147,21 +147,28 @@ impl Session {
         Some((0, 0))
     }
 
+    pub(super) fn leaf_address(&self, n: u32) -> Option<(&str, u32)> {
+        let (_, total) = self.book_pages()?;
+        if !(1..=total).contains(&n) {
+            return None;
+        }
+        let Some(b) = self.ready() else {
+            return Some((&self.href, n - 1));
+        };
+        let i = b.ends.partition_point(|&end| end < n);
+        let prior = if i == 0 { 0 } else { b.ends[i - 1] };
+        Some((&self.spine[i], n - 1 - prior))
+    }
+
     pub(crate) fn jump_leaf(&mut self, n: u32) {
-        let Some((_, total)) = self.book_pages() else {
+        let Some((href, local)) = self.leaf_address(n) else {
+            self.cancel_preview();
             return;
         };
-        if !(1..=total).contains(&n) {
-            return;
-        }
-        let mut local = n - 1;
-        if let Some(b) = self.ready() {
-            let i = b.ends.partition_point(|&end| end < n);
-            if i > 0 {
-                local -= b.ends[i - 1]
-            }
-            let href = self.spine[i].clone();
-            if href != self.href && self.open_href(&href, 0).is_err() {
+        if href != self.href {
+            let href = href.to_owned();
+            if self.open_href(&href, 0).is_err() {
+                self.cancel_preview();
                 return;
             }
         }
@@ -182,6 +189,67 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(book.book_pages().is_some_and(|(_, n)| n > 0));
+    }
+
+    #[test]
+    #[ignore = "requires the real EPUB fixture and fonts"]
+    fn dragging_previews_the_release_glyphs_without_moving_the_saved_anchor() {
+        let mut s = Session::open(&spike_report::zhaohua_path(), "").unwrap();
+        settle(&mut s, Preferences::default());
+        let (_, total) = s.book_pages().unwrap();
+        let origin = (s.href.clone(), s.page(), s.held());
+        let positions = |ink: &[Ink]| {
+            ink.iter()
+                .map(|i| (i.g.glyph_id, i.g.x, i.g.baseline_y))
+                .collect::<Vec<_>>()
+        };
+        let initial = positions(&s.visible_ink());
+        // Reverse into the current file while the other is composing.
+        assert_ne!(s.leaf_address(total).unwrap().0, s.href);
+        s.preview_position(total.into());
+        assert!(s.poll_preview());
+        assert!(s.preview_requested());
+        s.preview_position(1.);
+        assert!(!s.poll_preview());
+        assert_eq!(positions(s.preview_ink().unwrap().1), initial);
+        s.preview_position(total.into());
+        let start = std::time::Instant::now();
+        while s.poll_preview() {
+            assert!(start.elapsed().as_secs() < 90);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let preview = positions(s.preview_ink().unwrap().1);
+        assert_ne!(preview, initial);
+        assert_eq!((s.href.clone(), s.page(), s.held()), origin);
+        s.jump_leaf(total);
+        assert!(!s.preview_requested());
+        assert!(s.preview_ink().is_none());
+        assert_eq!(positions(&s.visible_ink()), preview);
+
+        // The cover/front matter fits on one screen. Exercise a long chapter.
+        let chapter = s
+            .sections
+            .iter()
+            .find(|r| r.title == "范愛農")
+            .unwrap()
+            .clone();
+        s.open_href(&chapter.href, chapter.offset.unwrap_or_default())
+            .unwrap();
+        s.show_sentence(s.anchor_sentence(&chapter.fragment).unwrap());
+        let p = Preferences {
+            mode: crate::layout::Mode::Scroll,
+            ..Preferences::default()
+        };
+        s.configure(s.geometry(1280., 730., p));
+        let before = s.progress();
+        s.preview_position(0.5);
+        assert!(!s.poll_preview());
+        let preview = positions(s.preview_ink().unwrap().1);
+        assert_eq!(s.progress(), before);
+        assert_ne!(preview, positions(&s.visible_ink()));
+        s.seek(0.5);
+        assert!(s.preview_ink().is_none());
+        assert_eq!(positions(&s.visible_ink()), preview);
     }
 
     #[test]

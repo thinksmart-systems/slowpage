@@ -15,6 +15,7 @@
 mod book;
 pub(crate) use book::PollBook;
 mod resize;
+mod scrub;
 pub(crate) use resize::Ink;
 mod viewport;
 use std::path::Path;
@@ -171,6 +172,7 @@ pub struct Session {
     faces: FacePaths,
     setter: Arc<Typesetter>,
     resize: resize::Resize,
+    scrub: scrub::Scrub,
     book: Option<book::Pagination>,
     layout: ChapterLayout,
     epub_path: String,
@@ -248,6 +250,7 @@ impl Session {
             faces,
             setter: Arc::new(setter),
             resize: Default::default(),
+            scrub: Default::default(),
             book: None,
             english: !superreader_typeset::parse::cjk_book(&loaded.xhtml),
             stream: Default::default(),
@@ -404,6 +407,7 @@ impl Session {
     }
 
     pub fn show_page(&mut self, page: u32) {
+        self.cancel_preview();
         self.resize.motion = None;
         let count = self.page_count();
         self.page = page.min(count.saturating_sub(1));
@@ -417,6 +421,7 @@ impl Session {
     }
 
     pub fn show_sentence(&mut self, sentence: u32) {
+        self.cancel_preview();
         self.resize.motion = None;
         self.page = self.page_of_sentence(sentence);
         self.align_scroll(Some(sentence));
@@ -427,19 +432,12 @@ impl Session {
 
     /// `shared` is the WKWebView body offset. The session then holds the scalar.
     pub fn open_href(&mut self, href: &str, shared: u32) -> Result<(), String> {
-        let loaded = open_chapter(&self.epub_path, href, href)?;
-        let href = spine_href(&self.spine, &loaded.href);
-        let english = !superreader_typeset::parse::cjk_book(&loaded.xhtml);
-        let flow = self.flow_for(english);
-        let layout = compose_chapter(
-            &self.sections,
-            &self.setter,
-            &loaded.xhtml,
-            &loaded.stylesheet,
-            &href,
+        let scrub::Prepared {
+            loaded,
+            layout,
+            english,
             flow,
-            self.bold && self.bold_ready,
-        )?;
+        } = self.prepare_href(href)?;
         let local = layout.from_web(shared);
         self.resize = Default::default();
         self.flow = flow;
@@ -448,7 +446,7 @@ impl Session {
         self.english = english;
         self.xhtml = loaded.xhtml;
         self.stylesheet = loaded.stylesheet;
-        self.href = href;
+        self.href = loaded.href;
         self.clean.clear();
         self.show_sentence(local);
         self.generation = self.generation.saturating_add(1);
@@ -628,6 +626,7 @@ impl Session {
             self.flow,
             self.bold && self.bold_ready,
         )?;
+        self.cancel_preview();
         self.resize = Default::default();
         self.layout = layout;
         self.rebuild_stream();

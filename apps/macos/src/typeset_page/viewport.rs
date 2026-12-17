@@ -84,6 +84,35 @@ pub(crate) struct Leaf {
     pub top: f32,
     pub bottom: f32,
 }
+// Preview and settled navigation must break a spread at the same heading.
+pub(super) fn spreads(layout: &ChapterLayout) -> impl Iterator<Item = std::ops::Range<u32>> + '_ {
+    let count = layout.report().page_count.max(1);
+    let mut next = 0;
+    std::iter::from_fn(move || {
+        let start = next;
+        if start >= count {
+            return None;
+        }
+        next += 1;
+        if next < count && !layout.opens_chapter(next) {
+            next += 1;
+        }
+        Some(start..next)
+    })
+}
+
+pub(super) fn tiles(range: std::ops::Range<u32>, w: f32, h: f32, gap: f32) -> Vec<Leaf> {
+    range
+        .enumerate()
+        .map(|(i, index)| Leaf {
+            index,
+            x: i as f32 * (w + gap),
+            y: 0.,
+            top: 0.,
+            bottom: h,
+        })
+        .collect()
+}
 #[derive(Default)]
 pub(super) struct Stream {
     offset: f32,
@@ -240,9 +269,11 @@ impl Session {
         )
     }
     pub fn visible(&self, view: u32) -> Vec<Leaf> {
+        self.visible_at(view, self.stream.offset)
+    }
+    pub(super) fn visible_at(&self, view: u32, offset: f32) -> Vec<Leaf> {
         let (w, h) = self.leaf_size();
         if self.scrolling() {
-            let offset = self.stream.offset;
             let index = self.stream.tiles.partition_point(|t| t.bottom <= offset);
             return self.stream.tiles[index..]
                 .iter()
@@ -255,34 +286,21 @@ impl Session {
                 })
                 .collect();
         }
-        let gap = self.flow.map_or(0., |f| f.gap);
-        (0..self.columns())
-            .filter_map(|i| {
-                let index = self.first_in(view) + i;
-                (index < self.first_in(view + 1)).then_some(Leaf {
-                    index,
-                    x: i as f32 * (w + gap),
-                    y: 0.,
-                    top: 0.,
-                    bottom: h,
-                })
-            })
-            .collect()
+        tiles(
+            self.first_in(view)..self.first_in(view + 1),
+            w,
+            h,
+            self.flow.map_or(0., |f| f.gap),
+        )
     }
     pub(super) fn rebuild_stream(&mut self) {
         self.spreads.clear();
         self.breaks.clear();
-        for index in 0..self.leaves() {
-            let heading = self.layout.opens_chapter(index);
-            if heading && index != 0 {
-                self.breaks.push(index);
-            }
-            if self.columns() == 2
-                && (heading || self.spreads.last().is_none_or(|&prev| index >= prev + 2))
-            {
-                self.spreads.push(index);
-            }
+        if self.columns() == 2 {
+            self.spreads.extend(spreads(&self.layout).map(|r| r.start));
         }
+        self.breaks
+            .extend((1..self.leaves()).filter(|&index| self.layout.opens_chapter(index)));
         self.stream = Stream::default();
         if !self.scrolling() {
             return;
@@ -328,6 +346,7 @@ impl Session {
         }
     }
     pub fn scroll_by(&mut self, dy: f32) -> bool {
+        self.cancel_preview();
         let next = (self.stream.offset + dy).clamp(0., self.stream.end);
         if next == self.stream.offset {
             return false;
@@ -343,16 +362,18 @@ impl Session {
         self.held = self.sentence_near();
         true
     }
+    pub(super) fn scroll_target(&self, ratio: f32) -> f32 {
+        let (start, end) = self.scroll_range();
+        if ratio >= 1. {
+            end
+        } else {
+            start + ratio.clamp(0., 1.) * (end - start)
+        }
+    }
     pub fn seek(&mut self, ratio: f32) {
         let ratio = ratio.clamp(0., 1.);
         if self.scrolling() {
-            let (start, end) = self.scroll_range();
-            let target = if ratio == 1. {
-                end
-            } else {
-                start + ratio * (end - start)
-            };
-            self.scroll_by(target - self.stream.offset);
+            self.scroll_by(self.scroll_target(ratio) - self.stream.offset);
         } else if let Some((_, total)) = self.book_pages() {
             if total > 0 {
                 self.jump_leaf(1 + (ratio * (total - 1) as f32).round() as u32);

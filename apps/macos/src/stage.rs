@@ -2,6 +2,7 @@ mod chapter;
 mod contents;
 mod excerpt;
 mod pdf_position;
+mod pdf_view;
 mod reading_layout;
 mod typeset_paint;
 pub(crate) use pdf_position::pdf_index_at;
@@ -443,6 +444,7 @@ struct PdfGlide {
 }
 
 struct PdfView {
+    fit: pdf_view::ReaderFit,
     doc: Document,
     sizes: Vec<(f32, f32)>,
     text: HashMap<usize, PageText>,
@@ -554,7 +556,7 @@ struct State {
     pdf_marks: spike_pdf::PageMarkCache,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct FindPaint {
     page: usize,
     start: u32,
@@ -562,6 +564,7 @@ struct FindPaint {
     quad: spike_report::Quad,
 }
 
+#[derive(PartialEq)]
 struct PageDecoration {
     anchor_page: Option<u32>,
     notes: Vec<spike_report::Quad>,
@@ -955,22 +958,28 @@ impl State {
         if pages == 0 {
             return;
         }
-        let page = self.current_page() as u32 + 1;
-        let width = self.fitted_width(self.current_page());
+        let index = self.current_page().min(pages as usize - 1);
+        let turns = self.pdf_turns();
+        let (page, pages) = turns.range(index, pages as usize);
+        let width = self.fitted_width(index);
+        let tick = crate::visit::WheelTick {
+            finger: crate::visit::finger_bits(phase),
+            momentum: momentum != 0,
+            dx,
+            dy,
+        };
+        let tick = self.flick.track(tick, width, &mut self.pdf_swipe);
+        if self.pan_pdf(tick.dx, tick.dy) {
+            return;
+        }
         let effect = crate::visit::offer_while_reading(
             &mut self.pdf_swipe,
-            crate::visit::WheelTick {
-                finger: crate::visit::finger_bits(phase),
-                momentum: momentum != 0,
-                dx,
-                dy,
-            },
+            tick,
             page,
             pages,
             crate::ease::current(),
         );
         let token = self.pdf_swipe.commit_token().unwrap_or(0);
-        let index = self.current_page().min(pages as usize - 1);
         let (_, _, held) = self.pdf_shift(index);
         let committing = self.pdf_glide.as_ref().is_some_and(|glide| {
             crate::visit::finger_commit_flying(glide.glide.token, glide.glide.write)
@@ -986,7 +995,7 @@ impl State {
             committing,
             self.pdf_motion.is_some(),
         );
-        self.apply_pdf_wheel(decision);
+        self.apply_pdf_wheel(turns.physical(decision));
     }
 
     fn apply_pdf_wheel(&mut self, decision: crate::visit::PdfWheel) {
@@ -1124,6 +1133,7 @@ impl State {
 
     fn command(&mut self, name: &str, args: &Value) {
         match name {
+            "pdf-fit" => self.change_pdf_fit(args),
             "pdf" => {
                 let engine = if args.as_str() == Some("hayro") {
                     PdfEngine::Hayro
@@ -1578,6 +1588,7 @@ impl State {
                 }
             }
         }
+        self.target_pdf_hit(page, offset);
         self.paint_epub_hits();
         self.publish();
     }
@@ -1635,6 +1646,9 @@ impl State {
             }
             pdf.sizes.clone()
         };
+        if let Some(pdf) = self.pdf.as_mut() {
+            pdf.fit.jump(page as usize - 1);
+        }
         let count = sizes.len();
         let index = self.current_page().min(count - 1);
         let (from, shift) = {
@@ -2134,75 +2148,6 @@ impl State {
         }
     }
 
-    fn draw_card_pdf(&mut self, ctx: &CGContext) {
-        let shown = self.presented_at(0., 0.);
-        let card = shown.card;
-        let page = shown.page;
-        let count = self.pdf.as_ref().map(|pdf| pdf.sizes.len()).unwrap_or(0);
-        if count == 0 {
-            return;
-        }
-        let index = self.current_page().min(count - 1);
-        let (from, incoming, shift) = self.pdf_shift(index);
-        let from = from.min(count - 1);
-        let Some((pw, ph)) = self
-            .pdf
-            .as_ref()
-            .and_then(|pdf| pdf.sizes.get(from).copied())
-        else {
-            return;
-        };
-        if pw < 1.0 || ph < 1.0 {
-            return;
-        }
-        let (x, y, dw, dh) = spike_report::fitted_pdf_page(
-            page.x,
-            page.y,
-            page.w,
-            page.h,
-            f64::from(pw),
-            f64::from(ph),
-        );
-        let forward = self.pdf_neighbor_forward(shift);
-        let next_page = incoming.and_then(|next| {
-            let (nw, nh) = self.pdf.as_ref()?.sizes.get(next).copied()?;
-            if nw < 1.0 || nh < 1.0 {
-                return None;
-            }
-            let fitted = spike_report::fitted_pdf_page(
-                page.x,
-                page.y,
-                page.w,
-                page.h,
-                f64::from(nw),
-                f64::from(nh),
-            );
-            Some((next, fitted))
-        });
-        unsafe {
-            CGContext::save_g_state(Some(ctx));
-            CGContext::clip_to_rect(
-                Some(ctx),
-                objc2_core_foundation::CGRect::new(
-                    objc2_core_foundation::CGPoint::new(card.x, card.y),
-                    objc2_core_foundation::CGSize::new(card.w, card.h),
-                ),
-            );
-            CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
-        }
-        // Keep both ends of a jump while it animates, plus immediate neighbors.
-        if let Some(pdf) = self.pdf.as_mut() {
-            pdf.cache
-                .retain(|&(i, _), _| i.abs_diff(from) <= 1 || Some(i) == incoming);
-        }
-        self.paint_pdf_page(ctx, from, x - shift, y, dw, dh);
-        if let Some((next, (nx, ny, ndw, ndh))) = next_page {
-            let step = if forward { dw } else { -dw };
-            self.paint_pdf_page(ctx, next, nx - shift + step, ny, ndw, ndh);
-        }
-        unsafe { CGContext::restore_g_state(Some(ctx)) };
-    }
-
     /// A glide names its destination side, so a retarget keeps the incoming
     /// page there while the shift is still on the old side. A key slide
     /// follows the shift, as it always has.
@@ -2282,49 +2227,17 @@ impl State {
         }
         if self.pdf_drag != 0.0 {
             let pages = self.pdf.as_ref().map(|pdf| pdf.sizes.len()).unwrap_or(0) as u32;
-            let incoming = crate::visit::finger_neighbor(index as u32 + 1, pages, self.pdf_drag);
+            let incoming = if self
+                .pdf_pose()
+                .is_some_and(|v| v.has_step(self.pdf_drag > 0.))
+            {
+                Some(index)
+            } else {
+                crate::visit::finger_neighbor(index as u32 + 1, pages, self.pdf_drag)
+            };
             return (index, incoming, self.pdf_drag);
         }
         (index, None, 0.0)
-    }
-
-    fn fitted_width(&self, index: usize) -> f64 {
-        let Some(pdf) = self.pdf.as_ref() else {
-            return 0.0;
-        };
-        let Some((pw, ph)) = pdf.sizes.get(index).copied() else {
-            return 0.0;
-        };
-        let page = self.presented_at(0.0, 0.0).page;
-        let (_, _, dw, _) = spike_report::fitted_pdf_page(
-            page.x,
-            page.y,
-            page.w,
-            page.h,
-            f64::from(pw),
-            f64::from(ph),
-        );
-        dw
-    }
-
-    fn paint_pdf_page(&mut self, ctx: &CGContext, index: usize, x: f64, y: f64, dw: f64, dh: f64) {
-        self.ensure_pdf_marks(index);
-        let key = (index, scale_key(self.scale));
-        let decoration = self.page_decoration();
-        let Some(pdf) = self.pdf.as_mut() else {
-            return;
-        };
-        if !pdf.cache.contains_key(&key) {
-            if let Ok(image) = pdf.doc.raster(index, self.scale) {
-                bitmap::evict_furthest(&mut pdf.cache, index);
-                pdf.cache.insert(key, image);
-            }
-        }
-        let Some(mut shown) = pdf.cache.get(&key).cloned() else {
-            return;
-        };
-        decorate_page(&mut shown, index, &decoration);
-        bitmap::draw_pdf(ctx, shown, matches!(self.mode, Mode::Hayro), x, y, dw, dh);
     }
 
     fn finish_pdf_motion(&mut self) -> bool {
@@ -2351,6 +2264,7 @@ impl State {
             crate::visit::PdfTurn::Landed { page, queued } => {
                 let accept = crate::visit::accept_landed(&mut self.pdf_swipe, motion.token);
                 if accept {
+                    self.land_pdf_view(page, motion.slide.forward);
                     if let Some(pdf) = self.pdf.as_ref() {
                         let sizes = pdf.sizes.clone();
                         self.offset = page_offset(&sizes, page as u32 + 1, self.scale);
@@ -2391,6 +2305,7 @@ impl State {
                 let accept =
                     write.is_some() && crate::visit::accept_landed(&mut self.pdf_swipe, token);
                 if accept {
+                    self.land_pdf_view(page, glide.glide.to > 0.);
                     if let Some(pdf) = self.pdf.as_ref() {
                         let sizes = pdf.sizes.clone();
                         self.offset = page_offset(&sizes, page as u32 + 1, self.scale);
@@ -2418,7 +2333,8 @@ impl State {
         };
         let count = pdf.sizes.len();
         let Some(slide) =
-            crate::visit::begin_slide(self.book_gen, count, self.current_page(), delta as i32)
+            self.pdf_turns()
+                .slide(self.book_gen, count, self.current_page(), delta as i32)
         else {
             return false;
         };
@@ -2472,6 +2388,7 @@ impl State {
         self.clear_selection();
         self.anchor_payload.clear();
         self.pdf = Some(PdfView {
+            fit: pdf_view::ReaderFit::load(),
             doc,
             sizes,
             text: HashMap::new(),
@@ -2485,6 +2402,9 @@ impl State {
     /// A finger took the picture. The jump's paper stays where it is, and the
     /// place file returns to that page instead of the page the jump had chosen.
     fn abandon_pdf_jump(&mut self) {
+        if let Some(pdf) = self.pdf.as_mut() {
+            pdf.fit.cancel_jump();
+        }
         let jump = self
             .pdf_glide
             .as_ref()
@@ -3449,6 +3369,7 @@ impl State {
             .as_ref()
             .filter(|s| self.mode == Mode::Typeset && s.declared().is_none());
         let mut status = json!({
+            "pdf_view":self.pdf_pose(),
             "reading_size":flow.and_then(|s| s.reading_size()),
             "section_title":flow.map(|s|s.chapter()),"text_span":flow.map(|s|s.text_span()),"spread":flow.is_some_and(|s|s.columns()==2),
             "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.and_then(|s|s.book_pages().map(|(page,_)|page)),"leaves":flow.and_then(|s|s.book_pages().map(|(_,total)|total)),
@@ -3466,8 +3387,8 @@ impl State {
             "trim": self.trim_id,
             "page": shown_page,
             "pages": shown_pages,
-            "can_back": shown_page>1 || chapter.is_some_and(|i|i>0),
-            "can_next": shown_page<shown_pages || chapter.is_some_and(|i|i+1<margin_order.len()),
+            "can_back": self.pdf_pose().is_some_and(|v|v.has_step(false)) || shown_page>1 || chapter.is_some_and(|i|i>0),
+            "can_next": self.pdf_pose().is_some_and(|v|v.has_step(true)) || shown_page<shown_pages || chapter.is_some_and(|i|i+1<margin_order.len()),
             "margin_book": margin_book,
             "margin_spine": margin_spine,
             "margin_order": margin_order,
@@ -4510,24 +4431,17 @@ impl State {
         }
         if self.fits_card() {
             let index = self.current_page().min(pdf.sizes.len() - 1);
-            let (pw, ph) = pdf.sizes[index];
             let shown = self.presented_at(stage_w, stage_h);
             let frame = crate::form::ReadingFrame {
                 card: shown.page,
                 margin: shown.margin,
                 covers: shown.covers,
             };
-            let (rx, ry, mut rw, rh) = spike_report::fitted_pdf_page(
-                shown.page.x,
-                shown.page.y,
-                shown.page.w,
-                shown.page.h,
-                f64::from(pw),
-                f64::from(ph),
-            );
-            let (rx, spanned) = crate::form::visible_page_span(rx, rw, &frame);
-            rw = spanned;
-            return crate::visit::page_edge(x, y, rx, ry, rw, rh);
+            let Some(p) = pdf.placement(index, shown.page, None) else {
+                return crate::visit::PageEdge::None;
+            };
+            let (x0, width) = crate::form::visible_page_span(p.clip.x, p.clip.w, &frame);
+            return crate::visit::page_edge(x, y, x0, p.clip.y, width, p.clip.h);
         }
         let display = self.scale.display() as f64;
         let (origin_x, origin_y) = self.pdf_origin();
@@ -4556,7 +4470,7 @@ impl State {
         let Some(to) = self.page_under(end.0, end.1, stage_w, stage_h) else {
             return false;
         };
-        if from.index != to.index {
+        if from.index != to.index || from.x != to.x {
             return false;
         }
         let index = from.index;
@@ -4629,38 +4543,12 @@ impl State {
             .into_iter()
             .rev()
             .find(|slot| {
-                spike_pdf::fitted_glyph_point(
-                    x, y, slot.x, slot.y, slot.w, slot.h, slot.pw, slot.ph,
-                )
-                .is_some()
+                slot.contains(x, y)
+                    && spike_pdf::fitted_glyph_point(
+                        x, y, slot.x, slot.y, slot.w, slot.h, slot.pw, slot.ph,
+                    )
+                    .is_some()
             })
-    }
-
-    fn painted_pdf_slots(&self, stage_w: f64, stage_h: f64) -> Vec<FittedLinkPage> {
-        let Some(pdf) = self.pdf.as_ref() else {
-            return Vec::new();
-        };
-        if pdf.sizes.is_empty() {
-            return Vec::new();
-        }
-        let shown = self.presented_at(stage_w, stage_h);
-        let index = self.current_page().min(pdf.sizes.len() - 1);
-        let (from, incoming, shift) = self.pdf_shift(index);
-        let page = shown.page;
-        let forward = self.pdf_neighbor_forward(shift);
-        let mut painted = Vec::new();
-        if let Some(slot) = fitted_link_page(pdf, from, page, 0.0, shift) {
-            painted.push(slot);
-        }
-        if let Some(next) = incoming {
-            let step = fitted_link_page(pdf, from, page, 0.0, 0.0)
-                .map(|slot| if forward { slot.w } else { -slot.w })
-                .unwrap_or(0.0);
-            if let Some(slot) = fitted_link_page(pdf, next, page, step, shift) {
-                painted.push(slot);
-            }
-        }
-        painted
     }
 
     fn pdf_link_target(
@@ -4688,6 +4576,9 @@ impl State {
             return None;
         }
         for slot in self.painted_pdf_slots(stage_w, stage_h).into_iter().rev() {
+            if !slot.contains(x, y) {
+                continue;
+            }
             let links = pdf.doc.page_links(slot.index);
             if let Some(hit) = crate::visit::hit_fitted_page(
                 x,
@@ -4710,6 +4601,7 @@ impl State {
 
 #[derive(Clone, Copy)]
 struct FittedLinkPage {
+    clip: crate::form::Rect,
     index: usize,
     x: f64,
     y: f64,
@@ -4717,30 +4609,6 @@ struct FittedLinkPage {
     h: f64,
     pw: f32,
     ph: f32,
-}
-
-fn fitted_link_page(
-    pdf: &PdfView,
-    index: usize,
-    page: crate::form::Rect,
-    step: f64,
-    shift: f64,
-) -> Option<FittedLinkPage> {
-    let (pw, ph) = pdf.sizes.get(index).copied()?;
-    if pw < 1.0 || ph < 1.0 {
-        return None;
-    }
-    let (x, y, w, h) =
-        spike_report::fitted_pdf_page(page.x, page.y, page.w, page.h, f64::from(pw), f64::from(ph));
-    Some(FittedLinkPage {
-        index,
-        x: x - shift + step,
-        y,
-        w,
-        h,
-        pw,
-        ph,
-    })
 }
 
 fn locate(

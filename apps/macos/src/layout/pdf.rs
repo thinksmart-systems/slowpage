@@ -25,12 +25,14 @@ impl Fit {
     pub fn load(path: &std::path::Path) -> Self {
         crate::settings::store::read_settings(path)
             .pdf_fit
+            .as_ref()
+            .and_then(crate::settings::store::StoredPdfFit::as_fit)
             .unwrap_or_default()
     }
 
     pub fn save(self, path: &std::path::Path) -> Result<(), String> {
         let mut prefs = crate::settings::store::read_settings(path);
-        prefs.pdf_fit = Some(self);
+        prefs.pdf_fit = Some(crate::settings::store::StoredPdfFit::Known(self));
         crate::settings::store::write_settings(path, &prefs)
     }
 }

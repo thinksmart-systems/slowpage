@@ -206,6 +206,19 @@ fi
 grep -F -q "banned emoji icon" "$work/ui-emoji.err"
 rm -f "$ui_repo/apps/macos/src/bad_emoji.rs"
 
+# Reject emoji icon in production code that appears AFTER an earlier #[cfg(test)] item.
+cat > "$ui_repo/apps/macos/src/after_cfg_test.rs" << 'EOF'
+#[cfg(test)]
+fn test_helper() -> &'static str { "😀" }
+
+pub fn prod_after_test() -> &'static str { "📚" }
+EOF
+if SLOWPAGE_QUALITY_ROOT="$ui_repo" "$root/scripts/lint-ui-design.sh" >/dev/null 2>"$work/ui-after-test.err"; then
+    fail "expected emoji icon after #[cfg(test)] helper to be rejected"
+fi
+grep -F -q "banned emoji icon" "$work/ui-after-test.err"
+rm -f "$ui_repo/apps/macos/src/after_cfg_test.rs"
+
 # Reject unapproved hardcoded font name.
 cat > "$ui_repo/apps/macos/src/bad_font.rs" << 'EOF'
 pub fn view() {

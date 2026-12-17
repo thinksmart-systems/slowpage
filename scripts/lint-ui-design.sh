@@ -39,10 +39,36 @@ for my $file (@ARGV) {
     my $rel = $file;
     $rel =~ s/^\Q$root\E\///;
     my $line_no = 0;
+    my $in_cfg_test = 0;
+    my $saw_test_brace = 0;
+    my $test_depth = 0;
     while (my $line = <$fh>) {
         $line_no++;
-        # Stop scanning once inline unit-test module begins.
-        last if $line =~ /^\s*#\[cfg\(test\)\]/;
+
+        # Skip only the `#[cfg(test)]`-gated item or module, then resume scanning production code.
+        if (!$in_cfg_test && $line =~ /^\s*#\[cfg\(test\)\]/) {
+            $in_cfg_test = 1;
+            $saw_test_brace = 0;
+            $test_depth = 0;
+            next;
+        }
+        if ($in_cfg_test) {
+            my $code = $line;
+            $code =~ s/\/\/.*$//;
+            my $opens = () = $code =~ /\{/g;
+            my $closes = () = $code =~ /\}/g;
+            if ($opens > 0) {
+                $saw_test_brace = 1;
+            }
+            $test_depth += $opens - $closes;
+            if (($saw_test_brace && $test_depth <= 0) || (!$saw_test_brace && $code =~ /;\s*$/)) {
+                $in_cfg_test = 0;
+                $saw_test_brace = 0;
+                $test_depth = 0;
+            }
+            next;
+        }
+
         # Skip pure line comments.
         next if $line =~ /^\s*\/\//;
 

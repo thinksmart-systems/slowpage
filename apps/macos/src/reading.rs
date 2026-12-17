@@ -604,30 +604,8 @@ fn set_lang(html: &mut String, lang: &str) {
     }
 }
 
-pub fn footer_zh(page: u32, pages: u32) -> (String, String) {
-    let pages = pages.max(1);
-    let page = page.clamp(1, pages);
-    let left = pages.saturating_sub(page);
-    (format!("{page}/{pages}页"), format!("本章还剩{left}页"))
-}
-
-pub fn product_page_footer(page: u32, pages: u32) -> (String, String) {
-    if pages == 0 {
-        return (String::new(), String::new());
-    }
-    footer_zh(page, pages)
-}
-
-/// The page row `publish` emits. The installed app uses the Chinese footer.
-/// The dev spike keeps the English row.
-pub fn shown_page_footer(product: bool, current: u32, pages: u32) -> (String, String) {
-    if product {
-        product_page_footer(current, pages)
-    } else {
-        let left = pages.saturating_sub(current);
-        (format!("{current}/{pages}"), format!("{left} pages left"))
-    }
-}
+mod footer;
+pub use footer::{footer_zh, shown_page_footer, web_footer};
 
 pub fn title_alpha(shown_ms: u32) -> f32 {
     fade_down(shown_ms, TITLE_DELAY_MS, TITLE_OVER_MS).clamp(0.0, 1.0)
@@ -748,6 +726,10 @@ pub fn justify_source(enabled: bool) -> String {
 }
 
 pub fn page_script(lang: &str) -> String {
+    web_page_script(lang, crate::chrome::shell_on())
+}
+
+fn web_page_script(lang: &str, native_footer: bool) -> String {
     let lang = clean_lang(lang);
     let fallback =
         serde_json::to_string(&fallback_css(&lang)).unwrap_or_else(|_| "\"\"".to_string());
@@ -762,6 +744,7 @@ pub fn page_script(lang: &str) -> String {
         .replace("__SLOP__", &crate::visit::CLICK_SLOP.to_string())
         .replace("__PAPER__", PAPER)
         .replace("__TOP__", &face.margin_top.to_string())
+        .replace("__NATIVE_FOOTER__", &native_footer.to_string())
         .replace("__BOTTOM__", &face.margin_bottom.to_string())
 }
 
@@ -876,7 +859,8 @@ const SCRIPT: &str = r#"
     bar.style.setProperty('position', 'fixed', 'important');
     return bar;
   }
-  window.spikeFooter = function (num, rest) {
+  const nativeFooter = __NATIVE_FOOTER__;
+  if (!nativeFooter) window.spikeFooter = function (num, rest) {
     const bar = ensureFooter();
     const number = bar.querySelector('.num');
     const remain = bar.querySelector('.rest');
@@ -895,7 +879,7 @@ const SCRIPT: &str = r#"
     }
   }
   function columnFill() {
-    alignFooter();
+    if (!nativeFooter) alignFooter();
     const line = parseFloat(getComputedStyle(root).lineHeight) || 32;
     const box = root.getBoundingClientRect();
     let last = 0;
@@ -2152,17 +2136,27 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn chinese_footer_matches_the_books_line() {
-        let (left, right) = footer_zh(590, 1146);
-        assert_eq!(left, "590/1146页");
-        assert_eq!(right, "本章还剩556页");
-        let (left, right) = product_page_footer(2, 5);
-        assert_eq!(left, "2/5页");
-        assert_eq!(right, "本章还剩3页");
-        assert_eq!(product_page_footer(1, 0), (String::new(), String::new()));
-        let (left, right) = footer_zh(2, 2);
-        assert_eq!(left, "2/2页");
-        assert_eq!(right, "本章还剩0页");
+    fn only_standalone_web_pages_mount_a_footer() {
+        let dir = tempfile::tempdir().unwrap();
+        let page = dir.path().join("page.js");
+        let drive = dir.path().join("drive.js");
+        std::fs::write(&drive, LINK_CLICK_DRIVE).unwrap();
+        for native in [true, false] {
+            std::fs::write(&page, web_page_script("zh", native)).unwrap();
+            let ran = std::process::Command::new("node")
+                .arg(&drive)
+                .arg(&page)
+                .output()
+                .expect("node");
+            assert!(
+                ran.status.success(),
+                "{}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            let v: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+            assert_eq!(v["mountedFooter"], !native);
+            assert_eq!(v["acceptsFooter"], !native);
+        }
     }
 
     #[test]
@@ -3670,6 +3664,8 @@ function el() {
 }
 const body = el();
 const rootEl = el();
+let mountedFooter = false;
+rootEl.appendChild = child => { if (child.id === 'spike-footer') mountedFooter = true; };
 const parent = { closest() { return null; } };
 function text(value, hidden) {
   return { nodeType: 3, textContent: value, nodeValue: value, parentElement: parent, hidden: !!hidden, compareDocumentPosition(){ return 0; } };
@@ -3789,6 +3785,7 @@ const visClick = click(200, '#vis', 0, false);
 bodyNodes = [prefix, noteSpaces, noteText, tail];
 const namedClick = click(200, '#fn1', 0, false);
 console.log(JSON.stringify({
+  mountedFooter, acceptsFooter: typeof window.spikeFooter === 'function',
   link: link[0] || null,
   edgeLink: edgeLink[0] || null,
   turns: turnsAfterLinks,

@@ -120,7 +120,12 @@ pub(crate) fn footer(
             .on_mouse_leave(move |_: &MouseEvent| over.set(false))
             .child(
                 text(move || {
-                    let page = left.get().trim_end_matches('页').replace('/', "  /  ");
+                    let page = left.get();
+                    let page = if page.contains('/') {
+                        page.trim_end_matches('页').replace('/', "  /  ")
+                    } else {
+                        page
+                    };
                     match controls.pdf_view.get() {
                         Some(v) if v.split() => {
                             format!("{page}  ·  {}", if v.right { "右栏" } else { "左栏" })
@@ -463,73 +468,84 @@ fn folio(
                 label
             })
     });
-    let ratio = move |x: f32| (x / rail).clamp(0., 1.);
-    let preview = signal(None::<f32>);
-    let current = move || preview.get().unwrap_or_else(|| controls.fraction.get());
-    let over = signal(false);
+    use nsh_base::{slider, SliderThumbContext, SliderValue};
+    let preview = signal(None::<f64>);
+    let minimum = if scroll { 0. } else { 1. };
+    let maximum = move || {
+        if scroll {
+            100.
+        } else {
+            f64::from(controls.book_total.get().unwrap_or(1).max(1))
+        }
+    };
+    let inactive = move || maximum() <= minimum;
+    // The slider owns the whole drag, including excursions off the thin
+    // rail. Defer chapter loading until release, using the previewed page.
+    let slider = slider()
+        .min(minimum)
+        .max(maximum)
+        .step(if scroll { 0.1 } else { 1. })
+        .accessibility_label("阅读进度")
+        .disabled(inactive)
+        .value(move || {
+            SliderValue::Single(
+                minimum + f64::from(controls.fraction.get()) * (maximum() - minimum),
+            )
+        })
+        .track_style(move |s| s.w(px(rail)).h(px(28.)).justify_center())
+        .indicator_style(|s| s.h(px(3.)).rounded(px(2.)).bg(wash(0.13)))
+        .range_style(move |s| {
+            s.rounded(px(2.)).bg(if scroll {
+                accent
+            } else {
+                rgb(0x424242).to_hsla()
+            })
+        })
+        .thumb_class("rounded-full hover:scale-125 data-dragging:scale-125 focus-visible:ring-2")
+        .thumb_style(move |s| s.size(px(9.)).bg(accent))
+        .render_thumb(move |_: &SliderThumbContext| {
+            view().child(when(
+                move || preview.get().is_some(),
+                move || {
+                    view()
+                        .absolute()
+                        .top(px(-29.))
+                        .left(px(-24.))
+                        .w(px(57.))
+                        .h(px(22.))
+                        .rounded(px(11.))
+                        .bg(ink())
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            text(move || {
+                                let value = preview.get().unwrap_or_default();
+                                if scroll {
+                                    format!("{value:.0}%")
+                                } else {
+                                    format!("{value:.0}")
+                                }
+                            })
+                            .text_size(px(12.))
+                            .text_color(rgb(0xffffff).to_hsla()),
+                        )
+                },
+            ))
+        })
+        .on_change(move |v: &SliderValue| preview.set(Some(v.end())))
+        .on_change_end(move |v: &SliderValue| {
+            preview.set(None);
+            if scroll {
+                stage.command("reading-seek", serde_json::json!(v.end() / 100.));
+            } else if !inactive() {
+                stage.command("reading-jump", serde_json::json!(v.end().round() as u32));
+            }
+        });
     let track = view()
         .w(px(rail))
         .h(px(28.))
-        .relative()
-        .accessible(true)
-        .label("阅读进度")
-        .disabled(counting)
-        .opacity(move || if counting() { 0.0_f32 } else { 1. })
-        .on_mouse_enter(move |_: &MouseEvent| over.set(true))
-        .on_press_down(move |e: &PressEvent| preview.set(Some(ratio(e.position.x.0))))
-        .on_mouse_move(move |e: &MouseEvent| {
-            if e.pressed_button.is_some() && preview.get_untracked().is_some() {
-                preview.set(Some(ratio(e.position.x.0)))
-            }
-        })
-        // NSH can end a press as soon as the drag crosses its slop.
-        // Commit only at the actual mouse release inside the track.
-        .on_mouse_leave(move |_: &MouseEvent| {
-            preview.set(None);
-            over.set(false);
-        })
-        .on_mouse_up(move |e: &MouseEvent| {
-            if preview.get_untracked().is_none() {
-                return;
-            }
-            preview.set(None);
-            stage.command("reading-seek", serde_json::json!(ratio(e.position.x.0)));
-        })
-        .child(
-            view()
-                .absolute()
-                .left(px(0.))
-                .right(px(0.))
-                .top(px(12.5))
-                .rounded(px(1.))
-                .h(px(3.))
-                .bg(wash(0.13))
-                .pointer_events(PointerEvents::None),
-        )
-        .child(
-            view()
-                .absolute()
-                .top(px(12.5))
-                .h(px(3.))
-                .w(move || px(rail * current()))
-                .bg(if scroll {
-                    accent
-                } else {
-                    rgb(0x424242).to_hsla()
-                })
-                .pointer_events(PointerEvents::None),
-        )
-        .child(
-            view()
-                .absolute()
-                .top(px(10.5))
-                .left(move || px(rail * current() - 7.))
-                .size(px(7.))
-                .opacity(move || if over.get() { 1.0_f32 } else { 0.92_f32 })
-                .rounded(px(4.))
-                .bg(accent)
-                .pointer_events(PointerEvents::None),
-        );
+        .opacity(move || if inactive() { 0.0_f32 } else { 1. })
+        .child(slider);
     let bar = view()
         .h(px(FOOTER_H))
         .w_full()

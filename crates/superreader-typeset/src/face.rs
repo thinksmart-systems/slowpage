@@ -562,7 +562,9 @@ fn face_label(font: &FontRef) -> Option<String> {
         if text.is_empty() {
             continue;
         }
-        if record.platform_id() == 3 {
+        // Font collections can list translated full names before English
+        // (e.g. 宋體-簡 標準體). The system face matcher uses English style names.
+        if record.platform_id() == 3 && record.language_id() == 0x0409 {
             return Some(text);
         }
         if fallback.is_none() {

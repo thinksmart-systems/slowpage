@@ -956,6 +956,31 @@ fn pick_index(path: &str, accept: &[&str], reject: &[&str]) -> Option<u32> {
     chosen.map(|(index, _)| index)
 }
 
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn reader_can_open_system_faces_without_fixture_fonts() {
+    let root = Path::new("/System/Library/Fonts/Supplemental");
+    if !root.join("Songti.ttc").is_file() || !root.join("Iowan Old Style.ttc").is_file() {
+        return;
+    }
+    let faces = reader_faces().expect("installed system fonts should enable book pagination");
+    let labels = superreader_typeset::list_faces(&faces.cjk).expect("CJK collection");
+    let name = &labels[faces.cjk_index as usize].1;
+    assert!(
+        name.contains("Songti") && name.contains("Regular"),
+        "{name}"
+    );
+    Typesetter::open_at(
+        &faces.latin,
+        faces.latin_index,
+        &faces.italic,
+        faces.italic_index,
+        &faces.cjk,
+        faces.cjk_index,
+    )
+    .expect("reader faces");
+}
+
 /// Warm paper under the type without repainting the glyph or its edges.
 fn tint_rect(image: &mut PageRaster, rect: SelectionRect) {
     paint_rect(image, rect, |px| {

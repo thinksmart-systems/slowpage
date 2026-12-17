@@ -2,6 +2,7 @@ pub(super) struct Prepared {
     pub(super) starts: HashSet<usize>,
     pub(super) scroll: bool,
     pub(super) paged: bool,
+    pub(super) reader_size: Option<f32>,
     pub(super) blocks: Vec<Block>,
     pub(super) cjk: bool,
     pub(super) trailing_anchors: Vec<String>,
@@ -17,6 +18,7 @@ pub(super) fn prepare(xhtml: &str, stylesheet: &str, font_size: Option<f32>) -> 
         starts: HashSet::new(),
         scroll: false,
         paged: false,
+        reader_size: None,
         blocks: parsed.blocks,
         cjk,
         trailing_anchors: parsed.trailing_anchors,
@@ -133,7 +135,12 @@ impl Typesetter {
         let leading = (size * if prepared.cjk { 1.78 } else { 1.57 }).round();
         prepared.scroll = scroll;
         prepared.paged = !scroll;
-        for (i, block) in prepared.blocks.iter_mut().enumerate() {
+        prepared.reader_size = Some(size);
+        for i in 0..prepared.blocks.len() {
+            if contents::style(&mut prepared.blocks, i, size) {
+                continue;
+            }
+            let block = &mut prepared.blocks[i];
             let mut pieces = block.chunks.iter().filter_map(|chunk| match chunk {
                 Chunk::Text(p) => Some(p),
                 Chunk::Break => None,

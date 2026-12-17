@@ -49,3 +49,37 @@ pub(super) fn selection_advance(glyph: &PlacedGlyph) -> f32 {
         glyph.advance
     }
 }
+
+use super::Rec;
+
+pub(super) fn tie_ambiguous_quotes(recs: &mut [Rec]) {
+    for i in 0..recs.len() {
+        if recs[i].space || recs[i].forced || !is_ambiguous_quote(recs[i].ch) {
+            continue;
+        }
+        if neighbor_is_cjk(recs, i, false) || neighbor_is_cjk(recs, i, true) {
+            recs[i].cjk = true;
+            recs[i].font = 2;
+        }
+    }
+}
+
+fn neighbor_is_cjk(recs: &[Rec], index: usize, forward: bool) -> bool {
+    let mut cursor = index;
+    loop {
+        if forward {
+            cursor += 1;
+            if cursor >= recs.len() {
+                return false;
+            }
+        } else if cursor == 0 {
+            return false;
+        } else {
+            cursor -= 1;
+        }
+        if recs[cursor].space || recs[cursor].forced || is_ambiguous_quote(recs[cursor].ch) {
+            continue;
+        }
+        return recs[cursor].cjk;
+    }
+}

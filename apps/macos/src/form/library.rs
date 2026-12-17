@@ -448,9 +448,91 @@ fn toolbar(
     };
     let actions = actions.child(tool("更多", browse.tools.get(), more_icon(), move || {
         browse.sorting.set(false);
+        browse.adding.set(false);
         browse.tools.set(!browse.tools.get_untracked());
     }));
     bar.child(actions).into_element()
+}
+
+fn menu_row(mark: AnyElement, name: &str) -> nsh_core::element::View {
+    view()
+        .w_full()
+        .h(px(31.))
+        .flex_shrink(0.)
+        .px(px(10.))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(9.))
+        .rounded(px(7.))
+        .focusable(true)
+        .transition_colors()
+        .duration(masthead::feedback_ms())
+        .hover(|s| s.bg(wash(0.085)))
+        .active(|s| s.opacity(0.62))
+        .focus_visible(masthead::focus_ring)
+        .child(mark)
+        .child(
+            view().min_w(px(0.)).flex_1().child(
+                text(name.to_owned())
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(ink()),
+            ),
+        )
+}
+
+fn menu_action(icon: &str, name: &str) -> nsh_core::element::View {
+    let mark = view()
+        .w(px(t::ROW_ICON_SLOT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph_box(icon, false, t::ROW_ICON, Some("6E6E73")));
+    menu_row(mark.into_element(), name)
+        .accessible(true)
+        .role(AccessibilityRole::Button)
+        .label(name.to_owned())
+}
+
+fn menu_divider() -> AnyElement {
+    view()
+        .w_full()
+        .flex_shrink(0.)
+        .px(px(10.))
+        .py(px(6.))
+        .child(view().h(px(1.)).w_full().bg(wash(0.13)))
+        .into_element()
+}
+
+fn menu_choice(row: &SideRow, browse: gallery::Browse) -> AnyElement {
+    let id = row.id.clone();
+    let key = crate::shelf::select_id_value(&id);
+    let mut choice = menu_row(row_mark(row), &row.label);
+    if let Some(count) = row
+        .count
+        .filter(|&n| n > 0 || matches!(id, SelectId::Source(_)))
+    {
+        choice = choice.child(
+            text(count.to_string())
+                .text_size(px(12.))
+                .text_color(icon_ink()),
+        );
+    }
+    if row.selected {
+        choice = choice.bg(wash(0.05));
+    }
+    if let Some(tabs) = nsh_ui_sdk::use_part::<nsh_ui_sdk::TabsParts>("library-section") {
+        choice = tabs.bind_trigger_with_test_id(choice, key, row.label.clone());
+    } else {
+        choice = choice.accessible(true).label(row.label.clone());
+    }
+    choice
+        .on_press(move || {
+            browse.tools.set(false);
+            browse.selected.set(id.clone());
+        })
+        .into_element()
 }
 
 pub(super) fn tools(
@@ -462,163 +544,114 @@ pub(super) fn tools(
 ) -> AnyElement {
     let CardBox::Placed { rect, .. } = placed.card;
     let close = move || browse.tools.set(false);
-    let mut menu = view()
+    let menu = view()
         .absolute()
         .top(px(rect.y as f32 + t::TOOLBAR_H))
-        .left(px((rect.x + rect.w) as f32 - 244.))
-        .w(px(232.))
+        .left(px((rect.x + rect.w) as f32 - 264.))
+        .w(px(248.))
         .p(px(8.))
-        .rounded(px(14.))
+        .rounded(px(16.))
         .bg(rgb(t::CARD).to_hsla())
         .shadow(t::card_shadows())
         .flex()
-        .flex_col()
-        .gap(px(2.));
+        .flex_col();
     let mut items = scroll()
         .w_full()
-        .max_h(px((rect.h as f32 - 134.).max(120.)))
+        .max_h(px((rect.h as f32 - t::TOOLBAR_H - 32.).max(120.)))
         .scrollable(true)
         .flex()
         .flex_col();
     for row in &placed.rows {
-        let label = row.label.clone();
-        if row.id == SelectId::AddSource {
-            continue;
+        if !matches!(
+            row.id,
+            SelectId::Source(_) | SelectId::AddSource | SelectId::Settings
+        ) {
+            items = items.child(menu_choice(row, browse));
         }
+    }
+    items = items.child(menu_divider());
+    for row in &placed.rows {
         if matches!(row.id, SelectId::Source(_)) {
-            items = items.child(
-                view().px(px(10.)).py(px(5.)).child(
-                    text(format!("{}  ·  {}", label, row.count.unwrap_or_default()))
-                        .text_size(px(12.))
-                        .text_color(icon_ink()),
-                ),
-            );
-            continue;
+            items = items.child(menu_choice(row, browse));
         }
-        let id = row.id.clone();
-        let key = crate::shelf::select_id_value(&id);
-        let mut choice = view()
-            .w_full()
-            .h(px(29.))
-            .px(px(10.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(8.))
-            .rounded(px(6.))
-            .focusable(true)
-            .transition_colors()
-            .duration(masthead::feedback_ms())
-            .hover(|s| s.bg(wash(0.09)))
-            .active(|s| s.opacity(0.62))
-            .focus_visible(masthead::focus_ring)
-            .child(row_mark(row))
-            .child(text(label.clone()).text_size(px(13.)).text_color(ink()));
-        if row.selected {
-            choice = choice.bg(wash(0.05));
-        }
-        if let Some(tabs) = nsh_ui_sdk::use_part::<nsh_ui_sdk::TabsParts>("library-section") {
-            choice = tabs.bind_trigger_with_test_id(choice, key, label);
-        } else {
-            choice = choice.accessible(true).label(label);
-        }
-        items = items.child(choice.on_press(move || {
-            close();
-            browse.selected.set(id.clone());
-        }));
     }
-    menu = menu
-        .child(items)
-        .child(view().h(px(1.)).w_full().bg(wash(0.14)));
-    let mut actions = view()
-        .w_full()
-        .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .child(text("添加来源").text_size(px(12.)).text_color(icon_ink()));
-    if placed.chat.is_none() {
-        let fits = t::chat_fits(rect.w as f32);
-        actions = actions.child(
-            view()
-                .h(px(28.))
-                .px(px(5.))
-                .rounded(px(6.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .accessible(true)
-                .label("对话")
-                .role(AccessibilityRole::Button)
-                .tooltip(hint(if fits {
-                    "打开阅读对话"
-                } else {
-                    "放宽窗口以显示对话"
-                }))
-                .accessibility_state(AccessibilityState {
-                    disabled: !fits,
-                    ..Default::default()
-                })
-                .disabled(!fits)
-                .focusable(fits)
-                .focus_visible(masthead::focus_ring)
-                .hover(|s| s.bg(wash(0.06)))
-                .active(|s| s.opacity(0.6))
-                .on_press(move || {
-                    if !fits {
-                        return;
-                    }
-                    close();
-                    form.set(commit_chat(form.get_untracked(), true, fits));
-                    if let Some(stage) = &stage {
-                        stage.command("chat", serde_json::json!(null));
-                    }
-                })
-                .child(text("与 Alan 对话").text_size(px(12.)).text_color(if fits {
-                    ink()
-                } else {
-                    quiet()
-                })),
-        );
-    }
-    menu = menu.child(actions.h(px(28.)));
     if importing() {
         if let Some(activity) = use_context::<crate::sources::Activity>().filter(|a| a.importing())
         {
-            menu = menu.child(home::button("取消导入", false, move || {
-                activity.cancel()
-            }));
+            let cancel = view()
+                .size(px(t::ROW_ICON_SLOT))
+                .rotate(deg(45.))
+                .child(glyph_box("plus", false, t::ROW_ICON_SLOT, Some("6E6E73")));
+            items = items.child(
+                menu_row(cancel.into_element(), "取消导入")
+                    .accessible(true)
+                    .role(AccessibilityRole::Button)
+                    .label("取消导入")
+                    .on_press(move || activity.cancel()),
+            );
         }
-        return tools_layer(menu, close);
-    }
-    let mut sources = view().flex().flex_row().items_center().justify_between();
-    for (label, _, source) in SOURCES {
-        let choose = peer.clone();
-        sources = sources.child(
-            view()
-                .h(px(28.))
-                .px(px(4.))
-                .rounded(px(6.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_center()
-                .accessible(true)
-                .role(AccessibilityRole::Button)
-                .label(label)
-                .focusable(true)
-                .focus_visible(masthead::focus_ring)
-                .hover(|s| s.bg(wash(0.06)))
-                .active(|s| s.opacity(0.6))
-                .on_press(move || {
-                    close();
-                    choose(source);
-                })
-                .child(text(label).text_size(px(12.)).text_color(ink())),
+    } else {
+        let disclosure = nsh_ui_sdk::use_disclosure_parts(
+            nsh_ui_sdk::DisclosurePartsConfig::from_signal(
+                "library-import",
+                "添加来源",
+                browse.adding,
+            )
+            .section("Library"),
         );
+        let expanded = browse.adding.get();
+        let add = menu_action("plus", "添加来源").child(
+            view()
+                .size(px(13.))
+                .rotate(deg(if expanded { 0. } else { -90. }))
+                .child(glyph_box("chevron-down", false, 13., Some("6E6E73"))),
+        );
+        items = items.child(disclosure.bind_trigger_with_test_id(add, "添加来源"));
+        if expanded {
+            for (label, icon, source) in SOURCES {
+                let choose = peer.clone();
+                let name = match source {
+                    Peer::AppleBooks => "从 Apple Books 导入",
+                    Peer::Calibre => "从 calibre 导入",
+                    Peer::AddFolder => label,
+                };
+                items = items.child(view().w_full().pl(px(18.)).flex_shrink(0.).child(
+                    menu_action(icon, name).on_press(move || {
+                        close();
+                        choose(source);
+                    }),
+                ));
+            }
+        }
     }
-    tools_layer(menu.child(sources), close)
+    items = items.child(menu_divider());
+    if placed.chat.is_none() {
+        let fits = t::chat_fits(rect.w as f32);
+        let mut chat = menu_action("sidebar-right", "与 Alan 对话")
+            .label("对话")
+            .accessibility_state(AccessibilityState {
+                disabled: !fits,
+                ..Default::default()
+            })
+            .disabled(!fits)
+            .focusable(fits);
+        if !fits {
+            chat = chat.opacity(0.5).tooltip(hint("放宽窗口以显示对话"));
+        }
+        items = items.child(chat.on_press(move || {
+            if fits {
+                close();
+                form.set(commit_chat(form.get_untracked(), true, fits));
+                if let Some(stage) = &stage {
+                    stage.command("chat", serde_json::json!(null));
+                }
+            }
+        }));
+    }
+    if let Some(settings) = placed.rows.iter().find(|row| row.id == SelectId::Settings) {
+        items = items.child(menu_choice(settings, browse));
+    }
+    tools_layer(menu.child(items), close)
 }
 
 fn importing() -> bool {

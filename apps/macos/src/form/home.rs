@@ -308,6 +308,76 @@ fn import_corner(
     corner.into_element()
 }
 
+// Keep saved excerpts first. Additional local books can be opened directly,
+// without inventing a reading position or downloading a cloud title.
+fn suggestions<'a>(
+    library: &'a LibraryIn,
+    skip: &[(&CoverCard, &Passage)],
+) -> Vec<(&'a CoverCard, String)> {
+    if skip.len() >= 3 {
+        return Vec::new();
+    }
+    // A scanned page can have a valid reading place but no selectable text.
+    let mut books = Vec::new();
+    let shelf = library
+        .covers
+        .iter()
+        .filter(|book| skip.is_empty() || book.page.is_none());
+    for book in library.continue_reading.iter().chain(shelf) {
+        let Some(path) = book.open_path.as_ref() else {
+            continue;
+        };
+        if book.unavailable.is_none()
+            && !skip.iter().any(|(_, p)| &p.path == path)
+            && !books.iter().any(|(_, p)| p == path)
+        {
+            books.push((book, path.clone()));
+            if books.len() + skip.len() == 3 {
+                break;
+            }
+        }
+    }
+    books
+}
+
+#[test]
+fn one_passage_leaves_two_places_for_distinct_local_books() {
+    let root = tempfile::tempdir().unwrap();
+    let support = tempfile::tempdir().unwrap();
+    spike_library::fixture::write_apple(root.path());
+    let catalog = spike_library::open(spike_library::Scope {
+        support: support.path().into(),
+        override_root: Some(root.path().into()),
+        remembered: None,
+        home: spike_library::Home::Closed,
+    });
+    let mut library = crate::shelf::project(&catalog, SelectId::AllBooks, &[]);
+    let mut current = library
+        .covers
+        .iter()
+        .find(|c| c.pdf && c.open_path.is_some())
+        .unwrap()
+        .clone();
+    current.page = Some(1);
+    let path = current.open_path.clone().unwrap();
+    library.continue_reading.push(current);
+    let saved = [Passage {
+        path: path.clone(),
+        page: 1,
+        offset: 0,
+        href: String::new(),
+        text: "Saved.".into(),
+    }];
+    let excerpts = choices(&library, &saved);
+    assert_eq!(excerpts.len(), 1);
+    let extra = suggestions(&library, &excerpts);
+    assert_eq!(extra.len(), 2);
+    assert_ne!(extra[0].1, extra[1].1);
+    assert!(extra
+        .iter()
+        .all(|(book, p)| p != &path && book.unavailable.is_none()));
+}
+
 fn first_visit(
     size: Window,
     chrome: crate::tokens::ChromeIn,
@@ -325,19 +395,7 @@ fn first_visit(
         .flex_col()
         .items_center()
         .gap(px(if small { 24.0 } else { 38.0 }));
-    // A scanned page can have a valid reading place but no selectable text.
-    let mut books = Vec::new();
-    for book in library.continue_reading.iter().chain(&library.covers) {
-        let Some(path) = book.open_path.as_ref() else {
-            continue;
-        };
-        if book.unavailable.is_none() && !books.iter().any(|(_, p)| p == path) {
-            books.push((book, path.clone()));
-            if books.len() == 3 {
-                break;
-            }
-        }
-    }
+    let books = suggestions(library, &[]);
     let source = books.first().map(|(book, path)| {
         if book.page.is_some() {
             path.clone()
@@ -620,7 +678,9 @@ pub(super) fn screen(
     let span = w - 2. * pad;
     let left = if compact { 0. } else { span * 0.268 };
     let measure = span - left;
-    let foot = if books.len() == 1 {
+    let extra = suggestions(library, &books);
+    let has_rail = books.len() + extra.len() > 1;
+    let foot = if !has_rail {
         0.
     } else if short {
         92.
@@ -700,7 +760,7 @@ pub(super) fn screen(
         source.flex_col().w(px(left - 20.))
     };
     let source = source.child(number).child(details);
-    let (copy, cjk) = display_copy(&excerpt.text);
+    let (copy, cjk) = display_copy(without_heading_number(&excerpt.text, book.pdf));
     let available = (room
         - if compact {
             if short {
@@ -751,6 +811,7 @@ pub(super) fn screen(
         .text_size(px(font))
         .line_height(px(leading))
         .number_of_lines(lines);
+    let press = open.clone();
     let path = excerpt.path.clone();
     let article = view()
         .w(px(measure))
@@ -770,7 +831,7 @@ pub(super) fn screen(
                 .flex_row()
                 .child(button("继续阅读", true, move || {
                     home.pick.set(path.clone());
-                    open(path.clone(), CoverFrom::Home)
+                    press(path.clone(), CoverFrom::Home)
                 })),
         );
     let body = view()
@@ -797,7 +858,7 @@ pub(super) fn screen(
         .flex_col()
         .child(header(home, Some(excerpt.path.clone()), chrome, w))
         .child(body.child(source).child(article));
-    if books.len() > 1 {
+    if has_rail {
         let mut rail = view()
             .w(px(span))
             .flex()
@@ -815,7 +876,19 @@ pub(super) fn screen(
         if !compact {
             rail = rail.child(view().w(px(left)).child(label("换一本".into(), 15., true)));
         }
-        for (i, (other, _)) in books.iter().enumerate().filter(|(i, _)| *i != index) {
+        enum Target {
+            Switch(usize),
+            Open(String),
+        }
+        let saved = books
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .map(|(i, (book, _))| (*book, Target::Switch(i)));
+        let direct = extra
+            .into_iter()
+            .map(|(book, path)| (book, Target::Open(path)));
+        for (other, target) in saved.chain(direct) {
             let cover = if short {
                 34.
             } else if compact {
@@ -839,7 +912,7 @@ pub(super) fn screen(
             if !other.author.is_empty() {
                 meta = meta.child(label(other.author.clone(), 13., false));
             }
-            let alternative = title
+            let mut alternative = title
                 .bind(view())
                 .w(px(measure * 0.5))
                 .accessible(true)
@@ -855,19 +928,32 @@ pub(super) fn screen(
                 .hover(|s| s.opacity(0.78))
                 .transition_opacity()
                 .duration(masthead::feedback_ms())
-                .active(|s| s.opacity(0.55))
-                .child(label(format!("{:02}", i + 1), 12., false))
+                .active(|s| s.opacity(0.55));
+            if let Target::Switch(i) = target {
+                alternative = alternative.child(label(format!("{:02}", i + 1), 12., false));
+            }
+            let alternative = alternative
                 .child(cover_art(other, cover, cover * 1.5))
                 .child(meta);
-            rail = rail.child(
-                parts
-                    .bind_option_with_test_id(
-                        alternative,
-                        format!("book-{i}"),
-                        format!("切换到{}", other.title),
+            rail = match target {
+                Target::Switch(i) => rail.child(
+                    parts
+                        .bind_option_with_test_id(
+                            alternative,
+                            format!("book-{i}"),
+                            format!("切换到{}", other.title),
+                        )
+                        .role(AccessibilityRole::Button),
+                ),
+                Target::Open(path) => {
+                    let press = open.clone();
+                    rail.child(
+                        alternative
+                            .label(format!("打开{}", other.title))
+                            .on_press(move || press(path.clone(), CoverFrom::Home)),
                     )
-                    .role(AccessibilityRole::Button),
-            );
+                }
+            };
         }
         root = root.child(
             view()
@@ -884,6 +970,83 @@ pub(super) fn screen(
         crate::shelf_pass::shelf_veil() as f32,
         root.into_element(),
     ))
+}
+
+// Saved PDF text can have a printed folio and a chapter number flattened
+// onto the same line. A bare number alone is ambiguous (years, quantities).
+fn without_heading_number(source: &str, pdf: bool) -> &str {
+    fn number(s: &str) -> bool {
+        !s.is_empty() && s.len() <= 3 && s.bytes().all(|b| b.is_ascii_digit())
+    }
+    let body = source.trim_start();
+    if let Some(after) = body.strip_prefix('第') {
+        let digits = after.trim_start_matches(|c: char| {
+            c.is_ascii_digit() || "零〇一二三四五六七八九十百千两兩".contains(c)
+        });
+        if digits.len() < after.len() {
+            if let Some(rest) = digits.strip_prefix(['章', '节', '節', '回', '卷']) {
+                let title = rest.trim_start_matches([' ', '：', ':', '、']);
+                if !title.is_empty() {
+                    return title;
+                }
+            }
+        }
+    }
+    let Some((first, rest)) = body.split_once(char::is_whitespace) else {
+        return source;
+    };
+    let rest = rest.trim_start();
+    if pdf && number(first) {
+        // Printed page followed by an explicit label, e.g. “12 Chapter 2.”
+        let title = without_heading_number(rest, false);
+        if title != rest {
+            return title;
+        }
+    }
+    let parts = rest.split_once(char::is_whitespace);
+    if let Some((second, tail)) = parts {
+        let tail = tail.trim_start();
+        if (first.eq_ignore_ascii_case("chapter") || first.eq_ignore_ascii_case("section"))
+            && number(second.trim_end_matches([':', '.']))
+            && !tail.is_empty()
+        {
+            return tail;
+        }
+        if pdf && number(first) && number(second) && tail.starts_with(char::is_uppercase) {
+            return tail;
+        }
+    }
+    if first.contains('.') && first.split('.').all(number) && rest.starts_with(char::is_uppercase) {
+        return rest;
+    }
+    source
+}
+
+#[test]
+fn heading_labels_are_trimmed_only_for_display() {
+    for (before, after) in [
+        (
+            "13 3 Thinking about the future: What are your goals?",
+            "Thinking about the future: What are your goals?",
+        ),
+        ("第十三章：一场雨", "一场雨"),
+        ("Chapter 2: Our story", "Our story"),
+        (
+            "12 Chapter 2. Variables, expressions and statements",
+            "Variables, expressions and statements",
+        ),
+        ("1.2 First steps", "First steps"),
+        ("3 years ago", "3 years ago"),
+        ("1984 was a long year.", "1984 was a long year."),
+        ("第十天，雨停了。", "第十天，雨停了。"),
+        ("第十章", "第十章"),
+    ] {
+        assert_eq!(without_heading_number(before, true), after);
+    }
+    assert_eq!(
+        without_heading_number("13 3 Thinking", false),
+        "13 3 Thinking"
+    );
 }
 
 // Limit only the display copy. The persisted passage and AX label keep the

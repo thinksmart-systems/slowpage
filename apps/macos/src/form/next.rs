@@ -256,9 +256,9 @@ fn pick_row(
                 .text_color(ink())
                 .number_of_lines(2),
         );
-    if !pick.author.is_empty() {
+    if let Some(author) = spike_library::author_name(&pick.author) {
         detail = detail.child(
-            text(pick.author)
+            text(author.to_owned())
                 .text_size(px(13.0))
                 .text_color(icon_ink())
                 .truncate(),

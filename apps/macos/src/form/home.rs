@@ -423,6 +423,21 @@ fn first_visit(
                 book.position.clone()
             };
             let title = gallery::Title::new();
+            let mut caption = view()
+                .w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.0))
+                .child(title.show(
+                    &book.title,
+                    14.,
+                    crate::tokens::NAME_WEIGHT,
+                    label(book.title.clone(), 14.0, true),
+                ));
+            if !detail.is_empty() {
+                caption = caption.child(label(detail, 12., false));
+            }
             row = row.child(
                 title
                     .bind(view())
@@ -449,21 +464,7 @@ fn first_visit(
                             .justify_end()
                             .child(cover_art(book, cover, cover * 1.5)),
                     )
-                    .child(
-                        view()
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(title.show(
-                                &book.title,
-                                14.,
-                                crate::tokens::NAME_WEIGHT,
-                                label(book.title.clone(), 14.0, true),
-                            ))
-                            .child(label(detail, 12.0, false)),
-                    ),
+                    .child(caption),
             );
         }
         body = body
@@ -732,12 +733,14 @@ pub(super) fn screen(
             book.title.clone(),
             if compact { 18. } else { 23. },
             true,
-        ))
-        .child(label(
+        ));
+    if !byline.is_empty() {
+        details = details.child(label(
             byline.join("    "),
             if compact { 13. } else { 15. },
             false,
         ));
+    }
     if !compact {
         let kind = if book.pdf { "PDF" } else { "EPUB" };
         details = details.child(label(

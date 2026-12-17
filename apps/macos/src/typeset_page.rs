@@ -237,7 +237,11 @@ impl Session {
             bold,
         )?;
         Ok(Self {
-            author: packed.author,
+            author: packed
+                .author
+                .as_deref()
+                .and_then(spike_library::author_name)
+                .map(str::to_owned),
             spreads: Vec::new(),
             breaks: Vec::new(),
             sections,

@@ -3,6 +3,8 @@
 #![deny(clippy::unwrap_used)]
 
 mod apple;
+mod author;
+pub use author::author_name;
 mod cache;
 pub use cache::SourceCache;
 mod calibre;
@@ -366,30 +368,11 @@ pub struct Book {
     source: SourceName,
     title: String,
     author: Option<String>,
+    #[serde(default)]
+    author_checked: bool,
     cover: Option<CoverFile>,
     availability: Availability,
     cloud: Option<Box<apple::CloudFile>>,
-}
-
-// Older Apple Books caches can still contain the private unknown-author marker.
-fn known_author(author: &str) -> bool {
-    let name = author
-        .trim()
-        .trim_start_matches(['\u{fffc}', '\u{fffd}', ' ']);
-    !name.is_empty() && name != "UnknownAuthor"
-}
-
-#[test]
-fn apple_author_placeholders_never_become_by_lines() {
-    for name in [
-        " ",
-        "UnknownAuthor",
-        "\u{fffc}UnknownAuthor ",
-        "\u{fffd} UnknownAuthor",
-    ] {
-        assert!(!known_author(name));
-    }
-    assert!(known_author("UnknownAuthor Press"));
 }
 
 impl Book {
@@ -405,7 +388,8 @@ impl Book {
             id,
             source,
             title,
-            author,
+            author: author.as_deref().and_then(author_name).map(str::to_owned),
+            author_checked: false,
             cover,
             availability,
             cloud: None,
@@ -422,10 +406,6 @@ impl Book {
 
     pub fn title(&self) -> &str {
         &self.title
-    }
-
-    pub fn author(&self) -> Option<&str> {
-        self.author.as_deref().filter(|name| known_author(name))
     }
 
     /// Path for an NSH image. None means the shelf draws a title tile.

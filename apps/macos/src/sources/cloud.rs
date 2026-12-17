@@ -157,7 +157,8 @@ async fn download(book: &Book, downloads: Downloads, token: u64) -> Result<Book,
         let original = book.clone();
         let support = settings::support_dir();
         let sample = worker(move || {
-            if let Some(ready) = original.materialized(&support) {
+            if let Some(mut ready) = original.materialized(&support) {
+                ready.resolve_author(pdf_author);
                 return Ok(Poll::Ready(ready));
             }
             let path = original.download_path().ok_or(Status::Failed)?;

@@ -222,6 +222,7 @@ pub(super) fn attach_drawer(
         .child(view().w(px(0.5)).h_full().bg(wash(0.13)))
         .child(heading(local_rect, mode, notes.len(), column))
         .child(column_tabs(local_rect, column, note, live, stage.clone()));
+    let mut connectors = None;
     if mode == Mode::Notes {
         let initial_tick = card_ease.get_untracked();
         let initial_scene = std::rc::Rc::new(scene);
@@ -255,7 +256,7 @@ pub(super) fn attach_drawer(
                 std::rc::Rc::new(settled.scene)
             }
         });
-        root = root.child(dynamic(move || connectors_view(&card_scene.get())));
+        connectors = Some(dynamic(move || connectors_view(&card_scene.get())));
         drawer = drawer
             .child(cards_clip(
                 local_rect, size, hold, note, notes_rc, book_rc, card_scene,
@@ -271,7 +272,11 @@ pub(super) fn attach_drawer(
     } else {
         drawer = drawer.child(column_body(column, live, stage, local_rect, size.height));
     }
-    root.child(drawer)
+    root = root.child(drawer);
+    if let Some(connectors) = connectors {
+        root = root.child(connectors);
+    }
+    root
 }
 
 pub(super) fn flight_overlay(

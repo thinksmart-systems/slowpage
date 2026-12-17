@@ -3077,7 +3077,7 @@ mod tests {
         let waiting = enter_reading_chrome(true, false, 0.0, title_alpha(0));
         assert_eq!(waiting.title_opacity, 1.0);
         assert!(!waiting.chrome_shared);
-        let pump = include_str!("stage.rs");
+        let pump = include_str!("stage/view.rs");
         let start = pump.find("fn pump_lights").expect("pump");
         let rest = &pump[start + 1..];
         let end = rest

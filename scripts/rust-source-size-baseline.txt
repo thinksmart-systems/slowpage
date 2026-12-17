@@ -2,15 +2,11 @@
 # Keep sorted by path. A file may only stay equal to this maximum or shrink with this entry tightened.
 apps/macos/src/chrome.rs 2279
 apps/macos/src/ease.rs 2096
-apps/macos/src/form.rs 6297
 apps/macos/src/lib.rs 1940
 apps/macos/src/reading.rs 4407
-apps/macos/src/settings.rs 5657
-apps/macos/src/stage.rs 5331
-apps/macos/src/visit.rs 6523
 apps/macos/src/web.rs 1790
 crates/superreader-typeset/src/compose.rs 2023
-spikes/library/src/column.rs 2251
+spikes/library/src/column.rs 2245
 spikes/library/src/margin.rs 3623
 spikes/library/src/tests.rs 1486
 spikes/pdf/src/lib.rs 2060

@@ -123,6 +123,8 @@ test("添加来源 adds a second source and PDF filters the grid", async () => {
   expect(app.texts()).not.toContain("从 calibre 导入");
   await app.press("添加来源");
   await app.press("从 calibre 导入");
+  // Let the import overlay finish updating the toolbar before pressing More.
+  await app.waitUntil(() => !app.texts().some((line) => line.startsWith("正在导入 ")));
   await app.press("更多");
   await app.press("id:library-section.all-books");
   await app.waitFor("text:Harbor Notes");

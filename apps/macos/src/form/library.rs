@@ -520,16 +520,7 @@ fn menu_choice(row: &SideRow, browse: gallery::Browse) -> AnyElement {
         );
     }
     if row.selected {
-        choice = choice.bg(wash(0.05)).child(
-            view()
-                .absolute()
-                .left(px(0.))
-                .top(px(9.))
-                .w(px(2.))
-                .h(px(13.))
-                .rounded(px(1.))
-                .bg(rgb(masthead::ORANGE).to_hsla()),
-        );
+        choice = choice.bg(wash(0.05));
     }
     if let Some(tabs) = nsh_ui_sdk::use_part::<nsh_ui_sdk::TabsParts>("library-section") {
         choice = tabs.bind_trigger_with_test_id(choice, key, row.label.clone());

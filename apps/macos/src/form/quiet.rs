@@ -89,6 +89,7 @@ pub(crate) fn footer(
     stage: ElementRef,
     controls: crate::layout::Controls,
 ) -> AnyElement {
+    let over = signal(false);
     dynamic(move || {
         if !shell {
             return view()
@@ -106,7 +107,6 @@ pub(crate) fn footer(
         if controls.available.get() {
             return folio(stage, controls, left, right, width, start, end);
         }
-        let over = signal(false);
         view()
             .h(px(FOOTER_H))
             .w_full()

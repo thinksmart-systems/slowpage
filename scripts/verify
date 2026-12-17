@@ -26,7 +26,7 @@ OPEN_TO_FIRST_MS = 100.0
 LATER_PAGE_MS = 16.7
 PRESCRIBED_LOAD = 8.0
 MEASURE_RUNS = 5
-NSH_VERSION = "0.9.0"
+NSH_VERSION = "0.10.0"
 
 ROOT = Path(__file__).resolve().parents[1]
 SPIKES = ROOT / "spikes"
@@ -3935,8 +3935,9 @@ def self_test():
     assert CHAPTER_LEFT.fullmatch("1 page left in this chapter")
     assert CHAPTER_LEFT.fullmatch("0 pages left in this chapter")
     assert not CHAPTER_LEFT.fullmatch("74 pages left")
-    assert nsh_is_pinned("nsh 0.9.0 (24aaed6)")
-    assert nsh_is_pinned("nsh 0.9.0")
+    assert nsh_is_pinned("nsh 0.10.0 (24aaed6)")
+    assert nsh_is_pinned("nsh 0.10.0")
+    assert not nsh_is_pinned("nsh 0.9.0")
     assert not nsh_is_pinned("nsh 0.8.0")
     assert not nsh_is_pinned("nsh 0.6.1")
     assert not nsh_is_pinned("nsh 0.5.1")

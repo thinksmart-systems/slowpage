@@ -5,7 +5,7 @@ use crate::tokens as t;
 use spike_library::column::{Column, Mode};
 use spike_library::margin::{LivePage, MarginInk};
 
-pub(super) fn stage_frame(size: Window, trip: crate::ease::Trip) -> crate::ease::Presented {
+pub(crate) fn stage_frame(size: Window, trip: crate::ease::Trip) -> crate::ease::Presented {
     // The native stage is a flex sibling of the running head and footer.
     // Fitting into the whole window would move a note halfway up the page.
     let head = f64::from(t::CHROME_H);
@@ -16,6 +16,293 @@ pub(super) fn stage_frame(size: Window, trip: crate::ease::Trip) -> crate::ease:
         margin.h = size.height;
     }
     frame
+}
+
+pub(crate) fn column_rect_for(size: Window, mode: Mode) -> Option<Rect> {
+    let frame = stage_frame(size, crate::ease::current());
+    frame.margin.or_else(|| {
+        if mode == Mode::Notes || !immersive_on() {
+            None
+        } else {
+            Some(Rect {
+                x: (size.width - MARGIN_W).max(0.0),
+                y: 0.0,
+                w: MARGIN_W.min(size.width.max(0.0)),
+                h: size.height.max(1.0),
+            })
+        }
+    })
+}
+
+pub(crate) fn margin_phase(size: Window) -> u8 {
+    let trip = crate::ease::current();
+    let frame = stage_frame(size, trip);
+    (frame.margin.is_some() as u8)
+        | ((frame.covers as u8) << 1)
+        | ((frame.panel_toggle as u8) << 2)
+        | ((frame.plate as u8) << 3)
+        | ((trip.moving() as u8) << 4)
+}
+
+pub(crate) struct EaseStamps {
+    pub shelf: u64,
+    pub chrome: u64,
+    pub margin: u64,
+    pub card: u64,
+}
+
+pub(crate) fn ease_stamps(data: &serde_json::Value) -> EaseStamps {
+    let step = |k: &str| (data[k].as_f64().unwrap_or(0.0) * 1000.0).round() as u64;
+    let leg = |k: &str| data[k].as_u64().unwrap_or(0);
+    let (u_leg, u_step) = (leg("leg"), step("u"));
+    let (sh_leg, sh_step) = (leg("shelf_leg"), step("shelf"));
+    let (sd_leg, sd_step) = (leg("side_leg"), step("side"));
+    let (ch_leg, ch_step) = (leg("chat_leg"), step("chat"));
+    let (cv_leg, cv_step) = (leg("cover_leg"), step("cover"));
+    let (cd_leg, cd_step) = (leg("card_leg"), step("card"));
+    let (mn_leg, mn_step) = (leg("menu_leg"), step("menu"));
+    let chrome = sd_leg.wrapping_mul(0x94D0_49BB)
+        ^ mn_leg.wrapping_mul(0xC2B2_AE3D)
+        ^ sd_step.wrapping_shl(10)
+        ^ mn_step.wrapping_shl(25);
+    EaseStamps {
+        shelf: sh_leg.wrapping_mul(0xBF58_476D)
+            ^ ch_leg.wrapping_mul(0x1656_67B1)
+            ^ cv_leg.wrapping_mul(0x27BB_2EE6)
+            ^ sh_step.wrapping_shl(20)
+            ^ ch_step.wrapping_shl(30)
+            ^ cv_step.wrapping_shl(5)
+            ^ chrome,
+        chrome,
+        margin: u_leg.wrapping_mul(0x9E37_79B1) ^ u_step,
+        card: cd_leg.wrapping_mul(0x85EB_CA6B) ^ cd_step.wrapping_shl(15),
+    }
+}
+
+pub(super) fn reading_sidebar_width_for(current: Form) -> f64 {
+    let effective = if !crate::shelf_pass::moving() || crate::shelf_pass::bare_open() {
+        current
+    } else {
+        crate::shelf_pass::shelf_form()
+    };
+    match effective {
+        Form::PageAndPanel { sidebar, .. } => reading_sidebar_column(sidebar.shown()),
+        _ => 0.0,
+    }
+}
+
+pub(super) fn connectors_view(scene: &spike_library::margin::Scene) -> AnyElement {
+    let mut layer = view()
+        .absolute()
+        .size_full()
+        .pointer_events(PointerEvents::BoxNone);
+    for placed in &scene.cards {
+        for seg in &placed.segments {
+            if seg.w < 0.5 && seg.h < 0.5 {
+                continue;
+            }
+            let alpha = if seg.fade {
+                spike_library::margin::CONNECTOR_FADE as f32
+            } else {
+                1.0
+            };
+            layer = layer.child(
+                view()
+                    .absolute()
+                    .left(px(seg.x as f32))
+                    .top(px(seg.y as f32))
+                    .w(px(seg.w.max(0.5) as f32))
+                    .h(px(seg.h.max(0.5) as f32))
+                    .bg(rgb(masthead::ORANGE).to_hsla())
+                    .opacity(alpha * 0.65)
+                    .pointer_events(PointerEvents::BoxNone),
+            );
+        }
+    }
+    layer.into_element()
+}
+
+pub(super) fn cards_clip(
+    local_rect: Rect,
+    size: Window,
+    hold: Signal<spike_library::margin::Hold>,
+    note: Signal<MarginInk>,
+    notes: std::rc::Rc<Vec<spike_library::margin::StoredNote>>,
+    book: std::rc::Rc<String>,
+    card_scene: Memo<std::rc::Rc<spike_library::margin::Scene>>,
+) -> AnyElement {
+    let band = spike_library::margin::band_bottom(size.height);
+    let clip_h = (band - spike_library::margin::BAND_TOP).max(0.0);
+    view()
+        .absolute()
+        .left(px(local_rect.x as f32))
+        .top(px(spike_library::margin::BAND_TOP as f32))
+        .w(px(local_rect.w as f32))
+        .h(px(clip_h as f32))
+        .overflow_hidden()
+        .pointer_events(PointerEvents::Auto)
+        .on_wheel(move |event: &WheelEvent| {
+            let dy = f64::from(event.delta.points(Points(16.0)).y.0);
+            let mut current = hold.get();
+            let scrolled = (current.scroll + dy).clamp(current.scroll_min, current.scroll_max);
+            if (scrolled - current.scroll).abs() > 0.01 {
+                current.scroll = scrolled;
+                hold.set(current);
+            }
+        })
+        .child(dynamic(move || {
+            let scene = card_scene.get();
+            let mut list = view()
+                .absolute()
+                .size_full()
+                .pointer_events(PointerEvents::BoxNone);
+            for (index, placed) in scene.cards.iter().enumerate() {
+                if let Some(stored) = notes.iter().find(|stored| stored.id == placed.id) {
+                    list = list.child(margin_card(stored, index + 1, placed, hold, note, &book));
+                }
+            }
+            list
+        }))
+        .into_element()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn attach_drawer(
+    mut root: nsh_core::element::View,
+    size: Window,
+    mode: Mode,
+    covers: bool,
+    page_box: Rect,
+    margin_x: f64,
+    editor: Option<(i64, f64)>,
+    ease: Signal<u64>,
+    card_ease: Signal<u64>,
+    live: Signal<LivePage>,
+    live_now: LivePage,
+    hold: Signal<spike_library::margin::Hold>,
+    note: Signal<MarginInk>,
+    book_gen: Signal<u64>,
+    column: Signal<Column>,
+    stage: ElementRef,
+    notes: Vec<spike_library::margin::StoredNote>,
+    book: String,
+    scene: spike_library::margin::Scene,
+) -> nsh_core::element::View {
+    let local_rect = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: MARGIN_W.min(size.width.max(0.0)),
+        h: size.height.max(1.0),
+    };
+    let mut drawer = view()
+        .absolute()
+        .top(px(0.0))
+        .h(px(local_rect.h as f32))
+        .left(move || {
+            let _ = ease.get();
+            px(column_rect_for(size, mode)
+                .map(|r| r.x)
+                .unwrap_or(size.width) as f32)
+        })
+        .w(move || {
+            let _ = ease.get();
+            px(column_rect_for(size, mode).map(|r| r.w).unwrap_or(0.0) as f32)
+        })
+        .overflow_hidden();
+    drawer = if covers {
+        let drawer = drawer.test_id("slowpage.anchor.drawer");
+        match crate::material::face(crate::material::Slot::Drawer) {
+            crate::material::Face::Solid => drawer.bg(rgb(FIELD_HEX).to_hsla()),
+            crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => drawer,
+        }
+    } else {
+        drawer.bg(rgb(crate::tokens::CARD).to_hsla())
+    };
+    drawer = drawer
+        .child(view().w(px(0.5)).h_full().bg(wash(0.13)))
+        .child(heading(local_rect, mode, notes.len(), column))
+        .child(column_tabs(local_rect, column, note, live, stage.clone()));
+    if mode == Mode::Notes {
+        let initial_tick = card_ease.get_untracked();
+        let initial_scene = std::rc::Rc::new(scene);
+        let notes_rc = std::rc::Rc::new(notes);
+        let book_rc = std::rc::Rc::new(book);
+        let card_scene = computed({
+            let notes = notes_rc.clone();
+            let stage = stage.clone();
+            move || {
+                if card_ease.get() == initial_tick {
+                    return initial_scene.clone();
+                }
+                let settled = hold.with_untracked(|h| {
+                    settle_margin(
+                        h,
+                        &live_now,
+                        crate::ease::current().moving(),
+                        &page_box,
+                        margin_x,
+                        size.height,
+                        &notes,
+                        editor,
+                    )
+                });
+                if crate::card_ease::take_redraw() {
+                    stage.redraw();
+                }
+                if hold.with_untracked(|h| *h != settled.hold) {
+                    hold.set(settled.hold);
+                }
+                std::rc::Rc::new(settled.scene)
+            }
+        });
+        root = root.child(dynamic(move || connectors_view(&card_scene.get())));
+        drawer = drawer
+            .child(cards_clip(
+                local_rect, size, hold, note, notes_rc, book_rc, card_scene,
+            ))
+            .child(margin_composer(
+                note,
+                live,
+                book_gen,
+                local_rect,
+                spike_library::margin::band_bottom(size.height),
+                stage,
+            ));
+    } else {
+        drawer = drawer.child(column_body(column, live, stage, local_rect, size.height));
+    }
+    root.child(drawer)
+}
+
+pub(super) fn flight_overlay(
+    window: Window,
+    chrome: crate::tokens::ChromeIn,
+    rect: Rect,
+    ease: Signal<u64>,
+    searched_lib: Memo<(std::rc::Rc<LibraryIn>, bool)>,
+) -> AnyElement {
+    let top = f64::from(chrome.top.max(0.0));
+    dynamic(move || {
+        let _ = ease.get();
+        let card_rect =
+            crate::shelf_pass::card_blend(window.width, window.height, top).unwrap_or(rect);
+        let (library, _) = searched_lib.get();
+        if let Some(flight) = crate::shelf_pass::flight(window, chrome, &library, card_rect) {
+            if let Some(card) = cover_named(&library, &flight.path) {
+                return view()
+                    .absolute()
+                    .left(px(flight.rect.x as f32))
+                    .top(px(flight.rect.y as f32))
+                    .w(px(flight.rect.w as f32))
+                    .h(px(flight.rect.h as f32))
+                    .opacity(flight.alpha as f32)
+                    .pointer_events(PointerEvents::BoxNone)
+                    .child(cover_art(card, flight.rect.w as f32, flight.rect.h as f32))
+                    .into_element();
+            }
+        }
+        view().into_element()
+    })
 }
 
 pub(super) fn action(label: &'static str) -> nsh_core::element::View {

@@ -948,7 +948,7 @@ use gallery::cover_tile;
 mod editions;
 pub(crate) mod home;
 mod library;
-mod marginalia;
+pub(crate) mod marginalia;
 mod masthead;
 pub(crate) mod next;
 mod notebook;
@@ -985,8 +985,24 @@ pub fn mount(
     let home = use_context::<home::Home>();
     let next = use_context::<next::Next>();
     let saved = crate::settings::resume::load(&crate::settings::path());
+    let layout_ease = computed(move || {
+        let _ = ease.get();
+        (
+            crate::shelf_pass::moving() && !crate::shelf_pass::bare_open(),
+            crate::ease::sidebar_leg(),
+            (crate::ease::sidebar_amount() * 1000.0).round() as u32,
+            crate::ease::chat_leg(),
+            (crate::ease::chat_amount() * 1000.0).round() as u32,
+        )
+    });
+    let cover_ease = computed(move || {
+        let _ = ease.get();
+        (
+            crate::cover_move::leg(),
+            (crate::cover_move::unit() * 1000.0).round() as u32,
+        )
+    });
     let surface = dynamic(move || {
-        let _tick = ease.get();
         let current = form.get();
         let query = query.clone();
         let library = library.get();
@@ -1008,9 +1024,19 @@ pub fn mount(
                     on_peer.clone(),
                 )
             }) {
-                return page;
+                return view()
+                    .absolute()
+                    .inset(px(0.0))
+                    .pointer_events(PointerEvents::BoxNone)
+                    .opacity(move || {
+                        let _ = ease.get();
+                        crate::shelf_pass::shelf_veil() as f32
+                    })
+                    .child(page)
+                    .into_element();
             }
         }
+        let _ = layout_ease.get();
         let placed = place(
             &PlaceIn {
                 form: current,
@@ -1025,6 +1051,8 @@ pub fn mount(
             form,
             selected,
             menu,
+            ease,
+            cover_ease,
             query,
             library,
             stage.clone(),
@@ -1932,18 +1960,29 @@ fn paint(
     form: Signal<Form>,
     selected: Signal<SelectId>,
     menu: Signal<bool>,
+    ease: Signal<u64>,
+    cover_ease: Memo<(u64, u32)>,
     query: Signal<String>,
     library: LibraryIn,
     stage: Option<ElementRef>,
     on_peer: impl Fn(Peer) + Clone + 'static,
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
-    let grid = crate::shelf_pass::grid_alpha() as f32;
-    let veil = crate::shelf_pass::shelf_veil() as f32;
-    let mut root = view().absolute().inset(px(0.0));
-    if veil < 0.999 {
-        root = root.opacity(veil).pointer_events(PointerEvents::BoxNone);
-    }
+    let mut root = view()
+        .absolute()
+        .inset(px(0.0))
+        .opacity(move || {
+            let _ = ease.get();
+            crate::shelf_pass::shelf_veil() as f32
+        })
+        .pointer_events(move || {
+            let _ = ease.get();
+            if crate::shelf_pass::shelf_veil() < 0.999 {
+                PointerEvents::BoxNone
+            } else {
+                PointerEvents::Auto
+            }
+        });
     let plain = gallery::standalone(&placed);
     if plain {
         root = root.bg(rgb(0xffffff).to_hsla());
@@ -1963,13 +2002,18 @@ fn paint(
     } = placed.card
     {
         if shadow && !plain {
+            let top = f64::from(placed.chrome.top.max(0.0));
+            let card_rect = move || {
+                let _ = ease.get();
+                crate::shelf_pass::card_blend(window.width, window.height, top).unwrap_or(rect)
+            };
             root = root.child(
                 view()
                     .absolute()
-                    .left(px(rect.x as f32))
-                    .top(px(rect.y as f32))
-                    .w(px(rect.w as f32))
-                    .h(px(rect.h as f32))
+                    .left(move || px(card_rect().x as f32))
+                    .top(move || px(card_rect().y as f32))
+                    .w(move || px(card_rect().w as f32))
+                    .h(move || px(card_rect().h as f32))
                     .rounded(px(radius as f32))
                     .bg(rgb(crate::tokens::CARD).to_hsla())
                     .shadow(crate::tokens::card_shadows()),
@@ -1978,13 +2022,15 @@ fn paint(
     }
     if let Some(rect) = placed.sidebar {
         root = root.child(fade_layer(
-            grid,
+            ease,
             sidebar_pane(
                 Some(rect),
                 &placed,
                 form,
                 selected,
                 menu,
+                ease,
+                false,
                 query.clone(),
                 on_peer.clone(),
                 stage.clone(),
@@ -1995,18 +2041,23 @@ fn paint(
     }
     if let Some(rect) = placed.chat {
         root = root.child(fade_layer(
-            grid,
+            ease,
             talk::pane(Some(rect), form, &library, stage.clone()),
         ));
     }
     let actions = on_peer.clone();
+    let searched_lib = computed(move || {
+        let mut library = crate::shelf::searched(library.clone(), &query.get());
+        let list = gallery::arrange(&mut library);
+        (std::rc::Rc::new(library), list)
+    });
     // A keystroke invalidates the results, never the active native text input.
     root = root.child(dynamic({
         let placed = placed.clone();
         let stage = stage.clone();
         move || {
-            let mut library = crate::shelf::searched(library.clone(), &query.get());
-            let list = gallery::arrange(&mut library);
+            let _ = cover_ease.get();
+            let (library, list) = searched_lib.get();
             write_layout(&placed, &library, list);
             let mut root = view()
                 .absolute()
@@ -2029,7 +2080,7 @@ fn paint(
                     crate::cover_move::halt();
                 }
                 root = root.child(fade_layer(
-                    grid,
+                    ease,
                     library::surface(
                         &placed,
                         &library,
@@ -2039,28 +2090,20 @@ fn paint(
                         on_open.clone(),
                     ),
                 ));
-                if let Some(flight) =
-                    crate::shelf_pass::flight(window, placed.chrome, &library, rect)
-                {
-                    if let Some(card) = cover_named(&library, &flight.path) {
-                        root = root.child(
-                            view()
-                                .absolute()
-                                .left(px(flight.rect.x as f32))
-                                .top(px(flight.rect.y as f32))
-                                .w(px(flight.rect.w as f32))
-                                .h(px(flight.rect.h as f32))
-                                .opacity(flight.alpha as f32)
-                                .pointer_events(PointerEvents::BoxNone)
-                                .child(cover_art(card, flight.rect.w as f32, flight.rect.h as f32)),
-                        );
-                    }
-                }
             }
             fonts_write();
             root
         }
     }));
+    if let CardBox::Placed { rect, .. } = placed.card {
+        root = root.child(marginalia::flight_overlay(
+            window,
+            placed.chrome,
+            rect,
+            ease,
+            searched_lib,
+        ));
+    }
     if matches!(form.get(), Form::Full { .. }) && !crate::shelf_pass::moving() {
         if let Some(field) = library::header_search(&placed, query) {
             root = root.child(field);
@@ -2072,14 +2115,15 @@ fn paint(
     root.into_element()
 }
 
-fn fade_layer(alpha: f32, child: AnyElement) -> AnyElement {
-    if alpha >= 0.999 {
-        return child;
-    }
+fn fade_layer(ease: Signal<u64>, child: AnyElement) -> AnyElement {
     view()
         .absolute()
         .inset(px(0.0))
-        .opacity(alpha)
+        .pointer_events(PointerEvents::BoxNone)
+        .opacity(move || {
+            let _ = ease.get();
+            crate::shelf_pass::grid_alpha() as f32
+        })
         .child(child)
         .into_element()
 }
@@ -2098,6 +2142,8 @@ fn sidebar_pane(
     form: Signal<Form>,
     selected: Signal<SelectId>,
     menu: Signal<bool>,
+    ease: Signal<u64>,
+    reading_width: bool,
     query: Signal<String>,
     on_peer: impl Fn(Peer) + Clone + 'static,
     stage: Option<ElementRef>,
@@ -2110,8 +2156,15 @@ fn sidebar_pane(
             .absolute()
             .left(px(rect.x as f32))
             .top(px(rect.y as f32))
-            .w(px(rect.w as f32))
             .h(px(rect.h as f32));
+        column = if reading_width {
+            column.w(move || {
+                let _ = ease.get();
+                px(marginalia::reading_sidebar_width_for(form.get()) as f32)
+            })
+        } else {
+            column.w(px(rect.w as f32))
+        };
     }
     column = column.child(sidebar_top(
         crate::tokens::chrome_row(placed.chrome),
@@ -2162,10 +2215,13 @@ fn sidebar_pane(
                 )),
         );
     }
-    let target_open = menu.get();
-    if target_open || crate::ease::menu_amount() > 0.001 || crate::ease::menu_moving() {
-        column = column.child(source_menu(menu, on_peer, stage));
-    }
+    column = column.child(when(
+        move || {
+            let _ = ease.get();
+            menu.get() || crate::ease::menu_amount() > 0.001 || crate::ease::menu_moving()
+        },
+        move || source_menu(menu, ease, on_peer.clone(), stage.clone()),
+    ));
     column.into_element()
 }
 
@@ -2236,26 +2292,42 @@ fn aim_source_menu(menu: &Signal<bool>, open: bool, stage: &Option<ElementRef>) 
 
 fn source_menu(
     menu: Signal<bool>,
+    ease: Signal<u64>,
     on_peer: impl Fn(Peer) + Clone + 'static,
     stage: Option<ElementRef>,
 ) -> AnyElement {
-    let unit = crate::ease::menu_amount();
-    let menu_box = source_menu_frame(unit);
-    let pad = source_menu_pad(unit) as f32;
+    let menu_box = source_menu_box();
     let mut list = view()
         .absolute()
         .left(px(menu_box.x as f32))
         .bottom(px(menu_box.bottom as f32))
-        .w(px(menu_box.w as f32))
-        .h(px(menu_box.h as f32))
-        .rounded(px(source_menu_radius(unit) as f32))
+        .w(move || {
+            let _ = ease.get();
+            px(source_menu_frame(crate::ease::menu_amount()).w as f32)
+        })
+        .h(move || {
+            let _ = ease.get();
+            px(source_menu_frame(crate::ease::menu_amount()).h as f32)
+        })
+        .rounded(move || {
+            let _ = ease.get();
+            px(source_menu_radius(crate::ease::menu_amount()) as f32)
+        })
         .overflow_hidden()
         .test_id("slowpage.anchor.menu");
     list = match crate::material::face(crate::material::Slot::Menu) {
         crate::material::Face::Solid => list.bg(rgb(0x00FF_FFFF).to_hsla()),
         crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
     };
-    list = list.shadow_lg().p(px(pad)).flex().flex_col().justify_end();
+    list = list
+        .shadow_lg()
+        .p(move || {
+            let _ = ease.get();
+            px(source_menu_pad(crate::ease::menu_amount()) as f32)
+        })
+        .flex()
+        .flex_col()
+        .justify_end();
     for (label, _, peer) in SOURCES {
         let menu = menu.clone();
         let on_peer = on_peer.clone();
@@ -2617,78 +2689,86 @@ pub fn reading_chrome(
     on_back: impl Fn() + Clone + 'static,
     stage: ElementRef,
 ) -> impl IntoElement {
-    let form_b = form;
-    let selected_b = selected;
-    let window_b = window;
-    let chrome_b = chrome;
-    let library_b = library;
-    let menu_b = menu;
-    let query_b = query;
-    let ease_b = ease;
-    let on_peer_b = on_peer;
-    let on_back_b = on_back;
-    let stage_b = stage;
-    dynamic(move || {
-        let _tick = ease_b.get();
-        let current = form_b.get();
-        let size = window_b.get();
-        let chrome_now = quiet::reading_row(chrome_b.get());
-        let seats = reading_chrome_seats(chrome_now);
-        let mut root = view()
-            .absolute()
-            .inset(px(0.0))
-            .pointer_events(PointerEvents::BoxNone);
-        let pair = reading_back_button(seats.pair, on_back_b.clone(), title_opacity);
-        if current == Form::Immersive {
-            return root.child(pair);
-        }
-        let searched = library_b.get();
-        let placed = place(
-            &PlaceIn {
-                form: current,
-                window: size,
-                chrome: chrome_now,
-            },
-            &searched,
-        );
-        if let Some(rect) = placed.sidebar {
+    let sidebar_shown = computed(move || {
+        let _ = ease.get();
+        let current = form.get();
+        current != Form::Immersive && marginalia::reading_sidebar_width_for(current) > 0.5
+    });
+    let panel = dynamic({
+        let on_back = on_back.clone();
+        move || {
+            let current = form.get();
+            if current == Form::Immersive {
+                return view().into_element();
+            }
+            let chrome_now = quiet::reading_row(chrome.get());
+            let seats = reading_chrome_seats(chrome_now);
+            if !sidebar_shown.get() {
+                return sidebar_toggle_button(
+                    crate::tokens::chrome_row(chrome_now),
+                    form,
+                    Some(stage.clone()),
+                    Some(seats.sidebar_toggle.x),
+                );
+            }
+            let size = window.get();
+            let placed = place(
+                &PlaceIn {
+                    form: current,
+                    window: size,
+                    chrome: chrome_now,
+                },
+                &library.get(),
+            );
+            let mut layer = view()
+                .absolute()
+                .inset(px(0.0))
+                .pointer_events(PointerEvents::BoxNone);
             if !crate::material::base_shows() {
-                root = root.child(
+                layer = layer.child(
                     view()
                         .absolute()
                         .left(px(0.0))
                         .top(px(0.0))
-                        .w(px(rect.w as f32))
-                        .h(px(rect.h as f32))
+                        .w(move || {
+                            let _ = ease.get();
+                            px(marginalia::reading_sidebar_width_for(form.get()) as f32)
+                        })
+                        .h_full()
                         .pointer_events(PointerEvents::Auto)
                         .bg_linear_to_b()
                         .gradient_from(rgb(crate::tokens::FIELD_TOP).to_hsla())
                         .gradient_to(rgb(crate::tokens::FIELD_BOTTOM).to_hsla()),
                 );
             }
-            root = root.child(sidebar_pane(
-                Some(rect),
-                &placed,
-                form_b,
-                selected_b,
-                menu_b,
-                query_b,
-                on_peer_b.clone(),
-                Some(stage_b.clone()),
-                on_back_b.clone(),
-                Some(seats.sidebar_toggle.x),
-            ));
-        } else {
-            let seat = seats.sidebar_toggle;
-            root = root.child(sidebar_toggle_button(
-                crate::tokens::chrome_row(chrome_now),
-                form_b,
-                Some(stage_b.clone()),
-                Some(seat.x),
-            ));
+            layer
+                .child(sidebar_pane(
+                    placed.sidebar,
+                    &placed,
+                    form,
+                    selected,
+                    menu,
+                    ease,
+                    true,
+                    query,
+                    on_peer.clone(),
+                    Some(stage.clone()),
+                    on_back.clone(),
+                    Some(seats.sidebar_toggle.x),
+                ))
+                .into_element()
         }
-        root.child(pair)
-    })
+    });
+    let pair = dynamic(move || {
+        let seats = reading_chrome_seats(quiet::reading_row(chrome.get()));
+        reading_back_button(seats.pair, on_back.clone(), title_opacity)
+    });
+    view()
+        .absolute()
+        .inset(px(0.0))
+        .pointer_events(PointerEvents::BoxNone)
+        .child(panel)
+        .child(pair)
 }
 
 fn reading_back_button(
@@ -2739,6 +2819,7 @@ pub fn reading_margin(
     chrome: Signal<crate::tokens::ChromeIn>,
     stage: ElementRef,
     ease: Signal<u64>,
+    card_ease: Signal<u64>,
     live: Signal<spike_library::margin::LivePage>,
     hold: Signal<spike_library::margin::Hold>,
     fault: Signal<String>,
@@ -2750,34 +2831,22 @@ pub fn reading_margin(
     title_opacity: Signal<f32>,
     turns: Signal<quiet::Turns>,
 ) -> AnyElement {
-    let _tick = ease.get();
     let _form = form.get();
     let _note = note.get();
     let size = window.get();
     let row = chrome.get();
     let trip = crate::ease::current();
     let frame = marginalia::stage_frame(size, trip);
-    let expired = spike_library::column::expire_undo(&column.get(), now_ms());
-    if expired != column.get() {
+    let expired = column.with_untracked(|c| spike_library::column::expire_undo(c, now_ms()));
+    if column.with_untracked(|c| *c != expired) {
         column.set(expired);
     }
-    let mode = column.get().mode;
-    let column_rect = frame.margin.or_else(|| {
-        if mode == spike_library::column::Mode::Notes || !immersive_on() {
-            None
-        } else {
-            Some(Rect {
-                x: (size.width - MARGIN_W).max(0.0),
-                y: 0.0,
-                w: MARGIN_W.min(size.width.max(0.0)),
-                h: size.height.max(1.0),
-            })
-        }
-    });
+    let mode = column.with_untracked(|c| c.mode);
+    let column_rect = marginalia::column_rect_for(size, mode);
     let live_now = live.get();
     let mut live_for_page = live_now.clone();
     live_for_page.moving = live_for_page.moving || trip.moving();
-    let page_hold = spike_library::margin::reconcile(&hold.get(), &live_for_page);
+    let page_hold = hold.with_untracked(|h| spike_library::margin::reconcile(h, &live_for_page));
     let loaded = if page_hold.spine.is_empty() {
         load_margin(&page_hold.book, page_hold.page, "")
     } else {
@@ -2786,17 +2855,17 @@ pub fn reading_margin(
     let (mut notes, error) = match loaded {
         Ok(notes) if page_hold.spine.is_empty() => (notes, String::new()),
         Ok(notes) => (
-            spike_library::margin::epub_shown(&notes, &measures.get(), page_hold.page),
+            measures
+                .with_untracked(|m| spike_library::margin::epub_shown(&notes, m, page_hold.page)),
             String::new(),
         ),
         Err(err) => (Vec::new(), err),
     };
-    if fault.get() != error {
+    if fault.with_untracked(|cur| *cur != error) {
         fault.set(error);
     }
     let margin_x = frame.margin.map(|rect| rect.x).unwrap_or(0.0);
-    let ink_now = note.get();
-    let editor = card_editor_height(&ink_now, &notes, &page_hold.book);
+    let editor = note.with_untracked(|ink| card_editor_height(ink, &notes, &page_hold.book));
     let paper = use_context::<crate::layout::Controls>()
         .and_then(|c| c.pdf_view.get_untracked())
         .filter(|_| live_now.page_w > 0. && live_now.page_h > 0.)
@@ -2807,20 +2876,22 @@ pub fn reading_margin(
             }
             p.paper
         });
-    let settled = settle_margin(
-        &hold.get(),
-        &live_now,
-        trip.moving(),
-        &paper,
-        margin_x,
-        size.height,
-        &notes,
-        editor,
-    );
+    let settled = hold.with_untracked(|h| {
+        settle_margin(
+            h,
+            &live_now,
+            trip.moving(),
+            &paper,
+            margin_x,
+            size.height,
+            &notes,
+            editor,
+        )
+    });
     if crate::card_ease::take_redraw() {
         stage.redraw();
     }
-    if hold.get() != settled.hold {
+    if hold.with_untracked(|h| *h != settled.hold) {
         hold.set(settled.hold);
     }
     let scene = settled.scene;
@@ -2849,114 +2920,28 @@ pub fn reading_margin(
             1.0,
         );
     }
-    if let Some(rect) = column_rect {
-        let mut field = view()
-            .absolute()
-            .left(px(rect.x as f32))
-            .top(px(rect.y as f32))
-            .w(px(rect.w as f32))
-            .h(px(rect.h as f32));
-        field = if frame.covers {
-            let field = field.test_id("slowpage.anchor.drawer");
-            match crate::material::face(crate::material::Slot::Drawer) {
-                crate::material::Face::Solid => field.bg(rgb(FIELD_HEX).to_hsla()),
-                crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => field,
-            }
-        } else {
-            field.bg(rgb(crate::tokens::CARD).to_hsla())
-        };
-        root = root.child(field.child(view().w(px(0.5)).h_full().bg(wash(0.13))));
-        root = root.child(marginalia::heading(rect, mode, notes.len(), column));
-        root = root.child(column_tabs(
-            rect,
-            column.clone(),
-            note.clone(),
-            live.clone(),
+    if column_rect.is_some() {
+        root = marginalia::attach_drawer(
+            root,
+            size,
+            mode,
+            frame.covers,
+            frame.page,
+            margin_x,
+            editor,
+            ease,
+            card_ease,
+            live,
+            live_now,
+            hold,
+            note,
+            book_gen,
+            column,
             stage.clone(),
-        ));
-        for placed in scene
-            .cards
-            .iter()
-            .filter(|_| mode == spike_library::column::Mode::Notes)
-        {
-            for seg in &placed.segments {
-                if seg.w < 0.5 && seg.h < 0.5 {
-                    continue;
-                }
-                let alpha = if seg.fade {
-                    spike_library::margin::CONNECTOR_FADE as f32
-                } else {
-                    1.0
-                };
-                root = root.child(
-                    view()
-                        .absolute()
-                        .left(px(seg.x as f32))
-                        .top(px(seg.y as f32))
-                        .w(px(seg.w.max(0.5) as f32))
-                        .h(px(seg.h.max(0.5) as f32))
-                        .bg(rgb(masthead::ORANGE).to_hsla())
-                        .opacity(alpha * 0.65)
-                        .pointer_events(PointerEvents::BoxNone),
-                );
-            }
-        }
-        let band = spike_library::margin::band_bottom(size.height);
-        let clip_h = (band - spike_library::margin::BAND_TOP).max(0.0);
-        let mut clip = view()
-            .absolute()
-            .left(px(rect.x as f32))
-            .top(px(spike_library::margin::BAND_TOP as f32))
-            .w(px(rect.w as f32))
-            .h(px(clip_h as f32))
-            .overflow_hidden()
-            .pointer_events(PointerEvents::Auto)
-            .on_wheel({
-                let hold = hold.clone();
-                move |event: &WheelEvent| {
-                    let dy = f64::from(event.delta.points(Points(16.0)).y.0);
-                    let mut current = hold.get();
-                    let scrolled =
-                        (current.scroll + dy).clamp(current.scroll_min, current.scroll_max);
-                    if (scrolled - current.scroll).abs() > 0.01 {
-                        current.scroll = scrolled;
-                        hold.set(current);
-                    }
-                }
-            });
-        let ink_signal = note.clone();
-        for (index, placed) in scene.cards.iter().enumerate() {
-            if let Some(stored) = notes.iter().find(|stored| stored.id == placed.id) {
-                clip = clip.child(margin_card(
-                    stored,
-                    index + 1,
-                    placed,
-                    hold.clone(),
-                    ink_signal.clone(),
-                    &page_hold.book,
-                ));
-            }
-        }
-        if mode == spike_library::column::Mode::Notes {
-            root = root.child(clip);
-            let composer_top = band;
-            root = root.child(margin_composer(
-                note.clone(),
-                live.clone(),
-                book_gen.clone(),
-                rect,
-                composer_top,
-                stage.clone(),
-            ));
-        } else {
-            root = root.child(column_body(
-                column.clone(),
-                live.clone(),
-                stage.clone(),
-                rect,
-                size.height,
-            ));
-        }
+            notes,
+            page_hold.book,
+            scene,
+        );
     }
     if frame.panel_toggle {
         root = root.child(margin_toggle(
@@ -2978,7 +2963,6 @@ pub fn reading_margin(
 }
 
 pub(crate) mod floating;
-use marginalia::column_tabs;
 fn press_column_mode(
     mode: spike_library::column::Mode,
     column: &Signal<spike_library::column::Column>,
@@ -3006,7 +2990,6 @@ fn press_column_mode(
     }
 }
 
-use marginalia::column_body;
 mod find;
 use find::find_list;
 pub(crate) struct MarginView {

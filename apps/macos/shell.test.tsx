@@ -269,7 +269,7 @@ test("toolbar and library layout stay aligned within 0.5pt without clipping at 5
     [1440, 900],
   ] as const) {
     const app = await open(".", { platform: "macos", width, height });
-    assertToolbarAlignedAndUnclipped(app, ["首页", "书库"], width, height);
+    assertToolbarAlignedAndUnclipped(app, ["续读", "书库"], width, height);
 
     await enterLibrary(app);
     if (!app.texts().includes("Field Guide")) {
@@ -280,7 +280,7 @@ test("toolbar and library layout stay aligned within 0.5pt without clipping at 5
     if (app.texts().includes("设置")) {
       await app.keyboard.press("escape");
     }
-    assertToolbarAlignedAndUnclipped(app, ["首页", "书库", "更多", "对话"], width, height);
+    assertToolbarAlignedAndUnclipped(app, ["首页", "书库", "搜索书库", "更多"], width, height);
 
     for (const label of ["text:Field Guide", "text:Plain Essay"]) {
       const box = app.layout(label);

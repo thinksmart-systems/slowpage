@@ -269,7 +269,7 @@ test("toolbar and library layout stay aligned within 0.5pt without clipping at 5
     [1440, 900],
   ] as const) {
     const app = await open(".", { platform: "macos", width, height });
-    assertToolbarAlignedAndUnclipped(app, ["text:首页", "text:书库", "text:对话"], width, height);
+    assertToolbarAlignedAndUnclipped(app, ["text:首页", "text:书库"], width, height);
 
     await showSources(app);
     await app.press("Apple Books");

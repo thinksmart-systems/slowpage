@@ -232,6 +232,13 @@ git -C "$py_repo" commit -q -m "base"
 
 SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null
 
+# Ignore Python files inside gitignored directories (e.g. nested .worktrees/).
+printf '.worktrees/\n' > "$py_repo/.gitignore"
+mkdir -p "$py_repo/.worktrees/nested/scripts"
+printf 'print("ignored")\n' > "$py_repo/.worktrees/nested/scripts/tool.py"
+SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null
+rm -rf "$py_repo/.worktrees" "$py_repo/.gitignore"
+
 # Reject any new Python file.
 printf 'print("new")\n' > "$py_repo/scripts/new_tool.py"
 if SLOWPAGE_QUALITY_ROOT="$py_repo" "$root/scripts/check-python-size.sh" >/dev/null 2>"$work/py-new.err"; then

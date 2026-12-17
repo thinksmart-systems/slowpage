@@ -79,23 +79,20 @@ fi
 
 cd "$ROOT"
 
-# Collect all Python files in the working tree (tracked or untracked, excluding .git/target/.venv).
+# Collect repository-owned tracked and non-ignored untracked Python files.
 actual_files="$(mktemp)"
 baseline_files="$(mktemp)"
 trap 'rm -f "$base_baseline" "$actual_files" "$baseline_files"' EXIT
 
 {
-    find . -path './.git' -prune -o -path './target' -prune -o -path './.venv' -prune -o \
-        -type f -name '*.py' -print | sed 's|^\./||'
-    if [[ -d scripts ]]; then
-        while IFS= read -r script; do
-            [[ -z "$script" ]] && continue
-            first_line="$(head -n 1 "$script" 2>/dev/null || true)"
-            if [[ "$first_line" == '#!'*python* ]]; then
-                printf '%s\n' "$script"
-            fi
-        done < <(find scripts -maxdepth 1 -type f ! -name '*.py' | sort)
-    fi
+    git ls-files --cached --others --exclude-standard -- '*.py'
+    while IFS= read -r script; do
+        [[ -z "$script" || ! -f "$script" ]] && continue
+        first_line="$(head -n 1 "$script" 2>/dev/null || true)"
+        if [[ "$first_line" == '#!'*python* ]]; then
+            printf '%s\n' "$script"
+        fi
+    done < <(git ls-files --cached --others --exclude-standard -- 'scripts/*' | grep -v '\.py$' || true)
 } | sort -u > "$actual_files"
 
 awk '/^[[:space:]]*#/ || /^[[:space:]]*$/ { next } { print $1 }' "$BASELINE" > "$baseline_files"

@@ -25,13 +25,12 @@ impl Fit {
     pub fn load(path: &std::path::Path) -> Self {
         crate::settings::store::read_settings(path)
             .pdf_fit
-            .and_then(|s| serde_json::from_value(s).ok())
             .unwrap_or_default()
     }
 
     pub fn save(self, path: &std::path::Path) -> Result<(), String> {
         let mut prefs = crate::settings::store::read_settings(path);
-        prefs.pdf_fit = Some(serde_json::json!(self));
+        prefs.pdf_fit = Some(self);
         crate::settings::store::write_settings(path, &prefs)
     }
 }

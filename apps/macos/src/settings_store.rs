@@ -20,11 +20,17 @@ pub(crate) struct SettingsFile {
     #[serde(
         default,
         rename = "readingLayout",
-        skip_serializing_if = "Option::is_none"
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_tolerant"
     )]
-    pub reading_layout: Option<serde_json::Value>,
-    #[serde(default, rename = "pdfFit", skip_serializing_if = "Option::is_none")]
-    pub pdf_fit: Option<serde_json::Value>,
+    pub reading_layout: Option<crate::layout::Preferences>,
+    #[serde(
+        default,
+        rename = "pdfFit",
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_opt_tolerant"
+    )]
+    pub pdf_fit: Option<crate::layout::pdf::Fit>,
     #[serde(
         default,
         rename = "boldWordStarts",
@@ -92,6 +98,28 @@ fn deserialize_opt_nonzero_u32<'de, D: Deserializer<'de>>(
 ) -> Result<Option<NonZeroU32>, D::Error> {
     let raw = Option::<u32>::deserialize(deserializer)?;
     Ok(raw.and_then(NonZeroU32::new))
+}
+
+fn deserialize_opt_tolerant<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let raw = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    match serde_json::from_value::<T>(value) {
+        Ok(parsed) => Ok(Some(parsed)),
+        Err(err) => {
+            tracing::warn!(
+                target_type = std::any::type_name::<T>(),
+                error = %err,
+                "ignoring unrecognized persisted settings value; falling back to default"
+            );
+            Ok(None)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,5 +520,46 @@ mod tests {
         let full_rec = history[2].clone().into_record().unwrap();
         assert_eq!(full_rec.page, 2);
         assert_eq!(full_rec.total, Some(12));
+    }
+
+    #[test]
+    fn typed_reading_layout_and_pdf_fit_round_trip_and_tolerate_future_values() {
+        use crate::layout::{pdf::Fit, Mode, Preferences};
+
+        let legacy: SettingsFile = serde_json::from_str(
+            r#"{
+                "trim": "trade",
+                "readingLayout": {"size": 23},
+                "pdfFit": "column"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy.reading_layout,
+            Some(Preferences {
+                mode: Mode::Auto,
+                size: Some(23),
+            })
+        );
+        assert_eq!(legacy.pdf_fit, Some(Fit::Column));
+
+        let serialized = serde_json::to_string(&legacy).unwrap();
+        let reparsed: SettingsFile = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(reparsed.reading_layout, legacy.reading_layout);
+        assert_eq!(reparsed.pdf_fit, legacy.pdf_fit);
+
+        let future: SettingsFile = serde_json::from_str(
+            r#"{
+                "trim": "paperback",
+                "readingLayout": {"mode": "future-mode", "size": 21},
+                "pdfFit": "future-fit",
+                "boldWordStarts": true
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(future.trim.as_deref(), Some("paperback"));
+        assert_eq!(future.bold_word_starts, Some(true));
+        assert_eq!(future.reading_layout, None);
+        assert_eq!(future.pdf_fit, None);
     }
 }

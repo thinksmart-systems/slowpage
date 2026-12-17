@@ -16,18 +16,10 @@ struct Mix {
 
 impl Mix {
     fn page(margin: bool) -> Self {
-        if margin {
-            Self {
-                hidden: 0.0,
-                shown: 1.0,
-                immersive: 0.0,
-            }
-        } else {
-            Self {
-                hidden: 1.0,
-                shown: 0.0,
-                immersive: 0.0,
-            }
+        Self {
+            hidden: f64::from(!margin),
+            shown: f64::from(margin),
+            immersive: 0.0,
         }
     }
 
@@ -132,6 +124,10 @@ impl Trip {
 
     pub fn u(self) -> f64 {
         self.pose().immersive
+    }
+
+    pub fn margin_shown(self) -> f64 {
+        self.pose().shown
     }
 
     fn aim(mut self, immersive: bool, margin: bool) -> Self {

@@ -66,12 +66,7 @@ pub(crate) fn ease_stamps(data: &serde_json::Value) -> EaseStamps {
         ^ sd_step.wrapping_shl(10)
         ^ mn_step.wrapping_shl(25);
     let trip = crate::ease::current();
-    let m_geom = crate::ease::present(1200.0, 800.0, 44.0, trip)
-        .margin
-        .map_or(0u64, |r| {
-            ((r.x.max(0.0) * 10.0).round() as u64).wrapping_shl(16)
-                ^ ((r.w.max(0.0) * 10.0).round() as u64)
-        });
+    let m_step = (trip.margin_shown() * 1000.0).round().clamp(0.0, 1000.0) as u64;
     let m_moving = u64::from(trip.moving());
     EaseStamps {
         shelf: sh_leg.wrapping_mul(0xBF58_476D)
@@ -84,7 +79,7 @@ pub(crate) fn ease_stamps(data: &serde_json::Value) -> EaseStamps {
         chrome,
         margin: u_leg.wrapping_mul(0x9E37_79B1)
             ^ u_step
-            ^ m_geom.wrapping_mul(0x94D0_49BB)
+            ^ m_step.wrapping_shl(12)
             ^ m_moving.wrapping_shl(24),
         card: cd_leg.wrapping_mul(0x85EB_CA6B) ^ cd_step.wrapping_shl(15),
     }

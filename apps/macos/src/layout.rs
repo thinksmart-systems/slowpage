@@ -1,4 +1,5 @@
 //! Reading preferences belong to the reader. Column count belongs to a window.
+pub mod pdf;
 use nsh_core::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -58,6 +59,8 @@ pub struct Controls {
     pub effective: Signal<u8>,
     pub open: Signal<bool>,
     pub available: Signal<bool>,
+    pub pdf_mode: Signal<Option<pdf::Fit>>,
+    pub pdf_view: Signal<Option<pdf::View>>,
     pub chapter: Signal<String>,
     pub span: Signal<(f32, bool)>,
     pub fraction: Signal<f32>,
@@ -72,6 +75,8 @@ impl Controls {
             effective: signal(19),
             open: signal(false),
             available: signal(false),
+            pdf_mode: signal(None),
+            pdf_view: signal(None),
             chapter: signal(String::new()),
             span: signal((0., false)),
             fraction: signal(0.),
@@ -121,7 +126,36 @@ impl Controls {
             serde_json::json!(self.prefs.get_untracked()),
         );
     }
+    pub fn has_panel(self) -> bool {
+        self.available.get() || self.pdf_mode.get().is_some()
+    }
+
+    pub fn observe_panel(self) {
+        let _ = (self.has_panel(), self.pdf_view.get(), self.open.get());
+    }
+
+    pub fn choose_pdf(self, mode: pdf::Fit, stage: &ElementRef) {
+        self.dismiss(stage);
+        stage.command("pdf-fit", serde_json::json!(mode));
+    }
+
+    pub fn receive_scroll(self, data: &serde_json::Value) {
+        if self.pdf_mode.get_untracked().is_some() {
+            self.pdf_view
+                .set(serde_json::from_value(data["pdf_view"].clone()).ok());
+        }
+    }
+
     pub fn receive(self, data: &serde_json::Value) {
+        let pdf: Option<pdf::View> = serde_json::from_value(data["pdf_view"].clone()).ok();
+        if self.pdf_view.get_untracked() != pdf {
+            self.pdf_view.set(pdf);
+            let mode = pdf.map(|view| view.mode);
+            if self.pdf_mode.get_untracked() != mode {
+                self.open.set(false);
+                self.pdf_mode.set(mode);
+            }
+        }
         let visible = data["reading_fraction"].is_number();
         if self.available.get_untracked() != visible {
             self.available.set(visible);

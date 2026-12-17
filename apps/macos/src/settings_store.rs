@@ -22,6 +22,8 @@ pub(crate) struct SettingsFile {
         skip_serializing_if = "Option::is_none"
     )]
     pub reading_layout: Option<serde_json::Value>,
+    #[serde(default, rename = "pdfFit", skip_serializing_if = "Option::is_none")]
+    pub pdf_fit: Option<serde_json::Value>,
     #[serde(
         default,
         rename = "boldWordStarts",

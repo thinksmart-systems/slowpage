@@ -40,7 +40,7 @@ fn rule() -> AnyElement {
 // Keep the slider owner alive when reflow changes the margin, folio and turn targets.
 pub(crate) fn overlay(c: Controls, stage: ElementRef, body: Signal<bool>) -> AnyElement {
     when(
-        move || body.get() && c.available.get() && c.open.get(),
+        move || body.get() && c.has_panel() && c.open.get(),
         move || panel(c, stage),
     )
     .into_element()
@@ -169,74 +169,67 @@ fn panel(c: Controls, stage: ElementRef) -> AnyElement {
         .top(px(TOP))
         .w(px(268.))
         .flex_col()
-        .p(px(10.))
-        .child(size_control(c, stage))
-        .child(rule());
-    for (m, name) in MODES {
-        box_view = box_view.child(dynamic(move || {
-            let selected = m == c.prefs.get().mode;
-            let mut row = action(name, move || {
-                c.apply(
-                    Preferences {
-                        mode: m,
-                        ..c.prefs.get_untracked()
-                    },
-                    &stage,
-                )
-            })
-            .accessibility_state(AccessibilityState {
-                selected,
-                ..Default::default()
-            })
-            .child(label(name));
-            if selected {
-                row = row.child(
-                    text("✓")
-                        .text_color(rgb(masthead::ORANGE).to_hsla())
-                        .text_size(px(15.)),
-                );
-            }
-            row
-        }));
-    }
-    box_view = box_view
-        .child(rule())
-        .child(
-            action("英文词首加粗", move || {
-                let next = !c.bold.get_untracked();
-                c.bold.set(next);
-                stage.command("bold", serde_json::json!(next));
-            })
-            .child(label("英文词首加粗"))
-            .child(
-                text(move || if c.bold.get() { "已开启" } else { "关闭" })
-                    .text_size(px(12.))
-                    .text_color(quiet()),
-            ),
-        )
-        .child(
-            action("自动字号", move || {
-                c.apply(
-                    Preferences {
-                        size: None,
-                        ..c.prefs.get_untracked()
-                    },
-                    &stage,
-                )
-            })
-            .child(label("自动字号"))
-            .child(
-                text(move || {
-                    if c.prefs.get().size.is_none() && c.draft.get().is_none() {
-                        "✓"
-                    } else {
-                        ""
-                    }
+        .p(px(10.));
+    if let Some(mode) = c.pdf_mode.get() {
+        box_view = box_view.w(px(200.));
+        for (m, name) in crate::layout::pdf::FITS {
+            box_view = box_view.child(choice(name, m == mode, move || c.choose_pdf(m, &stage)));
+        }
+    } else {
+        box_view = box_view.child(size_control(c, stage)).child(rule());
+        for (m, name) in MODES {
+            box_view = box_view.child(dynamic(move || {
+                let selected = m == c.prefs.get().mode;
+                choice(name, selected, move || {
+                    c.apply(
+                        Preferences {
+                            mode: m,
+                            ..c.prefs.get_untracked()
+                        },
+                        &stage,
+                    )
                 })
-                .text_color(rgb(masthead::ORANGE).to_hsla())
-                .text_size(px(15.)),
-            ),
-        );
+            }));
+        }
+        box_view = box_view
+            .child(rule())
+            .child(
+                action("英文词首加粗", move || {
+                    let next = !c.bold.get_untracked();
+                    c.bold.set(next);
+                    stage.command("bold", serde_json::json!(next));
+                })
+                .child(label("英文词首加粗"))
+                .child(
+                    text(move || if c.bold.get() { "已开启" } else { "关闭" })
+                        .text_size(px(12.))
+                        .text_color(quiet()),
+                ),
+            )
+            .child(
+                action("自动字号", move || {
+                    c.apply(
+                        Preferences {
+                            size: None,
+                            ..c.prefs.get_untracked()
+                        },
+                        &stage,
+                    )
+                })
+                .child(label("自动字号"))
+                .child(
+                    text(move || {
+                        if c.prefs.get().size.is_none() && c.draft.get().is_none() {
+                            "✓"
+                        } else {
+                            ""
+                        }
+                    })
+                    .text_color(rgb(masthead::ORANGE).to_hsla())
+                    .text_size(px(15.)),
+                ),
+            );
+    }
     view()
         .absolute()
         .inset(px(0.))
@@ -250,4 +243,25 @@ fn panel(c: Controls, stage: ElementRef) -> AnyElement {
         )
         .child(box_view)
         .into_element()
+}
+
+fn choice(
+    name: &'static str,
+    selected: bool,
+    press: impl Fn() + 'static,
+) -> nsh_core::element::View {
+    let mut row = action(name, press)
+        .accessibility_state(AccessibilityState {
+            selected,
+            ..Default::default()
+        })
+        .child(label(name));
+    if selected {
+        row = row.child(
+            text("✓")
+                .text_color(rgb(masthead::ORANGE).to_hsla())
+                .text_size(px(15.)),
+        );
+    }
+    row
 }

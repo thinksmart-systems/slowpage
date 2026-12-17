@@ -83,31 +83,44 @@ pub(super) fn reading_menu(
             .on_select(on_immersive),
         MenuItem::separator(),
     ];
-    let prefs = controls.prefs.get();
-    for (mode, label) in layout::MODES {
-        let stage = stage.clone();
+    if let Some(selected) = controls.pdf_mode.get() {
+        for (mode, label) in layout::pdf::FITS {
+            let stage = stage.clone();
+            view_items.push(
+                MenuItem::new(label)
+                    .checked(mode == selected)
+                    .on_select(move || controls.choose_pdf(mode, &stage)),
+            );
+        }
+    } else {
+        let prefs = controls.prefs.get();
+        for (mode, label) in layout::MODES {
+            let stage = stage.clone();
+            view_items.push(
+                MenuItem::new(label)
+                    .checked(prefs.mode == mode)
+                    .on_select(move || {
+                        controls.apply(layout::Preferences { mode, ..prefs }, &stage)
+                    }),
+            );
+        }
+        view_items.push(MenuItem::separator());
+        for item in reading::TRIMS {
+            let id = item.id.to_string();
+            let on_trim = on_trim.clone();
+            view_items.push(
+                MenuItem::new(item.label)
+                    .checked(current == item.id)
+                    .on_select(move || on_trim(id.clone())),
+            );
+        }
+        view_items.push(MenuItem::separator());
         view_items.push(
-            MenuItem::new(label)
-                .checked(prefs.mode == mode)
-                .on_select(move || controls.apply(layout::Preferences { mode, ..prefs }, &stage)),
+            MenuItem::new(bold_word::menu_label())
+                .checked(bold)
+                .on_select(move || on_bold()),
         );
     }
-    view_items.push(MenuItem::separator());
-    for item in reading::TRIMS {
-        let id = item.id.to_string();
-        let on_trim = on_trim.clone();
-        view_items.push(
-            MenuItem::new(item.label)
-                .checked(current == item.id)
-                .on_select(move || on_trim(id.clone())),
-        );
-    }
-    view_items.push(MenuItem::separator());
-    view_items.push(
-        MenuItem::new(bold_word::menu_label())
-            .checked(bold)
-            .on_select(move || on_bold()),
-    );
     menus.push(MenuItem::submenu("View", view_items));
     menus
 }

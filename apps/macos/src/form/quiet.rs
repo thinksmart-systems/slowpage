@@ -119,10 +119,18 @@ pub(crate) fn footer(
             .on_mouse_enter(move |_: &MouseEvent| over.set(true))
             .on_mouse_leave(move |_: &MouseEvent| over.set(false))
             .child(
-                text(move || left.get().trim_end_matches('页').replace('/', "  /  "))
-                    .font_family(SharedString::from("Menlo"))
-                    .text_size(px(11.5))
-                    .text_color(icon_ink()),
+                text(move || {
+                    let page = left.get().trim_end_matches('页').replace('/', "  /  ");
+                    match controls.pdf_view.get() {
+                        Some(v) if v.split() => {
+                            format!("{page}  ·  {}", if v.right { "右栏" } else { "左栏" })
+                        }
+                        _ => page,
+                    }
+                })
+                .font_family(SharedString::from("Menlo"))
+                .text_size(px(11.5))
+                .text_color(icon_ink()),
             )
             .child(
                 view()

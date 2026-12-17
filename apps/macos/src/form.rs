@@ -2926,7 +2926,7 @@ pub fn reading_margin(
             size,
             mode,
             frame.covers,
-            frame.page,
+            paper,
             margin_x,
             editor,
             ease,

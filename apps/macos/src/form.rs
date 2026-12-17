@@ -2071,9 +2071,7 @@ fn paint(
                     let (seats, origin) = shelf_seats(rect, placed.chrome, &library);
                     remember_grid_origin(origin);
                     if crate::cover_move::note(&seats, crate::material::reduce_motion()) {
-                        if let Some(stage) = &stage {
-                            stage.redraw();
-                        }
+                        stage.iter().for_each(|s| s.redraw());
                     }
                     remember_covers(&library);
                 } else {
@@ -2083,6 +2081,8 @@ fn paint(
                     ease,
                     library::surface(
                         &placed,
+                        window,
+                        ease,
                         &library,
                         query,
                         list,

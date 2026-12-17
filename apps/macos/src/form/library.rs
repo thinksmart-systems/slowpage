@@ -153,6 +153,8 @@ pub(super) fn inactive() -> AccessibilityState {
 
 pub(super) fn surface(
     placed: &Placement,
+    window: super::Window,
+    ease: Signal<u64>,
     library: &LibraryIn,
     query: Signal<String>,
     list: bool,
@@ -160,12 +162,17 @@ pub(super) fn surface(
     on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
     let CardBox::Placed { rect, .. } = placed.card;
+    let top = f64::from(placed.chrome.top.max(0.0));
+    let card_rect = move || {
+        let _ = ease.get();
+        crate::shelf_pass::card_blend(window.width, window.height, top).unwrap_or(rect)
+    };
     let mut page = view()
         .absolute()
-        .left(px(rect.x as f32))
-        .top(px(rect.y as f32))
-        .w(px(rect.w as f32))
-        .h(px(rect.h as f32))
+        .left(move || px(card_rect().x as f32))
+        .top(move || px(card_rect().y as f32))
+        .w(move || px(card_rect().w as f32))
+        .h(move || px(card_rect().h as f32))
         .bg(rgb(t::CARD).to_hsla())
         .overflow_hidden()
         .flex()

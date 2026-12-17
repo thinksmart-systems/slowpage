@@ -65,6 +65,14 @@ pub(crate) fn ease_stamps(data: &serde_json::Value) -> EaseStamps {
         ^ mn_leg.wrapping_mul(0xC2B2_AE3D)
         ^ sd_step.wrapping_shl(10)
         ^ mn_step.wrapping_shl(25);
+    let trip = crate::ease::current();
+    let m_geom = crate::ease::present(1200.0, 800.0, 44.0, trip)
+        .margin
+        .map_or(0u64, |r| {
+            ((r.x.max(0.0) * 10.0).round() as u64).wrapping_shl(16)
+                ^ ((r.w.max(0.0) * 10.0).round() as u64)
+        });
+    let m_moving = u64::from(trip.moving());
     EaseStamps {
         shelf: sh_leg.wrapping_mul(0xBF58_476D)
             ^ ch_leg.wrapping_mul(0x1656_67B1)
@@ -74,7 +82,10 @@ pub(crate) fn ease_stamps(data: &serde_json::Value) -> EaseStamps {
             ^ cv_step.wrapping_shl(5)
             ^ chrome,
         chrome,
-        margin: u_leg.wrapping_mul(0x9E37_79B1) ^ u_step,
+        margin: u_leg.wrapping_mul(0x9E37_79B1)
+            ^ u_step
+            ^ m_geom.wrapping_mul(0x94D0_49BB)
+            ^ m_moving.wrapping_shl(24),
         card: cd_leg.wrapping_mul(0x85EB_CA6B) ^ cd_step.wrapping_shl(15),
     }
 }
@@ -152,16 +163,19 @@ pub(super) fn cards_clip(
         })
         .child(dynamic(move || {
             let scene = card_scene.get();
-            let mut list = view()
-                .absolute()
-                .size_full()
-                .pointer_events(PointerEvents::BoxNone);
-            for (index, placed) in scene.cards.iter().enumerate() {
-                if let Some(stored) = notes.iter().find(|stored| stored.id == placed.id) {
-                    list = list.child(margin_card(stored, index + 1, placed, hold, note, &book));
+            untracked(|| {
+                let mut list = view()
+                    .absolute()
+                    .size_full()
+                    .pointer_events(PointerEvents::BoxNone);
+                for (index, placed) in scene.cards.iter().enumerate() {
+                    if let Some(stored) = notes.iter().find(|stored| stored.id == placed.id) {
+                        list =
+                            list.child(margin_card(stored, index + 1, placed, hold, note, &book));
+                    }
                 }
-            }
-            list
+                list
+            })
         }))
         .into_element()
 }

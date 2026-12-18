@@ -33,12 +33,13 @@ jobs:
           workspaces: fuzz
 
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@cargo-fuzz
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        with:
+          tool: cargo-fuzz
 
       - name: Run bounded fuzz campaign (typeset_parse)
         env:
           MAX_TOTAL_TIME: ${{ inputs.max_total_time || '60' }}
-        working-directory: fuzz
         run: |
           set -euo pipefail
           cargo +nightly fuzz run typeset_parse -- \

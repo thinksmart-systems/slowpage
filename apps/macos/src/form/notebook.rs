@@ -130,6 +130,42 @@ fn entries<'a>(
         .collect())
 }
 
+/// Bind reading-mode `Cmd+Z` to undo the latest annotation write for the open book.
+/// Uses `When::NotEditing` so focused text inputs keep native text undo.
+pub(crate) fn bind_reading_undo(
+    shell_form: Signal<Form>,
+    margin_live: Signal<spike_library::margin::LivePage>,
+    margin_fault: Signal<String>,
+) {
+    let options = KeyOptions {
+        when: nsh_core::keymap::When::NotEditing,
+        ..KeyOptions::default()
+    };
+    on_key_with("mod+z", options, move |_| {
+        if matches!(shell_form.get_untracked(), Form::Full { .. }) {
+            return;
+        }
+        let live = margin_live.get_untracked();
+        if live.book.is_empty() {
+            return;
+        }
+        let path = crate::settings::support_dir().join("annotations.sqlite");
+        match spike_library::margin::undo_last(&live.book, &path) {
+            Ok(spike_library::margin::UndoOutcome::Applied) => {
+                margin_fault.set(String::new());
+                margin_live.set(live);
+            }
+            Ok(spike_library::margin::UndoOutcome::Conflict) => {
+                margin_fault.set("批注已被外部修改，已清空本次撤销记录".into());
+            }
+            Ok(spike_library::margin::UndoOutcome::Empty) => {}
+            Err(err) => {
+                margin_fault.set(err);
+            }
+        }
+    });
+}
+
 pub(super) fn list(
     library: &LibraryIn,
     query: &str,
@@ -157,11 +193,14 @@ pub(super) fn list(
         let mut list = view().w_full().flex().flex_col().gap(px(12.0)).py(px(20.0));
         for (book, item) in entries.into_iter().take(limit) {
             let open = on_open.clone();
-            let caption = if book.pdf {
+            let mut caption = if book.pdf {
                 format!("{}   ·   第 {} 页", book.title, item.page)
             } else {
                 book.title.clone()
             };
+            if item.unresolved {
+                caption.push_str("   ·   定位已失效");
+            }
             let mut lines = view()
                 .flex_1()
                 .min_w(px(0.0))

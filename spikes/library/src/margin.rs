@@ -9,11 +9,13 @@ mod geometry;
 mod layout;
 pub mod overview;
 mod store;
+mod undo;
 
 pub use composer::*;
 pub use geometry::*;
 pub use layout::*;
 pub use store::*;
+pub use undo::*;
 
 #[cfg(test)]
 mod tests_composer;

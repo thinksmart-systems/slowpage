@@ -131,16 +131,25 @@ pub fn submit_note(
         Err(hold) => return Submit::Kept { hold },
     };
     match Notes::open(path).and_then(|notes| notes.insert(&note)) {
-        Ok(id) => Submit::Saved {
-            id,
-            fingerprint: Fingerprint {
-                book: note.book,
-                page: note.page,
-                start: note.start,
-                end: note.end,
-                body: note.body,
-            },
-        },
+        Ok(id) => {
+            super::record_undo(
+                note.book.clone(),
+                super::UndoEntry::InsertedNote {
+                    id,
+                    expected_body: note.body.clone(),
+                },
+            );
+            Submit::Saved {
+                id,
+                fingerprint: Fingerprint {
+                    book: note.book,
+                    page: note.page,
+                    start: note.start,
+                    end: note.end,
+                    body: note.body,
+                },
+            }
+        }
         Err(notice) => Submit::Failed { notice },
     }
 }
@@ -511,12 +520,34 @@ pub fn submit_card(
         return (next, CardWrite::Kept);
     }
     let write = match key.kind {
-        CardKind::Edit => {
-            Notes::open(path).and_then(|notes| notes.update_body(&key.book, key.note_id, body))
-        }
-        CardKind::Reply => Notes::open(path)
-            .and_then(|notes| notes.reply_in(&key.book, key.note_id, body))
-            .map(|_| ()),
+        CardKind::Edit => Notes::open(path).and_then(|notes| {
+            let before = notes
+                .get_note(&key.book, key.note_id)?
+                .map(|n| n.body)
+                .unwrap_or_default();
+            notes.update_body(&key.book, key.note_id, body)?;
+            super::record_undo(
+                key.book.clone(),
+                super::UndoEntry::UpdatedBody {
+                    id: key.note_id,
+                    before,
+                    expected_after: body.to_string(),
+                },
+            );
+            Ok(())
+        }),
+        CardKind::Reply => Notes::open(path).and_then(|notes| {
+            let reply_id = notes.reply_in(&key.book, key.note_id, body)?;
+            super::record_undo(
+                key.book.clone(),
+                super::UndoEntry::InsertedReply {
+                    reply_id,
+                    note_id: key.note_id,
+                    expected_body: body.to_string(),
+                },
+            );
+            Ok(())
+        }),
     };
     match write {
         Ok(()) => {

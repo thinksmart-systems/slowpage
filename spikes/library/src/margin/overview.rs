@@ -2,7 +2,7 @@
 //! position saved in reading history. Always resolve against the owning book.
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{Notes, StoredNote};
+use super::{store::decode_order, NoteOrder, Notes, StoredNote};
 use rusqlite::{params, OptionalExtension};
 
 static WRITE_EPOCH: AtomicU64 = AtomicU64::new(1);
@@ -52,6 +52,8 @@ pub struct Reference {
     pub end: u32,
     pub passage: String,
     pub body: String,
+    pub order: Option<NoteOrder>,
+    pub unresolved: bool,
 }
 
 fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reference> {
@@ -64,12 +66,21 @@ fn read(row: &rusqlite::Row<'_>) -> rusqlite::Result<Reference> {
         end: row.get(5)?,
         passage: row.get(6)?,
         body: row.get(7)?,
+        order: decode_order(row.get(8)?, row.get(9)?),
+        unresolved: row.get::<_, i64>(10)? != 0,
     })
 }
 
 impl Notes {
     pub fn reference(&self, book: &str, id: i64) -> Result<Option<Reference>, String> {
-        self.conn.query_row("SELECT id,book,page,spine,start_at,end_at,passage,body FROM notes WHERE book=?1 AND id=?2", params![book,id],read).optional().map_err(|err|err.to_string())
+        self.conn
+            .query_row(
+                "SELECT id,book,page,spine,start_at,end_at,passage,body,order_chapter,order_block,unresolved FROM notes WHERE book=?1 AND id=?2",
+                params![book, id],
+                read,
+            )
+            .optional()
+            .map_err(|err| err.to_string())
     }
 
     pub fn overview(
@@ -77,7 +88,12 @@ impl Notes {
         mut accept: impl FnMut(&Reference) -> bool,
         limit: usize,
     ) -> Result<Vec<Reference>, String> {
-        let mut stmt=self.conn.prepare("SELECT id,book,page,spine,start_at,end_at,passage,body FROM notes ORDER BY id DESC").map_err(|err|err.to_string())?;
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id,book,page,spine,start_at,end_at,passage,body,order_chapter,order_block,unresolved FROM notes ORDER BY id DESC",
+            )
+            .map_err(|err| err.to_string())?;
         let rows = stmt.query_map([], read).map_err(|err| err.to_string())?;
         let mut result = Vec::new();
         for row in rows {
@@ -123,21 +139,47 @@ fn lookup_rejects_an_id_from_a_different_book() {
 }
 
 impl Notes {
+    /// List all notes for one book in deterministic reading order:
+    /// notes with `(order_chapter, order_block)` first, then legacy unordered
+    /// notes by `(page, start_at, id)`.
+    pub fn list_book(&self, book: &str) -> Result<Vec<StoredNote>, String> {
+        if book.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.collect(
+            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right,
+                    order_chapter, order_block, unresolved
+             FROM notes WHERE book = ?1
+             ORDER BY
+                CASE WHEN order_chapter IS NOT NULL AND order_block IS NOT NULL THEN 0 ELSE 1 END,
+                order_chapter, order_block, page, start_at, id",
+            (book,),
+        )
+    }
+
     pub fn list_spine(&self, book: &str, spine: &str) -> Result<Vec<StoredNote>, String> {
         if book.is_empty() || spine.is_empty() {
             return Ok(Vec::new());
         }
         self.collect(
-            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right
-             FROM notes WHERE book = ?1 AND spine = ?2 ORDER BY id",
+            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right,
+                    order_chapter, order_block, unresolved
+             FROM notes WHERE book = ?1 AND spine = ?2
+             ORDER BY
+                CASE WHEN order_chapter IS NOT NULL AND order_block IS NOT NULL THEN 0 ELSE 1 END,
+                order_chapter, order_block, start_at, id",
             (book, spine),
         )
     }
 
     pub fn list(&self, book: &str, page: u32, spine: &str) -> Result<Vec<StoredNote>, String> {
         self.collect(
-            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right
-             FROM notes WHERE book = ?1 AND page = ?2 AND spine = ?3 ORDER BY id",
+            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right,
+                    order_chapter, order_block, unresolved
+             FROM notes WHERE book = ?1 AND page = ?2 AND spine = ?3
+             ORDER BY
+                CASE WHEN order_chapter IS NOT NULL AND order_block IS NOT NULL THEN 0 ELSE 1 END,
+                order_chapter, order_block, start_at, id",
             (book, page, spine),
         )
     }

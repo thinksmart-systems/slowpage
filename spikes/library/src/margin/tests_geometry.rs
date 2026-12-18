@@ -442,6 +442,8 @@ fn mapped_quads_follow_the_page_fit_and_a_zero_scale_draws_nothing() {
             h: 8.0,
         }],
         text_right: 90.0,
+        order: None,
+        unresolved: false,
         replies: vec!["reply".into()],
     }];
     let fit = Fit {
@@ -477,6 +479,8 @@ fn an_empty_body_measures_the_passage() {
             h: 8.0,
         }],
         text_right: 40.0,
+        order: None,
+        unresolved: false,
         replies: Vec::new(),
     }];
     let cards = cards_from(
@@ -511,6 +515,8 @@ fn a_note_without_quads_draws_nothing() {
         author: "读者".into(),
         quads: Vec::new(),
         text_right: 10.0,
+        order: None,
+        unresolved: false,
         replies: Vec::new(),
     }];
     let fit = Fit {

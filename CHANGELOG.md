@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1-beta.1] - 2026-12-18
+
+### Added
+
+- **Deep-reading annotations & transactional undo** (#206, #217): Reading-order note listing with unresolved-anchor fallback (preserving stored passage, body, and replies without silent deletion) and atomic reading-mode `Cmd+Z` undo.
+- **Lossless annotated PDF & Markdown export** (#212, #217): Incremental PDF export preserving original bytes as an exact prefix (UTF-16BE `/Contents` with `@alan` replies, 1.5 pt bottom highlight bars for underlines, `/Rotate` and non-zero `MediaBox`/`CropBox` support) and structured reading-order Markdown export via native `NSSavePanel`.
+- **PDF deep-reading interactions** (#210, #214, #217): Internal link 250 ms hover preview popover and bounded jump-back stack (`"上一处"` pill), `⌥`-drag normalized figure/formula/table region annotations with cropped thumbnails, and `Cmd+V` clipboard image paste into a SHA-256 deduplicated, magic-byte-validated asset store with reference-counted GC.
+- **Offline PDF layout analysis & library structure** (#208, #209, #217, #218): Pure-Rust multi-column reading-order post-processor with formula-number merge and per-page fault isolation, pinned `PP-DocLayoutV3-FP16` SHA-256 model cache with feature-gated `ort` (CoreML/CPU) backend, unified preorder navigation tree (outline + layout titles + bookmarks with SQLite rename/reparent overrides), soft-delete trash with content-hash recovery, and quiet single-line cover-bottom progress respecting `Reduce Motion`.
+- **Alan grounding & streaming reliability** (#211, #219): Read-only `/mnt/slowpage` book text blocks and consent-scoped search populated from real EPUB/PDF sources, `ReadSourceLedger` live streaming citation verification suppressing unverified IDs, and 4-channel streaming (`activity`, `draft`, `reasoning`, `delta`) with `alan_turn_commits` idempotent recovery.
+- **OpenSpec & workspace hygiene** (#204, #205, #213, #215, #216): Zero-baseline Rust source-size ratchet, `spikes/` to `crates/` workspace layout migration, `AgentPresenceOverlay` (`nsh-ui-sdk` v0.16.0), zero-steal native panel guards, and `openspec/changes/deep-reading-annotations/` specification.
+
+## [0.1.0]
+
 ### Added
 
 - macOS spike shell (`spike-shell`) on NSH 0.4.0: PDF via pdfium-render, EPUB via WKWebView, Knuth–Plass justification with on-disk line-break cache, trim presets, window chrome prototypes.

@@ -166,6 +166,105 @@ pub(crate) fn bind_reading_undo(
     });
 }
 
+/// Convert stored SQLite notes (already sorted in reading order by
+/// `Notes::list_book`) into headless `spike_pdf::export::ExportNote` values.
+#[allow(dead_code)]
+pub(crate) fn export_notes_from_stored(notes: &[StoredNote]) -> Vec<spike_pdf::export::ExportNote> {
+    notes
+        .iter()
+        .map(|note| spike_pdf::export::ExportNote {
+            page: note.page,
+            spine: note.spine.clone(),
+            passage: note.passage.clone(),
+            body: note.body.clone(),
+            author: note.author.clone(),
+            quads: note
+                .quads
+                .iter()
+                .filter_map(|q| spike_pdf::quad_from_stored(q.x, q.y, q.w, q.h))
+                .collect(),
+            unresolved: note.unresolved,
+            replies: note.replies.clone(),
+            style: spike_pdf::export::AnnotationStyle::Highlight,
+            color: spike_pdf::export::RgbColor::AMBER,
+        })
+        .collect()
+}
+
+/// Export all notes for `book_path` from `db_path` (in reading order, including
+/// `unresolved` notes) to a Markdown file at `dest` via atomic temp-file rename.
+#[allow(dead_code)]
+pub(crate) fn export_book_markdown(
+    book_path: &str,
+    title: &str,
+    author: Option<&str>,
+    db_path: &std::path::Path,
+    dest: &std::path::Path,
+) -> Result<usize, String> {
+    if book_path.is_empty() {
+        return Err("export needs a book path".into());
+    }
+    let stored = Notes::open(db_path)?.list_book(book_path)?;
+    let count = stored.len();
+    let export_notes = export_notes_from_stored(&stored);
+    let markdown = spike_pdf::export::export_markdown(title, author, &export_notes);
+    write_atomic(dest, markdown.as_bytes())?;
+    Ok(count)
+}
+
+/// Incrementally export an annotated copy of the PDF at `book_path` to `dest`,
+/// keeping the original file strictly read-only and preserving its bytes as
+/// the exact file prefix.
+#[allow(dead_code)]
+pub(crate) fn export_annotated_pdf(
+    book_path: &str,
+    db_path: &std::path::Path,
+    dest: &std::path::Path,
+) -> Result<spike_pdf::export::ExportSummary, String> {
+    if book_path.is_empty() {
+        return Err("export needs a PDF path".into());
+    }
+    let src = std::path::Path::new(book_path);
+    if same_path(src, dest) {
+        return Err("annotated PDF export must write to a separate copy, not the original".into());
+    }
+    let original = std::fs::read(src).map_err(|err| format!("read source PDF: {err}"))?;
+    let stored = Notes::open(db_path)?.list_book(book_path)?;
+    let export_notes = export_notes_from_stored(&stored);
+    let exported = spike_pdf::export::export_annotated_pdf(&original, &export_notes)?;
+    write_atomic(dest, &exported.bytes)?;
+    Ok(exported.summary)
+}
+
+#[allow(dead_code)]
+fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
+    if a == b {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb,
+        _ => false,
+    }
+}
+
+#[allow(dead_code)]
+fn write_atomic(dest: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent).map_err(|err| format!("create export dir: {err}"))?;
+    }
+    let file_name = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("export");
+    let tmp = dest.with_file_name(format!(".{file_name}.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|err| format!("write export temp file: {err}"))?;
+    if let Err(err) = std::fs::rename(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("rename export file: {err}"));
+    }
+    Ok(())
+}
+
 pub(super) fn list(
     library: &LibraryIn,
     query: &str,

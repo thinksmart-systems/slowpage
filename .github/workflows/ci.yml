@@ -143,7 +143,7 @@ jobs:
             .
             crates/superreader-typeset
       - if: needs.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: nextest
       - if: needs.changes.outputs.rust == 'true'
@@ -295,7 +295,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
       - if: needs.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-deny
       - if: needs.changes.outputs.rust == 'true'
@@ -367,7 +367,7 @@ jobs:
             .
             crates/superreader-typeset
             fuzz
-      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
           tool: cargo-machete,just,ast-grep
       - name: Check AST structural lints (ast-grep)

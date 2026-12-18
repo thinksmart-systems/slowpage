@@ -9,17 +9,23 @@ use spike_report::{PdfEngine, PixelScale, Quad};
 mod cover;
 mod geometry;
 pub mod layout_model;
+pub mod links;
 mod paint;
 mod render;
 
 pub use cover::first_page_png;
 pub use geometry::*;
+pub use links::{
+    crop_rgba, hit_page_link_index, link_back_for_book, pdf_link_jump, target_preview_crop,
+    JumpBackStack, JumpOrigin, LinkHoverCandidate, LinkHoverState, LinkTarget, PreviewCrop,
+    HOVER_PREVIEW_DELAY_MS, MAX_JUMP_BACK_DEPTH,
+};
 pub use paint::*;
 pub use render::{sample, select_drag};
 
 use render::{
-    pdfium_outline, pdfium_page_links, raster_hayro, raster_pdfium, read_pdfium, text_hayro,
-    text_pdfium,
+    pdfium_outline, pdfium_page_link_targets, pdfium_page_links, raster_hayro, raster_pdfium,
+    read_pdfium, text_hayro, text_pdfium,
 };
 
 #[derive(Clone)]
@@ -168,6 +174,33 @@ impl Document {
             Document::Pdfium(doc) => pdfium_page_links(doc, index),
             Document::Hayro(_) => Vec::new(),
         }
+    }
+
+    /// Link rectangles paired with detailed internal destinations (page + coordinates).
+    pub fn page_link_targets(&self, index: usize) -> Vec<(PageLink, Option<LinkTarget>)> {
+        match self {
+            Document::Pdfium(doc) => pdfium_page_link_targets(doc, index),
+            Document::Hayro(_) => Vec::new(),
+        }
+    }
+
+    /// Render a cropped hover-preview RGBA snippet around an internal link target.
+    pub fn render_link_preview(
+        &self,
+        target: LinkTarget,
+        scale: PixelScale,
+        max_w: u32,
+        max_h: u32,
+    ) -> Result<Rgba, String> {
+        if target.page == 0 || target.page as usize > self.page_count() {
+            return Err("preview target page out of range".to_string());
+        }
+        let index = target.page as usize - 1;
+        let (pw, ph) = self.page_size_pt(index);
+        let page = self.raster(index, scale)?;
+        let crop = target_preview_crop(target, pw, ph, page.width, page.height, max_w, max_h)
+            .ok_or_else(|| "invalid preview crop geometry".to_string())?;
+        crop_rgba(&page, crop).ok_or_else(|| "preview crop out of bounds".to_string())
     }
 
     /// The document outline, depth-first. `page` is 1-based. Zero means the

@@ -231,46 +231,13 @@ pub fn hit_fitted_page(
     Some((page, hit))
 }
 
-/// A cross-page GoTo. The same page, a page this file does not contain,
-/// and a page of 0 stay. The first move records `here`. A later move keeps it.
-pub fn pdf_link_jump(
-    here: u32,
-    dest: u32,
-    pages: u32,
-    back: Option<u32>,
-) -> Option<(u32, Option<u32>)> {
-    if dest == 0 || pages == 0 || dest > pages || dest == here {
-        return None;
-    }
-    let back = if back.is_none() { Some(here) } else { back };
-    Some((dest, back))
-}
-
-/// Opening a book drops the return page. The same open book keeps it.
-pub fn link_back_for_book(back: Option<u32>, same_book: bool) -> Option<u32> {
-    if same_book {
-        back
-    } else {
-        None
-    }
-}
-
 /// The last rectangle that contains the point wins. Edges are inside.
 pub fn hit_page_link(links: &[PageLink], x: f32, y: f32) -> Option<LinkHit> {
-    let mut found = None;
-    for link in links {
-        let left = link.left.min(link.right);
-        let right = link.left.max(link.right);
-        let bottom = link.bottom.min(link.top);
-        let top = link.bottom.max(link.top);
-        if x >= left && x <= right && y >= bottom && y <= top {
-            found = Some(match link.page {
-                Some(page) => LinkHit::Page(page),
-                None => LinkHit::Held,
-            });
-        }
-    }
-    found
+    let index = crate::links::hit_page_link_index(links, x, y)?;
+    Some(match links[index].page {
+        Some(page) => LinkHit::Page(page),
+        None => LinkHit::Held,
+    })
 }
 
 pub fn select_points(

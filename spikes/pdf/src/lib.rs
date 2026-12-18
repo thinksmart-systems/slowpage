@@ -8,6 +8,7 @@ use spike_report::{PdfEngine, PixelScale, Quad};
 
 mod cover;
 mod geometry;
+pub mod layout_model;
 mod paint;
 mod render;
 

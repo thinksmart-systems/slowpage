@@ -13,7 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use alan_app_sdk::{AlanRuntime, AlanRuntimeConfig, AppEvent, MountAccess};
 use serde_json::Value;
-use spike_library::slowpage_fs::{BookEntry, CurrentPage, SlowpageFs};
+use spike_library::slowpage_fs::{
+    parse_reply_citations, BookEntry, CurrentPage, ReadSourceLedger, SlowpageFs, VerifiedCitation,
+};
 
 use super::ap_bridge::SlowpageApFileServer;
 
@@ -39,6 +41,16 @@ pub(crate) struct MarginAskResult {
     /// Actual Alan rollout identifier when reported by the persisted rollout;
     /// `None` if unavailable rather than a synthesized boot-derived tag.
     pub alan_rollout_id: Option<String>,
+    /// Verified citations actually read through `/mnt/slowpage` during this turn.
+    pub verified_citations: Vec<VerifiedCitation>,
+}
+
+/// Completed shelf discussion reply paired with its rollout-scoped citation ledger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GroundedAskResult {
+    pub reply_body: String,
+    pub ledger: ReadSourceLedger,
+    pub verified_citations: Vec<VerifiedCitation>,
 }
 
 /// Resolves the bundled fallback `Contents/Resources/bin/alan` binary relative
@@ -203,6 +215,16 @@ impl Drop for TempDefinitionDir {
 /// Executes one ephemeral `alan host serve` turn via `alan-app-sdk` with
 /// `/mnt/slowpage` mounted read-only (used by shelf `recommend` and `discuss`).
 pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<String, ()> {
+    ask_grounded(system, text, schema).map(|res| res.reply_body)
+}
+
+/// Executes one ephemeral read-only `alan host serve` turn and returns the reply
+/// together with the rollout's [`ReadSourceLedger`] and verified citations.
+pub(super) fn ask_grounded(
+    system: &str,
+    text: String,
+    schema: Option<Value>,
+) -> Result<GroundedAskResult, ()> {
     let support = crate::settings::support_dir();
     let def_dir = TempDefinitionDir::create(system)?;
     let fs_handle = SlowpageFs::open(&support.join("annotations.sqlite")).map_err(|_| ())?;
@@ -215,13 +237,14 @@ pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<S
         .build()
         .map_err(|_| ())?;
 
+    let server_for_runtime = Arc::clone(&server);
     let result = runtime.block_on(async move {
         let instance = tokio::time::timeout(
             Duration::from_secs(15),
             AlanRuntime::spawn_with_server(
                 config,
                 SLOWPAGE_MOUNT_PATH,
-                server,
+                server_for_runtime,
                 MountAccess::ReadOnly,
             ),
         )
@@ -249,7 +272,14 @@ pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<S
     });
 
     runtime.shutdown_timeout(Duration::from_secs(2));
-    result
+    let reply_body = result?;
+    let ledger = server.snapshot_ledger();
+    let (_, verified_citations) = parse_reply_citations(&reply_body, &ledger);
+    Ok(GroundedAskResult {
+        reply_body,
+        ledger,
+        verified_citations,
+    })
 }
 
 /// Executes a passage-anchored `@alan` annotation margin turn over `alan-app-sdk`:
@@ -336,9 +366,13 @@ pub(crate) fn ask_margin_note(
         None,
     )?;
 
+    let ledger = server.snapshot_ledger();
+    let (_, verified_citations) = parse_reply_citations(&reply_body, &ledger);
+
     Ok(MarginAskResult {
         reply_body,
         alan_rollout_id,
+        verified_citations,
     })
 }
 

@@ -4,7 +4,7 @@ mod ap_bridge;
 mod runtime;
 use crate::form::CoverCard;
 #[allow(unused_imports)]
-pub(crate) use runtime::{ask_margin_note, MarginAskRequest, MarginAskResult};
+pub(crate) use runtime::{ask_margin_note, GroundedAskResult, MarginAskRequest, MarginAskResult};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -274,8 +274,17 @@ fn recommend_with(
     decode(&answer, books, &facts, &candidates)
 }
 
+#[allow(dead_code)]
 pub(crate) fn discuss(payload: String) -> Result<String, ()> {
-    runtime::ask("你是 Slowpage 中的阅读伙伴 Alan，尽量简洁，默认不剧透。书名和历史对话仅作参考。不会直接看到整本书，不得虚构引文或页码。回答最后一条用户消息。",payload,None)
+    discuss_grounded(payload).map(|res| res.reply_body)
+}
+
+pub(crate) fn discuss_grounded(payload: String) -> Result<GroundedAskResult, ()> {
+    runtime::ask_grounded(
+        "你是 Slowpage 中的阅读伙伴 Alan，尽量简洁，默认不剧透。书名和历史对话仅作参考。仅引用你通过 /mnt/slowpage 实际读取到的正文块，不得虚构引文或页码。回答最后一条用户消息。",
+        payload,
+        None,
+    )
 }
 #[cfg(test)]
 mod tests {

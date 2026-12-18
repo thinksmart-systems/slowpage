@@ -20,6 +20,7 @@ png = "0.18"
 rusqlite = { version = "0.43", features = ["bundled", "functions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11.1"
 spike-epub = { path = "../epub" }
 unidecode = "0.3"
 uuid = { version = "1.29.3", features = ["v4"] }

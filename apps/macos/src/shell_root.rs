@@ -166,6 +166,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
         });
     }
     form::notebook::bind_reading_undo(shell_form, margin_live, margin_fault);
+    form::bind_image_paste(margin_note);
     let leave_keys = page_keys;
     // Older than the leave binding, so it wins only while a field is focused.
     // It passes the key on. A new-note field still receives Escape.

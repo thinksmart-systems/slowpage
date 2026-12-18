@@ -337,6 +337,16 @@ impl CoverProgressState {
         self.elapsed_ms = 0.0;
     }
 
+    /// The frame for the current elapsed time, without advancing the clock.
+    pub(crate) fn peek(&self, reduce_motion: bool) -> Option<CoverProgressFrame> {
+        self.clone().advance_peek(reduce_motion)
+    }
+
+    fn advance_peek(mut self, reduce_motion: bool) -> Option<CoverProgressFrame> {
+        self.stage?;
+        Some(self.advance(0.0, reduce_motion))
+    }
+
     /// Advances the state by `dt_ms` using the live macOS `Reduce Motion` preference.
     pub(crate) fn advance_live(&mut self, dt_ms: f32) -> CoverProgressFrame {
         self.advance(dt_ms, crate::material::reduce_motion())
@@ -402,6 +412,72 @@ impl CoverProgressState {
                 pulse_alpha: 0.0,
             },
         }
+    }
+}
+
+/// Cover-bottom progress for every book being prepared, keyed by `open_path`.
+/// Producers call [`CoverProgressBoard::set_stage`]; covers read [`CoverProgressBoard::frame`].
+#[derive(Clone, Copy)]
+pub(crate) struct CoverProgressBoard {
+    states: Signal<Vec<(String, CoverProgressState)>>,
+    running: Signal<bool>,
+}
+
+pub(in crate::form) fn install_cover_progress() {
+    provide_context(CoverProgressBoard {
+        states: signal(Vec::new()),
+        running: signal(false),
+    });
+}
+
+impl CoverProgressBoard {
+    pub(crate) fn set_stage(self, book: &str, stage: CoverProgressStage) {
+        self.states
+            .update(|all| match all.iter_mut().find(|(path, _)| path == book) {
+                Some((_, state)) => state.set_stage(stage),
+                None => {
+                    let mut state = CoverProgressState::new();
+                    state.set_stage(stage);
+                    all.push((book.to_string(), state));
+                }
+            });
+        self.start_clock();
+    }
+
+    /// Current frame for one cover; hidden when nothing is running for it.
+    pub(in crate::form) fn frame(self, book: &str) -> Option<CoverProgressFrame> {
+        self.states.with(|all| {
+            let (_, state) = all.iter().find(|(path, _)| path == book)?;
+            state
+                .peek(crate::material::reduce_motion())
+                .filter(|f| f.visible)
+        })
+    }
+
+    // One ~20 fps clock, alive only while some cover has a stage.
+    fn start_clock(self) {
+        if self.running.get_untracked() {
+            return;
+        }
+        self.running.set(true);
+        spawn(async move {
+            const STEP_MS: u64 = 50;
+            loop {
+                timer(std::time::Duration::from_millis(STEP_MS)).await;
+                let mut busy = false;
+                self.states.update(|all| {
+                    for (_, state) in all.iter_mut() {
+                        state.advance_live(STEP_MS as f32);
+                    }
+                    all.retain(|(_, state)| state.stage().is_some());
+                    busy = !all.is_empty();
+                });
+                if !busy {
+                    self.running.set(false);
+                    return;
+                }
+            }
+        });
     }
 }
 

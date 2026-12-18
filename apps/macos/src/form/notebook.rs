@@ -168,7 +168,6 @@ pub(crate) fn bind_reading_undo(
 
 /// Convert stored SQLite notes (already sorted in reading order by
 /// `Notes::list_book`) into headless `spike_pdf::export::ExportNote` values.
-#[allow(dead_code)]
 pub(crate) fn export_notes_from_stored(notes: &[StoredNote]) -> Vec<spike_pdf::export::ExportNote> {
     notes
         .iter()
@@ -193,7 +192,6 @@ pub(crate) fn export_notes_from_stored(notes: &[StoredNote]) -> Vec<spike_pdf::e
 
 /// Export all notes for `book_path` from `db_path` (in reading order, including
 /// `unresolved` notes) to a Markdown file at `dest` via atomic temp-file rename.
-#[allow(dead_code)]
 pub(crate) fn export_book_markdown(
     book_path: &str,
     title: &str,
@@ -215,7 +213,6 @@ pub(crate) fn export_book_markdown(
 /// Incrementally export an annotated copy of the PDF at `book_path` to `dest`,
 /// keeping the original file strictly read-only and preserving its bytes as
 /// the exact file prefix.
-#[allow(dead_code)]
 pub(crate) fn export_annotated_pdf(
     book_path: &str,
     db_path: &std::path::Path,
@@ -236,7 +233,6 @@ pub(crate) fn export_annotated_pdf(
     Ok(exported.summary)
 }
 
-#[allow(dead_code)]
 fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
     if a == b {
         return true;
@@ -247,7 +243,6 @@ fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
     }
 }
 
-#[allow(dead_code)]
 fn write_atomic(dest: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent).map_err(|err| format!("create export dir: {err}"))?;
@@ -263,6 +258,80 @@ fn write_atomic(dest: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
         return Err(format!("rename export file: {err}"));
     }
     Ok(())
+}
+
+/// One quiet export row, shown only when every visible note belongs to one book
+/// (a search narrowed to a title), so the action never has to guess a book.
+fn export_header(
+    entries: &[(&CoverCard, Reference)],
+    status: Signal<String>,
+) -> Option<AnyElement> {
+    let (first, _) = entries.first()?;
+    let path = first.open_path.clone()?;
+    if entries
+        .iter()
+        .any(|(b, _)| b.open_path.as_deref() != Some(path.as_str()))
+    {
+        return None;
+    }
+    let (title, author, pdf) = (first.title.clone(), first.author.clone(), first.pdf);
+    let db = crate::settings::support_dir().join("annotations.sqlite");
+    let run =
+        move |name: String, job: Box<dyn FnOnce(&std::path::Path) -> Result<String, String>>| {
+            let Some(dest) = save_panel::choose_save_path(&name) else {
+                return;
+            };
+            status.set(match job(&dest) {
+                Ok(done) => done,
+                Err(err) => format!("导出失败：{err}"),
+            });
+        };
+    let mut row = view()
+        .w_full()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.0));
+    {
+        let (path, title, author, db, run) = (
+            path.clone(),
+            title.clone(),
+            author.clone(),
+            db.clone(),
+            run.clone(),
+        );
+        let name = format!("{}-笔记.md", save_panel::safe_stem(&title));
+        row = row.child(home::button("导出 Markdown", false, move || {
+            let (path, title, author, db) =
+                (path.clone(), title.clone(), author.clone(), db.clone());
+            run(
+                name.clone(),
+                Box::new(move |dest| {
+                    let author = (!author.is_empty()).then_some(author.as_str());
+                    export_book_markdown(&path, &title, author, &db, dest)
+                        .map(|n| format!("已导出 {n} 条笔记"))
+                }),
+            );
+        }));
+    }
+    if pdf {
+        let name = format!("{}-批注.pdf", save_panel::safe_stem(&title));
+        row = row.child(home::button("导出带批注 PDF", false, move || {
+            let (path, db) = (path.clone(), db.clone());
+            run(
+                name.clone(),
+                Box::new(move |dest| {
+                    export_annotated_pdf(&path, &db, dest).map(|_| "已导出带批注的 PDF 副本".into())
+                }),
+            );
+        }));
+    }
+    row = row.child(
+        text(move || status.get())
+            .text_color(icon_ink())
+            .text_size(px(13.0)),
+    );
+    Some(row.into_element())
 }
 
 pub(super) fn list(
@@ -290,6 +359,10 @@ pub(super) fn list(
         }
         let more = entries.len() > limit;
         let mut list = view().w_full().flex().flex_col().gap(px(12.0)).py(px(20.0));
+        let export_status = signal(String::new());
+        if let Some(header) = export_header(&entries[..entries.len().min(limit)], export_status) {
+            list = list.child(header);
+        }
         for (book, item) in entries.into_iter().take(limit) {
             let open = on_open.clone();
             let mut caption = if book.pdf {

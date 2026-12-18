@@ -7,7 +7,9 @@ mod frame_budget;
 mod input;
 mod open;
 mod pdf;
+mod pdf_link_overlay;
 mod pdf_position;
+mod pdf_region;
 mod pdf_view;
 mod reading_layout;
 mod selection;
@@ -131,6 +133,7 @@ struct State {
     contents: Option<Vec<spike_epub::Section>>,
     book_gen: u64,
     drag_gen: u64,
+    region_drag: bool,
     pdf_motion: Option<PdfMotion>,
     pdf_drag: f64,
     pdf_glide: Option<PdfGlide>,
@@ -291,6 +294,7 @@ impl Stage {
             contents: None,
             book_gen: 1,
             drag_gen: 0,
+            region_drag: false,
             pdf_motion: None,
             pdf_drag: 0.0,
             pdf_glide: None,
@@ -367,6 +371,7 @@ impl Stage {
         }));
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {
             preview_scheduled: Default::default(),
+            tracking: Default::default(),
             state: state.clone(),
         });
         let view: Retained<StageView> = unsafe {

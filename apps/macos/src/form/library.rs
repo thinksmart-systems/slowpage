@@ -1,7 +1,7 @@
 //! Library controls, search feedback and cover rendering.
 use super::*;
 use crate::tokens as t;
-mod feedback;
+pub(in crate::form) mod feedback;
 pub(super) use feedback::{import_feedback, progress_overlay};
 
 pub(crate) const SEARCH_PLACEHOLDER: &str = "搜索书名、作者";

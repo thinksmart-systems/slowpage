@@ -48,6 +48,7 @@ mod find;
 pub(crate) mod floating;
 pub(crate) mod gallery;
 pub(crate) mod home;
+mod image_paste;
 mod layout_dump;
 mod library;
 mod margin_cards;
@@ -58,6 +59,7 @@ pub(crate) mod next;
 pub(crate) mod notebook;
 pub(crate) mod quiet;
 mod reading_view;
+mod save_panel;
 mod shelf_state;
 pub(crate) mod talk;
 
@@ -85,6 +87,7 @@ use library::{
     plate_type_size, search_field,
 };
 
+pub(crate) use image_paste::bind_image_paste;
 pub(crate) use margin_cards::{
     absorb_margin, commit_ink, margin_column_open, press_margin_toggle, settle_margin,
 };

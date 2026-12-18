@@ -16,6 +16,7 @@ pub(super) struct ReaderFit {
     hit: Option<(f64, f64)>,
     back_stack: spike_pdf::JumpBackStack,
     link_hover: spike_pdf::LinkHoverState,
+    pub(super) overlay: super::pdf_link_overlay::Overlay,
 }
 
 impl ReaderFit {
@@ -55,7 +56,6 @@ impl ReaderFit {
     pub(super) fn sync_back_stack(&mut self, current_page: u32, visible_pages: &[u32]) -> bool {
         crate::visit::pdf_sync_back_stack(&mut self.back_stack, current_page, visible_pages)
     }
-    #[allow(dead_code)]
     pub(super) fn back_origin(&self) -> Option<spike_pdf::JumpOrigin> {
         self.back_stack.peek()
     }
@@ -289,7 +289,6 @@ impl State {
         pdf.fit.record_link_jump(from_page, dest_page, &visible)
     }
 
-    #[allow(dead_code)]
     pub(super) fn pdf_jump_back_page(&self) -> Option<u32> {
         self.pdf
             .as_ref()
@@ -297,7 +296,6 @@ impl State {
             .map(|place| place.page)
     }
 
-    #[allow(dead_code)]
     pub(super) fn return_pdf_jump_origin(&mut self) -> bool {
         let here = self.current_page() as u32 + 1;
         let step = {
@@ -312,7 +310,6 @@ impl State {
         }
     }
 
-    #[allow(dead_code)]
     pub(super) fn hover_pdf_link(
         &mut self,
         x: f64,
@@ -327,7 +324,6 @@ impl State {
         pdf.fit.update_link_hover(candidate, now_ms, &visible)
     }
 
-    #[allow(dead_code)]
     fn pdf_link_hover_candidate(
         &self,
         x: f64,

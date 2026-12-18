@@ -3,6 +3,7 @@ mod commands;
 mod contents;
 mod excerpt;
 mod find;
+mod frame_budget;
 mod input;
 mod open;
 mod pdf;
@@ -206,6 +207,7 @@ struct State {
     excerpt_key: String,
     excerpt_text: String,
     pdf_marks: spike_pdf::PageMarkCache,
+    frame_budget: frame_budget::FrameBudgetRecorder,
 }
 
 #[derive(Clone, PartialEq)]
@@ -361,6 +363,7 @@ impl Stage {
             excerpt_key: String::new(),
             excerpt_text: String::new(),
             pdf_marks: spike_pdf::PageMarkCache::new(),
+            frame_budget: frame_budget::FrameBudgetRecorder::default(),
         }));
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {
             preview_scheduled: Default::default(),

@@ -5,7 +5,7 @@ apps/macos/src/ease.rs 2096
 apps/macos/src/lib.rs 1940
 apps/macos/src/reading.rs 4407
 apps/macos/src/web.rs 1790
-crates/superreader-typeset/src/compose.rs 2023
+crates/superreader-typeset/src/compose.rs 2019
 spikes/library/src/column.rs 2245
 spikes/library/src/margin.rs 3623
 spikes/library/src/tests.rs 1486

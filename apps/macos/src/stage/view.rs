@@ -468,6 +468,21 @@ impl State {
     }
 
     pub(super) fn draw(&mut self, view: &StageView) {
+        let started = frame_budget::FrameBudgetRecorder::start_frame();
+        self.draw_inner(view);
+        let surface = match self.mode {
+            Mode::Empty => "empty",
+            Mode::Typeset => "typeset",
+            Mode::WebKit => "webkit",
+            Mode::Pdfium => "pdfium",
+            Mode::Hayro => "hayro",
+            Mode::Blitz => "blitz",
+            Mode::Text => "text",
+        };
+        self.frame_budget.finish_frame(started, surface);
+    }
+
+    fn draw_inner(&mut self, view: &StageView) {
         self.sync_ease(view);
         self.poll_web();
         self.bind_swipe();

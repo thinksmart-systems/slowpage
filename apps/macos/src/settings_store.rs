@@ -296,10 +296,16 @@ impl StoredHistoryRow {
         if self.path.is_empty() {
             return None;
         }
+        let total = self.total.map(NonZeroU32::get);
+        debug_assert!(page >= 1, "StoredHistoryRow page must be 1-based");
+        debug_assert!(
+            total.is_none_or(|t| t >= 1),
+            "StoredHistoryRow total must be 1-based when present"
+        );
         Some(ReadingRecord {
             path: self.path,
             page,
-            total: self.total.map(NonZeroU32::get),
+            total,
             opened_at: self.opened_at,
             offset: self.offset,
             href: self.href,
@@ -313,10 +319,12 @@ impl StoredHistoryRow {
 
 impl StoredListRow {
     pub(crate) fn from_list(row: &StoredList) -> Self {
+        let color = format!("#{:06X}", row.color & 0x00FF_FFFF);
+        debug_assert_eq!(color.len(), 7, "StoredListRow hex color must be #RRGGBB");
         Self {
             label: row.label.clone(),
             count: row.count,
-            color: format!("#{:06X}", row.color & 0x00FF_FFFF),
+            color,
             extra: serde_json::Map::new(),
         }
     }
@@ -453,6 +461,10 @@ pub(crate) fn write_settings(path: &Path, settings: &SettingsFile) -> Result<(),
         }
     }
     let body = serde_json::to_string(settings).map_err(|err| err.to_string())?;
+    debug_assert!(
+        body.starts_with('{') && body.ends_with('}'),
+        "serialized SettingsFile must be a JSON object"
+    );
     let tmp_path = temp_sibling_path(path);
 
     let write_res = (|| -> std::io::Result<()> {
@@ -477,6 +489,10 @@ pub(crate) fn write_settings(path: &Path, settings: &SettingsFile) -> Result<(),
         tracing::warn!(path = %path.display(), error = %err, "atomic settings rename failed");
         return Err(err.to_string());
     }
+    debug_assert!(
+        !tmp_path.exists(),
+        "temp sibling file must not remain after atomic rename"
+    );
 
     if let Ok(mut guard) = settings_cache().lock() {
         *guard = Some(SettingsCache {

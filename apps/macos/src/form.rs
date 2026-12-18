@@ -87,7 +87,7 @@ use library::{
     plate_type_size, search_field,
 };
 
-use image_paste::bind_image_paste;
+pub(crate) use image_paste::bind_image_paste;
 pub(crate) use margin_cards::{
     absorb_margin, commit_ink, margin_column_open, press_margin_toggle, settle_margin,
 };

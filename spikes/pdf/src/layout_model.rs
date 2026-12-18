@@ -17,11 +17,18 @@ pub const MAX_CONCURRENT_DOCS: usize = 2;
 /// Environment variable that overrides the local ONNX model cache path for offline runs.
 pub const LAYOUT_MODEL_PATH_ENV: &str = "SLOWPAGE_LAYOUT_MODEL_PATH";
 
-/// Pinned manifest for `PP-DocLayoutV3-FP16` (~67 MB FP16 ONNX layout detector).
+/// SHA-256 digest of an empty byte slice; rejected by [`ModelManifest::verify_file`].
+const EMPTY_PAYLOAD_SHA256: &str =
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+/// Manifest for `PP-DocLayoutV3-FP16` (~67 MB FP16 ONNX layout detector).
+///
+/// The digest remains explicitly unpinned (fail-closed) until the release artifact is published
+/// and its 64-character SHA-256 is recorded here.
 pub const PP_DOCLAYOUT_V3_FP16: ModelManifest = ModelManifest {
     id: "PP-DocLayoutV3-FP16",
     filename: "pp_doclayout_v3_fp16.onnx",
-    sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    sha256: "UNPINNED_PP_DOCLAYOUT_V3_FP16_RELEASE_SHA256",
     approx_bytes: 67 * 1024 * 1024,
 };
 
@@ -47,6 +54,8 @@ impl ModelManifest {
     }
 
     /// Reads the model file at `path` and verifies its SHA-256 digest against [`Self::sha256`].
+    ///
+    /// Rejects missing files, 0-byte/truncated files, and unpinned or empty-payload digests.
     pub fn verify_file(&self, path: &Path) -> Result<(), LayoutError> {
         if !path.is_file() {
             return Err(LayoutError::MissingModel {
@@ -55,6 +64,20 @@ impl ModelManifest {
             });
         }
         let bytes = std::fs::read(path).map_err(|err| LayoutError::Io(err.to_string()))?;
+        if bytes.is_empty() {
+            return Err(LayoutError::EmptyModelFile {
+                model_id: self.id.to_string(),
+                path: path.to_path_buf(),
+            });
+        }
+        if self.sha256.len() != 64
+            || !self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            || self.sha256.eq_ignore_ascii_case(EMPTY_PAYLOAD_SHA256)
+        {
+            return Err(LayoutError::UnpinnedDigest {
+                model_id: self.id.to_string(),
+            });
+        }
         let actual = sha256_hex(&bytes);
         if !actual.eq_ignore_ascii_case(self.sha256) {
             return Err(LayoutError::DigestMismatch {
@@ -74,6 +97,13 @@ pub enum LayoutError {
         model_id: String,
         path: PathBuf,
     },
+    EmptyModelFile {
+        model_id: String,
+        path: PathBuf,
+    },
+    UnpinnedDigest {
+        model_id: String,
+    },
     DigestMismatch {
         model_id: String,
         expected: String,
@@ -88,6 +118,19 @@ impl fmt::Display for LayoutError {
         match self {
             Self::MissingModel { model_id, path } => {
                 write!(f, "layout model {model_id} not found at {}", path.display())
+            }
+            Self::EmptyModelFile { model_id, path } => {
+                write!(
+                    f,
+                    "layout model {model_id} at {} is empty (0 bytes)",
+                    path.display()
+                )
+            }
+            Self::UnpinnedDigest { model_id } => {
+                write!(
+                    f,
+                    "layout model {model_id} has an unpinned or invalid SHA-256 digest"
+                )
             }
             Self::DigestMismatch {
                 model_id,

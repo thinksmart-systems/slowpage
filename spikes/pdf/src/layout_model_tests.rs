@@ -253,19 +253,45 @@ fn manifest_sha256_verification_and_path_resolution() {
     let resolved_override = PP_DOCLAYOUT_V3_FP16.resolve_path(&dir, Some(&custom));
     assert_eq!(resolved_override, custom);
 
+    // Missing file fails cleanly.
     assert!(matches!(
         PP_DOCLAYOUT_V3_FP16.verify_file(&custom),
         Err(LayoutError::MissingModel { .. })
     ));
 
-    let _ = std::fs::write(&custom, b"tampered-bytes");
+    // Empty 0-byte/truncated file is always rejected.
+    let _ = std::fs::write(&custom, b"");
     assert!(matches!(
         PP_DOCLAYOUT_V3_FP16.verify_file(&custom),
-        Err(LayoutError::DigestMismatch { .. })
+        Err(LayoutError::EmptyModelFile { .. })
     ));
 
+    // Unpinned release manifest fails closed on non-empty files.
+    let _ = std::fs::write(&custom, b"non-empty-bytes");
+    assert!(matches!(
+        PP_DOCLAYOUT_V3_FP16.verify_file(&custom),
+        Err(LayoutError::UnpinnedDigest { .. })
+    ));
+
+    // Pinned manifest verifies non-empty fixture weights and rejects tampering or empty files.
+    let fixture_manifest = ModelManifest {
+        id: "test-pinned-model",
+        filename: "fixture.onnx",
+        sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        approx_bytes: 3,
+    };
     let _ = std::fs::write(&custom, b"");
-    assert!(PP_DOCLAYOUT_V3_FP16.verify_file(&custom).is_ok());
+    assert!(matches!(
+        fixture_manifest.verify_file(&custom),
+        Err(LayoutError::EmptyModelFile { .. })
+    ));
+    let _ = std::fs::write(&custom, b"tampered-bytes");
+    assert!(matches!(
+        fixture_manifest.verify_file(&custom),
+        Err(LayoutError::DigestMismatch { .. })
+    ));
+    let _ = std::fs::write(&custom, b"abc");
+    assert!(fixture_manifest.verify_file(&custom).is_ok());
 
     let _ = std::fs::remove_dir_all(&dir);
 }

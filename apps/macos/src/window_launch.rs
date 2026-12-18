@@ -15,7 +15,7 @@ pub(crate) fn should_activate_on_present(
     visible: bool,
     background: bool,
 ) -> bool {
-    nsh_ui_sdk::should_apply_startup_activation(is_initial, visible, background)
+    nsh_ui_sdk::should_activate_window(is_initial, visible, background)
 }
 
 /// Orders `window` on screen without stealing focus when [`background_launch`] is active.

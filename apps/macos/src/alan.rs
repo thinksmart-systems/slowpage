@@ -1,6 +1,9 @@
 //! Recommendations are requested explicitly. No call is made from page turns,
 //! launch, hover or selection. Only opaque book numbers can open local files.
 mod ap_bridge;
+#[cfg(test)]
+mod live_e2e_tests;
+mod pdf_blocks;
 mod runtime;
 mod stream_state;
 use crate::form::CoverCard;

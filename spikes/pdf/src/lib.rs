@@ -7,6 +7,7 @@ use pdfium_render::prelude::*;
 use spike_report::{PdfEngine, PixelScale, Quad};
 
 mod cover;
+pub mod export;
 mod geometry;
 pub mod layout_model;
 mod paint;

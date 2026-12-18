@@ -769,3 +769,129 @@ fn a_second_draft_stays_visible_and_the_card_still_opens() {
     drop(restore);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn notebook_export_helpers_write_annotated_pdf_and_reading_order_markdown() {
+    let dir = std::env::temp_dir().join(format!("slowpage-notebook-export-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+
+    let objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_vec(),
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_vec(),
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>\nendobj\n".to_vec(),
+    ];
+    let mut pdf_bytes = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for obj in objects {
+        offsets.push(pdf_bytes.len());
+        pdf_bytes.extend_from_slice(&obj);
+    }
+    let xref = pdf_bytes.len();
+    let count = offsets.len() + 1;
+    let mut table = format!("xref\n0 {count}\n0000000000 65535 f \n");
+    for offset in offsets {
+        table.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    pdf_bytes.extend_from_slice(table.as_bytes());
+    pdf_bytes.extend_from_slice(
+        format!("trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+
+    let pdf_path = dir.join("source.pdf");
+    std::fs::write(&pdf_path, &pdf_bytes).expect("write source pdf");
+    let book_key = pdf_path.to_string_lossy().into_owned();
+
+    let db_path = dir.join("annotations.sqlite");
+    let store = spike_library::margin::Notes::open(&db_path).expect("open notes");
+    let second_id = store
+        .insert_ordered(
+            &spike_library::margin::NewNote {
+                book: book_key.clone(),
+                page: 1,
+                spine: String::new(),
+                start: 20,
+                end: 30,
+                passage: "Later passage".into(),
+                body: "第二条批注".into(),
+                author: "读者".into(),
+                quads: vec![spike_library::margin::Quad {
+                    x: 20.0,
+                    y: 120.0,
+                    w: 60.0,
+                    h: 14.0,
+                }],
+                text_right: 80.0,
+            },
+            Some(spike_library::margin::NoteOrder {
+                chapter: 0,
+                block: 2,
+            }),
+        )
+        .expect("insert second");
+    let first_id = store
+        .insert_ordered(
+            &spike_library::margin::NewNote {
+                book: book_key.clone(),
+                page: 1,
+                spine: String::new(),
+                start: 5,
+                end: 15,
+                passage: "Earlier passage".into(),
+                body: "第一条批注".into(),
+                author: "读者".into(),
+                quads: vec![spike_library::margin::Quad {
+                    x: 20.0,
+                    y: 40.0,
+                    w: 50.0,
+                    h: 14.0,
+                }],
+                text_right: 70.0,
+            },
+            Some(spike_library::margin::NoteOrder {
+                chapter: 0,
+                block: 1,
+            }),
+        )
+        .expect("insert first");
+    store
+        .reply_in(&book_key, first_id, "@alan 展开解释")
+        .expect("reply");
+    store
+        .set_unresolved(&book_key, second_id, true)
+        .expect("set_unresolved");
+
+    // Refuses overwriting the source PDF in place.
+    assert!(notebook::export_annotated_pdf(&book_key, &db_path, &pdf_path).is_err());
+
+    // Annotated PDF export preserves original bytes as prefix and skips unresolved.
+    let out_pdf = dir.join("annotated.pdf");
+    let summary =
+        notebook::export_annotated_pdf(&book_key, &db_path, &out_pdf).expect("export pdf");
+    assert_eq!(summary.exported_annotations, 1);
+    assert_eq!(summary.skipped_unresolved, 1);
+    let written_pdf = std::fs::read(&out_pdf).expect("read exported pdf");
+    assert!(written_pdf.starts_with(&pdf_bytes));
+    assert_eq!(
+        std::fs::read(&pdf_path).expect("source unchanged"),
+        pdf_bytes
+    );
+
+    // Markdown export preserves reading order (first before second) and unresolved marker.
+    let out_md = dir.join("notes.md");
+    let count =
+        notebook::export_book_markdown(&book_key, "测试书籍", Some("作者甲"), &db_path, &out_md)
+            .expect("export md");
+    assert_eq!(count, 2);
+    let md = std::fs::read_to_string(&out_md).expect("read exported md");
+    let first_at = md.find("第一条批注").expect("first note");
+    let second_at = md.find("第二条批注").expect("second note");
+    assert!(
+        first_at < second_at,
+        "markdown should preserve reading order"
+    );
+    assert!(md.contains("@alan 展开解释"));
+    assert!(md.contains("[定位已失效]"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

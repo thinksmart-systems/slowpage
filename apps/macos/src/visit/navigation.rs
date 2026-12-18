@@ -386,3 +386,23 @@ pub fn spine_index(spine: &[String], href: &str) -> usize {
 pub fn changed_chapter(stored_href: &str, href: &str) -> bool {
     !href.is_empty() && href != stored_href
 }
+
+/// Expose the top PDF jump-back origin as a `ReadingPlace` for UI pills and menus.
+pub fn pdf_back_place(stack: &spike_pdf::JumpBackStack) -> Option<ReadingPlace> {
+    let origin = stack.peek()?;
+    Some(ReadingPlace {
+        href: String::new(),
+        page: origin.page,
+        offset: 0,
+    })
+}
+
+/// Pop the PDF jump-back stack and produce the corresponding `ChapterMove`.
+pub fn pdf_return_step(here_page: u32, stack: &mut spike_pdf::JumpBackStack) -> ChapterMove {
+    while let Some(origin) = stack.pop() {
+        if origin.page >= 1 && origin.page != here_page {
+            return ChapterMove::Page { page: origin.page };
+        }
+    }
+    ChapterMove::Stay
+}

@@ -12,6 +12,7 @@ use hayro::{render, PixmapSettings, RenderCache, RenderSettings};
 use pdfium_render::prelude::*;
 use spike_report::{rss_kb, PdfEngine, PdfSample, PixelScale, Quad};
 
+use crate::links::{self, LinkTarget};
 use crate::{Document, Glyph, HayroDoc, OutlineMark, PageLink, PageText, PdfiumDoc, Rgba};
 
 const PHRASES: &[&str] = &["Few-Shot Learners", "GPT-3"];
@@ -25,6 +26,16 @@ const HAYRO_LINE_SLACK: f32 = 5.0;
 const HAYRO_WORD_EXTRA: f32 = 1.0;
 
 pub(crate) fn pdfium_page_links(doc: &PdfiumDoc, index: usize) -> Vec<PageLink> {
+    pdfium_page_link_targets(doc, index)
+        .into_iter()
+        .map(|(link, _)| link)
+        .collect()
+}
+
+pub(crate) fn pdfium_page_link_targets(
+    doc: &PdfiumDoc,
+    index: usize,
+) -> Vec<(PageLink, Option<LinkTarget>)> {
     let Ok(page) = doc.doc.pages().get(index as i32) else {
         return Vec::new();
     };
@@ -34,13 +45,17 @@ pub(crate) fn pdfium_page_links(doc: &PdfiumDoc, index: usize) -> Vec<PageLink> 
         let Ok(rect) = link.rect() else {
             continue;
         };
-        links.push(PageLink {
-            left: rect.left().value - origin_x,
-            bottom: rect.bottom().value - origin_y,
-            right: rect.right().value - origin_x,
-            top: rect.top().value - origin_y,
-            page: same_document_page(&link, doc.count),
-        });
+        let target = links::extract_pdfium_link_target(&link, doc.count);
+        links.push((
+            PageLink {
+                left: rect.left().value - origin_x,
+                bottom: rect.bottom().value - origin_y,
+                right: rect.right().value - origin_x,
+                top: rect.top().value - origin_y,
+                page: target.map(|t| t.page),
+            },
+            target,
+        ));
     }
     links
 }
@@ -102,18 +117,6 @@ fn bookmark_page(mark: &PdfBookmark<'_>, pages: usize) -> u32 {
         return 0;
     }
     index as u32 + 1
-}
-
-fn same_document_page(link: &PdfLink<'_>, pages: usize) -> Option<u32> {
-    let index = match link.action() {
-        Some(PdfAction::LocalDestination(action)) => action.destination().ok()?.page_index().ok(),
-        Some(_) => return None,
-        None => link.destination().and_then(|dest| dest.page_index().ok()),
-    }?;
-    if index < 0 || index as usize >= pages {
-        return None;
-    }
-    Some(index as u32 + 1)
 }
 
 pub(crate) fn raster_pdfium(

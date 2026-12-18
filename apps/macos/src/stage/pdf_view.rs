@@ -14,6 +14,8 @@ pub(super) struct ReaderFit {
     // An explicit destination overrides the normal backward turn to the last column.
     jump: Option<usize>,
     hit: Option<(f64, f64)>,
+    back_stack: spike_pdf::JumpBackStack,
+    link_hover: spike_pdf::LinkHoverState,
 }
 
 impl ReaderFit {
@@ -33,6 +35,45 @@ impl ReaderFit {
     pub(super) fn jump(&mut self, index: usize) {
         self.jump = Some(index);
         self.hit = None;
+        self.link_hover.clear();
+    }
+    pub(super) fn record_link_jump(
+        &mut self,
+        from_page: u32,
+        dest_page: u32,
+        visible_pages: &[u32],
+    ) -> bool {
+        self.link_hover.clear();
+        crate::visit::pdf_record_link_jump(
+            &mut self.back_stack,
+            from_page,
+            self.view.scroll,
+            dest_page,
+            visible_pages,
+        )
+    }
+    pub(super) fn sync_back_stack(&mut self, current_page: u32, visible_pages: &[u32]) -> bool {
+        crate::visit::pdf_sync_back_stack(&mut self.back_stack, current_page, visible_pages)
+    }
+    #[allow(dead_code)]
+    pub(super) fn back_origin(&self) -> Option<spike_pdf::JumpOrigin> {
+        self.back_stack.peek()
+    }
+    #[allow(dead_code)]
+    pub(super) fn pop_back_origin(&mut self) -> Option<spike_pdf::JumpOrigin> {
+        self.back_stack.pop()
+    }
+    #[allow(dead_code)]
+    pub(super) fn update_link_hover(
+        &mut self,
+        candidate: Option<spike_pdf::LinkHoverCandidate>,
+        now_ms: u64,
+        visible_pages: &[u32],
+    ) -> Option<spike_pdf::LinkTarget> {
+        self.link_hover.update(candidate, now_ms, visible_pages)
+    }
+    pub(super) fn clear_link_hover(&mut self) {
+        self.link_hover.clear();
     }
     fn pose(&self, index: usize, incoming: Option<bool>) -> Pose {
         let bounds = self.bounds.get(&index).copied().unwrap_or_default();
@@ -233,7 +274,88 @@ impl State {
                 right: pdf.fit.view.mode == Fit::Column && if same { forward } else { !forward },
                 ..Default::default()
             };
+            let page = index as u32 + 1;
+            pdf.fit.sync_back_stack(page, &[page]);
+            pdf.fit.clear_link_hover();
         }
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn record_pdf_jump_origin(&mut self, from_page: u32, dest_page: u32) -> bool {
+        let visible = [self.current_page() as u32 + 1];
+        let Some(pdf) = self.pdf.as_mut() else {
+            return false;
+        };
+        pdf.fit.record_link_jump(from_page, dest_page, &visible)
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn pdf_jump_back_page(&self) -> Option<u32> {
+        self.pdf
+            .as_ref()
+            .and_then(|pdf| crate::visit::pdf_back_place(&pdf.fit.back_stack))
+            .map(|place| place.page)
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn return_pdf_jump_origin(&mut self) -> bool {
+        let here = self.current_page() as u32 + 1;
+        let step = {
+            let Some(pdf) = self.pdf.as_mut() else {
+                return false;
+            };
+            crate::visit::pdf_return_step(here, &mut pdf.fit.back_stack)
+        };
+        match step {
+            crate::visit::ChapterMove::Page { page } => self.show_pdf_page(page),
+            _ => false,
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn hover_pdf_link(
+        &mut self,
+        x: f64,
+        y: f64,
+        stage_w: f64,
+        stage_h: f64,
+        now_ms: u64,
+    ) -> Option<spike_pdf::LinkTarget> {
+        let visible = [self.current_page() as u32 + 1];
+        let candidate = self.pdf_link_hover_candidate(x, y, stage_w, stage_h);
+        let pdf = self.pdf.as_mut()?;
+        pdf.fit.update_link_hover(candidate, now_ms, &visible)
+    }
+
+    #[allow(dead_code)]
+    fn pdf_link_hover_candidate(
+        &self,
+        x: f64,
+        y: f64,
+        stage_w: f64,
+        stage_h: f64,
+    ) -> Option<spike_pdf::LinkHoverCandidate> {
+        if !self.fits_card() || !matches!(self.mode, Mode::Pdfium | Mode::Hayro) {
+            return None;
+        }
+        let pdf = self.pdf.as_ref()?;
+        for slot in self.painted_pdf_slots(stage_w, stage_h).into_iter().rev() {
+            if !slot.contains(x, y) {
+                continue;
+            }
+            let (px, py) =
+                spike_pdf::pdf_user_point(x, y, slot.x, slot.y, slot.w, slot.h, slot.pw, slot.ph)?;
+            let entries = pdf.doc.page_link_targets(slot.index);
+            let rects: Vec<spike_pdf::PageLink> = entries.iter().map(|(l, _)| *l).collect();
+            let link_index = spike_pdf::hit_page_link_index(&rects, px, py)?;
+            let target = entries.get(link_index).and_then(|(_, t)| *t)?;
+            return Some(spike_pdf::LinkHoverCandidate {
+                source_page: slot.index as u32 + 1,
+                link_index,
+                target,
+            });
+        }
+        None
     }
 
     pub(super) fn pan_pdf(&mut self, dx: f64, dy: f64) -> bool {
@@ -514,5 +636,33 @@ mod tests {
         assert!(scales[0] < scales[1] && scales[1] < scales[2]);
         assert_eq!(scales[2], scales[3]);
         assert!((scales[1] * f64::from(size.0) - frame.w).abs() < 0.001);
+    }
+
+    #[test]
+    fn reader_fit_back_stack_suppresses_same_page_and_clears_on_scroll_back() {
+        let mut fit = ReaderFit::default();
+        // Same visible page jump is suppressed.
+        assert!(!fit.record_link_jump(2, 2, &[2]));
+        assert!(fit.back_origin().is_none());
+
+        // Cross-page jump pushes origin 2.
+        assert!(fit.record_link_jump(2, 9, &[2]));
+        assert_eq!(fit.back_origin().map(|o| o.page), Some(2));
+        assert_eq!(
+            crate::visit::pdf_back_place(&fit.back_stack).map(|p| p.page),
+            Some(2)
+        );
+
+        // Scrolling back to page 2 auto-dismisses the stack.
+        assert!(fit.sync_back_stack(2, &[2]));
+        assert!(fit.back_origin().is_none());
+
+        // Popping returns ChapterMove::Page when non-empty.
+        assert!(fit.record_link_jump(4, 15, &[4]));
+        assert_eq!(
+            crate::visit::pdf_return_step(15, &mut fit.back_stack),
+            crate::visit::ChapterMove::Page { page: 4 }
+        );
+        assert!(fit.back_origin().is_none());
     }
 }

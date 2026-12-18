@@ -338,3 +338,35 @@ fn finish_link(
     reader.fragment = None;
     applied
 }
+
+pub use spike_pdf::{JumpBackStack, JumpOrigin};
+
+/// Record an internal PDF link jump on the headless jump-back stack.
+///
+/// Suppressed when `dest_page` is already on the same visible page.
+pub fn pdf_record_link_jump(
+    stack: &mut JumpBackStack,
+    from_page: u32,
+    scroll_y: Option<f64>,
+    dest_page: u32,
+    visible_pages: &[u32],
+) -> bool {
+    stack.record_jump(
+        JumpOrigin {
+            page: from_page,
+            scroll_y,
+        },
+        dest_page,
+        visible_pages,
+    )
+}
+
+/// Auto-dismiss top back-stack entries when the user scrolls or turns back to
+/// their origin page.
+pub fn pdf_sync_back_stack(
+    stack: &mut JumpBackStack,
+    current_page: u32,
+    visible_pages: &[u32],
+) -> bool {
+    stack.on_page_changed(current_page, visible_pages)
+}

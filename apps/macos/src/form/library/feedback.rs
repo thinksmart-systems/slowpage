@@ -246,3 +246,222 @@ pub(super) fn close_button(label: &'static str, press: impl Fn() + 'static) -> A
         )))
         .into_element()
 }
+
+/// Duration of the quiet upward fade-out when a cover-bottom background task completes.
+#[allow(dead_code)]
+pub(crate) const COVER_PROGRESS_FADE_MS: f32 = 240.0;
+
+/// Single active background stage shown at the bottom of a shelf cover.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CoverProgressStage {
+    LayoutAnalysis,
+    Indexing,
+    Completed,
+    Failed,
+}
+
+#[allow(dead_code)]
+impl CoverProgressStage {
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::LayoutAnalysis => "解析版面",
+            Self::Indexing => "建立索引",
+            Self::Completed => "已完成",
+            Self::Failed => "解析失败",
+        }
+    }
+
+    pub(crate) const fn is_active(self) -> bool {
+        matches!(self, Self::LayoutAnalysis | Self::Indexing)
+    }
+}
+
+/// Visual frame for the quiet single-line cover-bottom progress indicator.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct CoverProgressFrame {
+    pub visible: bool,
+    pub label: &'static str,
+    pub opacity: f32,
+    pub y_offset_px: f32,
+    pub pulse_alpha: f32,
+}
+
+impl CoverProgressFrame {
+    const fn hidden() -> Self {
+        Self {
+            visible: false,
+            label: "",
+            opacity: 0.0,
+            y_offset_px: 0.0,
+            pulse_alpha: 0.0,
+        }
+    }
+}
+
+/// Quiet single-line cover-bottom progress state machine.
+///
+/// Displays one stage at a time, gently pulses while active, fades upward on completion,
+/// and disables pulse/drift animations when `Reduce Motion` is enabled.
+#[allow(dead_code)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct CoverProgressState {
+    stage: Option<CoverProgressStage>,
+    elapsed_ms: f32,
+}
+
+#[allow(dead_code)]
+impl CoverProgressState {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn stage(&self) -> Option<CoverProgressStage> {
+        self.stage
+    }
+
+    /// Transitions to a single new stage, replacing any previous stage immediately.
+    pub(crate) fn set_stage(&mut self, stage: CoverProgressStage) {
+        self.stage = Some(stage);
+        self.elapsed_ms = 0.0;
+    }
+
+    /// Clears the cover progress bar immediately.
+    pub(crate) fn clear(&mut self) {
+        self.stage = None;
+        self.elapsed_ms = 0.0;
+    }
+
+    /// Advances the state by `dt_ms` using the live macOS `Reduce Motion` preference.
+    pub(crate) fn advance_live(&mut self, dt_ms: f32) -> CoverProgressFrame {
+        self.advance(dt_ms, crate::material::reduce_motion())
+    }
+
+    /// Advances the state by `dt_ms` with an explicit `reduce_motion` flag.
+    pub(crate) fn advance(&mut self, dt_ms: f32, reduce_motion: bool) -> CoverProgressFrame {
+        let Some(stage) = self.stage else {
+            return CoverProgressFrame::hidden();
+        };
+        self.elapsed_ms += dt_ms.max(0.0);
+
+        match stage {
+            CoverProgressStage::LayoutAnalysis | CoverProgressStage::Indexing => {
+                let pulse_alpha = if reduce_motion {
+                    0.72
+                } else {
+                    let phase = (self.elapsed_ms / 1600.0) * std::f32::consts::TAU;
+                    0.675 + 0.325 * phase.cos()
+                };
+                CoverProgressFrame {
+                    visible: true,
+                    label: stage.label(),
+                    opacity: 1.0,
+                    y_offset_px: 0.0,
+                    pulse_alpha,
+                }
+            }
+            CoverProgressStage::Completed => {
+                if reduce_motion {
+                    if self.elapsed_ms > 0.0 {
+                        self.stage = None;
+                        self.elapsed_ms = 0.0;
+                        return CoverProgressFrame::hidden();
+                    }
+                    return CoverProgressFrame {
+                        visible: true,
+                        label: stage.label(),
+                        opacity: 1.0,
+                        y_offset_px: 0.0,
+                        pulse_alpha: 0.0,
+                    };
+                }
+                let t = (self.elapsed_ms / COVER_PROGRESS_FADE_MS).clamp(0.0, 1.0);
+                if t >= 1.0 {
+                    self.stage = None;
+                    self.elapsed_ms = 0.0;
+                    return CoverProgressFrame::hidden();
+                }
+                CoverProgressFrame {
+                    visible: true,
+                    label: stage.label(),
+                    opacity: 1.0 - t,
+                    y_offset_px: -4.0 * t,
+                    pulse_alpha: 0.0,
+                }
+            }
+            CoverProgressStage::Failed => CoverProgressFrame {
+                visible: true,
+                label: stage.label(),
+                opacity: 1.0,
+                y_offset_px: 0.0,
+                pulse_alpha: 0.0,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_progress_shows_one_stage_at_a_time_and_fades_on_completion() {
+        let mut state = CoverProgressState::new();
+        assert!(!state.advance(16.0, false).visible);
+
+        state.set_stage(CoverProgressStage::LayoutAnalysis);
+        let f1 = state.advance(0.0, false);
+        assert!(f1.visible);
+        assert_eq!(f1.label, "解析版面");
+        assert_eq!(f1.opacity, 1.0);
+        assert!(f1.pulse_alpha > 0.9);
+
+        // Switching stages replaces the active label cleanly.
+        state.set_stage(CoverProgressStage::Indexing);
+        let f2 = state.advance(400.0, false);
+        assert!(f2.visible);
+        assert_eq!(f2.label, "建立索引");
+        assert!(f2.pulse_alpha < 0.8);
+
+        // Completion fades upward over COVER_PROGRESS_FADE_MS and clears.
+        state.set_stage(CoverProgressStage::Completed);
+        let mid = state.advance(COVER_PROGRESS_FADE_MS * 0.5, false);
+        assert!(mid.visible);
+        assert_eq!(mid.label, "已完成");
+        assert!((mid.opacity - 0.5).abs() < 1e-4);
+        assert!((mid.y_offset_px + 2.0).abs() < 1e-4);
+
+        let end = state.advance(COVER_PROGRESS_FADE_MS * 0.5, false);
+        assert!(!end.visible);
+        assert_eq!(state.stage(), None);
+    }
+
+    #[test]
+    fn cover_progress_respects_reduce_motion() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                crate::material::force_reduce_motion(None);
+            }
+        }
+        let _reset = Reset;
+        crate::material::force_reduce_motion(Some(true));
+
+        let mut state = CoverProgressState::new();
+        state.set_stage(CoverProgressStage::LayoutAnalysis);
+        let a = state.advance_live(0.0);
+        let b = state.advance_live(800.0);
+        // Breathing dot stays static under Reduce Motion.
+        assert_eq!(a.pulse_alpha, 0.72);
+        assert_eq!(b.pulse_alpha, 0.72);
+        assert_eq!(b.y_offset_px, 0.0);
+
+        // Completion snaps cleanly without upward drift under Reduce Motion.
+        state.set_stage(CoverProgressStage::Completed);
+        let snap = state.advance_live(16.0);
+        assert!(!snap.visible);
+        assert_eq!(snap.y_offset_px, 0.0);
+        assert_eq!(state.stage(), None);
+    }
+}

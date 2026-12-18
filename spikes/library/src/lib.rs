@@ -21,6 +21,7 @@ mod plate;
 mod shelf_grid;
 pub mod slowpage_fs;
 mod snapshot;
+pub mod trash;
 
 pub use plate::{plate_color, png_center_rgb};
 pub use shelf_grid::{row_width, shelf_grid, ShelfGrid};

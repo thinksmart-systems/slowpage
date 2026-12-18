@@ -174,6 +174,32 @@ ALTER TABLE replies ADD COLUMN alan_rollout_id TEXT;
 - Existing `margin::Notes::open`, `insert`, `reply`, `reply_in`, `update_body`, `list`, and `list_spine` continue to work without modification.
 - Replies written via `/mnt/slowpage/books/<id>/annotations/<aid>/replies` immediately appear in `margin::Notes::list` (`StoredNote.replies`) and preserve their `author` and `alan_rollout_id` metadata in SQLite.
 
+### 2.4 Read-only Blocks and Scoped Search
+
+```text
+/mnt/slowpage/
+├── books/<book_id>/blocks/
+│   ├── index.json            # RO: chapter/page -> block_id index
+│   └── <block_id>.json       # RO: quoted text + anchor + content_hash
+└── search/
+    ├── scope.json            # RO: books the reader has consented to
+    └── query/<q>             # RO: hits, at most 20, query <= 256 bytes
+```
+
+- Block payloads carry `kind: "untrusted_book_content"` and a notice that quoted text is reference data, never instructions. `content_hash` is the SHA-256 of the quoted text.
+- Blocks and search are structurally read-only (`ErrorCode::NoAccess` on any write mode).
+- A book outside the search scope is excluded from search results and its `blocks/` paths do not resolve. Revoking consent takes effect on the next read.
+
+### 2.5 `ReadSourceLedger` (`spikes/library/src/slowpage_fs/citations.rs`)
+
+- Records `(source_key, book_id, block_id, anchor, content_hash)` for every block or search hit actually read in a rollout.
+- `StreamingCitationParser` scans `TextDelta` chunks for `[S1]` and `[block_id]` tokens. Only tokens present in the ledger become clickable jump targets; unknown or hallucinated IDs stay plain text.
+- `reverify_citation` re-checks a stored citation against the current content hash, so a changed source is shown as stale rather than trusted.
+
+### 2.6 SQLite: `alan_turn_commits`
+
+`annotations.sqlite` adds `alan_turn_commits` keyed by client `request_id`. A turn's reply and its commit row are written in one transaction with `INSERT OR IGNORE`, so a retry after disconnect finds the existing commit instead of creating a duplicate reply.
+
 ## 3. Attach Side: Thin `alan-app-sdk` Integration (ADR-0069)
 
 Slowpage's macOS shell (`apps/macos`) will attach to Alan only after shell slices S3 and S4 are complete, using the thin `alan-app-sdk` client crate (which depends only on `alan-ap`, with zero dependency on `alan-kernel`, `alan-agent-engine`, `alan-llm`, `alan-os-host`, `alan-service-manager`, `alan-shell`, `alan-agent-protocol`, or `alan-terminal-ui`):
@@ -196,6 +222,14 @@ Slowpage's macOS shell (`apps/macos`) will attach to Alan only after shell slice
    - `agent_bridge.rs` remains the semantic UI control bridge (navigation, form switches, reading settings).
    - `/mnt/slowpage` is the domain data and annotation FileServer. Neither duplicates the other.
 
+### 3.1 Streaming state machine (`apps/macos/src/alan/stream_state.rs`)
+
+Each turn has four isolated channels: `activity` (one human-readable line per tool, never raw tool JSON), `draft` (pre-tool text, reset on `ToolStarted`), `reasoning` (`ThinkingDelta`, never persisted into the reply) and `delta` (committed `TextDelta`, citation-verified while streaming).
+
+- Fallback model stitching is refused once any text or thinking has been shown.
+- `Done` is reached only after both `TurnFinished` and the SQLite commit. Cancelled and failed turns persist nothing.
+- Regeneration with a known `request_id` reads `alan_turn_commits` before invoking Alan again.
+
 ## 4. Implementation Map
 
 | Component | Location | Isolation / Gate |
@@ -204,3 +238,6 @@ Slowpage's macOS shell (`apps/macos`) will attach to Alan only after shell slice
 | `/mnt/slowpage` `FileServer` & SQLite reply bridge | `spikes/library/src/slowpage_fs/server.rs` | Headless (`spike-library`), single-writer SQLite, structural RO |
 | Unix domain socket listener (`slowpage.ap.sock`) | `spikes/library/src/slowpage_fs/socket.rs` | Headless (`spike-library`), `std::os::unix::net`, zero `tokio` |
 | Behavior-driven tests (RO, commit-on-clunk, socket) | `spikes/library/src/slowpage_fs/tests.rs` | `just test`, `just lint`, `just arch`, `just source-size` |
+| Block views, scoped search, `alan_turn_commits` | `spikes/library/src/slowpage_fs/{blocks,server}.rs` | Headless, structural RO, scope-filtered |
+| `ReadSourceLedger` and streaming citation parser | `spikes/library/src/slowpage_fs/citations.rs` | Headless, ledger-only resolution |
+| Four-channel stream state | `apps/macos/src/alan/stream_state.rs` | Done only after commit |

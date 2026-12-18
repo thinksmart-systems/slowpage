@@ -335,29 +335,27 @@ test("library search input and filtered results stay unclipped inside viewport b
   assertInsideViewport(app, "text:Plain Essay", width, height);
 
   await app.press("清除搜索");
-  await app.waitFor("text:Field Guide");
-  assertInsideViewport(app, "text:Field Guide", width, height);
+  await app.waitFor("text:Folder Book");
+  assertInsideViewport(app, "text:Folder Book", width, height);
   assertInsideViewport(app, "text:Plain Essay", width, height);
 });
 
-test("chat panel and tools menu stay within bounds across 1024x768 and 1440x900 viewports", async () => {
+test("tools menu, settings, and toolbar stay within bounds across 1024x768 and 1440x900 viewports", async () => {
   for (const [width, height] of [
     [1024, 768],
     [1440, 900],
   ] as const) {
     const app = await open(".", { platform: "macos", width, height });
     await enterLibrary(app);
-    assertToolbarAlignedAndUnclipped(app, ["首页", "书库", "更多"], width, height);
+    assertToolbarAlignedAndUnclipped(app, ["首页", "书库", "搜索书库", "更多"], width, height);
 
     await app.press("更多");
     assertInsideViewport(app, "text:设置", width, height);
     assertInsideViewport(app, "text:高亮与笔记", width, height);
+    await app.press("设置");
+    await app.waitFor("text:阅读设置");
+    assertInsideViewport(app, "text:阅读设置", width, height);
     await app.keyboard.press("escape");
-
-    await app.press("对话");
-    await app.waitFor("text:阅读对话");
-    assertInsideViewport(app, "text:阅读对话", width, height);
-    await app.press("对话");
-    expect(app.texts().join("\n")).not.toContain("阅读对话");
+    expect(app.texts()).not.toContain("设置");
   }
 });

@@ -76,10 +76,13 @@ pub fn preprocess(image: &PageImageRef<'_>) -> Result<Vec<f32>, String> {
 pub fn decode_detections(rows: &[f32]) -> Vec<RawDetection> {
     let side = INPUT_SIDE as f32;
     let mut kept: Vec<(f32, RawDetection)> = rows
-        .chunks_exact(7)
+        .as_chunks::<7>()
+        .0
+        .iter()
         .filter_map(|r| {
             let kind = kind_for_class(r[0] as i64)?;
-            if !(r[1] >= SCORE_THRESHOLD) || !r[2..6].iter().all(|v| v.is_finite()) {
+            if !r[1].is_finite() || r[1] < SCORE_THRESHOLD || !r[2..6].iter().all(|v| v.is_finite())
+            {
                 return None;
             }
             let n = |v: f32| (v / side).clamp(0.0, 1.0);

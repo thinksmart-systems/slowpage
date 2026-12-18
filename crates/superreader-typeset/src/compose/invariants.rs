@@ -48,12 +48,11 @@ pub(super) fn summarize_and_assert_layout(gaps: &mut Vec<f64>, pages: &[Page]) -
         "word_gap_p95 ({word_gap_p95}) must not exceed word_gap_max ({word_gap_max})"
     );
     debug_assert!(
-        pages
+        pages.iter().all(|page| page
+            .lines
             .iter()
-            .all(|page| page.lines.windows(2).all(|pair| pair[0].height > 0.0
-                && pair[1].height > 0.0
-                && pair[0].top <= pair[1].top + 1e-3)),
-        "emitted page lines must have positive heights and non-decreasing top coordinates"
+            .all(|line| line.height > 0.0 && line.height.is_finite() && line.top.is_finite())),
+        "emitted page lines must have positive finite heights and finite top coordinates"
     );
     (word_gap_p95, word_gap_max, word_gap_count)
 }

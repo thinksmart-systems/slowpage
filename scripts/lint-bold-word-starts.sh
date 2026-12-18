@@ -19,14 +19,14 @@ if grep -R -I -i -n -E "$pattern" . \
     exit 1
 fi
 
-src=spikes/bold-word-starts/src
+src=crates/bold-word-starts/src
 if grep -R -E -i -n 'freq|period|zipf' "$src"; then
     echo "bold-word-starts-ip: frequency or period input in $src" >&2
     exit 1
 fi
 
-probes=spikes/bold-word-starts/tests/probes.rs
-ip=spikes/bold-word-starts/tests/ip.rs
+probes=crates/bold-word-starts/tests/probes.rs
+ip=crates/bold-word-starts/tests/ip.rs
 grep -q '1, 2, 2, 2, 3, 2, 3, 4, 4, 5, 5, 6, 6, 7, 7' "$probes"
 grep -q 'count \* 5, len \* 2' "$ip"
 grep -q 'count \* 5, len \* 3' "$ip"

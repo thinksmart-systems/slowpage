@@ -342,7 +342,7 @@ fn the_last_pdf_contents_page_retires_the_glide_and_is_the_saved_page() {
 fn a_pdf_goto_click_lands_on_the_page_and_keeps_one_return() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../spikes/pdf/fixtures/goto-links.pdf"
+        "/../../crates/pdf/fixtures/goto-links.pdf"
     );
     let bytes = std::fs::read(path).unwrap();
     let (doc, _, _) = spike_pdf::Document::open(

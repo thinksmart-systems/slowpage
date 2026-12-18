@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - "spikes/bold-word-starts/**"
+      - "crates/bold-word-starts/**"
       - ".github/workflows/kani-weekly.yml"
 
 permissions:

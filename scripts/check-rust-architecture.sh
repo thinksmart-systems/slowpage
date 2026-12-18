@@ -213,7 +213,7 @@ check_forbidden_transitive spike-measure '^nsh-' '^objc2-app-kit$'
 # Source-level boundary guard on pure headless crates (no nsh/AppKit even in tests).
 if grep -R -n -E 'nsh_core|nsh_base|nsh_platform_macos|objc2_app_kit' \
     crates/superreader-typeset/src \
-    spikes/bold-word-starts/src >&2
+    crates/bold-word-starts/src >&2
 then
     printf 'error: headless core crate source references a forbidden UI/NSH module\n' >&2
     failed=1

@@ -14,7 +14,7 @@ ignores:
   - "**/benches/**"
   - "**/examples/**"
   # Test-fixture generator gated behind `#[cfg(any(test, feature = "fixture"))]`.
-  - "spikes/library/src/fixture.rs"
+  - "crates/library/src/fixture.rs"
 rule:
   all:
     - any:

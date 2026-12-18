@@ -2,7 +2,7 @@
 
 Slowpage uses **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks.
 
-- **Workspace root (`Cargo.toml`)**: `apps/macos` (`spike-shell`), `spikes/report`, `spikes/pdf`, `spikes/epub`, `spikes/measure`, `spikes/bold-word-starts`, `spikes/icon`, and `spikes/library`.
+- **Workspace root (`Cargo.toml`)**: `apps/macos` (`spike-shell`), `crates/report`, `crates/pdf`, `crates/epub`, `crates/measure`, `crates/bold-word-starts`, `crates/icon`, and `crates/library`.
 - **Excluded from the root workspace**: `crates/superreader-typeset` (independent Cargo graph) and `fuzz`.
 - **Package checks**: Follow `justfile`, CI, and `scripts/verify`: run `spike-shell` and `spike-measure` in separate Cargo invocations. The old shared `taffy` feature conflict no longer applies: the EPUB stack enables `calc` on `taffy` 0.15, while NSH uses 0.16.
 
@@ -46,7 +46,7 @@ Do not invoke `scripts/verify` directly; always use **`just verify`** so the loc
 | File | Lines | Purpose | Replacement | Keep? |
 |------|------:|---------|-------------|-------|
 | `scripts/verify` | 12147 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
-| `spikes/epub/fixtures/build_books.py` | 376 | Build minimal EPUB fixtures with Literata for epub crate tests | Fixture generator (low churn) or Rust in `xtask` | **Keep** |
+| `crates/epub/fixtures/build_books.py` | 376 | Build minimal EPUB fixtures with Literata for epub crate tests | Fixture generator (low churn) or Rust in `xtask` | **Keep** |
 
 Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask`) instead.
 

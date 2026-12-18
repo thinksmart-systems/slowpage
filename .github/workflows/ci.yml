@@ -58,8 +58,8 @@ jobs:
             echo "rust=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|ast-grep/|assets/|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
             echo "harness=$(match '^(\.cursor/|AGENTS\.md$|docs/agents|scripts/|\.github/workflows/ci\.yml$)')"
             echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml$)')"
-            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|spikes/report/|spikes/bold-word-starts/|spikes/library/|spikes/epub/|spikes/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
-            echo "typeset=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/superreader-typeset/|spikes/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
+            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|crates/report/|crates/bold-word-starts/|crates/library/|crates/epub/|crates/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
+            echo "typeset=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/superreader-typeset/|crates/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
           } >> "$GITHUB_OUTPUT"
 
   fmt:
@@ -205,7 +205,7 @@ jobs:
           CARGO_TERM_COLOR: never
         run: |
           set -euo pipefail
-          python3 spikes/epub/fixtures/check_zhaohua.py
+          python3 crates/epub/fixtures/check_zhaohua.py
           log=$(mktemp)
           cargo test --locked -p spike-epub --lib fixtures_open_on_chapter_text -- --nocapture | tee "$log"
           grep -E "test .*fixtures_open_on_chapter_text \.\.\. ok$" "$log"
@@ -238,8 +238,8 @@ jobs:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
           SPIKE_LANG: en
           SPIKE_REDUCE_MOTION: "1"
-          SUPERREADER_LIBRARY: ${{ github.workspace }}/spikes/library/fixtures/apple
-          SUPERREADER_CALIBRE: ${{ github.workspace }}/spikes/library/fixtures/calibre
+          SUPERREADER_LIBRARY: ${{ github.workspace }}/crates/library/fixtures/apple
+          SUPERREADER_CALIBRE: ${{ github.workspace }}/crates/library/fixtures/calibre
         run: |
           set -euo pipefail
           support_dir="$(mktemp -d)"

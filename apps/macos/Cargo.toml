@@ -18,11 +18,11 @@ alan-ap = { git = "https://github.com/thinksmart-systems/alan.git", rev = "49327
 alan-app-sdk = { git = "https://github.com/thinksmart-systems/alan.git", rev = "49327adec9757009b652f38cc822b03fed44ba18" }
 async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync", "macros"] }
-spike-report = { path = "../../spikes/report" }
-spike-pdf = { path = "../../spikes/pdf" }
-spike-epub = { path = "../../spikes/epub" }
-spike-bold-word-starts = { path = "../../spikes/bold-word-starts" }
-spike-library = { path = "../../spikes/library" }
+spike-report = { path = "../../crates/report" }
+spike-pdf = { path = "../../crates/pdf" }
+spike-epub = { path = "../../crates/epub" }
+spike-bold-word-starts = { path = "../../crates/bold-word-starts" }
+spike-library = { path = "../../crates/library" }
 superreader-typeset = { path = "../../crates/superreader-typeset" }
 nsh-core = "=0.10.0"
 nsh-base = "=0.10.0"
@@ -43,7 +43,7 @@ block2 = "0.6"
 resvg = { version = "0.50.0", default-features = false }
 
 [dev-dependencies]
-spike-library = { path = "../../spikes/library", features = ["fixture"] }
+spike-library = { path = "../../crates/library", features = ["fixture"] }
 tempfile = "3"
 
 [lints]

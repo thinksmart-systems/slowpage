@@ -61,20 +61,45 @@ fi
 if "${git_command[@]}" cat-file -e "$base_ref:$BASELINE_REL" 2>/dev/null; then
     "${git_command[@]}" show "$base_ref:$BASELINE_REL" >"$base_baseline"
     validate_baseline "$base_baseline"
-    awk '
-        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
-        NR == FNR { prev[$1] = $2 + 0; next }
-        {
-            if (!($1 in prev)) {
-                printf "error: new Python file added to baseline: %s (new automation must not be Python)\n", $1 > "/dev/stderr"
-                failed = 1
-            } else if (($2 + 0) > prev[$1]) {
-                printf "error: Python size debt grew for %s from %d to %d lines\n", $1, prev[$1], $2 + 0 > "/dev/stderr"
-                failed = 1
-            }
-        }
-        END { exit failed }
-    ' "$base_baseline" "$BASELINE"
+    removed_blobs="$(mktemp)"
+    while IFS=' ' read -r old_path old_limit; do
+        [[ -z "$old_path" || "$old_path" == \#* ]] && continue
+        if ! awk -v p="$old_path" '/^[[:space:]]*#/ || /^[[:space:]]*$/ { next } $1 == p { found=1; exit } END { exit !found }' "$BASELINE"; then
+            if old_sha="$("${git_command[@]}" rev-parse --verify "$base_ref:$old_path" 2>/dev/null)"; then
+                printf '%s %s %s\n' "$old_sha" "$old_limit" "$old_path" >>"$removed_blobs"
+            fi
+        fi
+    done <"$base_baseline"
+    while IFS=' ' read -r new_path new_limit; do
+        [[ -z "$new_path" || "$new_path" == \#* ]] && continue
+        old_limit="$(awk -v p="$new_path" '/^[[:space:]]*#/ || /^[[:space:]]*$/ { next } $1 == p { print $2; exit }' "$base_baseline")"
+        if [[ -n "$old_limit" ]]; then
+            if (( new_limit > old_limit )); then
+                printf 'error: Python size debt grew for %s from %d to %d lines\n' "$new_path" "$old_limit" "$new_limit" >&2
+                failed=1
+            fi
+        else
+            matched_rename=0
+            if [[ -f "$ROOT/$new_path" && -s "$removed_blobs" ]]; then
+                new_sha="$("${git_command[@]}" hash-object "$ROOT/$new_path")"
+                match_line="$(awk -v s="$new_sha" '$1 == s { print NR, $2; exit }' "$removed_blobs")"
+                if [[ -n "$match_line" ]]; then
+                    match_nr="${match_line%% *}"
+                    match_limit="${match_line#* }"
+                    if (( new_limit <= match_limit )); then
+                        matched_rename=1
+                        awk -v nr="$match_nr" 'NR != nr' "$removed_blobs" >"$removed_blobs.tmp"
+                        mv "$removed_blobs.tmp" "$removed_blobs"
+                    fi
+                fi
+            fi
+            if [[ "$matched_rename" -eq 0 ]]; then
+                printf 'error: new Python file added to baseline: %s (new automation must not be Python)\n' "$new_path" >&2
+                failed=1
+            fi
+        fi
+    done <"$BASELINE"
+    rm -f "$removed_blobs" "$removed_blobs.tmp"
 fi
 
 cd "$ROOT"

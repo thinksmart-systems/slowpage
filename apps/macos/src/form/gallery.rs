@@ -4,7 +4,8 @@ use super::*;
 use crate::sources::cloud::{Downloads, Unavailable};
 use crate::tokens as t;
 use nsh_ui_sdk::{
-    use_disclosure_parts, use_tabs_parts, AgentItem, DisclosurePartsConfig, TabsPartsConfig,
+    use_disclosure_parts, use_tabs_parts, AgentItem, AgentViewExt, DisclosurePartsConfig,
+    TabsPartsConfig,
 };
 
 #[derive(Clone, Copy)]
@@ -134,6 +135,7 @@ fn sort_trigger(browse: Browse, current: &str) -> AnyElement {
         DisclosurePartsConfig::from_signal("shelf-sort", "排序方式", browse.sorting)
             .section("Library"),
     );
+    nsh_ui_sdk::bind_presence_element("shelf-sort", parts.trigger_ref());
     let expanded = browse.sorting.get();
     let mut button = view()
         .w(px(if expanded { 28. } else { ORDER_W }))
@@ -283,7 +285,9 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
         }
         group = group.child(parts.bind_trigger_with_test_id(item, key, name));
     }
-    let options = parts.bind_list_with_test_id(group);
+    let options = parts
+        .bind_list_with_test_id(group)
+        .agent_presence_target(id);
     if let Some(trigger) = trigger {
         view()
             .flex()

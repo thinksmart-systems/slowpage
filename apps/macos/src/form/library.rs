@@ -606,6 +606,7 @@ pub(super) fn tools(
             )
             .section("Library"),
         );
+        nsh_ui_sdk::bind_presence_element("library-import", disclosure.trigger_ref());
         let expanded = browse.adding.get();
         let add = menu_action("plus", "添加来源").child(
             view()

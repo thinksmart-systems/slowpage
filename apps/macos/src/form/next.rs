@@ -167,7 +167,7 @@ fn options(
     title: &'static str,
     items: &'static [&'static str],
 ) -> AnyElement {
-    use nsh_ui_sdk::{use_tabs_parts, AgentItem, TabsPartsConfig};
+    use nsh_ui_sdk::{use_tabs_parts, AgentItem, AgentViewExt, TabsPartsConfig};
     let parts = use_tabs_parts(
         TabsPartsConfig::new(
             id,
@@ -199,7 +199,7 @@ fn options(
                 choice,
             ));
         }
-        parts.bind_list_with_test_id(row)
+        parts.bind_list_with_test_id(row).agent_presence_target(id)
     })
     .into_element()
 }

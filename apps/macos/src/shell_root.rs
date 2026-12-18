@@ -445,6 +445,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
         margin_note: margin_note.clone(),
         margin_fault: margin_fault.clone(),
     });
+    let agent_presence = agent_presence::install();
     let _live_bridge = agent_bridge::use_live_agent_bridge();
     let _control_socket = control_ipc::start_control_ipc(agent_registry);
     let drop_visit = visit.clone();
@@ -458,6 +459,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let root_visit = visit.clone();
     let root_notice = notice.clone();
     view()
+        .relative()
         .flex_1()
         .bg(move || {
             let paper = visit::paper_background(shell_on, root_visit.get().surface);
@@ -981,4 +983,5 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                 )
             },
         ))
+        .child(agent_presence::overlay(agent_presence))
 }

@@ -10,8 +10,10 @@ use super::wire::{
     write_tagged_request_frame, ErrorCode, Fid, FileKind, OpenMode, Request, Response,
 };
 use super::{
-    BookEntry, CurrentPage, ReplyPayload, ReplyRecord, SlowpageApListener, SlowpageFs,
-    SlowpageSession, DEFAULT_AP_SOCKET_NAME, MAX_REPLY_BODY_BYTES,
+    verify_content_hash, BlockIndexView, BlockView, BookEntry, CurrentPage, ReplyPayload,
+    ReplyRecord, SearchResultsView, SearchScope, SearchScopeView, SlowpageApListener, SlowpageFs,
+    SlowpageSession, TextBlock, DEFAULT_AP_SOCKET_NAME, MAX_REPLY_BODY_BYTES, UNTRUSTED_DATA_KIND,
+    UNTRUSTED_DATA_NOTICE,
 };
 use crate::margin::{NewNote, Notes, Quad};
 
@@ -155,7 +157,7 @@ fn read_only_views_expose_catalog_current_page_and_migrated_notes() {
     let mut session = fs.new_session();
 
     let root_listing = String::from_utf8(read_all(&mut session, &[], Fid(1))).expect("utf8");
-    assert_eq!(root_listing, "books\ncurrent\nlibrary");
+    assert_eq!(root_listing, "books\ncurrent\nlibrary\nsearch");
 
     let books_json: Value =
         serde_json::from_slice(&read_all(&mut session, &["library", "books.json"], Fid(2)))
@@ -819,4 +821,188 @@ fn large_views_chunk_safely_within_wire_frame_limit() {
     drop(writer);
     drop(reader);
     handle.shutdown();
+}
+
+#[test]
+fn blocks_and_search_enforce_ro_scope_consent_and_content_hash_integrity() {
+    use std::collections::BTreeSet;
+
+    let (_dir, _db_path, fs, _first_id, _second_id) = seed_store();
+    fs.set_book_blocks(
+        "calibre:42",
+        vec![
+            TextBlock::new(
+                "p14-b2",
+                "chapter-01.xhtml",
+                14,
+                2,
+                120,
+                185,
+                "Invert, always invert: solve hard problems backwards.",
+            ),
+            TextBlock::new(
+                "p14-b1",
+                "chapter-01.xhtml",
+                14,
+                1,
+                0,
+                119,
+                "Margin of safety protects against unforeseen inversion errors.",
+            ),
+        ],
+    )
+    .expect("set blocks for calibre:42");
+    fs.set_book_blocks(
+        "apple:book-9",
+        vec![TextBlock::new(
+            "p3-b1",
+            "chapter-01",
+            3,
+            1,
+            0,
+            64,
+            "Important problems require margin of safety in research time.",
+        )],
+    )
+    .expect("set blocks for apple:book-9");
+
+    let mut session = fs.new_session();
+
+    // Default scope is fail-closed (SearchScope::None): blocks and search exclude all books.
+    let scope_view: SearchScopeView =
+        serde_json::from_slice(&read_all(&mut session, &["search", "scope.json"], Fid(1)))
+            .expect("parse scope.json");
+    assert_eq!(scope_view.scope, SearchScope::None);
+    assert!(scope_view.allowed_book_ids.is_empty());
+
+    let denied_walk = session.dispatch(Request::Walk {
+        fid: Fid::ROOT,
+        newfid: Fid(2),
+        names: vec!["books".into(), "calibre:42".into(), "blocks".into()],
+    });
+    assert_eq!(denied_walk, Err(ErrorCode::NoAccess));
+
+    let empty_search: SearchResultsView = serde_json::from_slice(&read_all(
+        &mut session,
+        &["search", "query", "margin%20of%20safety"],
+        Fid(3),
+    ))
+    .expect("parse empty search");
+    assert_eq!(empty_search.query, "margin of safety");
+    assert_eq!(empty_search.data_kind, UNTRUSTED_DATA_KIND);
+    assert_eq!(empty_search.trust_notice, UNTRUSTED_DATA_NOTICE);
+    assert!(empty_search.hits.is_empty());
+
+    // Grant explicit scope consent ONLY to calibre:42 (apple:book-9 remains excluded).
+    let mut allowed = BTreeSet::new();
+    allowed.insert("calibre:42".to_string());
+    fs.set_search_scope(SearchScope::Books { book_ids: allowed })
+        .expect("set scoped consent");
+
+    let index: BlockIndexView = serde_json::from_slice(&read_all(
+        &mut session,
+        &["books", "calibre:42", "blocks", "index.json"],
+        Fid(4),
+    ))
+    .expect("parse blocks/index.json");
+    assert_eq!(index.book_id, "calibre:42");
+    assert_eq!(index.data_kind, UNTRUSTED_DATA_KIND);
+    assert_eq!(index.blocks.len(), 2);
+    assert_eq!(index.blocks[0].block_id, "p14-b1");
+    assert_eq!(index.blocks[1].block_id, "p14-b2");
+
+    let block: BlockView = serde_json::from_slice(&read_all(
+        &mut session,
+        &["books", "calibre:42", "blocks", "p14-b2.json"],
+        Fid(5),
+    ))
+    .expect("parse block view");
+    assert_eq!(block.book_id, "calibre:42");
+    assert_eq!(block.block_id, "p14-b2");
+    assert_eq!(block.anchor.chapter, "chapter-01.xhtml");
+    assert_eq!(block.anchor.page, 14);
+    assert_eq!(block.data_kind, UNTRUSTED_DATA_KIND);
+    assert_eq!(block.trust_notice, UNTRUSTED_DATA_NOTICE);
+    assert!(verify_content_hash(&block.quoted_text, &block.content_hash));
+    assert_eq!(block.content_hash, index.blocks[1].content_hash);
+    assert!(!verify_content_hash("tampered text", &block.content_hash));
+
+    // Unconsented book apple:book-9 is structurally denied and invisible to /search.
+    let excluded_walk = session.dispatch(Request::Walk {
+        fid: Fid::ROOT,
+        newfid: Fid(6),
+        names: vec!["books".into(), "apple:book-9".into(), "blocks".into()],
+    });
+    assert_eq!(excluded_walk, Err(ErrorCode::NoAccess));
+
+    let scoped_search: SearchResultsView = serde_json::from_slice(&read_all(
+        &mut session,
+        &["search", "query", "margin+of+safety"],
+        Fid(7),
+    ))
+    .expect("parse scoped search");
+    assert_eq!(scoped_search.allowed_book_ids, vec!["calibre:42"]);
+    assert_eq!(scoped_search.hits.len(), 1);
+    assert_eq!(scoped_search.hits[0].book_id, "calibre:42");
+    assert_eq!(scoped_search.hits[0].block_id, "p14-b1");
+    assert_eq!(
+        scoped_search.hits[0].content_hash,
+        index.blocks[0].content_hash
+    );
+
+    // Expanding scope to AllLibrary makes both books searchable.
+    fs.set_search_scope(SearchScope::AllLibrary)
+        .expect("set AllLibrary scope");
+    let all_search: SearchResultsView = serde_json::from_slice(&read_all(
+        &mut session,
+        &["search", "query", "margin of safety"],
+        Fid(8),
+    ))
+    .expect("parse all-library search");
+    assert_eq!(all_search.hits.len(), 2);
+    assert_eq!(all_search.hits[0].book_id, "apple:book-9");
+    assert_eq!(all_search.hits[1].book_id, "calibre:42");
+
+    // Structural RO enforcement on all new block and search surfaces.
+    let ro_paths: [&[&str]; 4] = [
+        &["books", "calibre:42", "blocks", "index.json"],
+        &["books", "calibre:42", "blocks", "p14-b2.json"],
+        &["search", "scope.json"],
+        &["search", "query", "invert"],
+    ];
+    for (idx, path) in ro_paths.iter().enumerate() {
+        let fid = Fid(20 + idx as u64);
+        session
+            .dispatch(Request::Walk {
+                fid: Fid::ROOT,
+                newfid: fid,
+                names: path.iter().map(|s| (*s).to_string()).collect(),
+            })
+            .expect("walk ro path");
+        for mode in [
+            OpenMode::Write,
+            OpenMode::WriteExclusive,
+            OpenMode::ReadWrite,
+        ] {
+            assert_eq!(
+                session.dispatch(Request::Open { fid, mode }),
+                Err(ErrorCode::NoAccess),
+                "path {path:?} must reject {mode:?}"
+            );
+        }
+        assert_eq!(
+            session.dispatch(Request::Create {
+                fid,
+                newfid: Fid(99),
+                name: "x".into(),
+                kind: FileKind::File,
+            }),
+            Err(ErrorCode::NoAccess)
+        );
+        assert_eq!(
+            session.dispatch(Request::Remove { fid }),
+            Err(ErrorCode::NoAccess)
+        );
+        session.dispatch(Request::Clunk { fid }).expect("clunk");
+    }
 }

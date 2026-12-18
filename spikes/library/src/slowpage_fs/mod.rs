@@ -8,6 +8,7 @@
 //! `/books/<id>/annotations/<aid>/replies` accepts validated commit-on-clunk
 //! JSON reply writes, preserving Slowpage's SQLite single-writer ownership.
 
+pub mod blocks;
 pub mod server;
 pub mod socket;
 pub mod wire;
@@ -19,6 +20,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Book, Catalog, OpenKind};
 
+pub use blocks::{
+    compute_content_hash, verify_content_hash, BlockAnchor, BlockIndexEntry, BlockIndexView,
+    BlockView, SearchHit, SearchResultsView, SearchScope, SearchScopeView, TextBlock,
+    UNTRUSTED_DATA_KIND, UNTRUSTED_DATA_NOTICE,
+};
 pub use server::{SlowpageFs, SlowpageSession};
 pub use socket::{SlowpageApListener, SlowpageApServerHandle};
 

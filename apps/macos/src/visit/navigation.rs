@@ -63,6 +63,50 @@ pub fn outline_marks(rows: &[spike_pdf::OutlineMark]) -> Vec<ChapterMark> {
         .collect()
 }
 
+/// The contents rows for a PDF, through the unified navigation tree: the native
+/// outline with the reader's non-destructive renames and reparents applied, in
+/// strict preorder. Any store fault falls back to the plain outline.
+pub fn unified_outline_marks(
+    book_path: &str,
+    store_path: &std::path::Path,
+    rows: &[spike_pdf::OutlineMark],
+) -> Vec<ChapterMark> {
+    use spike_library::navigation::{NavEntryInput, NavigationStore};
+    let plain = || outline_marks(rows);
+    let inputs: Vec<NavEntryInput> = rows
+        .iter()
+        .filter(|row| !row.title.trim().is_empty())
+        .enumerate()
+        .map(|(order, row)| {
+            NavEntryInput::outline(
+                row.title.trim(),
+                row.page,
+                order as u32,
+                row.depth.min(7) as u8 + 1,
+            )
+        })
+        .collect();
+    let Ok(store) = NavigationStore::open(store_path) else {
+        return plain();
+    };
+    let Ok(tree) = store.build_for_book(book_path, &inputs, &[], &[]) else {
+        return plain();
+    };
+    tree.flatten_preorder()
+        .into_iter()
+        .map(|node| {
+            let mut title = "  ".repeat(usize::from(node.level.saturating_sub(1)).min(8));
+            title.push_str(&node.title);
+            ChapterMark {
+                title,
+                href: String::new(),
+                offset: 0,
+                page: node.page,
+            }
+        })
+        .collect()
+}
+
 fn chapter_title(title: &str, count: usize, href: &str) -> String {
     if count == 1 && !title.is_empty() {
         return title.to_string();
@@ -405,4 +449,48 @@ pub fn pdf_return_step(here_page: u32, stack: &mut spike_pdf::JumpBackStack) -> 
         }
     }
     ChapterMove::Stay
+}
+
+#[cfg(test)]
+mod unified_outline_tests {
+    use super::*;
+
+    #[test]
+    fn unified_outline_applies_persisted_rename_without_changing_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("nav.sqlite");
+        let rows = vec![
+            spike_pdf::OutlineMark {
+                title: "One".into(),
+                page: 1,
+                depth: 0,
+            },
+            spike_pdf::OutlineMark {
+                title: "One A".into(),
+                page: 2,
+                depth: 1,
+            },
+            spike_pdf::OutlineMark {
+                title: "Two".into(),
+                page: 5,
+                depth: 0,
+            },
+        ];
+        let plain = unified_outline_marks("/b.pdf", &db, &rows);
+        assert_eq!(
+            plain
+                .iter()
+                .map(|m| (m.title.as_str(), m.page))
+                .collect::<Vec<_>>(),
+            vec![("One", 1), ("  One A", 2), ("Two", 5)]
+        );
+        let key = spike_library::navigation::StableNavKey::from_title(5, "Two", 0);
+        spike_library::navigation::NavigationStore::open(&db)
+            .unwrap()
+            .rename("/b.pdf", &key, "Part Two")
+            .unwrap();
+        let renamed = unified_outline_marks("/b.pdf", &db, &rows);
+        assert_eq!(renamed[2].title, "Part Two");
+        assert_eq!(renamed[2].page, 5);
+    }
 }

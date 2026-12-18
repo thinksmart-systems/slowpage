@@ -29,6 +29,7 @@ pub(crate) fn install(selected: Signal<SelectId>, query: Signal<String>) {
         sorting: signal(false),
     };
     provide_context(browse);
+    library::feedback::install_cover_progress();
     let previous = RefCell::new(None);
     effect(move || {
         let next = (
@@ -575,6 +576,28 @@ pub(super) fn cover_tile(
                         .h(px(2.))
                         .bg(ink()),
                 ),
+            );
+        }
+    }
+    if let (Some(path), Some(board)) = (
+        card.open_path.as_deref(),
+        use_context::<library::feedback::CoverProgressBoard>(),
+    ) {
+        if let Some(frame) = board.frame(path) {
+            lines = lines.child(
+                text(frame.label)
+                    .text_size(px(t::SHELF_META_SIZE))
+                    .text_color(quiet())
+                    .opacity(
+                        frame.opacity
+                            * if frame.pulse_alpha > 0.0 {
+                                frame.pulse_alpha
+                            } else {
+                                1.0
+                            },
+                    )
+                    .translate_y(px(frame.y_offset_px))
+                    .truncate(),
             );
         }
     }

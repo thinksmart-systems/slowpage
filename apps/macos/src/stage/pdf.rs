@@ -333,7 +333,11 @@ impl State {
             return false;
         };
         self.page_total = Some(doc.page_count() as u32);
-        let outline = crate::visit::outline_marks(&doc.outline());
+        let outline = crate::visit::unified_outline_marks(
+            path,
+            &crate::settings::support_dir().join("navigation.sqlite"),
+            &doc.outline(),
+        );
         let (page, sizes) =
             pdf_position::opening_pages(doc.page_count(), page, |i| doc.page_size_pt(i));
         if sizes.is_empty() || sizes.iter().all(|(w, h)| *w < 1.0 || *h < 1.0) {

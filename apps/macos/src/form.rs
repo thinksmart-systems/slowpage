@@ -55,7 +55,7 @@ pub(crate) mod marginalia;
 mod masthead;
 mod model;
 pub(crate) mod next;
-mod notebook;
+pub(crate) mod notebook;
 pub(crate) mod quiet;
 mod reading_view;
 mod shelf_state;

@@ -165,10 +165,8 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
             }
         });
     }
-    let leave_keys = KeyOptions {
-        when: nsh_core::keymap::When::NotEditing,
-        ..KeyOptions::default()
-    };
+    form::notebook::bind_reading_undo(shell_form, margin_live, margin_fault);
+    let leave_keys = page_keys;
     // Older than the leave binding, so it wins only while a field is focused.
     // It passes the key on. A new-note field still receives Escape.
     let dismiss_library = form::gallery::dismiss_action(search_query, catalog);

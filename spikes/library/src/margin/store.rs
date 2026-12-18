@@ -255,6 +255,41 @@ impl Notes {
         Ok(self.conn.last_insert_rowid())
     }
 
+    /// Fetch a single stored note (with replies) by `(book, id)`.
+    pub fn get_note(&self, book: &str, id: i64) -> Result<Option<StoredNote>, String> {
+        if book.is_empty() {
+            return Ok(None);
+        }
+        let mut rows = self.collect(
+            "SELECT id, page, spine, start_at, end_at, passage, body, author, quads, text_right,
+                    order_chapter, order_block, unresolved
+             FROM notes WHERE id = ?1 AND book = ?2",
+            params![id, book],
+        )?;
+        Ok(rows.pop())
+    }
+
+    /// Delete one note and its replies within `book`, returning the removed snapshot.
+    pub fn delete_note(&self, book: &str, id: i64) -> Result<Option<StoredNote>, String> {
+        let Some(existing) = self.get_note(book, id)? else {
+            return Ok(None);
+        };
+        let tx = self
+            .conn
+            .unchecked_transaction()
+            .map_err(|err| err.to_string())?;
+        tx.execute("DELETE FROM replies WHERE note_id = ?1", params![id])
+            .map_err(|err| err.to_string())?;
+        tx.execute(
+            "DELETE FROM notes WHERE id = ?1 AND book = ?2",
+            params![id, book],
+        )
+        .map_err(|err| err.to_string())?;
+        tx.commit().map_err(|err| err.to_string())?;
+        overview::bump_write_epoch();
+        Ok(Some(existing))
+    }
+
     pub(super) fn collect<P: rusqlite::Params>(
         &self,
         sql: &str,
@@ -327,7 +362,7 @@ fn add_column_if_missing(
     Ok(())
 }
 
-fn encode_quads(quads: &[Quad]) -> String {
+pub(super) fn encode_quads(quads: &[Quad]) -> String {
     quads
         .iter()
         .map(|quad| format!("{},{},{},{}", quad.x, quad.y, quad.w, quad.h))

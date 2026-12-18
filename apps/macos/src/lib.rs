@@ -117,7 +117,17 @@ fn attach_pdf_covers(mut catalog: Catalog) -> Catalog {
     catalog
 }
 
+/// Returns `false` while an Agent action is executing so native OS dialogs
+/// (`NSOpenPanel` / `NSWorkspace::openURL`) never steal focus or block headless runs.
+pub(crate) fn should_open_native_dialog() -> bool {
+    !nsh_ui_sdk::is_agent_action_in_progress()
+}
+
 fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, imports: &Imports) {
+    if !should_open_native_dialog() {
+        tracing::info!("suppressing native folder OpenDialog during agent action");
+        return;
+    }
     // NSH callbacks run on its engine thread. Let the platform present the panel.
     let catalog = *catalog;
     let imports = imports.clone();
@@ -362,10 +372,18 @@ pub(crate) fn cover_title(library: &form::LibraryIn, path: &str) -> Option<Strin
 }
 
 fn choose_book(arrival: Signal<(u64, String)>) {
+    if !should_open_native_dialog() {
+        tracing::info!("suppressing native book OpenDialog during agent action");
+        return;
+    }
     spawn(pick_book(arrival));
 }
 
 async fn pick_book(arrival: Signal<(u64, String)>) {
+    if !should_open_native_dialog() {
+        tracing::info!("suppressing native book OpenDialog during agent action");
+        return;
+    }
     let dialog = OpenDialog::files().filter(FileFilter::new("Books", ["epub", "pdf"]));
     if let Ok(Some(paths)) = pick_paths(dialog).await {
         if let Some(path) = paths.into_iter().find_map(|path| {

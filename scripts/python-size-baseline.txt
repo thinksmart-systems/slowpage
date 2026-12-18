@@ -4,8 +4,8 @@ docs/verify/runs/shell-s2-1/drive.py 1108
 docs/verify/runs/shell-s2-1/exit-fullscreen.py 177
 docs/verify/runs/shell-s2-1/retry.py 775
 scripts/test-resume.py 47
-scripts/typeset-gate 1111
-scripts/verify 12147
+scripts/typeset-gate 1102
+scripts/verify 12140
 scripts/verify_home.py 299
 spikes/epub/fixtures/build_books.py 376
 spikes/epub/fixtures/check_plain_zh.py 127

@@ -571,3 +571,28 @@ fn a_closed_drawer_or_the_shelf_ends_composition_and_return_saves() {
     drop(restore);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn open_dialog_suppressed_under_agent_action_guard() {
+    assert!(super::should_open_native_dialog());
+
+    let runtime = nsh_core::element::reactive::Runtime::default();
+    let _entered = runtime.enter();
+    let (owner, ()) = nsh_core::element::reactive::create_root(|| {
+        let arrival = signal((0_u64, String::new()));
+        let catalog = signal(super::empty_catalog());
+        let nested_owner = nsh_core::element::reactive::Owner::current();
+        let imports = super::Imports::install(nested_owner, catalog);
+
+        nsh_ui_sdk::with_agent_action_guard(|| {
+            assert!(!super::should_open_native_dialog());
+            super::choose_book(arrival);
+            super::apply_chosen(nested_owner, &catalog, &imports);
+        });
+
+        assert_eq!(arrival.get(), (0, String::new()));
+    });
+    owner.dispose();
+
+    assert!(super::should_open_native_dialog());
+}

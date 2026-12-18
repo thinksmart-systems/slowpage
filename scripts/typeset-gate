@@ -931,6 +931,7 @@ def launch(extra: dict, log_path: Path | None = None) -> dict:
         if key.startswith("SPIKE_"):
             env.pop(key, None)
     env.update(extra)
+    env.setdefault("NSH_AGENT_BACKGROUND", "1")
     if CI and sys.platform == "darwin":
         env["SPIKE_DISPLAY"] = "1"
     log = open(log_path, "a") if log_path is not None else subprocess.DEVNULL
@@ -941,16 +942,6 @@ def launch(extra: dict, log_path: Path | None = None) -> dict:
         stdout=log,
         stderr=subprocess.STDOUT if log_path is not None else log,
     )
-    if log_path is not None:
-        subprocess.run(
-            [
-                "osascript",
-                "-e",
-                f'tell application "System Events" to set frontmost of first process whose unix id is {proc.pid} to true',
-            ],
-            capture_output=True,
-            text=True,
-        )
     return {"pid": proc.pid, "proc": proc, "log": None if log_path is None else log}
 
 
@@ -1104,7 +1095,7 @@ def capture(tool: Path, pid: int, path: Path) -> None:
     if proc.returncode != 0:
         return
     window = proc.stdout.strip().split()[0]
-    subprocess.run(["screencapture", "-l", window, "-o", str(path)], capture_output=True, text=True)
+    subprocess.run(["screencapture", "-x", "-l", window, "-o", str(path)], capture_output=True, text=True)
 
 
 if __name__ == "__main__":

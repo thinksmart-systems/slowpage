@@ -1,5 +1,5 @@
 #[path = "window_launch.rs"]
-mod window_launch;
+pub(crate) mod window_launch;
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;

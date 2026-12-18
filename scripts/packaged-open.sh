@@ -1,7 +1,18 @@
 #!/bin/bash
 # Launch the signed app the way Finder does and fail unless the reader shell
 # opens an empty book, an EPUB, and a PDF.
+# Non-intrusive by default (`open -g --env NSH_AGENT_BACKGROUND=1`, silent
+# `screencapture -x -l <wid>`). Pass `--capture-finder` (or set
+# `SLOWPAGE_CAPTURE_FINDER=1`) to explicitly opt into activating Finder.
 set -euo pipefail
+
+capture_finder="${SLOWPAGE_CAPTURE_FINDER:-0}"
+for arg in "$@"; do
+  case "$arg" in
+    --capture-finder) capture_finder=1 ;;
+    *) echo "unknown argument: $arg" >&2; exit 2 ;;
+  esac
+done
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 manifest="$root/apps/macos/nsh.json"
@@ -220,7 +231,7 @@ capture() {
     echo "window title is $title" >&2
     exit 1
   fi
-  screencapture -l "$id" -o "$root/dist/$file"
+  screencapture -x -l "$id" -o "$root/dist/$file"
   if [ ! -s "$root/dist/$file" ]; then
     echo "screencapture wrote no $file" >&2
     exit 1
@@ -244,7 +255,7 @@ capture_owner() {
     return 0
   fi
   id="${line%%$'\t'*}"
-  screencapture -l "$id" -o "$root/dist/$file" || echo "screencapture failed for $file" >&2
+  screencapture -x -l "$id" -o "$root/dist/$file" || echo "screencapture failed for $file" >&2
 }
 
 show_finder() {
@@ -272,17 +283,17 @@ EOF
   sleep 0.8
 }
 
-open "$app"
+open -g --env NSH_AGENT_BACKGROUND=1 "$app"
 wait_reader empty ""
 sleep 0.4
 capture "${name}-launch.png"
 
-open -a "$app" "$dest/pride-se.epub"
+open -g -a "$app" "$dest/pride-se.epub"
 wait_reader epub "pride-se.epub"
 sleep 0.4
 capture "${name}-epub.png"
 
-open -a "$app" "$dest/gpt3.pdf"
+open -g -a "$app" "$dest/gpt3.pdf"
 wait_reader pdf "gpt3.pdf"
 sleep 0.4
 capture "${name}-pdf.png"
@@ -292,7 +303,9 @@ if ! "$work/windows" --lights "$root/dist/${name}-pdf.png"; then
 fi
 
 capture_owner "Dock" "" "${name}-dock.png"
-show_finder
-capture_owner "Finder" "dist" "${name}-finder.png"
+if [ "$capture_finder" -eq 1 ]; then
+  show_finder
+  capture_owner "Finder" "dist" "${name}-finder.png"
+fi
 
 echo "packaged open ok"

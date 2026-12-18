@@ -36,3 +36,16 @@
 - [ ] 5.1 Enforce consent, exclusions, revocation and cache deletion before building Alan requests. Inspect mocked payloads for sensitive or adversarial source material.
 - [ ] 5.2 Add reviewable classification and book suggestions. Test rejection, confirmation, user corrections and offline fallback.
 - [ ] 5.3 Support cross-book and reread reflection with navigable citations. Test missing evidence, revoked access and unsupported claims against mock responses.
+
+## 6. Landed contracts · Library structure (Workstream C)
+
+- [x] 6.1 Offline layout post-processing (`spikes/pdf/src/layout_model.rs`): multi-column reading order, header, footer and page-number stripping, formula-number merge without cross-column bleed, per-page fault isolation with raw-text fallback, concurrency cap of 2 (1 below 12 GiB RAM). The model manifest is fail-closed: empty or unpinned digests never verify. The release SHA-256 for `PP-DocLayoutV3-FP16` is still unpinned; pin it before any backend ships.
+- [x] 6.2 Unified navigation tree (`spikes/library/src/navigation.rs`): outline, layout titles and bookmarks merge into one preorder tree. Rename and reparent overrides persist in SQLite, are cycle-protected, never touch source files, and re-match by `(page, normalized_title_hash, occurrence)`.
+- [x] 6.3 Soft-delete trash (`spikes/library/src/trash.rs`): annotations and history are kept, re-import recovers by content hash, and emptying needs a two-step token confirmation.
+- [x] 6.4 Quiet cover progress (`CoverProgressState` in `apps/macos/src/form/library/feedback.rs`): one single-line stage at a time, fades on completion, static under Reduce Motion.
+
+## 7. Landed contracts · Alan grounding (Workstream D)
+
+- [x] 7.1 `/mnt/slowpage` read-only block and scoped search views. See `docs/design/alan-integration.md` §2.4.
+- [x] 7.2 `ReadSourceLedger` citation verification. See §2.5.
+- [x] 7.3 Four-channel streaming and idempotent turn recovery. See §3.1.

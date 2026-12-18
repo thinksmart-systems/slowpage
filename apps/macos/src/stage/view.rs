@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) struct Ivars {
     pub(super) preview_scheduled: std::cell::Cell<bool>,
+    pub(super) tracking: std::cell::Cell<bool>,
     pub(super) state: Rc<RefCell<State>>,
 }
 
@@ -137,6 +138,7 @@ define_class!(
 
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: NSRect) {
+            ensure_tracking(self);
             let state = self.ivars().state.clone();
             state.borrow_mut().draw(self);
         }
@@ -256,6 +258,37 @@ define_class!(
             unsafe { msg_send![self, setNeedsDisplay: true] }
         }
 
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            let point = point_in(self, event);
+            let bounds: NSRect = unsafe { msg_send![self, bounds] };
+            let changed = self.ivars().state.borrow_mut().pdf_pointer_moved(
+                point.0,
+                point.1,
+                bounds.size.width,
+                bounds.size.height,
+            );
+            if changed {
+                let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+            }
+            // The preview waits out its dwell, then needs one more look.
+            schedule_on_common_modes(self, sel!(pollHover), 0.27);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            if self.ivars().state.borrow_mut().pdf_pointer_left() {
+                let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+            }
+        }
+
+        #[unsafe(method(pollHover))]
+        fn poll_hover(&self) {
+            if self.ivars().state.borrow_mut().refresh_link_preview() {
+                let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+            }
+        }
+
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
             let point = point_in(self, event);
@@ -304,6 +337,12 @@ define_class!(
             let bounds: NSRect = unsafe { msg_send![self, bounds] };
             let state = self.ivars().state.clone();
             let mut state = state.borrow_mut();
+            if state.press_return_pill(point.0, point.1, bounds.size.width) {
+                state.drag = None;
+                drop(state);
+                unsafe { msg_send![self, setNeedsDisplay: true] }
+                return;
+            }
             if let Some((start, _)) = state.drag.take() {
                 if state.mode == Mode::Typeset {
                     state.typeset_pointer(start, point);
@@ -346,6 +385,7 @@ define_class!(
                 match crate::visit::pdf_press(hit, here, pages, edge) {
                     crate::visit::PdfPress::Follow { page } => {
                         crate::web::record_pdf_goto(here, page);
+                        state.record_pdf_jump_origin(here, page);
                         let _ = state.show_pdf_page(page);
                         state.publish();
                     }
@@ -532,6 +572,7 @@ impl State {
             self.note_card();
             let pump = self.finish_pdf_motion();
             self.draw_card_pdf(&ctx);
+            self.draw_link_overlay(&ctx, bounds);
             if pump {
                 schedule_chrome_pump(view, 0.016);
             }
@@ -681,5 +722,25 @@ pub(super) fn current_context() -> Option<Retained<CGContext>> {
         let current: Option<Retained<objc2_app_kit::NSGraphicsContext>> =
             msg_send![objc2::class!(NSGraphicsContext), currentContext];
         current.and_then(|g| -> Option<Retained<CGContext>> { msg_send![&*g, CGContext] })
+    }
+}
+
+/// One tracking area for the life of the view, so the pointer can preview links.
+fn ensure_tracking(view: &StageView) {
+    if view.ivars().tracking.replace(true) {
+        return;
+    }
+    // MouseEnteredAndExited | MouseMoved | ActiveInKeyWindow | InVisibleRect
+    let options: usize = 0x1 | 0x2 | 0x20 | 0x200;
+    let bounds: NSRect = unsafe { msg_send![view, bounds] };
+    unsafe {
+        let area: Retained<AnyObject> = msg_send![
+            msg_send![objc2::class!(NSTrackingArea), alloc],
+            initWithRect: bounds,
+            options: options,
+            owner: view,
+            userInfo: std::ptr::null::<AnyObject>()
+        ];
+        let _: () = msg_send![view, addTrackingArea: &*area];
     }
 }

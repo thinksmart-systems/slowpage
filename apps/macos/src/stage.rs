@@ -7,6 +7,7 @@ mod frame_budget;
 mod input;
 mod open;
 mod pdf;
+mod pdf_link_overlay;
 mod pdf_position;
 mod pdf_view;
 mod reading_layout;
@@ -367,6 +368,7 @@ impl Stage {
         }));
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {
             preview_scheduled: Default::default(),
+            tracking: Default::default(),
             state: state.clone(),
         });
         let view: Retained<StageView> = unsafe {

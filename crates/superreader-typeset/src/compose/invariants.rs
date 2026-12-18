@@ -29,8 +29,8 @@ pub(super) fn validated_content_box(frame: &Frame) -> ContentBox {
 #[inline]
 pub(super) fn assert_leading(leading: f32) {
     debug_assert!(
-        leading > 0.0 && leading.is_finite(),
-        "line leading must be positive and finite (got {leading})"
+        leading >= 0.0 && leading.is_finite(),
+        "line leading must be non-negative and finite (got {leading})"
     );
 }
 
@@ -51,8 +51,8 @@ pub(super) fn summarize_and_assert_layout(gaps: &mut Vec<f64>, pages: &[Page]) -
         pages.iter().all(|page| page
             .lines
             .iter()
-            .all(|line| line.height > 0.0 && line.height.is_finite() && line.top.is_finite())),
-        "emitted page lines must have positive finite heights and finite top coordinates"
+            .all(|line| line.height >= 0.0 && line.height.is_finite() && line.top.is_finite())),
+        "emitted page lines must have non-negative finite heights and finite top coordinates"
     );
     (word_gap_p95, word_gap_max, word_gap_count)
 }

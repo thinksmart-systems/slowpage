@@ -55,7 +55,7 @@ jobs:
             fi
           }
           {
-            echo "rust=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|assets/|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
+            echo "rust=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|ast-grep/|assets/|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
             echo "harness=$(match '^(\.cursor/|AGENTS\.md$|docs/agents|scripts/|\.github/workflows/ci\.yml$)')"
             echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml$)')"
             echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|spikes/report/|spikes/bold-word-starts/|spikes/library/|spikes/epub/|spikes/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
@@ -369,7 +369,10 @@ jobs:
             fuzz
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2
         with:
-          tool: cargo-machete
+          tool: cargo-machete,just,ast-grep
+      - name: Check AST structural lints (ast-grep)
+        working-directory: ${{ github.workspace }}
+        run: just ast-check
       - name: Check UI design lint (no emoji icons, approved fonts)
         working-directory: ${{ github.workspace }}
         run: bash scripts/lint-ui-design.sh

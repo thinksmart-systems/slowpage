@@ -294,3 +294,70 @@ test("toolbar and library layout stay aligned within 0.5pt without clipping at 5
     }
   }
 });
+
+function assertInsideViewport(
+  app: Awaited<ReturnType<typeof openDesktop>>,
+  selector: string,
+  viewportW: number,
+  viewportH: number,
+) {
+  const box = app.layout(selector);
+  expect(box).not.toBeNull();
+  const rect = box!;
+  expect(rect.hidden).toBe(false);
+  expect(rect.clipped).toBe(false);
+  expect(rect.width).toBeGreaterThan(0);
+  expect(rect.height).toBeGreaterThan(0);
+  expect(rect.x).toBeGreaterThanOrEqual(-ALIGN_TOLERANCE_PT);
+  expect(rect.y).toBeGreaterThanOrEqual(-ALIGN_TOLERANCE_PT);
+  expect(rect.x + rect.width).toBeLessThanOrEqual(viewportW + ALIGN_TOLERANCE_PT);
+  expect(rect.y + rect.height).toBeLessThanOrEqual(viewportH + ALIGN_TOLERANCE_PT);
+}
+
+test("library search input and filtered results stay unclipped inside viewport bounds", async () => {
+  const [width, height] = [1024, 768] as const;
+  const app = await open(".", { platform: "macos", width, height });
+  await showSources(app);
+  await app.press("Apple Books");
+  await app.waitFor("text:Plain Essay");
+  if (app.texts().includes("设置")) {
+    await app.keyboard.press("escape");
+  }
+
+  await app.press("搜索书库");
+  assertInsideViewport(app, "text:搜索书名、作者", width, height);
+
+  await app.type("text:搜索书名、作者", "Plain");
+  await app.waitFor("text:Plain Essay");
+  const filtered = app.texts().join("\n");
+  expect(filtered).toContain("Plain Essay");
+  expect(filtered).not.toContain("Field Guide");
+  assertInsideViewport(app, "text:Plain Essay", width, height);
+
+  await app.press("清除搜索");
+  await app.waitFor("text:Field Guide");
+  assertInsideViewport(app, "text:Field Guide", width, height);
+  assertInsideViewport(app, "text:Plain Essay", width, height);
+});
+
+test("chat panel and tools menu stay within bounds across 1024x768 and 1440x900 viewports", async () => {
+  for (const [width, height] of [
+    [1024, 768],
+    [1440, 900],
+  ] as const) {
+    const app = await open(".", { platform: "macos", width, height });
+    await enterLibrary(app);
+    assertToolbarAlignedAndUnclipped(app, ["首页", "书库", "更多"], width, height);
+
+    await app.press("更多");
+    assertInsideViewport(app, "text:设置", width, height);
+    assertInsideViewport(app, "text:高亮与笔记", width, height);
+    await app.keyboard.press("escape");
+
+    await app.press("对话");
+    await app.waitFor("text:阅读对话");
+    assertInsideViewport(app, "text:阅读对话", width, height);
+    await app.press("对话");
+    expect(app.texts().join("\n")).not.toContain("阅读对话");
+  }
+});

@@ -9,6 +9,7 @@ use icu_segmenter::LineSegmenter;
 use std::collections::HashSet;
 use std::time::Instant;
 mod contents;
+mod invariants;
 mod raster;
 
 mod punctuation;
@@ -92,6 +93,7 @@ impl Typesetter {
         tune: BreakTune,
         bold_word_starts: bool,
     ) -> ChapterLayout {
+        let content = invariants::validated_content_box(&frame);
         let mut line_breaks = LineBreakOptions::default();
         line_breaks.strictness = Some(LineBreakStrictness::Strict);
         line_breaks.word_option = Some(LineBreakWordOption::Normal);
@@ -160,6 +162,7 @@ impl Typesetter {
                     }
                 }
                 let leading = block.paint.leading.max(block.paint.size);
+                invariants::assert_leading(leading);
                 let lines = spans.len();
                 for (line, span) in spans.into_iter().enumerate() {
                     if cursor > frame.top + 0.5
@@ -233,17 +236,10 @@ impl Typesetter {
             cursor += block.paint.margin_bottom;
         }
 
-        gaps.retain(|gap| gap.is_finite() && *gap > 0.0);
-        let word_gap_max = gaps.iter().copied().fold(0.0_f64, f64::max);
-        let word_gap_count = gaps.len() as u32;
-        let word_gap_p95 = crate::gate::nearest_rank_p95(&mut gaps);
+        let (word_gap_p95, word_gap_max, word_gap_count) =
+            invariants::summarize_and_assert_layout(&mut gaps, &pages);
         ChapterLayout {
-            content: ContentBox {
-                left: frame.left,
-                right: frame.left + frame.measure,
-                top: frame.top,
-                bottom: frame.bottom,
-            },
+            content,
             width: frame.width,
             height: frame.height,
             text: interact::index_blocks(

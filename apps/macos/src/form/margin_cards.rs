@@ -551,6 +551,25 @@ pub(super) fn margin_card_field(
         .into_element()
 }
 
+/// A pasted or region-cropped image kept in a note body, drawn as a thumbnail
+/// of `size` points. The Markdown link lines are removed from the text.
+fn asset_thumbnail(source: &str, size: f32) -> Option<(AnyElement, String)> {
+    let name = spike_library::margin::extract_asset_filenames(source)
+        .into_iter()
+        .next()?;
+    let path =
+        spike_library::margin::AssetStore::new(&crate::settings::support_dir()).resolve(&name)?;
+    let rest: Vec<&str> = source
+        .lines()
+        .filter(|line| {
+            let line = line.trim();
+            !(line.starts_with("![") && line.contains("](assets/") && line.ends_with(')'))
+        })
+        .collect();
+    let src = format!("file://{}", path.display());
+    Some((image(src).size(px(size)).into_element(), rest.join("\n")))
+}
+
 pub(super) fn margin_card(
     note: &spike_library::margin::StoredNote,
     ordinal: usize,
@@ -636,16 +655,25 @@ pub(super) fn margin_card(
         column = column.child(margin_card_field(margin.clone(), key, placeholder));
     } else if placed.open {
         let seed = source.clone();
-        column = column.child(
-            line!(
-                source,
-                crate::tokens::BODY_SIZE,
-                crate::tokens::BODY_WEIGHT,
-                ink(),
-                0.0_f32
-            )
-            .line_height(px(18.0)),
-        );
+        let (thumb, shown) = match asset_thumbnail(&source, 54.0) {
+            Some((thumb, rest)) => (Some(thumb), rest),
+            None => (None, source),
+        };
+        if let Some(thumb) = thumb {
+            column = column.child(thumb);
+        }
+        if !shown.trim().is_empty() {
+            column = column.child(
+                line!(
+                    shown,
+                    crate::tokens::BODY_SIZE,
+                    crate::tokens::BODY_WEIGHT,
+                    ink(),
+                    0.0_f32
+                )
+                .line_height(px(18.0)),
+            );
+        }
         if hold.get().selected == Some(id) {
             for reply in &note.replies {
                 column = column.child(
@@ -701,6 +729,8 @@ pub(super) fn margin_card(
                     })),
             );
         }
+    } else if let Some((thumb, _)) = asset_thumbnail(&source, 18.0) {
+        column = column.child(thumb);
     } else {
         column = column.child(
             line!(

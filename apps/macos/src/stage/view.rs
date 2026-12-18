@@ -310,6 +310,7 @@ define_class!(
                 let mut state = self.ivars().state.borrow_mut();
                 state.drag_gen = state.book_gen;
                 state.drag = Some((point, point));
+                state.region_drag = pdf_region::option_held(event);
             }
         }
 
@@ -320,6 +321,12 @@ define_class!(
             let mut state = self.ivars().state.borrow_mut();
             if let Some((start, _)) = state.drag {
                 state.drag = Some((start, point));
+                if state.region_drag && state.fits_card() {
+                    state.set_region_drag(start, point);
+                    drop(state);
+                    unsafe { msg_send![self, setNeedsDisplay: true] }
+                    return;
+                }
                 if state.fits_card()
                     && state.mode == Mode::Pdfium
                     && crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1)
@@ -344,6 +351,17 @@ define_class!(
                 return;
             }
             if let Some((start, _)) = state.drag.take() {
+                if state.region_drag && state.fits_card() {
+                    state.region_drag = false;
+                    if crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1) {
+                        state.save_region_note(start, point, bounds.size.width, bounds.size.height);
+                    } else {
+                        state.end_region_drag();
+                    }
+                    drop(state);
+                    unsafe { msg_send![self, setNeedsDisplay: true] }
+                    return;
+                }
                 if state.mode == Mode::Typeset {
                     state.typeset_pointer(start, point);
                     drop(state);

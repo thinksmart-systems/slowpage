@@ -12,6 +12,7 @@ const PILL_TOP: f64 = 12.0;
 pub(super) struct Overlay {
     mouse: Option<(f64, f64, f64, f64)>,
     shown: Option<(spike_pdf::LinkTarget, spike_pdf::Rgba)>,
+    pub(super) region: Option<((f64, f64), (f64, f64))>,
 }
 
 fn clock_ms() -> u64 {
@@ -94,6 +95,7 @@ impl State {
         let Some(pdf) = self.pdf.as_ref() else {
             return;
         };
+        self.draw_region_drag(ctx);
         let (w, h) = (bounds.size.width, bounds.size.height);
         if let (Some((_, image)), Some((mx, my, ..))) =
             (pdf.fit.overlay.shown.as_ref(), pdf.fit.overlay.mouse)

@@ -20,6 +20,7 @@ async-trait = "0.1"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync", "macros"] }
 spike-report = { path = "../../crates/report" }
 spike-pdf = { path = "../../crates/pdf" }
+png = "0.18"
 spike-epub = { path = "../../crates/epub" }
 spike-bold-word-starts = { path = "../../crates/bold-word-starts" }
 spike-library = { path = "../../crates/library" }

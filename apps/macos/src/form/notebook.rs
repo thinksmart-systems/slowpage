@@ -157,11 +157,14 @@ pub(super) fn list(
         let mut list = view().w_full().flex().flex_col().gap(px(12.0)).py(px(20.0));
         for (book, item) in entries.into_iter().take(limit) {
             let open = on_open.clone();
-            let caption = if book.pdf {
+            let mut caption = if book.pdf {
                 format!("{}   ·   第 {} 页", book.title, item.page)
             } else {
                 book.title.clone()
             };
+            if item.unresolved {
+                caption.push_str("   ·   定位已失效");
+            }
             let mut lines = view()
                 .flex_1()
                 .min_w(px(0.0))

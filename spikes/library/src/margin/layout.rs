@@ -364,6 +364,7 @@ pub fn epub_shown(notes: &[StoredNote], measures: &[FreshMeasure], page: u32) ->
     }
     notes
         .iter()
+        .filter(|note| !note.unresolved)
         .filter_map(|note| {
             let fresh = measures
                 .iter()

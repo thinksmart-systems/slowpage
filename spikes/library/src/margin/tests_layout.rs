@@ -338,6 +338,8 @@ fn an_epub_card_uses_the_fresh_line_and_not_the_stored_box() {
             h: 8.0,
         }],
         text_right: 20.0,
+        order: None,
+        unresolved: false,
         replies: Vec::new(),
     };
     let fresh = FreshMeasure {

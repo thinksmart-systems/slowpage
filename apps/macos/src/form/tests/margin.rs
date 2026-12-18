@@ -104,6 +104,8 @@ fn the_margin_keeps_the_departing_page_and_maps_its_line() {
             },
         ],
         text_right: 90.0,
+        order: None,
+        unresolved: false,
         replies: Vec::new(),
     };
     let moving = settle_margin(
@@ -275,6 +277,8 @@ fn a_hover_keeps_the_painted_card_on_its_current_height() {
             h: 8.0,
         }],
         text_right: 90.0,
+        order: None,
+        unresolved: false,
         replies: Vec::new(),
     };
     let hold = spike_library::margin::Hold {

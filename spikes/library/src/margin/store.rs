@@ -20,6 +20,14 @@ pub struct NewNote {
     pub text_right: f64,
 }
 
+/// Zero-based publication order `(chapter, block)` for deterministic sorting
+/// without parsing the whole book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NoteOrder {
+    pub chapter: u32,
+    pub block: u32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredNote {
     pub id: i64,
@@ -32,6 +40,8 @@ pub struct StoredNote {
     pub author: String,
     pub quads: Vec<Quad>,
     pub text_right: f64,
+    pub order: Option<NoteOrder>,
+    pub unresolved: bool,
     pub replies: Vec<String>,
 }
 
@@ -63,7 +73,10 @@ impl Notes {
                 body TEXT NOT NULL,
                 author TEXT NOT NULL,
                 quads TEXT NOT NULL,
-                text_right REAL NOT NULL
+                text_right REAL NOT NULL,
+                order_chapter INTEGER,
+                order_block INTEGER,
+                unresolved INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS replies (
                 id INTEGER PRIMARY KEY,
@@ -74,7 +87,10 @@ impl Notes {
             CREATE INDEX IF NOT EXISTS replies_note_id ON replies(note_id);",
         )
         .map_err(|err| err.to_string())?;
-        add_spine_if_missing(&tx)?;
+        add_column_if_missing(&tx, "spine", "TEXT NOT NULL DEFAULT ''")?;
+        add_column_if_missing(&tx, "order_chapter", "INTEGER")?;
+        add_column_if_missing(&tx, "order_block", "INTEGER")?;
+        add_column_if_missing(&tx, "unresolved", "INTEGER NOT NULL DEFAULT 0")?;
         tx.execute_batch("CREATE INDEX IF NOT EXISTS notes_book_spine ON notes(book, spine);")
             .map_err(|err| err.to_string())?;
         tx.commit().map_err(|err| err.to_string())?;
@@ -82,6 +98,12 @@ impl Notes {
     }
 
     pub fn insert(&self, note: &NewNote) -> Result<i64, String> {
+        self.insert_ordered(note, None)
+    }
+
+    /// Insert a note with optional publication `(chapter, block)` order for
+    /// deterministic reading-order sorting.
+    pub fn insert_ordered(&self, note: &NewNote, order: Option<NoteOrder>) -> Result<i64, String> {
         if note.book.is_empty() || note.page == 0 {
             return Err("note needs a book and a page".into());
         }
@@ -96,8 +118,11 @@ impl Notes {
             .unchecked_transaction()
             .map_err(|err| err.to_string())?;
         tx.execute(
-            "INSERT INTO notes (book, page, spine, start_at, end_at, passage, body, author, quads, text_right)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO notes (
+                book, page, spine, start_at, end_at, passage, body, author, quads, text_right,
+                order_chapter, order_block, unresolved
+             )
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0)",
             params![
                 note.book,
                 note.page,
@@ -109,6 +134,8 @@ impl Notes {
                 note.author,
                 encode_quads(&note.quads),
                 note.text_right,
+                order.map(|o| o.chapter),
+                order.map(|o| o.block),
             ],
         )
         .map_err(|err| err.to_string())?;
@@ -116,6 +143,44 @@ impl Notes {
         tx.commit().map_err(|err| err.to_string())?;
         overview::bump_write_epoch();
         Ok(id)
+    }
+
+    /// Lazily backfill or update the publication `(chapter, block)` order of one note.
+    pub fn set_order(&self, book: &str, id: i64, order: NoteOrder) -> Result<(), String> {
+        if book.is_empty() {
+            return Err("note needs a book".into());
+        }
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE notes SET order_chapter = ?1, order_block = ?2 WHERE id = ?3 AND book = ?4",
+                params![order.chapter, order.block, id, book],
+            )
+            .map_err(|err| err.to_string())?;
+        if changed == 0 {
+            return Err("no such note".into());
+        }
+        overview::bump_write_epoch();
+        Ok(())
+    }
+
+    /// Mark or clear `unresolved` on one note without altering its passage, body, or replies.
+    pub fn set_unresolved(&self, book: &str, id: i64, unresolved: bool) -> Result<(), String> {
+        if book.is_empty() {
+            return Err("note needs a book".into());
+        }
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE notes SET unresolved = ?1 WHERE id = ?2 AND book = ?3",
+                params![i64::from(unresolved), id, book],
+            )
+            .map_err(|err| err.to_string())?;
+        if changed == 0 {
+            return Err("no such note".into());
+        }
+        overview::bump_write_epoch();
+        Ok(())
     }
 
     pub fn reply(&self, note_id: i64, body: &str) -> Result<i64, String> {
@@ -209,6 +274,8 @@ impl Notes {
                     author: row.get(7)?,
                     quads: decode_quads(&row.get::<_, String>(8)?),
                     text_right: row.get(9)?,
+                    order: decode_order(row.get(10)?, row.get(11)?),
+                    unresolved: row.get::<_, i64>(12)? != 0,
                     replies: Vec::new(),
                 })
             })
@@ -222,8 +289,19 @@ impl Notes {
     }
 }
 
-fn add_spine_if_missing(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
-    let has_spine = {
+pub(super) fn decode_order(chapter: Option<u32>, block: Option<u32>) -> Option<NoteOrder> {
+    Some(NoteOrder {
+        chapter: chapter?,
+        block: block?,
+    })
+}
+
+fn add_column_if_missing(
+    tx: &rusqlite::Transaction<'_>,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
+    let has_column = {
         let mut stmt = tx
             .prepare("PRAGMA table_info(notes)")
             .map_err(|err| err.to_string())?;
@@ -232,17 +310,17 @@ fn add_spine_if_missing(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
             .map_err(|err| err.to_string())?;
         let mut found = false;
         for name in names {
-            if name.map_err(|err| err.to_string())? == "spine" {
+            if name.map_err(|err| err.to_string())? == column {
                 found = true;
             }
         }
         found
     };
-    if has_spine {
+    if has_column {
         return Ok(());
     }
     tx.execute(
-        "ALTER TABLE notes ADD COLUMN spine TEXT NOT NULL DEFAULT ''",
+        &format!("ALTER TABLE notes ADD COLUMN {column} {definition}"),
         [],
     )
     .map_err(|err| err.to_string())?;
@@ -274,4 +352,187 @@ fn decode_quad(text: &str) -> Option<Quad> {
         return None;
     }
     Some(Quad { x, y, w, h })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::margin::{epub_shown, FreshMeasure};
+
+    fn sample(book: &str, page: u32, spine: &str, start: u32, body: &str) -> NewNote {
+        NewNote {
+            book: book.into(),
+            page,
+            spine: spine.into(),
+            start,
+            end: start + 4,
+            passage: format!("passage-{body}"),
+            body: body.into(),
+            author: "读者".into(),
+            quads: vec![Quad {
+                x: 4.0,
+                y: 8.0,
+                w: 20.0,
+                h: 10.0,
+            }],
+            text_right: 60.0,
+        }
+    }
+
+    #[test]
+    fn migrates_legacy_notes_table_in_place_without_losing_rows_or_replies() {
+        let dir =
+            std::env::temp_dir().join(format!("slowpage-margin-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = dir.join("annotations.sqlite");
+        {
+            let conn = Connection::open(&db).expect("legacy open");
+            conn.execute_batch(
+                "CREATE TABLE notes (
+                    id INTEGER PRIMARY KEY,
+                    book TEXT NOT NULL,
+                    page INTEGER NOT NULL,
+                    spine TEXT NOT NULL,
+                    start_at INTEGER NOT NULL,
+                    end_at INTEGER NOT NULL,
+                    passage TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    author TEXT NOT NULL,
+                    quads TEXT NOT NULL,
+                    text_right REAL NOT NULL
+                );
+                CREATE TABLE replies (
+                    id INTEGER PRIMARY KEY,
+                    note_id INTEGER NOT NULL,
+                    body TEXT NOT NULL
+                );
+                INSERT INTO notes (id, book, page, spine, start_at, end_at, passage, body, author, quads, text_right)
+                VALUES (1, 'b.epub', 2, 'ch1.xhtml', 10, 14, 'old', 'keep me', '读者', '', 50.0);
+                INSERT INTO replies (note_id, body) VALUES (1, 'reply kept');",
+            )
+            .expect("seed legacy");
+        }
+        let store = Notes::open(&db).expect("migrate");
+        let rows = store.list_book("b.epub").expect("list_book");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].body, "keep me");
+        assert_eq!(rows[0].order, None);
+        assert!(!rows[0].unresolved);
+        assert_eq!(rows[0].replies, vec!["reply kept".to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_book_sorts_ordered_notes_by_chapter_block_offset_and_keeps_legacy_after() {
+        let store = Notes::open(Path::new(":memory:")).expect("open");
+        let legacy_late = store
+            .insert(&sample("book.epub", 5, "ch2.xhtml", 20, "legacy-late"))
+            .expect("insert");
+        let ch2_b0 = store
+            .insert_ordered(
+                &sample("book.epub", 4, "ch2.xhtml", 10, "ch2-b0"),
+                Some(NoteOrder {
+                    chapter: 2,
+                    block: 0,
+                }),
+            )
+            .expect("insert");
+        let ch0_b3 = store
+            .insert_ordered(
+                &sample("book.epub", 2, "ch0.xhtml", 30, "ch0-b3"),
+                Some(NoteOrder {
+                    chapter: 0,
+                    block: 3,
+                }),
+            )
+            .expect("insert");
+        let ch0_b1 = store
+            .insert_ordered(
+                &sample("book.epub", 1, "ch0.xhtml", 5, "ch0-b1"),
+                Some(NoteOrder {
+                    chapter: 0,
+                    block: 1,
+                }),
+            )
+            .expect("insert");
+        let legacy_early = store
+            .insert(&sample("book.epub", 1, "ch0.xhtml", 2, "legacy-early"))
+            .expect("insert");
+
+        let ids: Vec<i64> = store
+            .list_book("book.epub")
+            .expect("list")
+            .into_iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(ids, vec![ch0_b1, ch0_b3, ch2_b0, legacy_early, legacy_late]);
+
+        // Lazy backfill moves legacy_early into its true publication slot.
+        store
+            .set_order(
+                "book.epub",
+                legacy_early,
+                NoteOrder {
+                    chapter: 0,
+                    block: 0,
+                },
+            )
+            .expect("set_order");
+        let after: Vec<i64> = store
+            .list_book("book.epub")
+            .expect("list")
+            .into_iter()
+            .map(|n| n.id)
+            .collect();
+        assert_eq!(
+            after,
+            vec![legacy_early, ch0_b1, ch0_b3, ch2_b0, legacy_late]
+        );
+    }
+
+    #[test]
+    fn unresolved_note_is_preserved_in_store_and_overview_but_skipped_on_page_paint() {
+        let store = Notes::open(Path::new(":memory:")).expect("open");
+        let id = store
+            .insert_ordered(
+                &sample("book.epub", 1, "ch1.xhtml", 0, "important thought"),
+                Some(NoteOrder {
+                    chapter: 1,
+                    block: 2,
+                }),
+            )
+            .expect("insert");
+        store.reply_in("book.epub", id, "follow-up").expect("reply");
+        store
+            .set_unresolved("book.epub", id, true)
+            .expect("set_unresolved");
+
+        let rows = store.list_spine("book.epub", "ch1.xhtml").expect("list");
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].unresolved);
+        assert_eq!(rows[0].body, "important thought");
+        assert_eq!(rows[0].replies, vec!["follow-up".to_string()]);
+
+        let ref_row = store
+            .reference("book.epub", id)
+            .expect("reference")
+            .expect("present");
+        assert!(ref_row.unresolved);
+        assert_eq!(
+            ref_row.order,
+            Some(NoteOrder {
+                chapter: 1,
+                block: 2
+            })
+        );
+
+        let measures = vec![FreshMeasure {
+            id,
+            page: 1,
+            quads: rows[0].quads.clone(),
+            text_right: 60.0,
+        }];
+        assert!(epub_shown(&rows, &measures, 1).is_empty());
+    }
 }

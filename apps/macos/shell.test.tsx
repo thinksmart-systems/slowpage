@@ -355,8 +355,9 @@ test("tools menu, settings, and toolbar stay within bounds across 1024x768 and 1
     await app.press("设置");
     await app.waitFor("text:阅读设置");
     assertInsideViewport(app, "text:阅读设置", width, height);
-    await app.press("书库");
-    expect(app.texts()).not.toContain("阅读设置");
-    assertInsideViewport(app, "text:Plain Essay", width, height);
+    await app.press("更多");
+    await app.press("高亮与笔记");
+    await app.waitFor("text:在书中查看笔记");
+    assertInsideViewport(app, "text:在书中查看笔记", width, height);
   }
 });

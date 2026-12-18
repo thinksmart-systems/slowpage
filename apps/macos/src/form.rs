@@ -58,6 +58,7 @@ pub(crate) mod next;
 pub(crate) mod notebook;
 pub(crate) mod quiet;
 mod reading_view;
+mod save_panel;
 mod shelf_state;
 pub(crate) mod talk;
 

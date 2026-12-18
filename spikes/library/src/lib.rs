@@ -17,6 +17,7 @@ mod cover;
 mod disk;
 mod folder;
 pub mod margin;
+pub mod navigation;
 mod plate;
 mod shelf_grid;
 pub mod slowpage_fs;

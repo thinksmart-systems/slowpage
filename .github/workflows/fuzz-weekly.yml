@@ -42,7 +42,7 @@ jobs:
           MAX_TOTAL_TIME: ${{ inputs.max_total_time || '60' }}
         run: |
           set -euo pipefail
-          cargo +nightly fuzz run typeset_parse -- \
+          cargo +nightly fuzz run --target x86_64-unknown-linux-gnu typeset_parse -- \
             -max_total_time="${MAX_TOTAL_TIME}" \
             -max_len=65536
 

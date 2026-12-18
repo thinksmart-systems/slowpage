@@ -124,6 +124,18 @@ pub struct ReplyRecord {
     pub alan_rollout_id: Option<String>,
 }
 
+/// Idempotent committed Alan turn record stored in `annotations.sqlite`
+/// keyed by client-generated `request_id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommittedTurn {
+    pub request_id: String,
+    pub book_id: String,
+    pub note_id: Option<i64>,
+    pub reply_body: String,
+    pub verified_citations: Vec<VerifiedCitation>,
+    pub alan_rollout_id: Option<String>,
+}
+
 /// Commit-on-clunk JSON payload accepted by `/books/<id>/annotations/<aid>/replies`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

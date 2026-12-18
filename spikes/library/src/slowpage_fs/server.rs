@@ -18,8 +18,8 @@ use super::blocks::{
 };
 use super::wire::{ErrorCode, Fid, FileKind, Offset, OpenMode, Qid, Request, Response, Stat};
 use super::{
-    is_safe_segment, BookEntry, CurrentPage, ReplyPayload, ReplyRecord, ValidatedReply,
-    MAX_READ_CHUNK_BYTES, MAX_WRITE_BUFFER_BYTES,
+    is_safe_segment, BookEntry, CommittedTurn, CurrentPage, ReplyPayload, ReplyRecord,
+    ValidatedReply, VerifiedCitation, MAX_READ_CHUNK_BYTES, MAX_WRITE_BUFFER_BYTES,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -659,6 +659,14 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
             note_id INTEGER NOT NULL,
             body TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS alan_turn_commits (
+            request_id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            note_id INTEGER,
+            reply_body TEXT NOT NULL,
+            citations_json TEXT NOT NULL DEFAULT '[]',
+            alan_rollout_id TEXT
+        );
         CREATE INDEX IF NOT EXISTS notes_book_page ON notes(book, page);",
     )
     .map_err(|err| err.to_string())?;
@@ -774,6 +782,86 @@ impl SlowpageFs {
     pub fn search_scope(&self) -> Result<SearchScope, ErrorCode> {
         let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
         Ok(state.search_scope.clone())
+    }
+
+    /// Looks up a previously committed Alan turn by client `request_id` for
+    /// idempotent disconnect recovery.
+    pub fn lookup_committed_turn(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<CommittedTurn>, ErrorCode> {
+        let key = request_id.trim();
+        if key.is_empty() {
+            return Err(ErrorCode::BadRequest);
+        }
+        let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let row = state
+            .conn
+            .query_row(
+                "SELECT request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id
+                 FROM alan_turn_commits WHERE request_id = ?1",
+                params![key],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|_| ErrorCode::Io)?;
+        let Some((request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id)) = row
+        else {
+            return Ok(None);
+        };
+        let verified_citations: Vec<VerifiedCitation> =
+            serde_json::from_str(&citations_json).map_err(|_| ErrorCode::Io)?;
+        Ok(Some(CommittedTurn {
+            request_id,
+            book_id,
+            note_id,
+            reply_body,
+            verified_citations,
+            alan_rollout_id,
+        }))
+    }
+
+    /// Atomically persists a completed Alan turn keyed by `request_id` in SQLite.
+    /// Existing records with the same `request_id` are preserved idempotently.
+    pub fn commit_turn(&self, turn: &CommittedTurn) -> Result<(), ErrorCode> {
+        let key = turn.request_id.trim();
+        let body = turn.reply_body.trim();
+        if key.is_empty() || body.is_empty() {
+            return Err(ErrorCode::BadRequest);
+        }
+        let citations_json =
+            serde_json::to_string(&turn.verified_citations).map_err(|_| ErrorCode::BadRequest)?;
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let tx = state
+            .conn
+            .unchecked_transaction()
+            .map_err(|_| ErrorCode::Io)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO alan_turn_commits
+             (request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                key,
+                turn.book_id,
+                turn.note_id,
+                body,
+                citations_json,
+                turn.alan_rollout_id
+            ],
+        )
+        .map_err(|_| ErrorCode::Io)?;
+        tx.commit().map_err(|_| ErrorCode::Io)?;
+        state.bump_version();
+        Ok(())
     }
 
     /// Creates a new per-connection `aP` session with `Fid::ROOT` pre-bound.

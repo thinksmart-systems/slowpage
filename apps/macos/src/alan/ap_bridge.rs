@@ -14,8 +14,8 @@ use spike_library::slowpage_fs::wire::{
     Stat as LocalStat, MAX_WIRE_FRAME_BYTES,
 };
 use spike_library::slowpage_fs::{
-    BlockView, ReadSourceLedger, ReplyPayload, ReplyRecord, SearchResultsView, SlowpageFs,
-    SlowpageSession,
+    BlockView, CommittedTurn, ReadSourceLedger, ReplyPayload, ReplyRecord, SearchResultsView,
+    SlowpageFs, SlowpageSession,
 };
 
 #[derive(Default)]
@@ -71,6 +71,19 @@ impl SlowpageApFileServer {
         if let Ok(mut guard) = self.ledger.lock() {
             *guard = ReadSourceLedger::new();
         }
+    }
+
+    /// Looks up an already-committed Alan turn by `request_id` in SQLite.
+    pub(crate) fn lookup_committed_turn(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<CommittedTurn>, ErrorCode> {
+        self.fs.lookup_committed_turn(request_id).map_err(map_error)
+    }
+
+    /// Atomically commits a completed Alan turn keyed by `request_id` in SQLite.
+    pub(crate) fn commit_turn(&self, turn: &CommittedTurn) -> Result<(), ErrorCode> {
+        self.fs.commit_turn(turn).map_err(map_error)
     }
 
     /// Returns all stored replies currently attached to `(book_id, note_id)`.

@@ -346,6 +346,7 @@ pub(crate) fn ask_margin_note(
     let fs_handle =
         SlowpageFs::open(&request.support_dir.join("annotations.sqlite")).map_err(|_| ())?;
     fs_handle.set_books(request.books.clone()).map_err(|_| ())?;
+    super::pdf_blocks::populate_book_blocks(&fs_handle, &request.books, &request.book_id);
     fs_handle
         .set_current_page(request.current_page.clone())
         .map_err(|_| ())?;

@@ -10,6 +10,7 @@
 
 pub mod blocks;
 pub mod citations;
+pub mod extract;
 pub mod server;
 pub mod socket;
 pub mod wire;
@@ -30,6 +31,7 @@ pub use citations::{
     parse_reply_citations, CitationSegment, CitationVerification, ReadSourceEntry,
     ReadSourceLedger, StreamingCitationParser, VerifiedCitation,
 };
+pub use extract::{populate_blocks, BlockProvider, EpubBlockProvider, Extraction, PopulateReport};
 pub use server::{SlowpageFs, SlowpageSession};
 pub use socket::{SlowpageApListener, SlowpageApServerHandle};
 

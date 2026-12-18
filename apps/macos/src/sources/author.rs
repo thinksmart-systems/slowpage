@@ -72,7 +72,7 @@ fn xmp_uses_the_ordered_creator_list_and_ignores_the_producer() {
 fn pdf_info_decodes_unicode_and_ignores_the_printing_application() {
     let root = tempfile::tempdir().expect("tempdir");
     let path = root.path().join("book.pdf");
-    let pdf = include_str!("../../../../spikes/library/fixtures/apple/Field Guide.pdf");
+    let pdf = include_str!("../../../../crates/library/fixtures/apple/Field Guide.pdf");
     for (info, expected) in [
         ("/Author <FEFF674E767D>", Some("李白")),
         ("/Author (Unknown Author)", None),

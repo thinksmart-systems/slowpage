@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-APPLE = ROOT / "spikes/library/fixtures/apple"
+APPLE = ROOT / "crates/library/fixtures/apple"
 
 
 def seed(directory):

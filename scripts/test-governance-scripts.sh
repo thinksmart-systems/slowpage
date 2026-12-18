@@ -159,7 +159,7 @@ grep -F -q "fast model id in tracked agent text" "$work/fast.err"
 
 # 5. Unit tests for lint-bold-word-starts.sh (negative cases in isolated fixture)
 ip_repo="$work/ip-repo"
-mkdir -p "$ip_repo/scripts" "$ip_repo/.cursor/rules" "$ip_repo/spikes/bold-word-starts/src"
+mkdir -p "$ip_repo/scripts" "$ip_repo/.cursor/rules" "$ip_repo/crates/bold-word-starts/src"
 cp "$root/scripts/lint-bold-word-starts.sh" "$ip_repo/scripts/lint-bold-word-starts.sh"
 cp "$root/.cursor/rules/bold-word-starts-ip.mdc" "$ip_repo/.cursor/rules/bold-word-starts-ip.mdc"
 first_banned="$(awk '/^banned-names:/ { print $2; exit }' "$root/.cursor/rules/bold-word-starts-ip.mdc")"
@@ -174,7 +174,7 @@ fi
 grep -F -q "banned name outside" "$work/ip-banned.err"
 rm -f "$ip_repo/README.md"
 
-printf 'fn bad_zipf_table() {}\n' > "$ip_repo/spikes/bold-word-starts/src/lib.rs"
+printf 'fn bad_zipf_table() {}\n' > "$ip_repo/crates/bold-word-starts/src/lib.rs"
 if sh "$ip_repo/scripts/lint-bold-word-starts.sh" >/dev/null 2>"$work/ip-freq.err"; then
     fail "expected zipf/freq/period input in bold-word-starts/src to be rejected"
 fi

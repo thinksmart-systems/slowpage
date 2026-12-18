@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mutate_file:
-        description: "Optional single file path to mutate (e.g. crates/superreader-typeset/src/kp.rs or spikes/bold-word-starts/src/lib.rs)"
+        description: "Optional single file path to mutate (e.g. crates/superreader-typeset/src/kp.rs or crates/bold-word-starts/src/lib.rs)"
         required: false
         type: string
         default: ""
@@ -107,7 +107,7 @@ jobs:
                 rel="${MUTATE_FILE#crates/superreader-typeset/}"
                 run_mutants "crates/superreader-typeset" "" "$rel" "$out_root/custom"
                 ;;
-              spikes/bold-word-starts/*)
+              crates/bold-word-starts/*)
                 run_mutants "." "spike-bold-word-starts" "$MUTATE_FILE" "$out_root/custom"
                 ;;
               *)
@@ -116,7 +116,7 @@ jobs:
             esac
           else
             run_mutants "crates/superreader-typeset" "" "src/kp.rs" "$out_root/superreader-typeset"
-            run_mutants "." "spike-bold-word-starts" "spikes/bold-word-starts/src/lib.rs" "$out_root/bold-word-starts"
+            run_mutants "." "spike-bold-word-starts" "crates/bold-word-starts/src/lib.rs" "$out_root/bold-word-starts"
           fi
 
           exit "$status"

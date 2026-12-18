@@ -1,5 +1,8 @@
 # Frozen Python file inventory and line-count ratchet (policy: no new Python automation).
 # Keep sorted by path. Format: <repo-relative-path> <line-count>
+crates/epub/fixtures/build_books.py 376
+crates/epub/fixtures/check_plain_zh.py 127
+crates/epub/fixtures/check_zhaohua.py 135
 docs/verify/runs/shell-s2-1/drive.py 1108
 docs/verify/runs/shell-s2-1/exit-fullscreen.py 177
 docs/verify/runs/shell-s2-1/retry.py 775
@@ -7,6 +10,3 @@ scripts/test-resume.py 47
 scripts/typeset-gate 1111
 scripts/verify 12147
 scripts/verify_home.py 299
-spikes/epub/fixtures/build_books.py 376
-spikes/epub/fixtures/check_plain_zh.py 127
-spikes/epub/fixtures/check_zhaohua.py 135

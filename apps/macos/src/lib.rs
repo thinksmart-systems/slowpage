@@ -23,6 +23,7 @@
 )]
 
 pub mod agent_bridge;
+pub mod agent_presence;
 mod alan;
 #[allow(unsafe_code, reason = "Core Graphics bitmap adapter")]
 mod bitmap;

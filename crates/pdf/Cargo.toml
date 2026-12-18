@@ -11,6 +11,14 @@ png = "0.18"
 pdfium-render = "=0.9.6"
 hayro = { version = "=0.9.0", features = ["embed-fonts"] }
 
+ort = { version = "=2.0.0-rc.15", optional = true, features = ["coreml"] }
+ureq = { version = "3.6", optional = true, default-features = false, features = ["native-tls", "gzip"] }
+
+[features]
+# Real `PP-DocLayoutV3-FP16` inference (ONNX Runtime + CoreML EP) and the on-demand model
+# downloader. Off by default so offline builds and CI stay free of native runtime binaries.
+onnx = ["dep:ort", "dep:ureq"]
+
 [dev-dependencies]
 spike-library = { path = "../library" }
 

@@ -23,13 +23,14 @@ const EMPTY_PAYLOAD_SHA256: &str =
 
 /// Manifest for `PP-DocLayoutV3-FP16` (~67 MB FP16 ONNX layout detector).
 ///
-/// The digest remains explicitly unpinned (fail-closed) until the release artifact is published
-/// and its 64-character SHA-256 is recorded here.
+/// Pinned to the byte-identical official mirror `bu44er/PP-DocLayoutV3-FP16-ONNX` at revision
+/// `58dfa00ba1135e027817cbd5802f1f0df62aa5c0` (`PP-DocLayoutV3-fp16.onnx`, 67,372,587 bytes).
+/// Verification stays fail-closed: missing, empty, or digest-mismatched files are rejected.
 pub const PP_DOCLAYOUT_V3_FP16: ModelManifest = ModelManifest {
     id: "PP-DocLayoutV3-FP16",
     filename: "pp_doclayout_v3_fp16.onnx",
-    sha256: "UNPINNED_PP_DOCLAYOUT_V3_FP16_RELEASE_SHA256",
-    approx_bytes: 67 * 1024 * 1024,
+    sha256: "8bb693ed3b5dcc1cf926b15d89dfe6abf62bc11cdd0afd33c8ffe039db6f8209",
+    approx_bytes: 67_372_587,
 };
 
 /// Describes a pinned offline layout model artifact.
@@ -851,6 +852,16 @@ fn median(values: &mut [f32]) -> Option<f32> {
 #[path = "layout_model_codec.rs"]
 mod codec;
 pub use codec::sha256_hex;
+
+#[cfg(feature = "onnx")]
+#[path = "layout_onnx.rs"]
+pub mod onnx;
+
+#[path = "layout_model_cache.rs"]
+mod cache;
+#[cfg(feature = "onnx")]
+pub use cache::ensure_model_cached;
+pub use cache::{ensure_model_cached_with, PP_DOCLAYOUT_V3_FP16_URL};
 
 #[cfg(test)]
 #[path = "layout_model_tests.rs"]

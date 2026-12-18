@@ -266,11 +266,11 @@ fn manifest_sha256_verification_and_path_resolution() {
         Err(LayoutError::EmptyModelFile { .. })
     ));
 
-    // Unpinned release manifest fails closed on non-empty files.
+    // Pinned release manifest rejects non-matching non-empty files.
     let _ = std::fs::write(&custom, b"non-empty-bytes");
     assert!(matches!(
         PP_DOCLAYOUT_V3_FP16.verify_file(&custom),
-        Err(LayoutError::UnpinnedDigest { .. })
+        Err(LayoutError::DigestMismatch { .. })
     ));
 
     // Pinned manifest verifies non-empty fixture weights and rejects tampering or empty files.

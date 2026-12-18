@@ -32,6 +32,7 @@ mod breaks;
 mod card_ease;
 #[allow(unsafe_code, reason = "AppKit window and toolbar adapter")]
 mod chrome;
+pub mod control_ipc;
 mod cover_move;
 mod ease;
 mod form;
@@ -638,9 +639,8 @@ fn ShellRoot() -> impl IntoElement {
         margin_note: margin_note.clone(),
         margin_fault: margin_fault.clone(),
     });
-    if let Some(socket_path) = agent_bridge::configured_socket_path() {
-        let _ = agent_bridge::start_agent_ipc(socket_path, agent_registry);
-    }
+    let _live_bridge = agent_bridge::use_live_agent_bridge();
+    let _control_socket = control_ipc::start_control_ipc(agent_registry);
     let drop_visit = visit.clone();
     let drop_notice = notice.clone();
     let drop_title = title.clone();

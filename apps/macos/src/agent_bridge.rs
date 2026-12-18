@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use nsh_core::prelude::*;
 use nsh_ui_sdk::{
-    current_change_source, fail_closed_confirm_policy, spawn_agent_ipc, use_agent_root,
-    use_revealed_scope_unit, AgentChangeSource, AgentIpcOptions, AgentRegistry,
+    current_change_source, use_agent_root, use_revealed_scope_unit, AgentChangeSource,
+    AgentIpcOptions, AgentRegistry,
 };
 use serde_json::json;
 
@@ -25,11 +25,7 @@ pub const AGENT_SOCKET_ENV: &str = "SLOWPAGE_AGENT_SOCKET";
 pub const DEFAULT_SOCKET_FILE: &str = "agent.sock";
 
 pub fn configured_socket_path() -> Option<PathBuf> {
-    std::env::var(AGENT_SOCKET_ENV)
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
+    crate::control_ipc::explicit_socket_path()
 }
 
 pub(crate) struct DynStage<'a>(pub(crate) &'a (dyn form::StageCommand + Send + Sync));
@@ -67,6 +63,7 @@ pub struct BridgeHandles {
 /// Ensures an ambient [`AgentRegistry`] & layer stack exist and registers all sections.
 pub fn mount(handles: BridgeHandles) -> AgentRegistry {
     let registry = use_agent_root();
+    registry.set_app_name("slowpage");
     register_all(&registry, handles);
     registry
 }
@@ -75,6 +72,7 @@ pub fn mount(handles: BridgeHandles) -> AgentRegistry {
 /// [`use_revealed_scope_unit`] for automatic Settings mounting and reveal flush.
 pub fn mount_without_appearance(handles: BridgeHandles) -> AgentRegistry {
     let registry = use_agent_root();
+    registry.set_app_name("slowpage");
     shelf::register_agent_controls(&registry, &handles);
     reading::register_agent_controls(&registry, &handles);
     settings::declare_appearance_off_page();
@@ -207,12 +205,7 @@ pub(crate) fn open_shelf_book(
 }
 
 fn ipc_options(socket_path: PathBuf) -> AgentIpcOptions {
-    AgentIpcOptions {
-        socket_path: Some(socket_path),
-        two_phase_confirm: true,
-        allow_decision: Some(fail_closed_confirm_policy()),
-        ..Default::default()
-    }
+    crate::control_ipc::control_ipc_options(socket_path)
 }
 
 /// Binds a `0o600` Unix domain socket IPC server with two-phase `confirmToken` guardrails.
@@ -220,12 +213,19 @@ pub fn start_agent_ipc_dispatched(
     socket_path: impl Into<PathBuf>,
     registry: AgentRegistry,
 ) -> io::Result<(nsh_ui_sdk::IpcServer, AgentIpcReceiver)> {
-    nsh_ui_sdk::start_agent_ipc(registry, ipc_options(socket_path.into()))
+    let path = socket_path.into();
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    registry.set_app_name("slowpage");
+    nsh_ui_sdk::start_agent_ipc(registry, ipc_options(path))
 }
 
 /// Binds Slowpage's desktop Unix domain socket IPC bridge onto the active NSH `Owner`.
 pub fn start_agent_ipc(socket_path: impl Into<PathBuf>, registry: AgentRegistry) -> io::Result<()> {
-    spawn_agent_ipc(registry, ipc_options(socket_path.into()))?;
+    crate::control_ipc::start_control_ipc_at(socket_path, registry)?;
     Ok(())
 }
 
@@ -764,5 +764,122 @@ mod tests {
                 Err(LiveBridgeError::Detached)
             );
         });
+    }
+
+    #[test]
+    fn control_ipc_socket_end_to_end_ping_snapshot_query_and_act() {
+        use std::os::unix::fs::PermissionsExt as _;
+        use std::time::Duration;
+
+        let guard = SupportDirGuard::new("ipc_e2e");
+        let dir = guard.dir.clone();
+        let sock_path =
+            std::env::temp_dir().join(format!("slowpage-ipc-e2e-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&sock_path);
+
+        let (mut harness, (handles, _stage)) = AgentCoreHarness::mount_with(move || {
+            let stage = Arc::new(MockStage::default());
+            let (handles, _) = make_handles(&dir, Arc::clone(&stage));
+            let _registry = mount_without_appearance(handles.clone());
+            (view(), (handles, stage))
+        });
+
+        let sock_for_server = sock_path.clone();
+        let sock_for_client = sock_path.clone();
+        harness.with_agent(move |registry| {
+            let (server, receiver) =
+                start_agent_ipc_dispatched(sock_for_server.clone(), registry.clone())
+                    .expect("bind control IPC socket");
+            let mode = std::fs::metadata(&sock_for_server)
+                .expect("stat bound socket")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600, "control socket must be 0600 same-UID only");
+
+            let client_handle = std::thread::spawn(move || {
+                use std::io::{BufRead as _, BufReader, Write as _};
+                use std::os::unix::net::UnixStream;
+
+                let stream = UnixStream::connect(&sock_for_client)
+                    .expect("connect to control socket");
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .expect("set read timeout");
+                stream
+                    .set_write_timeout(Some(Duration::from_secs(5)))
+                    .expect("set write timeout");
+                let mut writer = stream.try_clone().expect("clone stream");
+                let mut reader = BufReader::new(stream);
+
+                let mut send = |req: Value| -> Value {
+                    let mut line = serde_json::to_string(&req).expect("serialize request");
+                    line.push('\n');
+                    writer.write_all(line.as_bytes()).expect("write request");
+                    writer.flush().expect("flush request");
+                    let mut resp_line = String::new();
+                    reader.read_line(&mut resp_line).expect("read response");
+                    serde_json::from_str(&resp_line).expect("parse response JSON")
+                };
+
+                let ping = send(json!({ "id": "1", "method": "ping", "params": {} }));
+                assert_eq!(ping["result"]["protocol"], json!("nsh-agent/0.3"));
+                assert_eq!(ping["result"]["app"], json!("slowpage"));
+
+                let snap = send(json!({ "id": "2", "method": "snapshot", "params": {} }));
+                let components = snap["result"]["components"]
+                    .as_array()
+                    .expect("components array")
+                    .len();
+                assert!(components >= 10);
+
+                let queried = send(json!({
+                    "id": "3",
+                    "method": "query",
+                    "params": { "within": "Shelf Books", "text": "Pride" }
+                }));
+                assert_eq!(
+                    queried["result"]["items"][0]["label"],
+                    json!("Pride and Prejudice")
+                );
+
+                let act = send(json!({
+                    "id": "4",
+                    "method": "act",
+                    "params": {
+                        "steps": [
+                            { "ref": "Library Search", "action": "setQuery", "args": ["Pride"] },
+                            { "ref": "Library Section", "action": "select", "args": ["reading"] },
+                            { "ref": "Shelf Books", "action": "open", "args": ["Pride and Prejudice"] },
+                            { "ref": "Current Book", "action": "nextPage" }
+                        ]
+                    }
+                }));
+                assert_eq!(act["result"]["ok"], json!(true), "IPC act failed: {act}");
+            });
+
+            // Pump the 4 sequential requests (ping, snapshot, query, act) on the engine thread.
+            for _ in 0..4 {
+                assert!(
+                    receiver.pump_one(Duration::from_secs(5)),
+                    "expected IPC request from client"
+                );
+            }
+            client_handle.join().expect("IPC client thread succeeded");
+            receiver.close();
+            drop(server);
+
+            assert_eq!(handles.search_query.get_untracked(), "Pride");
+            assert!(matches!(
+                handles.shell_selected.get_untracked(),
+                form::SelectId::Reading
+            ));
+            assert_eq!(
+                handles.visit.get_untracked().surface,
+                visit::Surface::Reading
+            );
+            assert_eq!(handles.visit.get_untracked().page, 38);
+        });
+        let _ = std::fs::remove_file(&sock_path);
     }
 }

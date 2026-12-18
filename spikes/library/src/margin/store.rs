@@ -4,7 +4,7 @@ use std::path::Path;
 
 use rusqlite::{params, Connection};
 
-use super::{overview, Quad};
+use super::{overview, PdfRegion, Quad};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NewNote {
@@ -76,7 +76,8 @@ impl Notes {
                 text_right REAL NOT NULL,
                 order_chapter INTEGER,
                 order_block INTEGER,
-                unresolved INTEGER NOT NULL DEFAULT 0
+                unresolved INTEGER NOT NULL DEFAULT 0,
+                region_json TEXT
             );
             CREATE TABLE IF NOT EXISTS replies (
                 id INTEGER PRIMARY KEY,
@@ -91,6 +92,7 @@ impl Notes {
         add_column_if_missing(&tx, "order_chapter", "INTEGER")?;
         add_column_if_missing(&tx, "order_block", "INTEGER")?;
         add_column_if_missing(&tx, "unresolved", "INTEGER NOT NULL DEFAULT 0")?;
+        add_column_if_missing(&tx, "region_json", "TEXT")?;
         tx.execute_batch("CREATE INDEX IF NOT EXISTS notes_book_spine ON notes(book, spine);")
             .map_err(|err| err.to_string())?;
         tx.commit().map_err(|err| err.to_string())?;
@@ -181,6 +183,102 @@ impl Notes {
         }
         overview::bump_write_epoch();
         Ok(())
+    }
+
+    /// Insert a PDF region note (figure, formula, or table) storing its
+    /// normalized `[f32; 4]` anchor in the additive `region_json` column.
+    pub fn insert_region(&self, note: &NewNote, region: PdfRegion) -> Result<i64, String> {
+        let encoded = region.to_json()?;
+        let id = self.insert(note)?;
+        self.conn
+            .execute(
+                "UPDATE notes SET region_json = ?1 WHERE id = ?2 AND book = ?3",
+                params![encoded, id, note.book],
+            )
+            .map_err(|err| err.to_string())?;
+        overview::bump_write_epoch();
+        Ok(id)
+    }
+
+    /// Set or clear the normalized PDF region anchor on an existing note.
+    pub fn set_region(&self, book: &str, id: i64, region: Option<PdfRegion>) -> Result<(), String> {
+        if book.is_empty() {
+            return Err("note needs a book".into());
+        }
+        let encoded = match region {
+            Some(r) => Some(r.to_json()?),
+            None => None,
+        };
+        let changed = self
+            .conn
+            .execute(
+                "UPDATE notes SET region_json = ?1 WHERE id = ?2 AND book = ?3",
+                params![encoded, id, book],
+            )
+            .map_err(|err| err.to_string())?;
+        if changed == 0 {
+            return Err("no such note".into());
+        }
+        overview::bump_write_epoch();
+        Ok(())
+    }
+
+    /// Read the normalized PDF region anchor for one note, if present.
+    pub fn get_region(&self, book: &str, id: i64) -> Result<Option<PdfRegion>, String> {
+        if book.is_empty() {
+            return Ok(None);
+        }
+        let raw: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT region_json FROM notes WHERE id = ?1 AND book = ?2",
+                params![id, book],
+                |row| row.get(0),
+            )
+            .map(Some)
+            .or_else(|err| {
+                if matches!(err, rusqlite::Error::QueryReturnedNoRows) {
+                    Ok(None)
+                } else {
+                    Err(err.to_string())
+                }
+            })?;
+        match raw.flatten() {
+            Some(json) if !json.trim().is_empty() => PdfRegion::from_json(&json).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// List all `(note_id, PdfRegion)` anchors on one PDF page of `book`.
+    pub fn list_page_regions(
+        &self,
+        book: &str,
+        page: u32,
+    ) -> Result<Vec<(i64, PdfRegion)>, String> {
+        if book.is_empty() || page == 0 {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, region_json FROM notes
+                 WHERE book = ?1 AND page = ?2 AND region_json IS NOT NULL
+                 ORDER BY id",
+            )
+            .map_err(|err| err.to_string())?;
+        let rows = stmt
+            .query_map(params![book, page], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|err| err.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (id, raw) = row.map_err(|err| err.to_string())?;
+            if let Ok(region) = PdfRegion::from_json(&raw) {
+                out.push((id, region));
+            }
+        }
+        Ok(out)
     }
 
     pub fn reply(&self, note_id: i64, body: &str) -> Result<i64, String> {
@@ -569,5 +667,57 @@ mod tests {
             text_right: 60.0,
         }];
         assert!(epub_shown(&rows, &measures, 1).is_empty());
+    }
+
+    #[test]
+    fn region_json_round_trips_and_migrates_idempotently() {
+        let dir =
+            std::env::temp_dir().join(format!("slowpage-margin-region-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = dir.join("annotations.sqlite");
+
+        // Open twice to confirm idempotent region_json migration.
+        let store = Notes::open(&db).expect("open 1");
+        drop(store);
+        let store = Notes::open(&db).expect("open 2");
+
+        let region = PdfRegion::new(
+            3,
+            [0.15, 0.20, 0.85, 0.65],
+            crate::margin::RegionKind::Figure,
+        )
+        .expect("valid region");
+        let id = store
+            .insert_region(
+                &sample("paper.pdf", 3, "", 0, "Figure 2 architecture"),
+                region,
+            )
+            .expect("insert_region");
+
+        assert_eq!(
+            store.get_region("paper.pdf", id).expect("get_region"),
+            Some(region)
+        );
+        assert_eq!(
+            store
+                .list_page_regions("paper.pdf", 3)
+                .expect("list_page_regions"),
+            vec![(id, region)]
+        );
+
+        let updated = PdfRegion::new(3, [0.2, 0.3, 0.8, 0.7], crate::margin::RegionKind::Formula)
+            .expect("updated region");
+        store
+            .set_region("paper.pdf", id, Some(updated))
+            .expect("set_region");
+        assert_eq!(
+            store
+                .get_region("paper.pdf", id)
+                .expect("get_region updated"),
+            Some(updated)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

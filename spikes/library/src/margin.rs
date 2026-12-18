@@ -8,12 +8,14 @@ mod drafts;
 mod geometry;
 mod layout;
 pub mod overview;
+mod region;
 mod store;
 mod undo;
 
 pub use composer::*;
 pub use geometry::*;
 pub use layout::*;
+pub use region::*;
 pub use store::*;
 pub use undo::*;
 

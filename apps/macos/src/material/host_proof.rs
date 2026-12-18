@@ -77,7 +77,15 @@ fn size_window(window: &NSWindow, fullscreen: bool, width: f64, height: f64) -> 
         NSRect::new(window.frame().origin, NSSize::new(width, height))
     };
     window.setFrame_display_animate(frame, true, false);
-    window.makeKeyAndOrderFront(None);
+    if crate::chrome::window_launch::should_activate_on_present(
+        true,
+        true,
+        crate::chrome::window_launch::background_launch(),
+    ) {
+        window.makeKeyAndOrderFront(None);
+    } else {
+        window.orderBack(None);
+    }
     let content = must(window.contentView(), "content");
     // `chrome::fit_full_content` does this when the content view kept the
     // previous frame. Full-size content is the window frame.
@@ -425,9 +433,10 @@ pub fn prove_material_host() {
     // content was 1440×674. The census raises a mode at least 1440×1080.
     // The app is up first. A mode change before NSApplication aborted.
     std::env::set_var("SPIKE_DISPLAY", "1");
-    crate::chrome::raise_census_display();
-    std::thread::sleep(std::time::Duration::from_secs(2));
-    eprintln!("material host: display raised");
+    if crate::chrome::raise_census_display() {
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        eprintln!("material host: display raised");
+    }
     let window = host_window(mtm, false, 800.0, 600.0);
     force_reduce_motion(Some(false));
     force_reduce_transparency(Some(false));

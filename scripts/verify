@@ -13,6 +13,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -2911,20 +2912,35 @@ def frontmost_pid():
         return None
 
 
+def allow_hid():
+    return os.environ.get("SLOWPAGE_VERIFY_ALLOW_HID", "").strip().lower() in ("1", "true", "yes")
+
+
+def control_act(sock_path, steps, timeout=5.0):
+    if not sock_path or not Path(sock_path).exists():
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(sock_path))
+            sock.sendall((json.dumps({"id": "1", "method": "act", "params": {"steps": steps}}) + "\n").encode())
+            buf = b""
+            while not buf.endswith(b"\n"):
+                chunk = sock.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        return bool((json.loads(buf.decode() or "{}").get("result") or {}).get("ok"))
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
 def claim_front(pid):
     """The wheel is delivered only to the key app. Return whether this pid is front."""
     current = frontmost_pid()
-    if current == pid:
-        return True, current
-    subprocess.run(
-        [
-            "osascript",
-            "-e",
-            f'tell application "System Events" to set frontmost of (first process whose unix id is {int(pid)}) to true',
-        ],
-        capture_output=True,
-        text=True,
-    )
+    if current == pid or not allow_hid():
+        return current == pid, current
+    subprocess.run(["osascript", "-e", f'tell application "System Events" to set frontmost of (first process whose unix id is {int(pid)}) to true'], capture_output=True, text=True)
     time.sleep(0.2)
     current = frontmost_pid()
     return current == pid, current
@@ -5624,6 +5640,7 @@ def child_env(extra):
     ):
         env.pop(key, None)
     env.update(extra)
+    env.setdefault("NSH_AGENT_BACKGROUND", "1")
     return env
 
 
@@ -5830,7 +5847,7 @@ def window_id(tool, pid):
 
 def capture(window, path):
     proc = subprocess.run(
-        ["screencapture", "-l", str(window), "-o", str(path)],
+        ["screencapture", "-x", "-l", str(window), "-o", str(path)],
         capture_output=True,
         text=True,
     )
@@ -5918,6 +5935,9 @@ def require_isolated_support(env):
 
 
 def launch(out, name, env, ready, timeout, watch=None, binary=None):
+    env = dict(env)
+    env.setdefault("NSH_AGENT_BACKGROUND", "1")
+    control_sock = env.setdefault("SLOWPAGE_CONTROL_SOCKET", f"/tmp/sp-verify-{os.getpid()}-{secrets.token_hex(4)}.sock")
     require_isolated_support(env)
     log = out / f"{name}.log"
     handle = log.open("w")
@@ -5958,14 +5978,18 @@ def launch(out, name, env, ready, timeout, watch=None, binary=None):
             "started": started,
             "alive": proc.poll() is None,
             "proc": proc,
+            "control_socket": control_sock,
         }
     except BaseException:
         stop(proc)
+        Path(control_sock).unlink(missing_ok=True)
         raise
 
 
 def finish_launch(state, handle_close=True):
     stop(state["proc"])
+    if state.get("control_socket"):
+        Path(state["control_socket"]).unlink(missing_ok=True)
 
 
 def page_numbers(names):
@@ -6219,7 +6243,7 @@ def run_windows(out, window_tool, ocr_tool):
 def capture_video(window, path, seconds):
     path.unlink(missing_ok=True)
     proc = subprocess.run(
-        ["screencapture", "-l", str(window), "-V", str(seconds), "-o", str(path)],
+        ["screencapture", "-x", "-l", str(window), "-V", str(seconds), "-o", str(path)],
         capture_output=True,
         text=True,
     )
@@ -7932,6 +7956,8 @@ event.post(tap: .cghidEventTap)
 
 
 def park_mouse(mouse, screen_h):
+    if not allow_hid():
+        return
     y = max(80.0, screen_h - 40.0)
     subprocess.run([str(mouse), "40", str(y)], capture_output=True)
 
@@ -7950,7 +7976,7 @@ def chrome_ready(started, book, fullscreen=False, lights=None):
 
 
 def reveal_lights(mouse, metrics):
-    if "x" not in metrics:
+    if not allow_hid() or "x" not in metrics:
         return False
     x = metrics["x"] + 120.0
     y = metrics["y"] + 8.0
@@ -8454,7 +8480,7 @@ post(.leftMouseUp, x2, y2)
 def record_window(window, path, seconds):
     path.unlink(missing_ok=True)
     proc = subprocess.run(
-        ["screencapture", "-l", str(window), "-V", str(seconds), "-o", str(path)],
+        ["screencapture", "-x", "-l", str(window), "-V", str(seconds), "-o", str(path)],
         capture_output=True,
         text=True,
     )
@@ -8502,10 +8528,10 @@ def flash_book(out, window_tool, mouse, drag, book):
         latest = window_metrics(window_tool, proc.pid) or metrics
         drag_mov = out / f"flash-{book}-drag.mov"
         drag_proc = subprocess.Popen(
-            ["screencapture", "-l", str(latest["id"]), "-V", "2.4", "-o", str(drag_mov)]
+            ["screencapture", "-x", "-l", str(latest["id"]), "-V", "2.4", "-o", str(drag_mov)]
         )
         time.sleep(0.25)
-        if "x" in latest:
+        if allow_hid() and "x" in latest:
             x1 = latest["x"] + latest["w"] - 5
             y1 = latest["y"] + latest["h"] - 5
             subprocess.run(
@@ -8519,7 +8545,7 @@ def flash_book(out, window_tool, mouse, drag, book):
         latest = window_metrics(window_tool, proc.pid) or latest
         frame_mov = out / f"flash-{book}-setframe.mov"
         frame_proc = subprocess.Popen(
-            ["screencapture", "-l", str(latest["id"]), "-V", "2.6", "-o", str(frame_mov)]
+            ["screencapture", "-x", "-l", str(latest["id"]), "-V", "2.6", "-o", str(frame_mov)]
         )
         time.sleep(0.2)
         write_trim("trade")
@@ -9723,7 +9749,7 @@ def run_reading_chrome(out, session_id):
         if not state["alive"]:
             return reading_chrome_blocked("spike-shell exited before the library was up")
         # The conversation scope also contains a static label with this title.
-        if not click_named(state["pid"], "Pride and Prejudice", button_only=True):
+        if not click_named(state["pid"], "Pride and Prejudice", button_only=True, control_socket=state.get("control_socket")):
             return reading_chrome_blocked("System Events did not press Pride and Prejudice")
         absorb_chrome(samples, "entry", 1.0)
         if not any(sample.get("reading") is True for sample in samples):
@@ -9774,15 +9800,8 @@ def run_reading_chrome(out, session_id):
         (session_root / "chrome-blur").write_text("1\n")
         absorb_chrome(samples, "blur", 0.6)
         (session_root / "chrome-blur").unlink(missing_ok=True)
-        subprocess.run(
-            [
-                "osascript",
-                "-e",
-                f'tell application "System Events" to set frontmost of (first process whose unix id is {state["pid"]}) to true',
-            ],
-            capture_output=True,
-            text=True,
-        )
+        if allow_hid():
+            claim_front(state["pid"])
         (session_root / "shell-frame").write_text("578 528\n")
         absorb_chrome(samples, "minimum", 1.5)
         shots["reading-chrome-shot-minimum"] = snap_reading(
@@ -11240,14 +11259,18 @@ def reader_body(started):
         return None
 
 
-def click_named(pid, name, button_only=False):
+def click_named(pid, name, button_only=False, control_socket=None):
+    if control_socket:
+        step = {"ref": "Current Book", "action": "returnToShelf"} if name == "Library" else ({"ref": "Shelf Books", "action": "open", "args": [name]} if name != "Import from Apple Books" else None)
+        if step and control_act(control_socket, [step]):
+            return True
     role_test = ' and (role of e is "AXButton")' if button_only else ""
     safe = name.replace("\\", "\\\\").replace('"', '\\"')
+    front = "    set frontmost to true\n" if allow_hid() else ""
     script = f'''
 tell application "System Events"
   tell (first process whose unix id is {pid})
-    set frontmost to true
-    repeat with w in windows
+{front}    repeat with w in windows
       set elems to entire contents of w
       repeat with e in elems
         try
@@ -11266,12 +11289,7 @@ tell application "System Events"
 end tell
 return "missing"
 '''
-    proc = subprocess.run(
-        ["osascript", "-e", script],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
     return proc.returncode == 0 and "clicked" in (proc.stdout or "")
 
 
@@ -11342,14 +11360,15 @@ def run_shelf_windows(out, window_tool):
             return path
 
         empty = shot("shelf-empty")
-        if not click_named(state["pid"], "Import from Apple Books"):
+        sock = state.get("control_socket")
+        if not click_named(state["pid"], "Import from Apple Books", control_socket=sock):
             raise RuntimeError("could not press Import from Apple Books")
         time.sleep(0.6)
         names, dump = ax_names(state["pid"])
         (out / "shelf-imported-ax.txt").write_text(dump)
         if "Plain Essay" not in names or "Field Guide" not in names:
             raise RuntimeError("imported shelf is missing Plain Essay or Field Guide")
-        if not click_named(state["pid"], "Plain Essay"):
+        if not click_named(state["pid"], "Plain Essay", control_socket=sock):
             raise RuntimeError("could not press Plain Essay")
         epub = wait_reader(state["started"], "epub", "Plain Essay", 12)
         epub_png = shot("shelf-epub", 200)
@@ -11370,10 +11389,10 @@ def run_shelf_windows(out, window_tool):
                 epub_png.name,
             )
         )
-        if not click_named(state["pid"], "Library"):
+        if not click_named(state["pid"], "Library", control_socket=sock):
             raise RuntimeError("could not press Library after the epub")
         time.sleep(0.4)
-        if not click_named(state["pid"], "Field Guide"):
+        if not click_named(state["pid"], "Field Guide", control_socket=sock):
             raise RuntimeError("could not press Field Guide")
         pdf = wait_reader(state["started"], "pdf", "Field Guide", 12)
         pdf_png = shot("shelf-pdf")
@@ -11394,10 +11413,10 @@ def run_shelf_windows(out, window_tool):
                 pdf_png.name,
             )
         )
-        if not click_named(state["pid"], "Library"):
+        if not click_named(state["pid"], "Library", control_socket=sock):
             raise RuntimeError("could not press Library after the pdf")
         time.sleep(0.4)
-        if not click_named(state["pid"], "Plain Essay"):
+        if not click_named(state["pid"], "Plain Essay", control_socket=sock):
             raise RuntimeError("could not press Plain Essay after the pdf")
         back = wait_reader(state["started"], "epub", "Plain Essay", 12)
         back_png = shot("shelf-switch-epub", 200)
@@ -11434,21 +11453,14 @@ def run_shelf_windows(out, window_tool):
         finish_launch(state)
 
 
-def press_right(pid):
-    subprocess.run(
-        [
-            "osascript",
-            "-e",
-            f'tell application "System Events" to set frontmost of (first process whose unix id is {pid}) to true',
-        ],
-        capture_output=True,
-        text=True,
-    )
-    subprocess.run(
-        ["osascript", "-e", 'tell application "System Events" to key code 124'],
-        capture_output=True,
-        text=True,
-    )
+def press_right(state_or_pid):
+    if isinstance(state_or_pid, dict) and control_act(state_or_pid.get("control_socket"), [{"ref": "Current Book", "action": "nextPage"}]):
+        return
+    if not allow_hid():
+        return
+    pid = state_or_pid["pid"] if isinstance(state_or_pid, dict) else state_or_pid
+    claim_front(pid)
+    subprocess.run(["osascript", "-e", 'tell application "System Events" to key code 124'], capture_output=True, text=True)
 
 
 def run_smoke(out, window_tool):
@@ -11494,7 +11506,7 @@ def run_smoke(out, window_tool):
                 open_png.name,
             ),
         ]
-        press_right(state["pid"])
+        press_right(state)
         turned = None
         deadline = time.time() + 15
         next_press = time.time() + 1.5
@@ -11504,7 +11516,7 @@ def run_smoke(out, window_tool):
                 turned = body
                 break
             if time.time() >= next_press:
-                press_right(state["pid"])
+                press_right(state)
                 next_press = time.time() + 1.5
             time.sleep(0.3)
         turn_png = out / "shelf-smoke-turn.png"
@@ -11536,12 +11548,15 @@ def main():
     parser.add_argument("--harness", action="store_true")
     parser.add_argument("--prebuilt-self-test", action="store_true")
     parser.add_argument("--doctor", action="store_true")
+    parser.add_argument("--allow-hid", action="store_true", help="opt into foreground/HID probes")
     parser.add_argument(
         "--subset",
         choices=["cache", "alpha", "shelf", "preflight", "reading-chrome", "home"],
         help="home checks three launch states. preflight launches only the shell form. reading-chrome launches one library session and scores the reading chrome",
     )
     args = parser.parse_args()
+    if args.allow_hid:
+        os.environ["SLOWPAGE_VERIFY_ALLOW_HID"] = "1"
     if args.harness:
         harness_self_test()
         print("harness self-test passed")
@@ -11896,30 +11911,18 @@ def product_env(support):
     return env
 
 
-def menu_open(pid, path):
-    click = f'''
-tell application "System Events"
-  set proc to first process whose unix id is {pid}
-  set frontmost of proc to true
-  delay 0.5
-  click menu item "Open…" of menu "File" of menu bar item "File" of menu bar 1 of proc
-end tell
-'''
+def menu_open(pid, path, app=None):
+    if not allow_hid() and app is not None:
+        proc = subprocess.run(["open", "-g", "-a", str(app), str(path)], capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "open -g -a failed")
+        return
+    click = f'tell application "System Events"\nset proc to first process whose unix id is {pid}\nset frontmost of proc to true\ndelay 0.5\nclick menu item "Open…" of menu "File" of menu bar item "File" of menu bar 1 of proc\nend tell'
     proc = subprocess.run(["osascript", "-e", click], capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "Open menu failed")
     time.sleep(0.7)
-    go = f'''
-tell application "System Events"
-  keystroke "g" using {{command down, shift down}}
-  delay 0.4
-  keystroke "{path}"
-  delay 0.2
-  keystroke return
-  delay 0.6
-  keystroke return
-end tell
-'''
+    go = f'tell application "System Events"\nkeystroke "g" using {{command down, shift down}}\ndelay 0.4\nkeystroke "{path}"\ndelay 0.2\nkeystroke return\ndelay 0.6\nkeystroke return\nend tell'
     proc = subprocess.run(["osascript", "-e", go], capture_output=True, text=True)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "open panel failed")
@@ -12011,20 +12014,11 @@ def run_alpha(out, window_tool):
         if empty_shot:
             shoot(window_tool, state["pid"], empty_shot)
         opened = any(name == "Open" for name in state["names"])
-        menu_open(state["pid"], book)
+        menu_open(state["pid"], book, app=app)
         shown = wait_until(ready, 40)
         page_shot = shot_dir / f"{shot_name}.png"
         shoot(window_tool, state["pid"], page_shot)
-        subprocess.run(
-            ["osascript", "-e", f'tell application "System Events" to set frontmost of (first process whose unix id is {state["pid"]}) to true'],
-            capture_output=True,
-            text=True,
-        )
-        subprocess.run(
-            ["osascript", "-e", 'tell application "System Events" to key code 124'],
-            capture_output=True,
-            text=True,
-        )
+        press_right(state)
         turned = wait_until(lambda: ready() == 2 or ready() is True and False, 20)
         # ready() returns the page number when the book is showing.
         page_after = None
@@ -12087,7 +12081,7 @@ def run_alpha(out, window_tool):
         shutil.rmtree(support, ignore_errors=True)
         support.mkdir()
         state = launch(out, "alpha-pdf", product_env(support), lambda names: any(name == "Open" for name in names), 25, binary=binary)
-        menu_open(state["pid"], pdf)
+        menu_open(state["pid"], pdf, app=app)
         def current_pdf():
             names, _dump = ax_names(state["pid"])
             # reader.json is internal. It cannot stand in for a page on screen.
@@ -12101,8 +12095,7 @@ def run_alpha(out, window_tool):
                 break
             time.sleep(0.4)
         shoot(window_tool, state["pid"], shot_dir / "pdf.png")
-        subprocess.run(["osascript", "-e", f'tell application "System Events" to set frontmost of (first process whose unix id is {state["pid"]}) to true'], capture_output=True, text=True)
-        subprocess.run(["osascript", "-e", 'tell application "System Events" to key code 124'], capture_output=True, text=True)
+        press_right(state)
         second = None
         deadline = time.time() + 20
         while time.time() < deadline:

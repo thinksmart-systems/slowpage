@@ -761,50 +761,87 @@ pub(super) fn spike_window() -> Option<(f64, f64)> {
     parse_spike_window(&std::env::var("SPIKE_WINDOW").ok()?)
 }
 
+pub(crate) fn display_mode_switch_allowed(
+    spike_display: bool,
+    is_ci: bool,
+    allow_opt_in: bool,
+) -> bool {
+    spike_display && (is_ci || allow_opt_in)
+}
+
+pub(crate) fn current_display_needs_raise(width: usize, height: usize) -> bool {
+    width < 1440 || height < 950
+}
+
+pub(crate) fn pick_smallest_qualifying_mode(modes: &[(usize, usize)]) -> Option<usize> {
+    modes
+        .iter()
+        .enumerate()
+        .filter(|(_, (width, height))| *width >= 1440 && *height >= 1080)
+        .min_by_key(|(_, (width, height))| (*height, *width))
+        .map(|(index, _)| index)
+}
+
 /// The Phase 1 census sets `SPIKE_DISPLAY=1`. The runner's default display is
 /// 1024×768, and the paperback page keeps a 129:198 frame, so the documented
-/// columns need a taller mode. Other product launches leave the display alone.
-pub fn raise_census_display() {
-    if std::env::var("SPIKE_DISPLAY").ok().as_deref() != Some("1") {
-        return;
+/// columns need a taller mode. Never mutates display mode on a local human Mac
+/// unless `CI=true`, `GITHUB_ACTIONS=true`, or `SLOWPAGE_ALLOW_DISPLAY_MODE_SWITCH=1`.
+/// Returns `true` only when the display mode was actually changed.
+pub fn raise_census_display() -> bool {
+    let spike_display = std::env::var("SPIKE_DISPLAY").ok().as_deref() == Some("1");
+    let is_ci = std::env::var("CI").ok().as_deref() == Some("true")
+        || std::env::var("GITHUB_ACTIONS").ok().as_deref() == Some("true");
+    let allow_opt_in = std::env::var("SLOWPAGE_ALLOW_DISPLAY_MODE_SWITCH")
+        .ok()
+        .as_deref()
+        == Some("1");
+    if !display_mode_switch_allowed(spike_display, is_ci, allow_opt_in) {
+        return false;
     }
     unsafe {
-        use objc2_core_foundation::CFRetained;
         use objc2_core_graphics::{
-            CGDisplayCopyAllDisplayModes, CGDisplayMode, CGDisplayModeGetHeight,
-            CGDisplayModeGetWidth, CGDisplaySetDisplayMode, CGMainDisplayID,
+            CGDisplayCopyAllDisplayModes, CGDisplayCopyDisplayMode, CGDisplayMode,
+            CGDisplayModeGetHeight, CGDisplayModeGetWidth, CGDisplaySetDisplayMode,
+            CGMainDisplayID,
         };
         let display = CGMainDisplayID();
-        let Some(owned) = CGDisplayCopyAllDisplayModes(display, None) else {
-            eprintln!("census display: no modes");
-            return;
-        };
-        let modes = owned.cast_unchecked::<CGDisplayMode>();
-        let mut best: Option<CFRetained<CGDisplayMode>> = None;
-        let mut best_score = 0usize;
-        for index in 0..modes.len() {
-            let Some(mode) = modes.get(index) else {
-                continue;
-            };
-            let width = CGDisplayModeGetWidth(Some(&mode));
-            let height = CGDisplayModeGetHeight(Some(&mode));
-            if height >= 1080 && width >= 1440 {
-                let score = height * 10000 + width;
-                if score > best_score {
-                    best_score = score;
-                    best = Some(mode);
-                }
+        if let Some(current) = CGDisplayCopyDisplayMode(display) {
+            let cur_w = CGDisplayModeGetWidth(Some(&current));
+            let cur_h = CGDisplayModeGetHeight(Some(&current));
+            if !current_display_needs_raise(cur_w, cur_h) {
+                return false;
             }
         }
-        let Some(mode) = best else {
-            eprintln!("census display: no mode at least 1440x1080");
-            return;
+        let Some(owned) = CGDisplayCopyAllDisplayModes(display, None) else {
+            eprintln!("census display: no modes");
+            return false;
         };
-        let width = CGDisplayModeGetWidth(Some(&mode));
-        let height = CGDisplayModeGetHeight(Some(&mode));
+        let modes = owned.cast_unchecked::<CGDisplayMode>();
+        let dims: Vec<(usize, usize)> = (0..modes.len())
+            .map(|index| match modes.get(index) {
+                Some(mode) => (
+                    CGDisplayModeGetWidth(Some(&mode)),
+                    CGDisplayModeGetHeight(Some(&mode)),
+                ),
+                None => (0, 0),
+            })
+            .collect();
+        let Some(best_index) = pick_smallest_qualifying_mode(&dims) else {
+            eprintln!("census display: no mode at least 1440x1080");
+            return false;
+        };
+        let Some(mode) = modes.get(best_index) else {
+            return false;
+        };
+        let (width, height) = dims[best_index];
         let err = CGDisplaySetDisplayMode(display, Some(&mode), None);
         eprintln!("census display: set {width}x{height} status {}", err.0);
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        if err.0 == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -816,4 +853,37 @@ pub(super) fn parse_spike_window(raw: &str) -> Option<(f64, f64)> {
         return None;
     }
     Some((width, height))
+}
+
+#[cfg(test)]
+mod display_mode_tests {
+    use super::*;
+
+    #[test]
+    fn display_mode_switch_is_blocked_on_local_mac_by_default() {
+        assert!(!display_mode_switch_allowed(false, false, false));
+        assert!(!display_mode_switch_allowed(true, false, false));
+        assert!(display_mode_switch_allowed(true, true, false));
+        assert!(display_mode_switch_allowed(true, false, true));
+        assert!(!display_mode_switch_allowed(false, true, true));
+    }
+
+    #[test]
+    fn current_display_needs_raise_skips_retina_and_large_displays() {
+        assert!(!current_display_needs_raise(1512, 982));
+        assert!(!current_display_needs_raise(1440, 950));
+        assert!(current_display_needs_raise(1024, 768));
+        assert!(current_display_needs_raise(1440, 900));
+        assert!(current_display_needs_raise(1280, 1080));
+    }
+
+    #[test]
+    fn pick_smallest_qualifying_mode_avoids_blasting_to_max_resolution() {
+        let modes = [(1024, 768), (3024, 1964), (1920, 1080), (1440, 1080)];
+        assert_eq!(pick_smallest_qualifying_mode(&modes), Some(3));
+        assert_eq!(
+            pick_smallest_qualifying_mode(&[(1024, 768), (1280, 900)]),
+            None
+        );
+    }
 }

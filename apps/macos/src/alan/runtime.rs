@@ -8,14 +8,21 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use alan_app_sdk::{AlanRuntime, AlanRuntimeConfig, AppEvent, MountAccess};
+#[cfg(test)]
+use alan_app_sdk::AppEvent;
+use alan_app_sdk::{AlanRuntime, AlanRuntimeConfig, MountAccess};
 use serde_json::Value;
-use spike_library::slowpage_fs::{BookEntry, CurrentPage, SlowpageFs};
+use spike_library::slowpage_fs::{
+    BookEntry, CommittedTurn, CurrentPage, ReadSourceLedger, SlowpageFs, VerifiedCitation,
+};
 
 use super::ap_bridge::SlowpageApFileServer;
+use super::stream_state::{
+    new_request_id, recover_or_run_turn, TurnPhase, TurnRecovery, TurnStreamState,
+};
 
 const MAX_ANSWER_BYTES: usize = 32_768;
 const SLOWPAGE_APP_ID: &str = "slowpage";
@@ -24,6 +31,7 @@ const SLOWPAGE_MOUNT_PATH: &str = "/mnt/slowpage";
 /// Request payload for a passage-anchored `@alan` annotation margin turn.
 #[derive(Clone, Debug)]
 pub(crate) struct MarginAskRequest {
+    pub request_id: Option<String>,
     pub support_dir: PathBuf,
     pub books: Vec<BookEntry>,
     pub current_page: Option<CurrentPage>,
@@ -35,10 +43,25 @@ pub(crate) struct MarginAskRequest {
 /// Completed `@alan` annotation margin reply persisted in Slowpage's SQLite.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct MarginAskResult {
+    pub request_id: String,
     pub reply_body: String,
+    pub reasoning: String,
     /// Actual Alan rollout identifier when reported by the persisted rollout;
     /// `None` if unavailable rather than a synthesized boot-derived tag.
     pub alan_rollout_id: Option<String>,
+    /// Verified citations actually read through `/mnt/slowpage` during this turn.
+    pub verified_citations: Vec<VerifiedCitation>,
+}
+
+/// Completed shelf discussion reply paired with its rollout-scoped citation ledger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GroundedAskResult {
+    pub request_id: String,
+    pub reply_body: String,
+    pub reasoning: String,
+    pub ledger: ReadSourceLedger,
+    pub verified_citations: Vec<VerifiedCitation>,
+    pub recovered_from_store: bool,
 }
 
 /// Resolves the bundled fallback `Contents/Resources/bin/alan` binary relative
@@ -203,53 +226,104 @@ impl Drop for TempDefinitionDir {
 /// Executes one ephemeral `alan host serve` turn via `alan-app-sdk` with
 /// `/mnt/slowpage` mounted read-only (used by shelf `recommend` and `discuss`).
 pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<String, ()> {
+    let request_id = new_request_id("ask");
+    ask_grounded_with_request_id(&request_id, "", system, text, schema).map(|res| res.reply_body)
+}
+
+/// Executes one ephemeral read-only `alan host serve` turn with client `request_id`
+/// idempotent SQLite recovery and 4-channel streaming separation.
+pub(super) fn ask_grounded_with_request_id(
+    request_id: &str,
+    book_id: &str,
+    system: &str,
+    text: String,
+    schema: Option<Value>,
+) -> Result<GroundedAskResult, ()> {
     let support = crate::settings::support_dir();
-    let def_dir = TempDefinitionDir::create(system)?;
     let fs_handle = SlowpageFs::open(&support.join("annotations.sqlite")).map_err(|_| ())?;
     let server = Arc::new(SlowpageApFileServer::new(fs_handle));
-    let config = build_runtime_config(&support, Some(def_dir.path()), true);
 
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .map_err(|_| ())?;
-
-    let result = runtime.block_on(async move {
-        let instance = tokio::time::timeout(
-            Duration::from_secs(15),
-            AlanRuntime::spawn_with_server(
-                config,
-                SLOWPAGE_MOUNT_PATH,
-                server,
-                MountAccess::ReadOnly,
-            ),
-        )
-        .await
-        .map_err(|_| ())?
-        .map_err(|_| ())?;
-
-        let client = instance.client();
-        let reply = tokio::time::timeout(Duration::from_secs(75), async {
-            let mut events = client.event_stream().await.map_err(|_| ())?;
-            let id = match schema {
-                Some(schema) => client.submit_text_with_schema(text, schema).await,
-                None => client.submit_text(text).await,
-            }
+    let recovery = recover_or_run_turn(&server, request_id, book_id, None, || {
+        let def_dir = TempDefinitionDir::create(system)?;
+        let config = build_runtime_config(&support, Some(def_dir.path()), true);
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
             .map_err(|_| ())?;
-            collect_turn_stream(&mut events, &id, |_| {}).await
-        })
-        .await;
 
-        if reply.is_err() {
-            let _ = tokio::time::timeout(Duration::from_secs(2), client.interrupt(None)).await;
+        let server_for_runtime = Arc::clone(&server);
+        let ledger_handle = server.ledger();
+        let req_id_owned = request_id.to_string();
+        let result = runtime.block_on(async move {
+            let instance = tokio::time::timeout(
+                Duration::from_secs(15),
+                AlanRuntime::spawn_with_server(
+                    config,
+                    SLOWPAGE_MOUNT_PATH,
+                    server_for_runtime,
+                    MountAccess::ReadOnly,
+                ),
+            )
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
+
+            let client = instance.client();
+            let reply = tokio::time::timeout(Duration::from_secs(75), async {
+                let mut events = client.event_stream().await.map_err(|_| ())?;
+                let id = match schema {
+                    Some(schema) => client.submit_text_with_schema(text, schema).await,
+                    None => client.submit_text(text).await,
+                }
+                .map_err(|_| ())?;
+                collect_turn_stream(&mut events, &req_id_owned, &id, &ledger_handle, |_| {}).await
+            })
+            .await;
+
+            if reply.is_err() {
+                let _ = tokio::time::timeout(Duration::from_secs(2), client.interrupt(None)).await;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(5), instance.shutdown()).await;
+            reply.map_err(|_| ())?
+        });
+
+        runtime.shutdown_timeout(Duration::from_secs(2));
+        let state = result?;
+        Ok((state, None))
+    })?;
+
+    match recovery {
+        TurnRecovery::RecoveredFromStore(committed) => {
+            let mut ledger = ReadSourceLedger::new();
+            for cite in &committed.verified_citations {
+                ledger.record(
+                    cite.book_id.clone(),
+                    cite.block_id.clone(),
+                    cite.anchor.clone(),
+                    cite.content_hash.clone(),
+                );
+            }
+            Ok(GroundedAskResult {
+                request_id: committed.request_id,
+                reply_body: committed.reply_body,
+                reasoning: String::new(),
+                ledger,
+                verified_citations: committed.verified_citations,
+                recovered_from_store: true,
+            })
         }
-        let _ = tokio::time::timeout(Duration::from_secs(5), instance.shutdown()).await;
-        reply.map_err(|_| ())?
-    });
-
-    runtime.shutdown_timeout(Duration::from_secs(2));
-    result
+        TurnRecovery::ExecutedAndCommitted {
+            turn, reasoning, ..
+        } => Ok(GroundedAskResult {
+            request_id: turn.request_id,
+            reply_body: turn.reply_body,
+            reasoning,
+            ledger: server.snapshot_ledger(),
+            verified_citations: turn.verified_citations,
+            recovered_from_store: false,
+        }),
+    }
 }
 
 /// Executes a passage-anchored `@alan` annotation margin turn over `alan-app-sdk`:
@@ -263,8 +337,12 @@ pub(crate) fn ask_margin_note(
     request: &MarginAskRequest,
     mut on_delta: impl FnMut(&str),
 ) -> Result<MarginAskResult, ()> {
+    let request_id = request
+        .request_id
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| new_request_id("margin"));
     let instructions = "你是 Slowpage 的页边批注伙伴 @alan。通过只读文件 `/mnt/slowpage/current/page` 和 `/mnt/slowpage/books/<id>/annotations/<aid>/note.json` 了解当前阅读上下文和划词笔记。回答应简明、直接针对原文段落，不要虚构未提供的页码或引文。";
-    let def_dir = TempDefinitionDir::create(instructions)?;
     let fs_handle =
         SlowpageFs::open(&request.support_dir.join("annotations.sqlite")).map_err(|_| ())?;
     fs_handle.set_books(request.books.clone()).map_err(|_| ())?;
@@ -272,6 +350,20 @@ pub(crate) fn ask_margin_note(
         .set_current_page(request.current_page.clone())
         .map_err(|_| ())?;
     let server = Arc::new(SlowpageApFileServer::new(fs_handle));
+
+    // Idempotent recovery: if this request_id was already committed in SQLite,
+    // restore it directly without re-invoking Alan.
+    if let Ok(Some(committed)) = server.lookup_committed_turn(&request_id) {
+        return Ok(MarginAskResult {
+            request_id: committed.request_id,
+            reply_body: committed.reply_body,
+            reasoning: String::new(),
+            alan_rollout_id: committed.alan_rollout_id,
+            verified_citations: committed.verified_citations,
+        });
+    }
+
+    let def_dir = TempDefinitionDir::create(instructions)?;
     let before_max_id = server
         .list_replies(&request.book_id, request.note_id)
         .map_err(|_| ())?
@@ -295,6 +387,8 @@ pub(crate) fn ask_margin_note(
         .map_err(|_| ())?;
 
     let server_for_runtime = Arc::clone(&server);
+    let ledger_handle = server.ledger();
+    let req_id_for_stream = request_id.clone();
     let turn_outcome = runtime.block_on(async move {
         let instance = tokio::time::timeout(
             Duration::from_secs(15),
@@ -313,7 +407,14 @@ pub(crate) fn ask_margin_note(
         let reply = tokio::time::timeout(Duration::from_secs(75), async {
             let mut events = client.event_stream().await.map_err(|_| ())?;
             let id = client.submit_text(prompt).await.map_err(|_| ())?;
-            collect_turn_stream(&mut events, &id, &mut on_delta).await
+            collect_turn_stream(
+                &mut events,
+                &req_id_for_stream,
+                &id,
+                &ledger_handle,
+                &mut on_delta,
+            )
+            .await
         })
         .await;
 
@@ -325,7 +426,13 @@ pub(crate) fn ask_margin_note(
     });
 
     runtime.shutdown_timeout(Duration::from_secs(2));
-    let reply_body = turn_outcome?;
+    let mut stream_state = turn_outcome?;
+    if !stream_state.should_persist() {
+        return Err(());
+    }
+    let reply_body = stream_state.delta().to_string();
+    let reasoning = stream_state.reasoning().to_string();
+    let verified_citations = stream_state.verified_citations().to_vec();
 
     let alan_rollout_id = persist_margin_reply_if_missing(
         &server,
@@ -335,10 +442,24 @@ pub(crate) fn ask_margin_note(
         &reply_body,
         None,
     )?;
+    server
+        .commit_turn(&CommittedTurn {
+            request_id: request_id.clone(),
+            book_id: request.book_id.clone(),
+            note_id: Some(request.note_id),
+            reply_body: reply_body.clone(),
+            verified_citations: verified_citations.clone(),
+            alan_rollout_id: alan_rollout_id.clone(),
+        })
+        .map_err(|_| ())?;
+    stream_state.mark_persisted(alan_rollout_id.clone())?;
 
     Ok(MarginAskResult {
+        request_id,
         reply_body,
+        reasoning,
         alan_rollout_id,
+        verified_citations,
     })
 }
 
@@ -379,18 +500,27 @@ fn persist_margin_reply_if_missing(
 
 async fn collect_turn_stream(
     events: &mut alan_app_sdk::AppEventStream,
+    request_id: &str,
     submission_id: &str,
+    ledger: &Arc<Mutex<ReadSourceLedger>>,
     mut on_delta: impl FnMut(&str),
-) -> Result<String, ()> {
-    let mut answer = String::new();
+) -> Result<TurnStreamState, ()> {
+    let mut state = TurnStreamState::new(request_id, submission_id);
     loop {
         let event = events.next_event().await.map_err(|_| ())?;
-        if let Some(done) = step_turn_event(&mut answer, submission_id, event, &mut on_delta)? {
-            return Ok(done);
+        let prev_len = state.delta().len();
+        let snapshot_ledger = ledger.lock().map(|guard| guard.clone()).unwrap_or_default();
+        state.apply_event(event, &snapshot_ledger)?;
+        if state.delta().len() > prev_len {
+            on_delta(&state.delta()[prev_len..]);
+        }
+        if matches!(state.phase(), TurnPhase::AwaitingCommit) {
+            return Ok(state);
         }
     }
 }
 
+#[cfg(test)]
 fn step_turn_event(
     answer: &mut String,
     submission_id: &str,

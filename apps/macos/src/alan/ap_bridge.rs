@@ -3,32 +3,87 @@
 //! library, current reading page, and single-writer SQLite annotation store
 //! directly to `alan host serve`.
 
-use std::sync::Mutex;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use alan_ap::{ErrorCode, Fid, FileKind, FileServer, Offset, OpenMode, Qid, Stat};
 use async_trait::async_trait;
 use spike_library::slowpage_fs::wire::{
     ErrorCode as LocalErrorCode, Fid as LocalFid, FileKind as LocalFileKind,
     OpenMode as LocalOpenMode, Qid as LocalQid, Request as LocalRequest, Response as LocalResponse,
-    Stat as LocalStat,
+    Stat as LocalStat, MAX_WIRE_FRAME_BYTES,
 };
-use spike_library::slowpage_fs::{ReplyPayload, ReplyRecord, SlowpageFs, SlowpageSession};
+use spike_library::slowpage_fs::{
+    BlockView, CommittedTurn, ReadSourceLedger, ReplyPayload, ReplyRecord, SearchResultsView,
+    SlowpageFs, SlowpageSession,
+};
+
+#[derive(Default)]
+struct ReadTracker {
+    paths: BTreeMap<u64, Vec<String>>,
+    buffers: BTreeMap<u64, Vec<u8>>,
+    recorded: BTreeSet<u64>,
+}
 
 /// Bridges [`SlowpageFs`] into the [`alan_ap::FileServer`] trait consumed by
 /// `alan_app_sdk::serve_fileserver_unix` and `AlanRuntime::spawn_with_server`.
+///
+/// Tracks every `/books/<id>/blocks/<block_id>.json` and `/search/query/<q>`
+/// read into a rollout-scoped [`ReadSourceLedger`] for streaming anti-hallucination
+/// citation verification.
 pub(crate) struct SlowpageApFileServer {
     fs: SlowpageFs,
     session: Mutex<SlowpageSession>,
+    tracker: Mutex<ReadTracker>,
+    ledger: Arc<Mutex<ReadSourceLedger>>,
 }
 
 impl SlowpageApFileServer {
     /// Wraps a [`SlowpageFs`] handle in a single-writer [`alan_ap::FileServer`] adapter.
     pub(crate) fn new(fs: SlowpageFs) -> Self {
         let session = fs.new_session();
+        let mut tracker = ReadTracker::default();
+        tracker.paths.insert(LocalFid::ROOT.0, Vec::new());
         Self {
             fs,
             session: Mutex::new(session),
+            tracker: Mutex::new(tracker),
+            ledger: Arc::new(Mutex::new(ReadSourceLedger::new())),
         }
+    }
+
+    /// Returns a shared handle to the rollout-scoped [`ReadSourceLedger`].
+    pub(crate) fn ledger(&self) -> Arc<Mutex<ReadSourceLedger>> {
+        Arc::clone(&self.ledger)
+    }
+
+    /// Returns a cloned snapshot of all sources read so far in this rollout.
+    pub(crate) fn snapshot_ledger(&self) -> ReadSourceLedger {
+        self.ledger
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default()
+    }
+
+    /// Clears the rollout-scoped [`ReadSourceLedger`] before a fresh turn.
+    #[allow(dead_code)]
+    pub(crate) fn reset_ledger(&self) {
+        if let Ok(mut guard) = self.ledger.lock() {
+            *guard = ReadSourceLedger::new();
+        }
+    }
+
+    /// Looks up an already-committed Alan turn by `request_id` in SQLite.
+    pub(crate) fn lookup_committed_turn(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<CommittedTurn>, ErrorCode> {
+        self.fs.lookup_committed_turn(request_id).map_err(map_error)
+    }
+
+    /// Atomically commits a completed Alan turn keyed by `request_id` in SQLite.
+    pub(crate) fn commit_turn(&self, turn: &CommittedTurn) -> Result<(), ErrorCode> {
+        self.fs.commit_turn(turn).map_err(map_error)
     }
 
     /// Returns all stored replies currently attached to `(book_id, note_id)`.
@@ -137,6 +192,111 @@ impl SlowpageApFileServer {
         let mut session = self.session.lock().map_err(|_| ErrorCode::Io)?;
         session.dispatch(request).map_err(map_error)
     }
+
+    fn record_walk(&self, fid: u64, newfid: u64, names: &[String]) {
+        if let Ok(mut tracker) = self.tracker.lock() {
+            let mut full = tracker.paths.get(&fid).cloned().unwrap_or_default();
+            full.extend(names.iter().cloned());
+            tracker.paths.insert(newfid, full);
+            tracker.buffers.remove(&newfid);
+            tracker.recorded.remove(&newfid);
+        }
+    }
+
+    fn record_read(&self, fid: u64, offset: u64, data: &[u8]) {
+        let maybe_complete = if let Ok(mut tracker) = self.tracker.lock() {
+            if tracker.recorded.contains(&fid) {
+                None
+            } else {
+                let path = tracker.paths.get(&fid).cloned();
+                match path {
+                    Some(path) if is_trackable_source_path(&path) => {
+                        if !data.is_empty() {
+                            let start = usize::try_from(offset).unwrap_or(usize::MAX);
+                            let end = start.saturating_add(data.len());
+                            if end <= MAX_WIRE_FRAME_BYTES {
+                                let buf = tracker.buffers.entry(fid).or_default();
+                                if buf.len() < end {
+                                    buf.resize(end, 0);
+                                }
+                                buf[start..end].copy_from_slice(data);
+                            }
+                        }
+                        let candidate = tracker.buffers.get(&fid).cloned();
+                        candidate.map(|buf| (path, buf))
+                    }
+                    _ => None,
+                }
+            }
+        } else {
+            None
+        };
+
+        if let Some((path, buf)) = maybe_complete {
+            if self.try_record_payload(&path, &buf) {
+                if let Ok(mut tracker) = self.tracker.lock() {
+                    tracker.recorded.insert(fid);
+                    tracker.buffers.remove(&fid);
+                }
+            }
+        }
+    }
+
+    fn record_clunk(&self, fid: u64) {
+        let leftover = if let Ok(mut tracker) = self.tracker.lock() {
+            let path = tracker.paths.remove(&fid);
+            let buf = tracker.buffers.remove(&fid);
+            let already = tracker.recorded.remove(&fid);
+            if !already {
+                path.zip(buf)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some((path, buf)) = leftover {
+            let _ = self.try_record_payload(&path, &buf);
+        }
+    }
+
+    fn try_record_payload(&self, path: &[String], buf: &[u8]) -> bool {
+        if buf.is_empty() {
+            return false;
+        }
+        if is_block_file_path(path) {
+            if let Ok(view) = serde_json::from_slice::<BlockView>(buf) {
+                if let Ok(mut ledger) = self.ledger.lock() {
+                    ledger.record_block_view(&view);
+                }
+                return true;
+            }
+        } else if is_search_query_path(path) {
+            if let Ok(results) = serde_json::from_slice::<SearchResultsView>(buf) {
+                if let Ok(mut ledger) = self.ledger.lock() {
+                    ledger.record_search_results(&results);
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
+fn is_block_file_path(path: &[String]) -> bool {
+    path.len() == 4
+        && path[0] == "books"
+        && path[2] == "blocks"
+        && path[3] != "index.json"
+        && path[3].ends_with(".json")
+}
+
+fn is_search_query_path(path: &[String]) -> bool {
+    path.len() == 3 && path[0] == "search" && path[1] == "query"
+}
+
+fn is_trackable_source_path(path: &[String]) -> bool {
+    is_block_file_path(path) || is_search_query_path(path)
 }
 
 #[async_trait]
@@ -147,7 +307,10 @@ impl FileServer for SlowpageApFileServer {
             newfid: LocalFid(newfid.0),
             names: names.to_vec(),
         })? {
-            LocalResponse::Walk { qid } => Ok(map_qid(qid)),
+            LocalResponse::Walk { qid } => {
+                self.record_walk(fid.0, newfid.0, names);
+                Ok(map_qid(qid))
+            }
             _ => Err(ErrorCode::Io),
         }
     }
@@ -168,7 +331,10 @@ impl FileServer for SlowpageApFileServer {
             offset,
             count,
         })? {
-            LocalResponse::Read { data } => Ok(data),
+            LocalResponse::Read { data } => {
+                self.record_read(fid.0, offset, &data);
+                Ok(data)
+            }
             _ => Err(ErrorCode::Io),
         }
     }
@@ -224,7 +390,10 @@ impl FileServer for SlowpageApFileServer {
         match self.dispatch(LocalRequest::Clunk {
             fid: LocalFid(fid.0),
         })? {
-            LocalResponse::Clunk => Ok(()),
+            LocalResponse::Clunk => {
+                self.record_clunk(fid.0);
+                Ok(())
+            }
             _ => Err(ErrorCode::Io),
         }
     }
@@ -285,5 +454,129 @@ fn map_error(code: LocalErrorCode) -> ErrorCode {
         LocalErrorCode::IsDirectory => ErrorCode::IsDirectory,
         LocalErrorCode::Unsupported => ErrorCode::Unsupported,
         LocalErrorCode::Io => ErrorCode::Io,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use spike_library::slowpage_fs::{
+        BookEntry, CitationSegment, SearchScope, StreamingCitationParser, TextBlock,
+    };
+    use tempfile::TempDir;
+
+    #[test]
+    fn ap_bridge_records_block_and_search_reads_into_rollout_citation_ledger() {
+        let dir = TempDir::new().expect("tempdir");
+        let fs = SlowpageFs::open(&dir.path().join("annotations.sqlite")).expect("open fs");
+        fs.set_books(vec![
+            BookEntry {
+                id: "calibre:42".into(),
+                notes_key: "/books/poor-charlie.epub".into(),
+                title: "Poor Charlie's Almanack".into(),
+                author: Some("Charles T. Munger".into()),
+                source: "calibre".into(),
+                kind: Some("epub".into()),
+                ready: true,
+                unavailable: None,
+            },
+            BookEntry {
+                id: "apple:book-9".into(),
+                notes_key: "/books/hamming.pdf".into(),
+                title: "The Art of Doing Science".into(),
+                author: Some("Richard Hamming".into()),
+                source: "Apple Books".into(),
+                kind: Some("pdf".into()),
+                ready: true,
+                unavailable: None,
+            },
+        ])
+        .expect("set books");
+        fs.set_book_blocks(
+            "calibre:42",
+            vec![TextBlock::new(
+                "p14-b2",
+                "chapter-01.xhtml",
+                14,
+                2,
+                120,
+                185,
+                "Invert, always invert.",
+            )],
+        )
+        .expect("set blocks 1");
+        fs.set_book_blocks(
+            "apple:book-9",
+            vec![TextBlock::new(
+                "p3-b1",
+                "chapter-01",
+                3,
+                1,
+                0,
+                40,
+                "What are the important problems?",
+            )],
+        )
+        .expect("set blocks 2");
+        fs.set_search_scope(SearchScope::AllLibrary)
+            .expect("set scope");
+
+        let server = SlowpageApFileServer::new(fs);
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("tokio rt");
+        rt.block_on(async {
+            // Read one block directly via aP FileServer.
+            let fid1 = Fid(1);
+            server
+                .walk(
+                    Fid::ROOT,
+                    fid1,
+                    &[
+                        "books".into(),
+                        "calibre:42".into(),
+                        "blocks".into(),
+                        "p14-b2.json".into(),
+                    ],
+                )
+                .await
+                .expect("walk block");
+            server.open(fid1, OpenMode::Read).await.expect("open block");
+            let _ = server.read(fid1, 0, 65_536).await.expect("read block");
+            server.clunk(fid1).await.expect("clunk block");
+
+            // Query /search/query/important via aP FileServer.
+            let fid2 = Fid(2);
+            server
+                .walk(
+                    Fid::ROOT,
+                    fid2,
+                    &["search".into(), "query".into(), "important".into()],
+                )
+                .await
+                .expect("walk search");
+            server
+                .open(fid2, OpenMode::Read)
+                .await
+                .expect("open search");
+            let _ = server.read(fid2, 0, 65_536).await.expect("read search");
+            server.clunk(fid2).await.expect("clunk search");
+        });
+
+        let ledger = server.snapshot_ledger();
+        assert_eq!(ledger.len(), 2);
+        assert_eq!(ledger.resolve("S1").expect("S1").book_id, "calibre:42");
+        assert_eq!(ledger.resolve("S2").expect("S2").book_id, "apple:book-9");
+        assert!(ledger.resolve("S3").is_none());
+
+        let mut parser = StreamingCitationParser::new();
+        let mut segments = parser.push_chunk("See [S1], [p3-b1], and bogus [S99].", &ledger);
+        segments.extend(parser.finish());
+        let verified_count = segments
+            .iter()
+            .filter(|s| matches!(s, CitationSegment::VerifiedCitation { .. }))
+            .count();
+        assert_eq!(verified_count, 2);
     }
 }

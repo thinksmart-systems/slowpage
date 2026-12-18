@@ -1,11 +1,20 @@
 //! A shelf conversation is transient and independent from annotation threads.
 use super::*;
+use spike_library::slowpage_fs::{
+    parse_reply_citations, CitationSegment, ReadSourceLedger, VerifiedCitation,
+};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
 pub(super) struct Talk {
     owner: Owner,
     draft: Signal<String>,
     messages: Signal<Vec<ChatLine>>,
+    ledgers: Signal<BTreeMap<usize, ReadSourceLedger>>,
+    reasoning: Signal<BTreeMap<usize, String>>,
+    activity: Signal<Option<String>>,
+    pending_request_id: Signal<Option<String>>,
+    active_jump: Signal<Option<VerifiedCitation>>,
     busy: Signal<bool>,
     failed: Signal<bool>,
     reset: Signal<bool>,
@@ -16,6 +25,11 @@ pub(crate) fn install() {
         owner: Owner::current(),
         draft: signal(String::new()),
         messages: signal(vec![]),
+        ledgers: signal(BTreeMap::new()),
+        reasoning: signal(BTreeMap::new()),
+        activity: signal(None),
+        pending_request_id: signal(None),
+        active_jump: signal(None),
         busy: signal(false),
         failed: signal(false),
         reset: signal(false),
@@ -28,6 +42,11 @@ pub(super) fn clear() {
             batch(|| {
                 talk.draft.set(String::new());
                 talk.messages.set(vec![]);
+                talk.ledgers.set(BTreeMap::new());
+                talk.reasoning.set(BTreeMap::new());
+                talk.activity.set(None);
+                talk.pending_request_id.set(None);
+                talk.active_jump.set(None);
                 talk.reset.set(true);
                 talk.failed.set(false);
             });
@@ -40,6 +59,12 @@ fn send(talk: Talk, book: &str) {
     if question.is_empty() || talk.busy.get() {
         return;
     }
+    // Reuse pending request_id across disconnect retries so SQLite idempotency
+    // recovers any already-committed reply instead of duplicating it.
+    let request_id = talk
+        .pending_request_id
+        .get()
+        .unwrap_or_else(|| crate::alan::new_request_id("shelf"));
     let mut transcript = talk.messages.get();
     transcript.push(ChatLine {
         kind: "user".into(),
@@ -47,23 +72,41 @@ fn send(talk: Talk, book: &str) {
     });
     let messages=transcript.iter().skip(transcript.len().saturating_sub(12)).map(|m|serde_json::json!({"speaker":m.kind,"text":m.text.chars().take(2400).collect::<String>()})).collect::<Vec<_>>();
     let payload = serde_json::json!({"book":book,"conversation":messages}).to_string();
+    let book_owned = book.to_owned();
     batch(|| {
         talk.busy.set(true);
         talk.failed.set(false);
+        talk.activity.set(Some("Alan 正在思考…".into()));
+        talk.pending_request_id.set(Some(request_id.clone()));
         talk.messages.set(transcript);
         talk.draft.set(String::new());
     });
     talk.owner.run(|| {
         spawn(async move {
-            let reply = blocking(move || crate::alan::discuss(payload)).await;
+            let reply = blocking(move || {
+                crate::alan::discuss_grounded_with_request_id(&request_id, &book_owned, payload)
+            })
+            .await;
             let Some(mut rows) = talk.messages.try_get() else {
                 return;
             };
-            if let Ok(Ok(answer)) = reply {
+            if let Ok(Ok(grounded)) = reply {
+                let row_index = rows.len();
                 rows.push(ChatLine {
                     kind: "assistant".into(),
-                    text: answer,
+                    text: grounded.reply_body,
                 });
+                if !grounded.ledger.is_empty() {
+                    let mut ledgers = talk.ledgers.get();
+                    ledgers.insert(row_index, grounded.ledger);
+                    talk.ledgers.set(ledgers);
+                }
+                if !grounded.reasoning.trim().is_empty() {
+                    let mut reasoning = talk.reasoning.get();
+                    reasoning.insert(row_index, grounded.reasoning);
+                    talk.reasoning.set(reasoning);
+                }
+                talk.pending_request_id.set(None);
             } else {
                 rows.pop();
                 talk.failed.set(true);
@@ -71,6 +114,7 @@ fn send(talk: Talk, book: &str) {
                     talk.draft.set(question);
                 }
             }
+            talk.activity.set(None);
             talk.messages.set(rows);
             talk.busy.set(false);
         })
@@ -166,14 +210,29 @@ pub(super) fn thread(library: &LibraryIn) -> AnyElement {
         }
         if !talk.reset.get() {
             for row in &prior {
-                column = column.child(chat_line(row));
+                column = column.child(chat_line(row, None, None, talk.active_jump));
             }
         }
-        for row in &current {
-            column = column.child(chat_line(row));
+        let ledgers = talk.ledgers.get();
+        let reasoning_map = talk.reasoning.get();
+        for (idx, row) in current.iter().enumerate() {
+            column = column.child(chat_line(
+                row,
+                ledgers.get(&idx),
+                reasoning_map.get(&idx).map(String::as_str),
+                talk.active_jump,
+            ));
         }
         if talk.busy.get() {
-            column = column.child(text("Alan 正在思考…").text_size(px(13.0)));
+            let status = talk
+                .activity
+                .get()
+                .unwrap_or_else(|| "Alan 正在思考…".to_string());
+            column = column.child(
+                text(status)
+                    .text_size(px(13.0))
+                    .text_color(rgb(crate::tokens::CITE).to_hsla()),
+            );
         }
         if talk.failed.get() {
             column =
@@ -409,7 +468,12 @@ fn icon_button(name: &str, label: &str, size: f32, busy: bool) -> AnyElement {
     button.into_element()
 }
 
-fn chat_line(line: &ChatLine) -> AnyElement {
+fn chat_line(
+    line: &ChatLine,
+    ledger: Option<&ReadSourceLedger>,
+    reasoning: Option<&str>,
+    active_jump: Signal<Option<VerifiedCitation>>,
+) -> AnyElement {
     match line.kind.as_str() {
         "time" => view()
             .flex()
@@ -469,15 +533,107 @@ fn chat_line(line: &ChatLine) -> AnyElement {
             }
             row.into_element()
         }
-        _ => line!(
-            line.text.clone(),
+        _ => {
+            let mut body_block = view().w_full().flex().flex_col().gap(px(6.0));
+            if let Some(thought) = reasoning.filter(|r| !r.trim().is_empty()) {
+                body_block = body_block.child(
+                    view()
+                        .w_full()
+                        .rounded(px(crate::tokens::CHIP_RADIUS))
+                        .px(px(crate::tokens::CHIP_PX))
+                        .py(px(crate::tokens::CHIP_PY))
+                        .bg(wash(0.05))
+                        .child(line!(
+                            format!("思考过程 · {}", thought.trim()),
+                            crate::tokens::CHIP_SIZE,
+                            crate::tokens::BODY_WEIGHT,
+                            rgb(crate::tokens::CITE).to_hsla(),
+                            crate::tokens::BODY_TRACK_EM
+                        )),
+                );
+            }
+            if let Some(ledger) = ledger {
+                let (segments, verified) = parse_reply_citations(&line.text, ledger);
+                if !verified.is_empty() {
+                    return body_block
+                        .child(cited_assistant_line(&segments, &verified, active_jump))
+                        .into_element();
+                }
+            }
+            body_block
+                .child(line!(
+                    line.text.clone(),
+                    crate::tokens::MSG_SIZE,
+                    crate::tokens::BODY_WEIGHT,
+                    ink(),
+                    crate::tokens::BODY_TRACK_EM
+                ))
+                .into_element()
+        }
+    }
+}
+
+fn cited_assistant_line(
+    segments: &[CitationSegment],
+    verified: &[VerifiedCitation],
+    active_jump: Signal<Option<VerifiedCitation>>,
+) -> AnyElement {
+    let body_text: String = segments
+        .iter()
+        .map(|seg| match seg {
+            CitationSegment::PlainText(s) => s.as_str(),
+            CitationSegment::VerifiedCitation { raw, .. } => raw.as_str(),
+        })
+        .collect();
+    let mut pills = view()
+        .w_full()
+        .flex()
+        .flex_row()
+        .flex_wrap()
+        .gap(px(crate::tokens::CHIP_GAP));
+    for citation in verified {
+        let target = citation.clone();
+        let label = format!("[{}] p.{}", citation.source_key, citation.anchor.page);
+        let tip = format!(
+            "{} · {} (p.{})",
+            citation.book_id, citation.anchor.chapter, citation.anchor.page
+        );
+        pills = pills.child(
+            view()
+                .rounded(px(crate::tokens::CHIP_RADIUS))
+                .px(px(crate::tokens::CHIP_PX))
+                .py(px(crate::tokens::CHIP_PY))
+                .bg(hsla(0.0, 0.0, 1.0, 0.85))
+                .focusable(true)
+                .focus_visible(masthead::focus_ring)
+                .accessible(true)
+                .role(AccessibilityRole::Button)
+                .label(tip.clone())
+                .tooltip(hint(tip))
+                .on_press(move || active_jump.set(Some(target.clone())))
+                .child(line!(
+                    label,
+                    crate::tokens::CHIP_SIZE,
+                    FontWeight::MEDIUM,
+                    rgb(masthead::ORANGE).to_hsla(),
+                    crate::tokens::BODY_TRACK_EM
+                )),
+        );
+    }
+    view()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(line!(
+            body_text,
             crate::tokens::MSG_SIZE,
             crate::tokens::BODY_WEIGHT,
             ink(),
             crate::tokens::BODY_TRACK_EM
-        )
-        .into_element(),
-    }
+        ))
+        .child(pills)
+        .into_element()
 }
 
 fn scope_chip(book: &str) -> AnyElement {

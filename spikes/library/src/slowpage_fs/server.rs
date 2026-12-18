@@ -12,10 +12,14 @@ use std::sync::{Arc, Mutex};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 
+use super::blocks::{
+    build_block_index_view, build_block_view, decode_query_segment, is_safe_block_id,
+    search_scoped_blocks, SearchScope, SearchScopeView, TextBlock,
+};
 use super::wire::{ErrorCode, Fid, FileKind, Offset, OpenMode, Qid, Request, Response, Stat};
 use super::{
-    is_safe_segment, BookEntry, CurrentPage, ReplyPayload, ReplyRecord, ValidatedReply,
-    MAX_READ_CHUNK_BYTES, MAX_WRITE_BUFFER_BYTES,
+    is_safe_segment, BookEntry, CommittedTurn, CurrentPage, ReplyPayload, ReplyRecord,
+    ValidatedReply, VerifiedCitation, MAX_READ_CHUNK_BYTES, MAX_WRITE_BUFFER_BYTES,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,11 +32,18 @@ enum NodePath {
     BooksDir,
     BookDir(String),
     BookMeta(String),
+    BlocksDir(String),
+    BlocksIndex(String),
+    BlockFile(String, String),
     AnnotationsDir(String),
     AnnotationsIndex(String),
     AnnotationDir(String, i64),
     AnnotationNote(String, i64),
     AnnotationReplies(String, i64),
+    SearchDir,
+    SearchScopeFile,
+    SearchQueryDir,
+    SearchQueryResult(String),
 }
 
 impl NodePath {
@@ -43,14 +54,21 @@ impl NodePath {
             | Self::CurrentDir
             | Self::BooksDir
             | Self::BookDir(_)
+            | Self::BlocksDir(_)
             | Self::AnnotationsDir(_)
-            | Self::AnnotationDir(_, _) => FileKind::Dir,
+            | Self::AnnotationDir(_, _)
+            | Self::SearchDir
+            | Self::SearchQueryDir => FileKind::Dir,
             Self::LibraryBooks
             | Self::CurrentPageFile
             | Self::BookMeta(_)
+            | Self::BlocksIndex(_)
+            | Self::BlockFile(_, _)
             | Self::AnnotationsIndex(_)
             | Self::AnnotationNote(_, _)
-            | Self::AnnotationReplies(_, _) => FileKind::File,
+            | Self::AnnotationReplies(_, _)
+            | Self::SearchScopeFile
+            | Self::SearchQueryResult(_) => FileKind::File,
         }
     }
 
@@ -68,11 +86,18 @@ impl NodePath {
             Self::BooksDir => "books".to_string(),
             Self::BookDir(id) => id.clone(),
             Self::BookMeta(_) => "meta.json".to_string(),
+            Self::BlocksDir(_) => "blocks".to_string(),
+            Self::BlocksIndex(_) => "index.json".to_string(),
+            Self::BlockFile(_, block_id) => format!("{block_id}.json"),
             Self::AnnotationsDir(_) => "annotations".to_string(),
             Self::AnnotationsIndex(_) => "index.json".to_string(),
             Self::AnnotationDir(_, aid) => aid.to_string(),
             Self::AnnotationNote(_, _) => "note.json".to_string(),
             Self::AnnotationReplies(_, _) => "replies".to_string(),
+            Self::SearchDir => "search".to_string(),
+            Self::SearchScopeFile => "scope.json".to_string(),
+            Self::SearchQueryDir => "query".to_string(),
+            Self::SearchQueryResult(query) => query.clone(),
         }
     }
 
@@ -86,11 +111,18 @@ impl NodePath {
             Self::BooksDir => "/books".to_string(),
             Self::BookDir(id) => format!("/books/{id}"),
             Self::BookMeta(id) => format!("/books/{id}/meta.json"),
+            Self::BlocksDir(id) => format!("/books/{id}/blocks"),
+            Self::BlocksIndex(id) => format!("/books/{id}/blocks/index.json"),
+            Self::BlockFile(id, block_id) => format!("/books/{id}/blocks/{block_id}.json"),
             Self::AnnotationsDir(id) => format!("/books/{id}/annotations"),
             Self::AnnotationsIndex(id) => format!("/books/{id}/annotations/index.json"),
             Self::AnnotationDir(id, aid) => format!("/books/{id}/annotations/{aid}"),
             Self::AnnotationNote(id, aid) => format!("/books/{id}/annotations/{aid}/note.json"),
             Self::AnnotationReplies(id, aid) => format!("/books/{id}/annotations/{aid}/replies"),
+            Self::SearchDir => "/search".to_string(),
+            Self::SearchScopeFile => "/search/scope.json".to_string(),
+            Self::SearchQueryDir => "/search/query".to_string(),
+            Self::SearchQueryResult(query) => format!("/search/query/{query}"),
         }
     }
 
@@ -170,6 +202,8 @@ struct AnnotationNoteView {
 struct SlowpageState {
     conn: Connection,
     books: BTreeMap<String, BookEntry>,
+    blocks: BTreeMap<String, BTreeMap<String, TextBlock>>,
+    search_scope: SearchScope,
     current_page: Option<CurrentPage>,
     version: u32,
     exclusive_reply_locks: BTreeSet<(String, i64)>,
@@ -185,6 +219,8 @@ impl SlowpageState {
         Ok(Self {
             conn,
             books: BTreeMap::new(),
+            blocks: BTreeMap::new(),
+            search_scope: SearchScope::None,
             current_page: None,
             version: 1,
             exclusive_reply_locks: BTreeSet::new(),
@@ -379,6 +415,7 @@ impl SlowpageState {
                 "library" => Ok(NodePath::LibraryDir),
                 "current" => Ok(NodePath::CurrentDir),
                 "books" => Ok(NodePath::BooksDir),
+                "search" => Ok(NodePath::SearchDir),
                 _ => Err(ErrorCode::NotFound),
             },
             NodePath::LibraryDir => match segment {
@@ -398,9 +435,38 @@ impl SlowpageState {
             }
             NodePath::BookDir(id) => match segment {
                 "meta.json" => Ok(NodePath::BookMeta(id.clone())),
+                "blocks" => {
+                    if !self.search_scope.allows(id) {
+                        return Err(ErrorCode::NoAccess);
+                    }
+                    Ok(NodePath::BlocksDir(id.clone()))
+                }
                 "annotations" => Ok(NodePath::AnnotationsDir(id.clone())),
                 _ => Err(ErrorCode::NotFound),
             },
+            NodePath::BlocksDir(id) => {
+                if !self.search_scope.allows(id) {
+                    return Err(ErrorCode::NoAccess);
+                }
+                if segment == "index.json" {
+                    return Ok(NodePath::BlocksIndex(id.clone()));
+                }
+                let Some(block_id) = segment.strip_suffix(".json") else {
+                    return Err(ErrorCode::NotFound);
+                };
+                if !is_safe_block_id(block_id) {
+                    return Err(ErrorCode::NotFound);
+                }
+                let exists = self
+                    .blocks
+                    .get(id)
+                    .is_some_and(|map| map.contains_key(block_id));
+                if exists {
+                    Ok(NodePath::BlockFile(id.clone(), block_id.to_string()))
+                } else {
+                    Err(ErrorCode::NotFound)
+                }
+            }
             NodePath::AnnotationsDir(id) => {
                 if segment == "index.json" {
                     return Ok(NodePath::AnnotationsIndex(id.clone()));
@@ -417,25 +483,97 @@ impl SlowpageState {
                 "replies" => Ok(NodePath::AnnotationReplies(id.clone(), *aid)),
                 _ => Err(ErrorCode::NotFound),
             },
+            NodePath::SearchDir => match segment {
+                "scope.json" => Ok(NodePath::SearchScopeFile),
+                "query" => Ok(NodePath::SearchQueryDir),
+                _ => Err(ErrorCode::NotFound),
+            },
+            NodePath::SearchQueryDir => {
+                let decoded = decode_query_segment(segment).ok_or(ErrorCode::BadRequest)?;
+                Ok(NodePath::SearchQueryResult(decoded))
+            }
             NodePath::LibraryBooks
             | NodePath::CurrentPageFile
             | NodePath::BookMeta(_)
+            | NodePath::BlocksIndex(_)
+            | NodePath::BlockFile(_, _)
             | NodePath::AnnotationsIndex(_)
             | NodePath::AnnotationNote(_, _)
-            | NodePath::AnnotationReplies(_, _) => Err(ErrorCode::NotDirectory),
+            | NodePath::AnnotationReplies(_, _)
+            | NodePath::SearchScopeFile
+            | NodePath::SearchQueryResult(_) => Err(ErrorCode::NotDirectory),
         }
     }
 
     fn render_bytes(&self, node: &NodePath) -> Result<Vec<u8>, ErrorCode> {
         match node {
-            NodePath::Root => Ok(b"books\ncurrent\nlibrary".to_vec()),
+            NodePath::Root => Ok(b"books\ncurrent\nlibrary\nsearch".to_vec()),
             NodePath::LibraryDir => Ok(b"books.json".to_vec()),
             NodePath::CurrentDir => Ok(b"page".to_vec()),
             NodePath::BooksDir => {
                 let listing = self.books.keys().cloned().collect::<Vec<_>>().join("\n");
                 Ok(listing.into_bytes())
             }
-            NodePath::BookDir(_) => Ok(b"annotations\nmeta.json".to_vec()),
+            NodePath::BookDir(id) => {
+                if self.search_scope.allows(id) {
+                    Ok(b"annotations\nblocks\nmeta.json".to_vec())
+                } else {
+                    Ok(b"annotations\nmeta.json".to_vec())
+                }
+            }
+            NodePath::BlocksDir(id) => {
+                if !self.search_scope.allows(id) {
+                    return Err(ErrorCode::NoAccess);
+                }
+                let _ = self.book(id)?;
+                let mut entries = vec!["index.json".to_string()];
+                if let Some(blocks) = self.blocks.get(id) {
+                    for block_id in blocks.keys() {
+                        entries.push(format!("{block_id}.json"));
+                    }
+                }
+                entries.sort();
+                Ok(entries.join("\n").into_bytes())
+            }
+            NodePath::BlocksIndex(id) => {
+                if !self.search_scope.allows(id) {
+                    return Err(ErrorCode::NoAccess);
+                }
+                let _ = self.book(id)?;
+                let empty = BTreeMap::new();
+                let blocks = self.blocks.get(id).unwrap_or(&empty);
+                serde_json::to_vec(&build_block_index_view(id, blocks)).map_err(|_| ErrorCode::Io)
+            }
+            NodePath::BlockFile(id, block_id) => {
+                if !self.search_scope.allows(id) {
+                    return Err(ErrorCode::NoAccess);
+                }
+                let _ = self.book(id)?;
+                let block = self
+                    .blocks
+                    .get(id)
+                    .and_then(|map| map.get(block_id))
+                    .ok_or(ErrorCode::NotFound)?;
+                serde_json::to_vec(&build_block_view(id, block)).map_err(|_| ErrorCode::Io)
+            }
+            NodePath::SearchDir => Ok(b"query\nscope.json".to_vec()),
+            NodePath::SearchScopeFile => {
+                let view = SearchScopeView {
+                    scope: self.search_scope.clone(),
+                    allowed_book_ids: self.search_scope.allowed_books(self.books.keys()),
+                };
+                serde_json::to_vec(&view).map_err(|_| ErrorCode::Io)
+            }
+            NodePath::SearchQueryDir => Ok(Vec::new()),
+            NodePath::SearchQueryResult(query) => {
+                let results = search_scoped_blocks(
+                    query,
+                    &self.search_scope,
+                    self.books.keys().cloned(),
+                    &self.blocks,
+                );
+                serde_json::to_vec(&results).map_err(|_| ErrorCode::Io)
+            }
             NodePath::AnnotationsDir(id) => {
                 let mut entries = vec!["index.json".to_string()];
                 for aid in self.annotation_ids_for_book(id)? {
@@ -521,6 +659,14 @@ fn ensure_schema(conn: &Connection) -> Result<(), String> {
             note_id INTEGER NOT NULL,
             body TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS alan_turn_commits (
+            request_id TEXT PRIMARY KEY,
+            book_id TEXT NOT NULL,
+            note_id INTEGER,
+            reply_body TEXT NOT NULL,
+            citations_json TEXT NOT NULL DEFAULT '[]',
+            alan_rollout_id TEXT
+        );
         CREATE INDEX IF NOT EXISTS notes_book_page ON notes(book, page);",
     )
     .map_err(|err| err.to_string())?;
@@ -596,6 +742,124 @@ impl SlowpageFs {
     pub fn set_current_page(&self, page: Option<CurrentPage>) -> Result<(), ErrorCode> {
         let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
         state.current_page = page;
+        state.bump_version();
+        Ok(())
+    }
+
+    /// Replaces the indexed clean text blocks for `book_id` under `/books/<id>/blocks/`.
+    /// Blocks with unsafe `block_id` values are ignored, and canonical SHA-256
+    /// `content_hash` values are recomputed from `text` if missing or empty.
+    pub fn set_book_blocks(&self, book_id: &str, blocks: Vec<TextBlock>) -> Result<(), ErrorCode> {
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        if !state.books.contains_key(book_id) {
+            return Err(ErrorCode::NotFound);
+        }
+        let mut map = BTreeMap::new();
+        for mut block in blocks {
+            if !is_safe_block_id(&block.block_id) {
+                continue;
+            }
+            if block.content_hash.is_empty() {
+                block.content_hash = super::blocks::compute_content_hash(&block.text);
+            }
+            map.insert(block.block_id.clone(), block);
+        }
+        state.blocks.insert(book_id.to_string(), map);
+        state.bump_version();
+        Ok(())
+    }
+
+    /// Sets the explicit reading-assistance scope consent governing `/books/<id>/blocks/`
+    /// and `/search/`.
+    pub fn set_search_scope(&self, scope: SearchScope) -> Result<(), ErrorCode> {
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        state.search_scope = scope;
+        state.bump_version();
+        Ok(())
+    }
+
+    /// Returns the active [`SearchScope`] consent.
+    pub fn search_scope(&self) -> Result<SearchScope, ErrorCode> {
+        let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        Ok(state.search_scope.clone())
+    }
+
+    /// Looks up a previously committed Alan turn by client `request_id` for
+    /// idempotent disconnect recovery.
+    pub fn lookup_committed_turn(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<CommittedTurn>, ErrorCode> {
+        let key = request_id.trim();
+        if key.is_empty() {
+            return Err(ErrorCode::BadRequest);
+        }
+        let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let row = state
+            .conn
+            .query_row(
+                "SELECT request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id
+                 FROM alan_turn_commits WHERE request_id = ?1",
+                params![key],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|_| ErrorCode::Io)?;
+        let Some((request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id)) = row
+        else {
+            return Ok(None);
+        };
+        let verified_citations: Vec<VerifiedCitation> =
+            serde_json::from_str(&citations_json).map_err(|_| ErrorCode::Io)?;
+        Ok(Some(CommittedTurn {
+            request_id,
+            book_id,
+            note_id,
+            reply_body,
+            verified_citations,
+            alan_rollout_id,
+        }))
+    }
+
+    /// Atomically persists a completed Alan turn keyed by `request_id` in SQLite.
+    /// Existing records with the same `request_id` are preserved idempotently.
+    pub fn commit_turn(&self, turn: &CommittedTurn) -> Result<(), ErrorCode> {
+        let key = turn.request_id.trim();
+        let body = turn.reply_body.trim();
+        if key.is_empty() || body.is_empty() {
+            return Err(ErrorCode::BadRequest);
+        }
+        let citations_json =
+            serde_json::to_string(&turn.verified_citations).map_err(|_| ErrorCode::BadRequest)?;
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let tx = state
+            .conn
+            .unchecked_transaction()
+            .map_err(|_| ErrorCode::Io)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO alan_turn_commits
+             (request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                key,
+                turn.book_id,
+                turn.note_id,
+                body,
+                citations_json,
+                turn.alan_rollout_id
+            ],
+        )
+        .map_err(|_| ErrorCode::Io)?;
+        tx.commit().map_err(|_| ErrorCode::Io)?;
         state.bump_version();
         Ok(())
     }

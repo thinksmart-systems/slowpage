@@ -8,6 +8,8 @@
 //! `/books/<id>/annotations/<aid>/replies` accepts validated commit-on-clunk
 //! JSON reply writes, preserving Slowpage's SQLite single-writer ownership.
 
+pub mod blocks;
+pub mod citations;
 pub mod server;
 pub mod socket;
 pub mod wire;
@@ -19,6 +21,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Book, Catalog, OpenKind};
 
+pub use blocks::{
+    compute_content_hash, verify_content_hash, BlockAnchor, BlockIndexEntry, BlockIndexView,
+    BlockView, SearchHit, SearchResultsView, SearchScope, SearchScopeView, TextBlock,
+    UNTRUSTED_DATA_KIND, UNTRUSTED_DATA_NOTICE,
+};
+pub use citations::{
+    parse_reply_citations, CitationSegment, CitationVerification, ReadSourceEntry,
+    ReadSourceLedger, StreamingCitationParser, VerifiedCitation,
+};
 pub use server::{SlowpageFs, SlowpageSession};
 pub use socket::{SlowpageApListener, SlowpageApServerHandle};
 
@@ -110,6 +121,18 @@ pub struct ReplyRecord {
     pub id: i64,
     pub author: String,
     pub body: String,
+    pub alan_rollout_id: Option<String>,
+}
+
+/// Idempotent committed Alan turn record stored in `annotations.sqlite`
+/// keyed by client-generated `request_id`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommittedTurn {
+    pub request_id: String,
+    pub book_id: String,
+    pub note_id: Option<i64>,
+    pub reply_body: String,
+    pub verified_citations: Vec<VerifiedCitation>,
     pub alan_rollout_id: Option<String>,
 }
 

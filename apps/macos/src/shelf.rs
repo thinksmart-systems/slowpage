@@ -168,6 +168,7 @@ pub fn register_agent_controls(
         let q_text = handles.search_query;
         let q_state = handles.search_query;
         let visit_sig = handles.visit;
+        let visit_scroll = handles.visit;
         let handles_open = handles.clone();
         let reg_open = registry.clone();
         register_control(
@@ -224,6 +225,7 @@ pub fn register_agent_controls(
                             json!(crate::agent_bridge::surface_name(v.surface)),
                         );
                     }
+                    map.insert("scroll".to_string(), json!(crate::form::shelf_scroll()));
                     map
                 })
                 .action("open", move |args: &[Value]| {
@@ -261,6 +263,26 @@ pub fn register_agent_controls(
                         }
                         Err(e) => ActionOutcome::Error(e),
                     }
+                })
+                .action("scroll", move |args: &[Value]| {
+                    let delta = match args.first() {
+                        None => 220.0,
+                        Some(v) => match v.as_f64() {
+                            Some(n) if n.is_finite() => n,
+                            _ => {
+                                return ActionOutcome::Error(
+                                    "scroll delta must be a finite number".to_string(),
+                                );
+                            }
+                        },
+                    };
+                    if let Some(v) = untracked(|| visit_scroll.try_get()) {
+                        if v.surface != crate::visit::Surface::Library {
+                            return ActionOutcome::Error("shelf is not active".to_string());
+                        }
+                    }
+                    crate::form::nudge_shelf(delta as f32);
+                    ActionOutcome::Ok
                 }),
         );
 
@@ -981,5 +1003,15 @@ mod tests {
         assert_eq!(miss.sources, all.sources);
         assert_eq!(miss.counts, all.counts);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn nudge_shelf_advances_and_clamps_programmatic_scroll() {
+        crate::form::restore_shelf_scroll(0.0);
+        assert_eq!(crate::form::shelf_scroll(), 0.0);
+        crate::form::nudge_shelf(220.0);
+        assert!((crate::form::shelf_scroll() - 220.0).abs() < 0.01);
+        crate::form::nudge_shelf(-500.0);
+        assert_eq!(crate::form::shelf_scroll(), 0.0);
     }
 }

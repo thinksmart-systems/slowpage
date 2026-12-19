@@ -8,5 +8,5 @@ docs/verify/runs/shell-s2-1/exit-fullscreen.py 177
 docs/verify/runs/shell-s2-1/retry.py 775
 scripts/test-resume.py 47
 scripts/typeset-gate 1098
-scripts/verify 12122
+scripts/verify 12085
 scripts/verify_home.py 299

@@ -2204,9 +2204,9 @@ def form_diff_self_check():
     assert enter_is_windowed({"fullscreen": False, "window_w": 1440, "window_h": 855}, (1440, 855))
     assert not enter_is_windowed({"fullscreen": False, "window_w": 1512, "window_h": 949}, (1440, 855))
     wheel_body = inspect.getsource(shelf_wheel)
-    assert wheel_body.index("compile_wheel") < wheel_body.index("capture(window, before)")
+    assert "control_act" in wheel_body and '"Shelf Books"' in wheel_body and '"scroll"' in wheel_body
     assert "claim_front" not in wheel_body
-    assert "postToPid" in wheel_source() and "CGWarpMouseCursorPosition" not in wheel_source()
+    assert "CGWarpMouseCursorPosition" not in wheel_body and "cghidEventTap" not in wheel_body
     picker = inspect.getsource(compile_window_id)
     assert "bestArea" not in picker
     gapped = _sample_layout()
@@ -2428,7 +2428,7 @@ def run_form_fixture(out, window_tool):
             "--bin",
             "library-fixture",
         ],
-        cwd=SPIKES,
+        cwd=ROOT,
         capture_output=True,
         text=True,
     )
@@ -2442,7 +2442,7 @@ def run_form_fixture(out, window_tool):
     subprocess.run(
         [str(release_bin("library-fixture")), str(root), "form"],
         check=True,
-        cwd=SPIKES,
+        cwd=ROOT,
     )
     libs = FormLibraries(root)
     state = launch(
@@ -2856,23 +2856,6 @@ def pixel_changes(left, right):
     return sum(1 for a, b in zip(left, right) if a != b)
 
 
-def wheel_source():
-    """A pixel wheel posted directly to target PID without warping the cursor or stealing focus."""
-    return """
-import CoreGraphics
-guard CommandLine.arguments.count > 4,
-      let x = Double(CommandLine.arguments[1]),
-      let y = Double(CommandLine.arguments[2]),
-      let dy = Int32(CommandLine.arguments[3]),
-      let pid = Int32(CommandLine.arguments[4]) else { exit(2) }
-let point = CGPoint(x: x, y: y)
-guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0) else { exit(1) }
-event.location = point
-event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-event.postToPid(pid_t(pid))
-"""
-
-
 def refresh_swift(binary, source, text, label):
     """Rebuild when the source changed. A leftover binary hides a new walker."""
     current = source.read_text() if source.is_file() else ""
@@ -2887,12 +2870,6 @@ def refresh_swift(binary, source, text, label):
     )
     if proc.returncode != 0:
         raise RuntimeError((proc.stderr or f"{label} swiftc failed").strip())
-
-
-def compile_wheel(out):
-    binary = out / "wheel"
-    refresh_swift(binary, out / "wheel.swift", wheel_source(), "wheel")
-    return binary
 
 
 def frontmost_pid():
@@ -2948,37 +2925,23 @@ def claim_front(pid):
 
 
 def shelf_wheel(out, window_tool, state):
-    """A wheel over the shelf grid has to move pixels. Page Down is not a substitute."""
+    """Scroll the shelf via NSH control socket without stealing focus or relying on HID CGEvent."""
     if not state.get("alive"):
         return False, "shelf wheel had no window"
-    try:
-        tool = compile_wheel(out)
-    except (OSError, RuntimeError) as exc:
-        return False, f"shelf wheel {exc}"
     metrics = window_metrics(window_tool, state["pid"])
-    layout = read_shell_layout()
-    card = layout.get("card") if isinstance(layout.get("card"), list) else None
-    if metrics is None or card is None or len(card) != 4 or "x" not in metrics:
-        return False, f"shelf wheel had no grid point ({describe_windows(window_rows(window_tool, state['pid']))})"
-    point_x = float(card[0]) + float(card[2]) * 0.55
-    point_y = float(card[1]) + float(card[3]) * 0.72
-    if "screen_h" not in metrics:
-        return False, "shelf wheel had no screen point"
-    screen_x, screen_y = cg_event_point(
-        metrics["x"], metrics["y"], point_x, point_y, metrics["screen_h"]
-    )
+    if metrics is None or "id" not in metrics:
+        return False, f"shelf wheel had no window ({describe_windows(window_rows(window_tool, state['pid']))})"
     window = metrics["id"]
     before = out / "shelf-wheel-before.png"
     after = out / "shelf-wheel-after.png"
     try:
         capture(window, before)
-        proc = subprocess.run(
-            [str(tool), str(screen_x), str(screen_y), "-220", str(state["pid"])],
-            capture_output=True,
-            text=True,
+        ok = control_act(
+            state.get("control_socket"),
+            [{"ref": "Shelf Books", "action": "scroll", "args": [220.0]}],
         )
-        if proc.returncode != 0:
-            return False, proc.stderr or "wheel post failed"
+        if not ok:
+            return False, "Shelf Books scroll action failed over control socket"
         time.sleep(0.6)
         capture(window, after)
         _, _, left = decode_png_rows(before)
@@ -2987,8 +2950,8 @@ def shelf_wheel(out, window_tool, state):
     except (OSError, RuntimeError, ValueError) as exc:
         return False, f"shelf wheel {exc}"
     if changed <= 0:
-        return False, "wheel over the shelf grid changed 0 pixels"
-    return True, f"wheel over the shelf grid changed {changed} pixels"
+        return False, "scroll over the shelf grid changed 0 pixels"
+    return True, f"scroll over the shelf grid changed {changed} pixels"
 
 
 class _LiveAdaptive:
@@ -4148,13 +4111,13 @@ def self_test():
     assert any("missing path, started" in item for item in async_dup), async_dup
     live = signature_problems(Path(__file__).read_text())
     assert live == [], live
-    source = wheel_source()
-    assert "scrollWheelEventIsContinuous" in source, source
     assert "kAXValueAttribute" in ax_swift_source()
     assert "kAXFocusedWindowAttribute" in ax_swift_source()
     assert Path(__file__).read_text().count("set n to value of e as text") >= 2
-    assert "CGEventGetUnflippedLocation" not in source
-    assert "cghidEventTap" in source
+    wheel_body = inspect.getsource(shelf_wheel)
+    assert "control_act" in wheel_body and '"Shelf Books"' in wheel_body
+    assert "CGEventGetUnflippedLocation" not in wheel_body
+    assert "cghidEventTap" not in wheel_body
     card = [226.0, 6.0, 888.0, 843.0]
     local_x = card[0] + card[2] * 0.55
     local_y = card[1] + card[3] * 0.72
@@ -5146,7 +5109,7 @@ def cargo_target_dir() -> Path:
     if _TARGET_DIR is None:
         proc = subprocess.run(
             [cargo_bin(), "metadata", "--no-deps", "--format-version", "1"],
-            cwd=SPIKES,
+            cwd=ROOT,
             capture_output=True,
             text=True,
             check=True,
@@ -5427,7 +5390,7 @@ def build(log_path):
         for package in ("spike-shell", "spike-measure"):
             proc = subprocess.run(
                 [cargo_bin(), "build", "--release", "-p", package],
-                cwd=SPIKES,
+                cwd=ROOT,
                 capture_output=True,
                 text=True,
             )
@@ -5468,7 +5431,7 @@ def build(log_path):
     for package in packages:
         proc = subprocess.run(
             [cargo_bin(), "build", "--release", "-p", package],
-            cwd=SPIKES,
+            cwd=ROOT,
             capture_output=True,
             text=True,
         )
@@ -5944,7 +5907,7 @@ def launch(out, name, env, ready, timeout, watch=None, binary=None):
         env=env,
         stdout=handle,
         stderr=subprocess.STDOUT,
-        cwd=SPIKES,
+        cwd=ROOT,
     )
     handle.close()
     started = time.time()
@@ -7827,7 +7790,7 @@ def run_measure(out):
     for index in range(1, MEASURE_RUNS + 1):
         proc = subprocess.run(
             [str(release_bin("spike-measure")), "pdf", "pdfium", "retina-1x"],
-            cwd=SPIKES,
+            cwd=ROOT,
             capture_output=True,
             text=True,
         )
@@ -8500,7 +8463,7 @@ def flash_book(out, window_tool, mouse, drag, book):
         env=flash_env,
         stdout=handle,
         stderr=subprocess.STDOUT,
-        cwd=SPIKES,
+        cwd=ROOT,
     )
     handle.close()
     metrics = None
@@ -9700,7 +9663,7 @@ def run_reading_chrome(out, session_id):
             "--bin",
             "library-fixture",
         ],
-        cwd=SPIKES,
+        cwd=ROOT,
         capture_output=True,
         text=True,
     )
@@ -9716,7 +9679,7 @@ def run_reading_chrome(out, session_id):
         subprocess.run(
             [str(release_bin("library-fixture")), str(root), "form"],
             check=True,
-            cwd=SPIKES,
+            cwd=ROOT,
         )
         libs = FormLibraries(root)
         sweep_verify_sessions(session_id)

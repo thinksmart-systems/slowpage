@@ -297,7 +297,11 @@ fn receive_file(
     note_shelf_flags(visit, body_on, shelf_on);
 }
 
-fn note_shelf_flags(visit: &Signal<visit::Visit>, body_on: &Signal<bool>, shelf_on: &Signal<bool>) {
+pub(crate) fn note_shelf_flags(
+    visit: &Signal<visit::Visit>,
+    body_on: &Signal<bool>,
+    shelf_on: &Signal<bool>,
+) {
     let reading = visit.get().surface == visit::Surface::Reading;
     let body = shelf_pass::reading_mounted(reading);
     if body_on.get() != body {

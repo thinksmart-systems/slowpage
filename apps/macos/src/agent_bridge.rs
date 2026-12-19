@@ -58,6 +58,10 @@ pub struct BridgeHandles {
     pub margin_live: Signal<spike_library::margin::LivePage>,
     pub margin_note: Signal<spike_library::margin::MarginInk>,
     pub margin_fault: Signal<String>,
+    pub body_on: Option<Signal<bool>>,
+    pub shelf_on: Option<Signal<bool>>,
+    pub home_shown: Option<Signal<bool>>,
+    pub pdf_mode: Option<Signal<Option<crate::layout::pdf::Fit>>>,
 }
 
 /// Ensures an ambient [`AgentRegistry`] & layer stack exist and registers all sections.
@@ -159,6 +163,10 @@ pub(crate) fn open_shelf_book(
     }
     let next_visit = visit::open_cover(&current, path, page);
     crate::commit_visit(&handles.visit, next_visit.clone());
+    crate::shelf_pass::intend_reading(path, None);
+    if let (Some(body_on), Some(shelf_on)) = (handles.body_on, handles.shelf_on) {
+        crate::note_shelf_flags(&handles.visit, &body_on, &shelf_on);
+    }
 
     let library = untracked(|| handles.shell_library.try_get());
     let resolved_title = library
@@ -395,6 +403,10 @@ mod tests {
             margin_live: signal(spike_library::margin::LivePage::default()),
             margin_note: signal(spike_library::margin::MarginInk::default()),
             margin_fault: signal(String::new()),
+            body_on: None,
+            shelf_on: None,
+            home_shown: None,
+            pdf_mode: None,
         };
         (handles, epub)
     }
@@ -881,5 +893,80 @@ mod tests {
             assert_eq!(handles.visit.get_untracked().page, 38);
         });
         let _ = std::fs::remove_file(&sock_path);
+    }
+
+    #[test]
+    fn return_to_shelf_home_dismissal_and_pdf_fit_controls() {
+        let guard = SupportDirGuard::new("walkthrough-fixes");
+        let dir = guard.dir.clone();
+        let stage = Arc::new(MockStage::default());
+        let stage_ref = Arc::clone(&stage);
+        let mut harness = AgentCoreHarness::mount(move || {
+            let (mut handles, _) = make_handles(&dir, stage_ref);
+            let body_on = signal(false);
+            let shelf_on = signal(true);
+            let home_shown = signal(true);
+            let pdf_mode = signal(Some(crate::layout::pdf::Fit::Page));
+            handles.body_on = Some(body_on);
+            handles.shelf_on = Some(shelf_on);
+            handles.home_shown = Some(home_shown);
+            handles.pdf_mode = Some(pdf_mode);
+            let _registry = mount(handles.clone());
+            provide_context(handles);
+            view()
+        });
+        harness.with_agent(move |agent| {
+            let handles = use_context::<BridgeHandles>().expect("handles in context");
+            let body_on = handles.body_on.expect("body_on");
+            let home_shown = handles.home_shown.expect("home_shown");
+            let pdf_mode = handles.pdf_mode.expect("pdf_mode");
+
+            // Selecting all-books dismisses Resume (Home) so the Library view is shown.
+            assert!(home_shown.get_untracked());
+            let r = agent.act(
+                &[AgentStep::new("Library Section", "setValue").with_arg("all-books")],
+                None,
+            );
+            assert!(r.iter().all(|s| s.ok), "setValue all-books failed: {r:?}");
+            assert!(!home_shown.get_untracked());
+
+            // Opening Library Chat Panel also dismisses Home.
+            home_shown.set(true);
+            let r = agent.act(
+                &[AgentStep::new("Library Chat Panel", "setChecked").with_arg(true)],
+                None,
+            );
+            assert!(
+                r.iter().all(|s| s.ok),
+                "setChecked Library Chat Panel failed: {r:?}"
+            );
+            assert!(!home_shown.get_untracked());
+
+            // Opening a book sets body_on, switching PDF Fit dispatches pdf-fit,
+            // and returnToShelf clears body_on so reader buttons never overlap Library.
+            let r = agent.act(
+                &[
+                    AgentStep::new("Shelf Books", "open").with_arg("Pride and Prejudice"),
+                    AgentStep::new("PDF Fit", "setValue").with_arg("content"),
+                ],
+                None,
+            );
+            assert!(r.iter().all(|s| s.ok), "open + PDF Fit failed: {r:?}");
+            assert!(body_on.get_untracked());
+            assert_eq!(
+                pdf_mode.get_untracked(),
+                Some(crate::layout::pdf::Fit::Content)
+            );
+            assert!(stage
+                .commands
+                .lock()
+                .expect("stage lock")
+                .iter()
+                .any(|(name, args)| name == "pdf-fit" && args == &json!("content")));
+
+            let r = agent.act(&[AgentStep::new("Current Book", "returnToShelf")], None);
+            assert!(r.iter().all(|s| s.ok), "returnToShelf failed: {r:?}");
+            assert!(!body_on.get_untracked());
+        });
     }
 }

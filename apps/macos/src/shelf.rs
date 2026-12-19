@@ -73,6 +73,9 @@ pub fn register_agent_controls(
     with_agent_scope(AgentScope::section("Library"), || {
         let selected = handles.shell_selected;
         let library = handles.shell_library;
+        let home_shown_tabs = handles.home_shown;
+        let home_shown_search = handles.home_shown;
+        let home_shown_chat = handles.home_shown;
         let _ = use_tabs_parts(
             TabsPartsConfig::new(
                 "library-section",
@@ -96,6 +99,9 @@ pub fn register_agent_controls(
                         .ok_or_else(|| format!("unknown library section: {raw}"))?;
                     if !selected.try_set(next) {
                         return Err("section signal disposed".to_string());
+                    }
+                    if let Some(home_shown) = home_shown_tabs {
+                        let _ = home_shown.try_set(false);
                     }
                     Ok(())
                 },
@@ -144,6 +150,11 @@ pub fn register_agent_controls(
                 move |next| {
                     if !query.try_set(next.to_string()) {
                         return Err("search signal disposed".to_string());
+                    }
+                    if !next.is_empty() {
+                        if let Some(home_shown) = home_shown_search {
+                            let _ = home_shown.try_set(false);
+                        }
                     }
                     Ok(())
                 },
@@ -329,6 +340,11 @@ pub fn register_agent_controls(
                     }
                     if chat_shown(cur) != desired {
                         cf2.try_set(crate::form::step(cur, crate::form::Command::TogglePanel));
+                    }
+                    if desired {
+                        if let Some(home_shown) = home_shown_chat {
+                            let _ = home_shown.try_set(false);
+                        }
                     }
                     Ok(())
                 },

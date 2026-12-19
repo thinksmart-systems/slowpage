@@ -443,6 +443,10 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
         margin_live: margin_live.clone(),
         margin_note: margin_note.clone(),
         margin_fault: margin_fault.clone(),
+        body_on: Some(body_on),
+        shelf_on: Some(shelf_on),
+        home_shown: use_context::<form::home::Home>().map(|h| h.shown),
+        pdf_mode: Some(controls.pdf_mode),
     });
     let agent_presence = agent_presence::install();
     let _live_bridge = agent_bridge::use_live_agent_bridge();

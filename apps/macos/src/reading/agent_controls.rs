@@ -11,6 +11,42 @@ nsh_ui_sdk::agent_choice! {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum PdfFitChoice {
+    Page,
+    Width,
+    Content,
+    Column,
+}
+
+nsh_ui_sdk::agent_choice! {
+    PdfFitChoice {
+        Page => ("page", "整页"),
+        Width => ("width", "适宽"),
+        Content => ("content", "智能裁边"),
+        Column => ("column", "双栏分栏"),
+    }
+}
+
+fn pdf_fit_name(mode: crate::layout::pdf::Fit) -> &'static str {
+    match mode {
+        crate::layout::pdf::Fit::Page => "page",
+        crate::layout::pdf::Fit::Width => "width",
+        crate::layout::pdf::Fit::Content => "content",
+        crate::layout::pdf::Fit::Column => "column",
+    }
+}
+
+fn parse_pdf_fit(raw: &str) -> Option<crate::layout::pdf::Fit> {
+    match raw {
+        "page" => Some(crate::layout::pdf::Fit::Page),
+        "width" => Some(crate::layout::pdf::Fit::Width),
+        "content" => Some(crate::layout::pdf::Fit::Content),
+        "column" => Some(crate::layout::pdf::Fit::Column),
+        _ => None,
+    }
+}
+
 fn turn_reader_page(
     visit_sig: nsh_core::prelude::Signal<crate::visit::Visit>,
     stage: &dyn crate::form::StageCommand,
@@ -53,11 +89,14 @@ pub fn register_agent_controls(
         let h_state = handles.clone();
         let stage_next = Arc::clone(&handles.stage);
         let stage_prev = Arc::clone(&handles.stage);
+        let stage_leave = Arc::clone(&handles.stage);
         let visit_next = handles.visit;
         let visit_prev = handles.visit;
         let visit_leave = handles.visit;
         let form_leave = handles.shell_form;
         let note_leave = handles.margin_note;
+        let body_leave = handles.body_on;
+        let shelf_leave = handles.shelf_on;
         let h_file = handles.clone();
         let reg_file = registry.clone();
         let shell_on = handles.shell_on;
@@ -112,8 +151,13 @@ pub fn register_agent_controls(
                     }
                     let next = crate::visit::leave_to_library(&cur);
                     crate::form::restore_shelf_scroll(next.scroll);
+                    crate::shelf_pass::reset();
                     crate::form::show_shelf(&form_leave);
                     crate::commit_visit(&visit_leave, next);
+                    if let (Some(body_on), Some(shelf_on)) = (body_leave, shelf_leave) {
+                        crate::note_shelf_flags(&visit_leave, &body_on, &shelf_on);
+                    }
+                    stage_leave.stage_command("redraw", json!(null));
                     ActionOutcome::Ok
                 })
                 .action("openFile", move |args: &[Value]| {
@@ -216,6 +260,36 @@ pub fn register_agent_controls(
             )
             .on_before_set(move |scale| {
                 stage_zoom.stage_command("zoom", json!(scale));
+                true
+            }),
+        );
+
+        let pdf_mode_get = handles.pdf_mode;
+        let pdf_mode_set = handles.pdf_mode;
+        let stage_fit = Arc::clone(&handles.stage);
+        let _ = use_select_parts(
+            SelectPartsConfig::new(
+                "reader-pdf-fit",
+                "PDF Fit",
+                PdfFitChoice::agent_items(),
+                move || {
+                    pdf_mode_get
+                        .and_then(|sig| untracked(|| sig.try_get()).flatten())
+                        .map(|mode| pdf_fit_name(mode).to_string())
+                },
+                move |next| {
+                    let mode = parse_pdf_fit(next)
+                        .ok_or_else(|| format!("unknown PDF fit mode: {next}"))?;
+                    if let Some(sig) = pdf_mode_set {
+                        let _ = sig.try_set(Some(mode));
+                    }
+                    Ok(())
+                },
+            )
+            .on_before_set(move |next| {
+                if let Some(mode) = parse_pdf_fit(next) {
+                    stage_fit.stage_command("pdf-fit", json!(mode));
+                }
                 true
             }),
         );

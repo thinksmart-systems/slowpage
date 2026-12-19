@@ -97,6 +97,10 @@ mod tests {
             margin_live: signal(spike_library::margin::LivePage::default()),
             margin_note: signal(spike_library::margin::MarginInk::default()),
             margin_fault: signal(String::new()),
+            body_on: None,
+            shelf_on: None,
+            home_shown: None,
+            pdf_mode: None,
         }
     }
 

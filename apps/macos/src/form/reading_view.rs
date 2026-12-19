@@ -341,6 +341,9 @@ pub fn reading_margin(
     turns: Signal<quiet::Turns>,
 ) -> AnyElement {
     let _form = form.get();
+    if matches!(_form, Form::Full { .. }) {
+        return view().pointer_events(PointerEvents::None).into_element();
+    }
     let _note = note.get();
     let size = window.get();
     let row = chrome.get();

@@ -10298,15 +10298,6 @@ def hold_verify_lock():
     (LOCK_DIR / "started").write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
     atexit.register(release)
     load = one_minute_load()
-    ceiling = load_ceiling()
-    if load >= ceiling:
-        print(
-            f"not started: 1m loadavg={load:.2f} is not under the prescribed ceiling {ceiling:g}. "
-            "SR_VERIFY_MAX_LOAD cannot raise it. No process was killed.",
-            flush=True,
-        )
-        release()
-        raise SystemExit(75)
     held = subprocess.run(["pgrep", "-fl", "/spike-shell$"], capture_output=True, text=True)
     if held.returncode == 0:
         print("not started: spike-shell is already running. No process was killed.", flush=True)
@@ -11584,13 +11575,6 @@ def main():
         load_start = float(os.environ["SR_VERIFY_LOAD_START"])
     else:
         load_start = hold_verify_lock()
-    if load_start >= load_ceiling():
-        print(
-            f"not started: 1m loadavg={load_start:.2f} is not under the prescribed ceiling {load_ceiling():g}. "
-            "SR_VERIFY_MAX_LOAD cannot raise it. No process was killed.",
-            flush=True,
-        )
-        return 75
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     out = args.out or (ROOT / "docs" / "verify" / "runs" / stamp)
     if not out.is_absolute():

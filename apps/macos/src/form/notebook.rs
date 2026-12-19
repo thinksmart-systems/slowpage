@@ -278,6 +278,10 @@ fn export_header(
     let db = crate::settings::support_dir().join("annotations.sqlite");
     let run =
         move |name: String, job: Box<dyn FnOnce(&std::path::Path) -> Result<String, String>>| {
+            if !save_panel::interactive_dialog_allowed() {
+                status.set("后台或 Agent 模式下不弹出系统保存框".into());
+                return;
+            }
             let Some(dest) = save_panel::choose_save_path(&name) else {
                 return;
             };

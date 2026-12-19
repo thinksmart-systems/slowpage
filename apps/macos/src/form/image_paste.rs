@@ -46,6 +46,9 @@ pub(crate) fn bind_image_paste(note: Signal<MarginInk>) {
         ..KeyOptions::default()
     };
     on_key_with("mod+v", options, move |_| {
+        if !save_panel::interactive_dialog_allowed() {
+            return;
+        }
         let current = note.get_untracked();
         let Some(bytes) = clipboard_image() else {
             return;

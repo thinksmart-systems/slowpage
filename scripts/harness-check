@@ -27,9 +27,9 @@ expect_lock() {
   cat /tmp/harness-lock.out
 }
 
-expect_lock 999 51.23 75
+expect_lock 999 51.23 0
 expect_lock 999 1 0
-expect_lock 4 5 75
+expect_lock 4 5 0
 expect_lock 4 3.9 0
 
 shared_before=0

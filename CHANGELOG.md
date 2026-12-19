@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1-beta.2] - 2026-12-19
+
+### Fixed
+
+- **Human-Agent Co-use modal & pasteboard isolation** (#221): Guard `NSSavePanel::runModal()` and `NSPasteboard::generalPasteboard()` reads behind `save_panel::interactive_dialog_allowed()` so `NSH_AGENT_BACKGROUND=1` / `SLOWPAGE_NSH_BACKGROUND=1` runs and `nsh-ui-sdk` Agent-driven actions can never steal focus, keyboard, or mouse, stall the main runloop, or read the user's shared clipboard.
+
 ## [0.1.1-beta.1] - 2026-12-18
 
 ### Added

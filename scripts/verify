@@ -2205,7 +2205,8 @@ def form_diff_self_check():
     assert not enter_is_windowed({"fullscreen": False, "window_w": 1512, "window_h": 949}, (1440, 855))
     wheel_body = inspect.getsource(shelf_wheel)
     assert wheel_body.index("compile_wheel") < wheel_body.index("capture(window, before)")
-    assert wheel_body.index("claim_front") < wheel_body.index("capture(window, before)")
+    assert "claim_front" not in wheel_body
+    assert "postToPid" in wheel_source() and "CGWarpMouseCursorPosition" not in wheel_source()
     picker = inspect.getsource(compile_window_id)
     assert "bestArea" not in picker
     gapped = _sample_layout()
@@ -2856,19 +2857,19 @@ def pixel_changes(left, right):
 
 
 def wheel_source():
-    """A pixel wheel with the continuous field set. Without it, AppKit reports delta 0."""
+    """A pixel wheel posted directly to target PID without warping the cursor or stealing focus."""
     return """
 import CoreGraphics
-guard CommandLine.arguments.count > 3,
+guard CommandLine.arguments.count > 4,
       let x = Double(CommandLine.arguments[1]),
       let y = Double(CommandLine.arguments[2]),
-      let dy = Int32(CommandLine.arguments[3]) else { exit(2) }
+      let dy = Int32(CommandLine.arguments[3]),
+      let pid = Int32(CommandLine.arguments[4]) else { exit(2) }
 let point = CGPoint(x: x, y: y)
-CGWarpMouseCursorPosition(point)
 guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: dy, wheel2: 0, wheel3: 0) else { exit(1) }
 event.location = point
 event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-event.post(tap: .cghidEventTap)
+event.postToPid(pid_t(pid))
 """
 
 
@@ -2954,9 +2955,6 @@ def shelf_wheel(out, window_tool, state):
         tool = compile_wheel(out)
     except (OSError, RuntimeError) as exc:
         return False, f"shelf wheel {exc}"
-    focused, front = claim_front(state["pid"])
-    if not focused:
-        return False, f"shelf wheel window was not key (front pid {front})"
     metrics = window_metrics(window_tool, state["pid"])
     layout = read_shell_layout()
     card = layout.get("card") if isinstance(layout.get("card"), list) else None
@@ -2975,7 +2973,7 @@ def shelf_wheel(out, window_tool, state):
     try:
         capture(window, before)
         proc = subprocess.run(
-            [str(tool), str(screen_x), str(screen_y), "-220"],
+            [str(tool), str(screen_x), str(screen_y), "-220", str(state["pid"])],
             capture_output=True,
             text=True,
         )

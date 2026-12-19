@@ -332,19 +332,15 @@ def load_average() -> float:
 
 
 def wait_load() -> float:
-    while True:
-        load = load_average()
-        if load < 8.0:
-            print(f"load {load} is under 8", file=sys.stderr)
-            return load
-        print(f"waiting for load < 8 (now {load})", file=sys.stderr)
-        time.sleep(15)
+    load = load_average()
+    print(f"load {load}", file=sys.stderr)
+    return load
 
 
 def shell_bin() -> Path:
     proc = subprocess.run(
         ["cargo", "metadata", "--no-deps", "--format-version", "1"],
-        cwd=SPIKES,
+        cwd=ROOT,
         capture_output=True,
         text=True,
         check=True,
@@ -354,7 +350,7 @@ def shell_bin() -> Path:
 
 
 def build() -> None:
-    subprocess.run(["cargo", "build", "-p", "spike-shell", "--release"], cwd=SPIKES, check=True)
+    subprocess.run(["cargo", "build", "-p", "spike-shell", "--release"], cwd=ROOT, check=True)
     subprocess.run(
         ["cargo", "build", "--release", "--bin", "typeset-gate"],
         cwd=ROOT / "crates" / "superreader-typeset",
@@ -938,7 +934,7 @@ def launch(extra: dict, log_path: Path | None = None) -> dict:
     proc = subprocess.Popen(
         [str(shell_bin())],
         env=env,
-        cwd=SPIKES,
+        cwd=ROOT,
         stdout=log,
         stderr=subprocess.STDOUT if log_path is not None else log,
     )

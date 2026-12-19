@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1-beta.3] - 2026-12-20
+
+### Fixed
+
+- **Reader toolbar overlap & Resume/Library/Chat transitions** (#228): Prevent reader top-right fullscreen/margin buttons from overlapping Library chrome after `returnToShelf`, automatically dismiss `Resume` (`续读`) when switching `Library Section`, searching, or opening the Alan `Library Chat Panel`, and expose `PDF Fit` (`page` / `width` / `content` / `column`) on the NSH control surface.
+- **Background verification & programmatic shelf scroll** (#224–#227): Drive shelf scroll verification directly via NSH `Shelf Books -> scroll` action with zero `CGEvent` / cursor hijacking / `loadavg` idle blocking.
+
 ## [0.1.1-beta.2] - 2026-12-19
 
 ### Fixed

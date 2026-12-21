@@ -32,6 +32,7 @@ enum NodePath {
     BooksDir,
     BookDir(String),
     BookMeta(String),
+    BookToc(String),
     BlocksDir(String),
     BlocksIndex(String),
     BlockFile(String, String),
@@ -62,6 +63,7 @@ impl NodePath {
             Self::LibraryBooks
             | Self::CurrentPageFile
             | Self::BookMeta(_)
+            | Self::BookToc(_)
             | Self::BlocksIndex(_)
             | Self::BlockFile(_, _)
             | Self::AnnotationsIndex(_)
@@ -86,6 +88,7 @@ impl NodePath {
             Self::BooksDir => "books".to_string(),
             Self::BookDir(id) => id.clone(),
             Self::BookMeta(_) => "meta.json".to_string(),
+            Self::BookToc(_) => "toc.json".to_string(),
             Self::BlocksDir(_) => "blocks".to_string(),
             Self::BlocksIndex(_) => "index.json".to_string(),
             Self::BlockFile(_, block_id) => format!("{block_id}.json"),
@@ -111,6 +114,7 @@ impl NodePath {
             Self::BooksDir => "/books".to_string(),
             Self::BookDir(id) => format!("/books/{id}"),
             Self::BookMeta(id) => format!("/books/{id}/meta.json"),
+            Self::BookToc(id) => format!("/books/{id}/toc.json"),
             Self::BlocksDir(id) => format!("/books/{id}/blocks"),
             Self::BlocksIndex(id) => format!("/books/{id}/blocks/index.json"),
             Self::BlockFile(id, block_id) => format!("/books/{id}/blocks/{block_id}.json"),
@@ -170,6 +174,22 @@ struct BookMetaView<'a> {
     ready: bool,
     unavailable: Option<&'a str>,
     annotation_count: usize,
+}
+
+#[derive(Serialize)]
+struct TocEntryView {
+    index: usize,
+    title: String,
+    depth: usize,
+    href: String,
+    fragment: String,
+    offset: Option<u32>,
+}
+
+#[derive(Serialize)]
+struct BookTocView<'a> {
+    book_id: &'a str,
+    entries: Vec<TocEntryView>,
 }
 
 #[derive(Serialize)]
@@ -435,6 +455,7 @@ impl SlowpageState {
             }
             NodePath::BookDir(id) => match segment {
                 "meta.json" => Ok(NodePath::BookMeta(id.clone())),
+                "toc.json" => Ok(NodePath::BookToc(id.clone())),
                 "blocks" => {
                     if !self.search_scope.allows(id) {
                         return Err(ErrorCode::NoAccess);
@@ -495,6 +516,7 @@ impl SlowpageState {
             NodePath::LibraryBooks
             | NodePath::CurrentPageFile
             | NodePath::BookMeta(_)
+            | NodePath::BookToc(_)
             | NodePath::BlocksIndex(_)
             | NodePath::BlockFile(_, _)
             | NodePath::AnnotationsIndex(_)
@@ -516,9 +538,9 @@ impl SlowpageState {
             }
             NodePath::BookDir(id) => {
                 if self.search_scope.allows(id) {
-                    Ok(b"annotations\nblocks\nmeta.json".to_vec())
+                    Ok(b"annotations\nblocks\nmeta.json\ntoc.json".to_vec())
                 } else {
-                    Ok(b"annotations\nmeta.json".to_vec())
+                    Ok(b"annotations\nmeta.json\ntoc.json".to_vec())
                 }
             }
             NodePath::BlocksDir(id) => {
@@ -614,6 +636,35 @@ impl SlowpageState {
                     ready: book.ready,
                     unavailable: book.unavailable.as_deref(),
                     annotation_count,
+                })
+                .map_err(|_| ErrorCode::Io)
+            }
+            NodePath::BookToc(id) => {
+                let book = self.book(id)?;
+                let entries = if book.kind.as_deref() == Some("epub") {
+                    let path = Path::new(&book.notes_key);
+                    spike_epub::reading_index(path)
+                        .map(|index| {
+                            spike_epub::contents(path, &index.spine)
+                                .into_iter()
+                                .enumerate()
+                                .map(|(index, sec)| TocEntryView {
+                                    index,
+                                    title: sec.title,
+                                    depth: sec.depth,
+                                    href: sec.href,
+                                    fragment: sec.fragment,
+                                    offset: sec.offset,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                serde_json::to_vec(&BookTocView {
+                    book_id: &book.id,
+                    entries,
                 })
                 .map_err(|_| ErrorCode::Io)
             }

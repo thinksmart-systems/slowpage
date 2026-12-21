@@ -1006,3 +1006,57 @@ fn blocks_and_search_enforce_ro_scope_consent_and_content_hash_integrity() {
         session.dispatch(Request::Clunk { fid }).expect("clunk");
     }
 }
+
+#[test]
+fn book_toc_is_readable_and_structurally_read_only() {
+    let dir = TempDir::new().expect("tempdir");
+    let db_path = dir.path().join("annotations.sqlite");
+    let pride = std::env::var("SPIKE_PRIDE")
+        .unwrap_or_else(|_| "/tmp/superreader-fixtures/pride-se.epub".to_string());
+    let has_pride = std::path::Path::new(&pride).is_file();
+    let book = BookEntry {
+        id: "epub:pride".into(),
+        notes_key: if has_pride {
+            pride
+        } else {
+            "/books/missing.epub".into()
+        },
+        title: "Pride and Prejudice".into(),
+        author: Some("Jane Austen".into()),
+        source: "fixture".into(),
+        kind: Some("epub".into()),
+        ready: true,
+        unavailable: None,
+    };
+    let fs = SlowpageFs::open(&db_path).expect("open SlowpageFs");
+    fs.set_books(vec![book]).expect("set books");
+    let mut session = fs.new_session();
+    let raw = read_all(&mut session, &["books", "epub:pride", "toc.json"], Fid(10));
+    let json: serde_json::Value = serde_json::from_slice(&raw).expect("toc json");
+    assert_eq!(json["book_id"], "epub:pride");
+    let entries = json["entries"].as_array().expect("entries array");
+    if has_pride {
+        assert!(
+            !entries.is_empty(),
+            "expected TOC entries for pride-se.epub"
+        );
+        assert!(entries[0]["href"].as_str().is_some_and(|h| !h.is_empty()));
+    }
+    session
+        .dispatch(Request::Walk {
+            fid: Fid::ROOT,
+            newfid: Fid(55),
+            names: vec!["books".into(), "epub:pride".into(), "toc.json".into()],
+        })
+        .expect("walk toc.json");
+    assert_eq!(
+        session.dispatch(Request::Open {
+            fid: Fid(55),
+            mode: OpenMode::Write,
+        }),
+        Err(ErrorCode::NoAccess)
+    );
+    session
+        .dispatch(Request::Clunk { fid: Fid(55) })
+        .expect("clunk");
+}

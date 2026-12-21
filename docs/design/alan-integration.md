@@ -41,6 +41,7 @@ Slowpage integrates with Alan through Plan 9 / `alan9` file-native composition i
 └── books/
     └── <book_id>/
         ├── meta.json                                # RO: book metadata + annotation count
+        ├── toc.json                                 # RO: EPUB table of contents entries
         └── annotations/
             ├── index.json                           # RO: annotation summaries for this book
             └── <aid>/

@@ -328,11 +328,15 @@ pub(super) fn place_contents(window: &NSWindow, rt: &Runtime, alpha: f64) {
     }
 }
 
-/// The library title is the card header. A window title or a reader toolbar
-/// item would sit in that band while the window is windowed and vanish in
-/// fullscreen.
+/// Keep the titlebar visually clear with `NSWindowTitleVisibility::Hidden`
+/// while preserving a non-empty macOS window title ("Slowpage") so Dock
+/// right-click and the Window menu always list the window.
 pub(super) fn clear_shell_chrome(window: &NSWindow) {
-    window.setTitle(&NSString::from_str(""));
+    window.setTitleVisibility(objc2_app_kit::NSWindowTitleVisibility::Hidden);
+    window.setExcludedFromWindowsMenu(false);
+    if window.title().to_string() != "Slowpage" {
+        window.setTitle(&NSString::from_str("Slowpage"));
+    }
     expose_window(window);
     if let Some(toolbar) = window.toolbar() {
         clear_contents(&toolbar);

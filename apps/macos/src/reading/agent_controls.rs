@@ -47,6 +47,14 @@ fn parse_pdf_fit(raw: &str) -> Option<crate::layout::pdf::Fit> {
     }
 }
 
+fn toc_item_id(idx: usize, sec: &spike_epub::Section) -> String {
+    if sec.fragment.is_empty() {
+        format!("{idx}:{}", sec.href)
+    } else {
+        format!("{idx}:{}#{}", sec.href, sec.fragment)
+    }
+}
+
 fn load_epub_toc(book_path: &str) -> Vec<spike_epub::Section> {
     if book_path.is_empty() {
         return Vec::new();
@@ -416,15 +424,16 @@ pub fn register_agent_controls(
                     }
                     load_epub_toc(&cur.path)
                         .into_iter()
-                        .map(|sec| {
+                        .enumerate()
+                        .map(|(idx, sec)| {
                             if sec.href.is_empty() {
                                 nsh_ui_sdk::AgentItem::with_disabled(
-                                    sec.title.clone(),
+                                    format!("{idx}:"),
                                     sec.title,
                                     true,
                                 )
                             } else {
-                                nsh_ui_sdk::AgentItem::new(sec.href, sec.title)
+                                nsh_ui_sdk::AgentItem::new(toc_item_id(idx, &sec), sec.title)
                             }
                         })
                         .collect()
@@ -464,13 +473,17 @@ pub fn register_agent_controls(
                     } else if let Some(raw) = arg.as_str() {
                         sections
                             .iter()
-                            .find(|s| {
+                            .enumerate()
+                            .find(|(idx, s)| {
                                 !s.href.is_empty()
-                                    && (s.href == raw
+                                    && (toc_item_id(*idx, s) == raw
+                                        || (!s.fragment.is_empty()
+                                            && format!("{}#{}", s.href, s.fragment) == raw)
+                                        || s.href == raw
                                         || s.title.eq_ignore_ascii_case(raw)
                                         || s.title == raw)
                             })
-                            .cloned()
+                            .map(|(_, s)| s.clone())
                     } else {
                         None
                     };

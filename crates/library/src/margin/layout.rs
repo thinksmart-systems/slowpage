@@ -366,14 +366,21 @@ pub fn epub_shown(notes: &[StoredNote], measures: &[FreshMeasure], page: u32) ->
         .iter()
         .filter(|note| !note.unresolved)
         .filter_map(|note| {
-            let fresh = measures
+            if let Some(fresh) = measures
                 .iter()
-                .find(|measure| measure.id == note.id && measure.page == page)?;
-            let mut shown = note.clone();
-            shown.page = page;
-            shown.quads = fresh.quads.clone();
-            shown.text_right = fresh.text_right;
-            Some(shown)
+                .find(|measure| measure.id == note.id && measure.page == page)
+            {
+                let mut shown = note.clone();
+                shown.page = page;
+                shown.quads = fresh.quads.clone();
+                shown.text_right = fresh.text_right;
+                return Some(shown);
+            }
+            // Page-based display fallback for unanchored notes (start == 0 && end == 0).
+            if note.start == 0 && note.end == 0 && note.page == page {
+                return Some(note.clone());
+            }
+            None
         })
         .collect()
 }

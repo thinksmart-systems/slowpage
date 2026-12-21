@@ -3,7 +3,10 @@ use super::*;
 #[component]
 pub(crate) fn ShellRoot() -> impl IntoElement {
     let app_owner = Owner::current();
-    nsh_core::element::desktop::on_reopen(crate::chrome::window_launch::restore_on_reopen);
+    let main_window = nsh_core::element::desktop::current_window();
+    nsh_core::element::desktop::on_reopen(move || {
+        main_window.focus();
+    });
     form::talk::install();
     let stage = element_ref();
     let footer_stage = stage.clone();

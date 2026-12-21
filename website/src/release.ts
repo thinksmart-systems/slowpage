@@ -2,9 +2,9 @@ import { createSignal } from 'solid-js'
 
 import { RELEASES_URL } from './i18n'
 
-/** Human label for a release tag, e.g. `v0.1.0-alpha.2` → `Alpha 2`, `v1.0.0` → `v1.0.0`. */
+/** Human label for a release tag, e.g. `v0.1.1` → `v0.1.1`, `v0.1.1-beta.6` → `Beta 6`. */
 export function releaseLabel(tag: string): string {
-  const pre = /-(alpha|beta|rc)\.?(\d+)?$/i.exec(tag)
+  const pre = /-(beta|rc)\.?(\d+)?$/i.exec(tag)
   if (!pre) return tag.startsWith('v') ? tag : `v${tag}`
   const kind = pre[1].toLowerCase()
   const name = kind === 'rc' ? 'RC' : kind[0].toUpperCase() + kind.slice(1)
@@ -12,7 +12,7 @@ export function releaseLabel(tag: string): string {
 }
 
 export type Release = {
-  /** Short label such as `Alpha 1`. */
+  /** Short label such as `v0.1.1`. */
   label: string
   /** Direct link to the macOS disk image, when the latest release has one. */
   dmgUrl: string | null
@@ -25,13 +25,13 @@ type GitHubRelease = {
   assets?: Array<{ name?: unknown; size?: unknown; browser_download_url?: unknown }>
 }
 
-// Baked fallback matches the latest published release at build time, and
+// Baked fallback matches the latest published stable release at build time, and
 // scripts/prerender.mjs bakes the same values into the static HTML. The GitHub
 // lookup replaces them once a newer release ships.
 const [release, setRelease] = createSignal<Release>({
-  label: 'Alpha 1',
-  dmgUrl: 'https://github.com/thinksmart-systems/slowpage/releases/download/v0.1.0-alpha.1/Slowpage-0.1.0-alpha.1.dmg',
-  dmgSize: 24_762_289,
+  label: 'v0.1.1',
+  dmgUrl: 'https://github.com/thinksmart-systems/slowpage/releases/download/v0.1.1/Slowpage-0.1.1.dmg',
+  dmgSize: null,
 })
 let requested = false
 
@@ -59,7 +59,7 @@ export function useRelease() {
   return release
 }
 
-/** The latest release label, e.g. `Alpha 1`. */
+/** The latest release label, e.g. `v0.1.1`. */
 export function useReleaseVersion() {
   const current = useRelease()
   return () => current().label

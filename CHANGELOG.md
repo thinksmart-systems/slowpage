@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-21
+
+Stable release consolidating all `v0.1.1-beta.1` through `v0.1.1-beta.6` improvements plus headless CLI and Dock polish:
+
+### Added
+
+- **Headless JSON CLI & Agent hooks** (#236, #240): Add `slowpage` CLI for library, TOC, and notes JSON operations, plus reader TOC, `goToPage`, `createNote`, semantic export, and `/mnt/slowpage` `toc.json`.
+- **NeoRead-inspired reading & library experience** (#211–#219): Enhanced EPUB/PDF typesetting, reading progress rail, library search/sections, PDF fit modes (`page`/`width`/`content`/`column`), and Alan reading companion integration.
+
+### Fixed
+
+- **Dock window list & minimize/restore** (#234, #239): Keep a non-empty `"Slowpage"` window title with `NSWindowTitleVisibility::Hidden` so the macOS Dock right-click menu and `Window` menu always list Slowpage, and deminiaturize properly via NSH `current_window().focus()` on Dock click.
+- **Stable reading progress handle & live-resize auto-spread** (#237): Lock the bottom orange reading progress thumb to the rail with zero drift during window resize, enable live-resize EPUB reflow with `viewDidEndLiveResize` finalization, and lower the auto-spread threshold from `1160pt` to `980pt`.
+- **Opaque floating popovers & drawers** (#230): Make all reader popovers (`Aa`, find, bookmarks, floating notes), source dropdown menu, and narrow overlay drawer opaque with a crisp hairline border so book text never bleeds through.
+- **Reader toolbar & Library/Chat transitions** (#228): Fix top-right toolbar overlap and cleanly dismiss `Resume` when switching library sections, search, or chat.
+- **Human-Agent Co-use isolation** (#221, #226, #227): Guard interactive dialogs/pasteboard in background agent mode and eliminate frontmost focus stealing in verification.
+
 ## [0.1.1-beta.6] - 2026-12-21
 
 ### Fixed

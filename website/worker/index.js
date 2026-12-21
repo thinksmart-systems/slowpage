@@ -14,7 +14,8 @@ const BANNER = `
     Typesetting      Paragraph-at-once (Knuth–Plass) justification, CJK kinsoku
 
   ${B}INSTALL / DOWNLOAD${X}
-    Latest release   https://github.com/thinksmart-systems/slowpage/releases/latest
+    Stable release   https://github.com/thinksmart-systems/slowpage/releases/latest
+    Beta release     https://github.com/thinksmart-systems/slowpage/releases/tag/beta
     Source           git clone https://github.com/thinksmart-systems/slowpage.git
 
   ${D}https://slowpage.app · MIT OR Apache-2.0 · Powered by Alan (https://alanworks.app)${X}

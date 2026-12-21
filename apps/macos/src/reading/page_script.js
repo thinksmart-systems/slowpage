@@ -1047,7 +1047,7 @@
     const goal = Math.max(1, Math.min(pages, page | 0));
     seek((goal - 1) * w);
     settled = column().page;
-    post({ kind: "seek" });
+    post({ kind: "turn", arrived: true });
   };
   let edgeX = 0;
   let edgeY = 0;

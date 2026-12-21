@@ -614,6 +614,20 @@ impl WebChapter {
         );
     }
 
+    pub fn seek_page(&self, page: u32) {
+        let (web, _, href) = self.shown();
+        eval(
+            &web,
+            &format!(
+                "window.spikeSeekPage && window.spikeSeekPage({})",
+                page.max(1)
+            ),
+            self.inbox.clone(),
+            href,
+            false,
+        );
+    }
+
     pub fn drop_swipe(&self) {
         let (web, _, href) = self.shown();
         let load = SESSION.with(|session| session.borrow().reader.restore_load);

@@ -62,12 +62,8 @@ impl State {
                             }
                         }
                         Mode::WebKit => {
-                            let cur_page = self.visit_place().page.max(1);
-                            let delta = page as i32 - cur_page as i32;
-                            if delta != 0 {
-                                if let Some(web) = &self.web {
-                                    web.turn(delta, crate::visit::TurnSource::User);
-                                }
+                            if let Some(web) = &self.web {
+                                web.seek_page(page);
                             }
                             self.publish();
                         }

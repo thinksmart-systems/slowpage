@@ -27,16 +27,10 @@ fn cli_library_toc_notes_roundtrip_and_structured_errors() {
     let library = dir.path().join("books");
     std::fs::create_dir_all(&library).expect("create library dir");
 
-    // Seed an EPUB in the isolated temp library (real fixture if present, else minimal placeholder).
-    let pride = std::env::var("SPIKE_PRIDE")
-        .unwrap_or_else(|_| "/tmp/superreader-fixtures/pride-se.epub".to_string());
-    let has_pride = Path::new(&pride).is_file();
-    let book_file = library.join("pride-se.epub");
-    if has_pride {
-        std::fs::copy(&pride, &book_file).expect("copy pride fixture");
-    } else {
-        std::fs::write(&book_file, b"placeholder").expect("write placeholder epub");
-    }
+    // Copy the checked-in valid EPUB fixture into the isolated temp library.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/apple/Plain Essay.epub");
+    let book_file = library.join("plain-essay.epub");
+    std::fs::copy(&fixture, &book_file).expect("copy checked-in epub fixture");
 
     // 1. library list emits compact single-line JSON on pipe.
     let (ok, out) = run_cli(&support, &library, &["library", "list"]);
@@ -75,12 +69,7 @@ fn cli_library_toc_notes_roundtrip_and_structured_errors() {
     let toc_json: Value = serde_json::from_str(toc_out.trim()).expect("toc json");
     assert_eq!(toc_json["ok"], true);
     assert_eq!(toc_json["book_id"], book_id);
-    if has_pride {
-        assert!(
-            toc_json["count"].as_u64().unwrap_or(0) > 0,
-            "expected TOC entries for pride-se.epub"
-        );
-    }
+    assert!(toc_json["entries"].is_array());
 
     // 4. notes add + notes list round-trip into isolated annotations.sqlite.
     let (ok, add_out) = run_cli(
@@ -137,7 +126,16 @@ fn cli_library_toc_notes_roundtrip_and_structured_errors() {
     let err_json: Value = serde_json::from_str(err_page.trim()).expect("err page json");
     assert_eq!(err_json["error_code"], "INVALID_PAGE");
 
-    // 6. SUPERREADER_SUPPORT_DIR compatibility fallback works when SLOWPAGE_SUPPORT_DIR is unset.
+    // 6. Subcommand values matching global flag names (e.g. --pretty) are preserved.
+    let (ok, flag_body_out) = run_cli(
+        &support,
+        &library,
+        &["notes", "add", &book_id, "--body", "--pretty"],
+    );
+    assert!(ok, "notes add with --pretty body failed: {flag_body_out}");
+    assert_eq!(flag_body_out.trim().lines().count(), 1);
+
+    // 7. SUPERREADER_SUPPORT_DIR compatibility fallback works when SLOWPAGE_SUPPORT_DIR is unset.
     let out = Command::new(env!("CARGO_BIN_EXE_slowpage"))
         .env_remove("SLOWPAGE_SUPPORT_DIR")
         .env("SUPERREADER_SUPPORT_DIR", &support)
@@ -147,5 +145,5 @@ fn cli_library_toc_notes_roundtrip_and_structured_errors() {
         .expect("spawn with SUPERREADER_SUPPORT_DIR");
     assert!(out.status.success());
     let compat_json: Value = serde_json::from_slice(&out.stdout).expect("compat notes list json");
-    assert_eq!(compat_json["count"], 1);
+    assert_eq!(compat_json["count"], 2);
 }

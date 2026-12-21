@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1-beta.5] - 2026-12-21
+
+### Fixed
+
+- **Dock minimize/restore on reopen** (#234): Use NSH-native `current_window().focus()` inside `on_reopen` so `WindowRequest::Focus` dispatches onto the macOS main thread and deminiaturizes the minimized window back onscreen when clicking the Dock icon (verified live on macOS with `AXMinimized` + `kAEReopenApplication`).
+
 ## [0.1.1-beta.4] - 2026-12-21
 
 ### Fixed

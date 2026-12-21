@@ -50,6 +50,15 @@ Available semantic controls:
 | Appearance (`apps/macos/src/settings.rs`, revealed by `library-section=settings`) | `reading-trim` (select), `bold-word-starts` (switch) |
 | Settings (`apps/macos/src/settings.rs`) | `settings-summary` (status: `refreshHistory`), `clear-reading-history` (button, `confirmToken`), `reset-reading-preferences` (button, `confirmToken`) |
 
+### Headless JSON CLI (`slowpage`)
+
+For external Agents and scripts without a running GUI window, `crates/library` provides the headless `slowpage` CLI (`cargo run -p spike-library --bin slowpage -- ...`, zero `nsh-*`/AppKit dependencies):
+
+- **Commands**: `slowpage library list`, `slowpage library show <book_id>`, `slowpage book toc <book_id>`, `slowpage notes list <book_id>`, `slowpage notes add <book_id> --body <text> [--page <n>] [--author <name>] [--passage <text>] [--spine <href>]`.
+- **Output**: Compact single-line JSON on pipes, pretty JSON on TTY (override with `--pretty` / `--compact`). Failures exit nonzero with `{ "ok": false, "error_code", "error", "remediation"? }`.
+- **Error codes**: `INVALID_ARGUMENT`, `UNKNOWN_COMMAND`, `BOOK_NOT_FOUND`, `EMPTY_NOTE_BODY`, `NOTE_BODY_TOO_LARGE`, `INVALID_PAGE`, `STORAGE_ERROR`.
+- **Environment**: `--support-dir` / `SLOWPAGE_SUPPORT_DIR` (fallback: `SUPERREADER_SUPPORT_DIR`) and `--library` / `SLOWPAGE_LIBRARY_DIR`.
+
 ### Verify serialization (morris-mac)
 
 `just verify` runs `scripts/verify-lock.sh`, which wraps `scripts/verify` with a **machine-wide lock** at `/tmp/superreader-verify.lock` via **`mkdir`** (only one holder). The holder then writes **pid**, **git branch**, and **UTC start time** into that directory. If that lock is already held by a live process, the script exits **75** once. It does not wait. A lock whose pid is no longer running is removed. A lock directory **without** pid metadata is removed only if it is older than 60s. Verify runs as a **background child**; `EXIT` releases the lock and returns verify’s status. `INT`/`TERM` forward to the child, wait for it, then release the lock and exit.

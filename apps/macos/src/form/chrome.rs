@@ -453,11 +453,10 @@ fn source_menu(
             px(source_menu_radius(crate::ease::menu_amount()) as f32)
         })
         .overflow_hidden()
-        .test_id("slowpage.anchor.menu");
-    list = match crate::material::face(crate::material::Slot::Menu) {
-        crate::material::Face::Solid => list.bg(rgb(0x00FF_FFFF).to_hsla()),
-        crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => list,
-    };
+        .test_id("slowpage.anchor.menu")
+        .bg(rgb(crate::tokens::CARD).to_hsla())
+        .border_1()
+        .border_color(wash(0.08));
     list = list
         .shadow_lg()
         .p(move || {

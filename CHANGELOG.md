@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-21
+
+### Changed
+
+- **Rename typesetter crate to `slowpage-typeset`**: Rename `crates/superreader-typeset` (`superreader-typeset` / `superreader_typeset`) to `crates/slowpage-typeset` (`slowpage-typeset` / `slowpage_typeset`) across the workspace, scripts, governance baselines, and workflows.
+- **Typeset Resume excerpts with `slowpage-typeset`**: Wire the Resume (`续读`) screen quote to `slowpage_typeset::Typesetter::raster_excerpt` so display excerpts use our full HarfRust + Skrifa shaping, CJK punctuation squeeze, optical opening-bracket alignment (`《`/`「`/`“`), CJK–Latin/digit spacing, and balanced multi-line breaking (eliminating orphan tails on mixed CJK/digit/Latin sentences).
+
+### Fixed
+
+- **Stable release workflow Bash 3.2 compatibility**: Fix `prerelease_flags[@]: unbound variable` in `.github/workflows/release.yml` when publishing stable tags without a prerelease suffix on macOS `/bin/bash`.
+
 ## [0.1.1] - 2026-12-21
 
 Stable release consolidating all `v0.1.1-beta.1` through `v0.1.1-beta.6` improvements plus headless CLI and Dock polish:

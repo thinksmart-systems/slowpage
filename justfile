@@ -1,7 +1,7 @@
 # Slowpage task entry point (see docs/tooling.md).
 
 manifest := "Cargo.toml"
-typeset_manifest := "crates/superreader-typeset/Cargo.toml"
+typeset_manifest := "crates/slowpage-typeset/Cargo.toml"
 
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
@@ -70,7 +70,7 @@ bold-word-starts-ip:
 
 deny:
     cargo deny --manifest-path {{manifest}} --config deny.toml check
-    cd crates/superreader-typeset && cargo deny --config ../../deny.toml check
+    cd crates/slowpage-typeset && cargo deny --config ../../deny.toml check
 
 source-size:
     scripts/check-rust-source-size.sh
@@ -122,7 +122,7 @@ unused-deps:
         exit 1
     fi
     cargo machete
-    (cd crates/superreader-typeset && cargo machete)
+    (cd crates/slowpage-typeset && cargo machete)
 
 hooks-install:
     git config core.hooksPath .githooks

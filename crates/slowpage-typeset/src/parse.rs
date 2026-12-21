@@ -144,6 +144,28 @@ fn fallback_paint(cjk: bool, font_size: Option<f32>) -> Paint {
     }
 }
 
+pub(crate) fn excerpt_block(text: &str, cjk: bool, font_size: f32, leading: f32) -> Block {
+    let mut paint = fallback_paint(cjk, Some(font_size));
+    paint.leading = leading.max(font_size);
+    paint.indent = 0.0;
+    paint.align = Align::Left;
+    paint.hyphens = false;
+    paint.hanging = true;
+    Block {
+        heading: false,
+        paint: paint.clone(),
+        chunks: vec![Chunk::Text(Piece {
+            node: 1,
+            text: text.to_owned(),
+            paint,
+            link: None,
+            anchors: Vec::new(),
+            web_at: 0,
+            scalar_at: 0,
+        })],
+    }
+}
+
 fn is_han_script(ch: char) -> bool {
     matches!(ch,
         '\u{3040}'..='\u{30FF}'

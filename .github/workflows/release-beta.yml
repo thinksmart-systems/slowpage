@@ -152,7 +152,7 @@ jobs:
         with:
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
 
       - name: Import the Developer ID and notarize
         env:

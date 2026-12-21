@@ -3837,6 +3837,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "slowpage-typeset"
+version = "0.1.0"
+dependencies = [
+ "harfrust 0.15.0",
+ "icu_segmenter",
+ "rbook",
+ "read-fonts 0.46.0",
+ "skrifa 0.49.0",
+ "spike-bold-word-starts",
+ "tiny-skia",
+ "tracing",
+]
+
+[[package]]
 name = "smallbitvec"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3971,12 +3985,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "slowpage-typeset",
  "spike-bold-word-starts",
  "spike-epub",
  "spike-library",
  "spike-pdf",
  "spike-report",
- "superreader-typeset",
  "tempfile",
  "tokio",
  "tracing",
@@ -4238,20 +4252,6 @@ dependencies = [
  "to_shmem",
  "to_shmem_derive",
  "url",
-]
-
-[[package]]
-name = "superreader-typeset"
-version = "0.1.0"
-dependencies = [
- "harfrust 0.15.0",
- "icu_segmenter",
- "rbook",
- "read-fonts 0.46.0",
- "skrifa 0.49.0",
- "spike-bold-word-starts",
- "tiny-skia",
- "tracing",
 ]
 
 [[package]]

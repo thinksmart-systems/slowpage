@@ -58,8 +58,8 @@ jobs:
             echo "rust=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|ast-grep/|assets/|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
             echo "harness=$(match '^(\.cursor/|AGENTS\.md$|docs/agents|scripts/|\.github/workflows/ci\.yml$)')"
             echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml$)')"
-            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|crates/report/|crates/bold-word-starts/|crates/library/|crates/epub/|crates/pdf/|crates/superreader-typeset/|\.github/workflows/ci\.yml)')"
-            echo "typeset=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/superreader-typeset/|crates/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
+            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|crates/report/|crates/bold-word-starts/|crates/library/|crates/epub/|crates/pdf/|crates/slowpage-typeset/|\.github/workflows/ci\.yml)')"
+            echo "typeset=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/slowpage-typeset/|crates/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
           } >> "$GITHUB_OUTPUT"
 
   fmt:
@@ -80,7 +80,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         run: |
           cargo fmt --all -- --check
-          (cd crates/superreader-typeset && cargo fmt -- --check)
+          (cd crates/slowpage-typeset && cargo fmt -- --check)
       - if: needs.changes.outputs.rust != 'true'
         run: echo "No Rust/script changes; skipping rustfmt."
 
@@ -101,7 +101,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
       - if: needs.changes.outputs.rust == 'true'
         run: |
           cargo clippy --locked -p spike-report --lib -- -D warnings
@@ -113,7 +113,7 @@ jobs:
           cargo clippy --locked -p spike-measure --all-targets -- -D warnings
           # Match the package-specific checks in justfile.
           cargo clippy --locked -p spike-shell --all-targets -- -D warnings
-          (cd crates/superreader-typeset && cargo clippy --locked --all-targets -- -D warnings)
+          (cd crates/slowpage-typeset && cargo clippy --locked --all-targets -- -D warnings)
 
   test:
     timeout-minutes: 60
@@ -141,7 +141,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
       - if: needs.changes.outputs.rust == 'true'
         uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
@@ -209,7 +209,7 @@ jobs:
           log=$(mktemp)
           cargo test --locked -p spike-epub --lib fixtures_open_on_chapter_text -- --nocapture | tee "$log"
           grep -E "test .*fixtures_open_on_chapter_text \.\.\. ok$" "$log"
-          (cd crates/superreader-typeset && cargo nextest run --locked)
+          (cd crates/slowpage-typeset && cargo nextest run --locked)
 
       - if: needs.changes.outputs.nsh == 'true'
         uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
@@ -279,11 +279,11 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
       - if: needs.changes.outputs.rust == 'true'
         run: |
           RUSTDOCFLAGS="-D warnings" cargo doc --locked -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
-          (cd crates/superreader-typeset && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps)
+          (cd crates/slowpage-typeset && RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps)
 
   deny:
     needs: [changes]
@@ -301,7 +301,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         run: |
           cargo deny --config deny.toml check
-          (cd crates/superreader-typeset && cargo deny --config ../../deny.toml check)
+          (cd crates/slowpage-typeset && cargo deny --config ../../deny.toml check)
 
   no-fast-models:
     needs: [changes]
@@ -365,7 +365,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
             fuzz
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
         with:
@@ -395,7 +395,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           cargo machete
-          (cd crates/superreader-typeset && cargo machete)
+          (cd crates/slowpage-typeset && cargo machete)
       - name: Check standalone fuzz targets compile
         working-directory: ${{ github.workspace }}
         run: cargo check --locked --manifest-path fuzz/Cargo.toml
@@ -428,7 +428,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
       - name: Phase 1 typography census
         working-directory: ${{ github.workspace }}
         run: bash scripts/typeset-census.sh

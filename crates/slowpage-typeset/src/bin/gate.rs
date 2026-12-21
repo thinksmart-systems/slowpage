@@ -8,7 +8,7 @@
 use std::fs;
 use std::time::Instant;
 
-use superreader_typeset::{
+use slowpage_typeset::{
     list_faces, load_chapter, phase1, BreakTune, ChapterInput, Phase1Failure, Phase1Input,
     Typesetter,
 };

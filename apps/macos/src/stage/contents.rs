@@ -30,10 +30,10 @@ fn resolve(path: &str, rows: &mut [Section], href: &str) {
     if href.is_empty() || pending.peek().is_none() {
         return;
     }
-    let Ok(doc) = superreader_typeset::load_chapter(path, href) else {
+    let Ok(doc) = slowpage_typeset::load_chapter(path, href) else {
         return;
     };
-    let text = superreader_typeset::chapter_text(&doc.xhtml);
+    let text = slowpage_typeset::chapter_text(&doc.xhtml);
     for row in pending {
         if let Some(at) = text.anchor(&row.fragment) {
             row.offset = Some(text.to_web(at));

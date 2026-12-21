@@ -100,9 +100,9 @@ fn resolve_section_offset(book_path: &str, section: &spike_epub::Section) -> Res
     if section.fragment.is_empty() {
         return Ok(0);
     }
-    let doc = superreader_typeset::load_chapter(book_path, &section.href)
+    let doc = slowpage_typeset::load_chapter(book_path, &section.href)
         .map_err(|e| format!("failed to load chapter {}: {e}", section.href))?;
-    let text = superreader_typeset::chapter_text(&doc.xhtml);
+    let text = slowpage_typeset::chapter_text(&doc.xhtml);
     let at = text.anchor(&section.fragment).ok_or_else(|| {
         format!(
             "TOC fragment '#{}' not found in {}",

@@ -5,7 +5,7 @@ ROOT="${SLOWPAGE_QUALITY_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 BASELINE="${SLOWPAGE_QUALITY_BASELINE:-$ROOT/scripts/rust-dependency-baseline.txt}"
 BASELINE_REL="scripts/rust-dependency-baseline.txt"
 ROOT_MANIFEST="$ROOT/Cargo.toml"
-TYPESET_MANIFEST="$ROOT/crates/superreader-typeset/Cargo.toml"
+TYPESET_MANIFEST="$ROOT/crates/slowpage-typeset/Cargo.toml"
 failed=0
 
 export LC_ALL=C
@@ -31,7 +31,7 @@ validate_dependency_baseline() {
             failed = 1
             next
         }
-        $1 !~ /^(spike-[a-z0-9-]+|superreader-typeset)$/ {
+        $1 !~ /^(spike-[a-z0-9-]+|slowpage-typeset)$/ {
             printf "error: dependency baseline line %d has invalid package %s\n", NR, $1 > "/dev/stderr"
             failed = 1
         }
@@ -55,7 +55,7 @@ validate_dependency_baseline() {
                 if (dependency == "spike-shell") {
                     printf "error: %s cannot depend on the spike-shell composition root\n", $1 > "/dev/stderr"
                     failed = 1
-                } else if (dependency !~ /^(spike-[a-z0-9-]+|superreader-typeset)$/) {
+                } else if (dependency !~ /^(spike-[a-z0-9-]+|slowpage-typeset)$/) {
                     printf "error: dependency baseline for %s has invalid dependency %s\n", $1, dependency > "/dev/stderr"
                     failed = 1
                 }
@@ -72,7 +72,7 @@ validate_dependency_baseline() {
 
 manifest_for_package() {
     case "$1" in
-        superreader-typeset) printf '%s\n' "$TYPESET_MANIFEST" ;;
+        slowpage-typeset) printf '%s\n' "$TYPESET_MANIFEST" ;;
         *) printf '%s\n' "$ROOT_MANIFEST" ;;
     esac
 }
@@ -83,7 +83,7 @@ direct_internal_dependencies() {
     manifest="$(manifest_for_package "$pkg")"
     cargo tree --manifest-path "$manifest" -p "$pkg" --locked --depth 1 --edges normal --prefix none \
         --no-dedupe \
-        | awk 'NR > 1 && ($1 ~ /^spike-/ || $1 == "superreader-typeset") { print $1 }' \
+        | awk 'NR > 1 && ($1 ~ /^spike-/ || $1 == "slowpage-typeset") { print $1 }' \
         | sort -u \
         | paste -sd ' ' -
 }
@@ -136,7 +136,33 @@ if ! "${git_command[@]}" cat-file -e "$base_ref^{commit}" 2>/dev/null; then
 fi
 
 if "${git_command[@]}" cat-file -e "$base_ref:$BASELINE_REL" 2>/dev/null; then
-    "${git_command[@]}" show "$base_ref:$BASELINE_REL" >"$base_baseline"
+    "${git_command[@]}" show "$base_ref:$BASELINE_REL" \
+        | awk -F '|' '
+            /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+            {
+                pkg = ($1 == "superreader-typeset") ? "slowpage-typeset" : $1
+                n = split($2, deps, " ")
+                for (i = 1; i <= n; i++) {
+                    if (deps[i] == "superreader-typeset") deps[i] = "slowpage-typeset"
+                }
+                # insertion-sort deps
+                for (i = 2; i <= n; i++) {
+                    key = deps[i]
+                    j = i - 1
+                    while (j >= 1 && deps[j] > key) {
+                        deps[j + 1] = deps[j]
+                        j--
+                    }
+                    deps[j + 1] = key
+                }
+                out = ""
+                for (i = 1; i <= n; i++) {
+                    if (deps[i] != "") out = (out == "" ? deps[i] : out " " deps[i])
+                }
+                printf "%s|%s\n", pkg, out
+            }
+        ' \
+        | LC_ALL=C sort >"$base_baseline"
     validate_dependency_baseline "$base_baseline"
     awk -F '|' '
         /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
@@ -203,7 +229,7 @@ for expectation in "${dependency_expectations[@]}"; do
 done
 
 # Headless core crates must never pull in NSH or AppKit/Cocoa UI crates.
-for pkg in superreader-typeset spike-bold-word-starts spike-library spike-report spike-epub spike-pdf spike-icon; do
+for pkg in slowpage-typeset spike-bold-word-starts spike-library spike-report spike-epub spike-pdf spike-icon; do
     check_forbidden_transitive "$pkg" '^nsh-' '^objc2($|-)' '^block2$'
 done
 
@@ -212,7 +238,7 @@ check_forbidden_transitive spike-measure '^nsh-' '^objc2-app-kit$'
 
 # Source-level boundary guard on pure headless crates (no nsh/AppKit even in tests).
 if grep -R -n -E 'nsh_core|nsh_base|nsh_platform_macos|objc2_app_kit' \
-    crates/superreader-typeset/src \
+    crates/slowpage-typeset/src \
     crates/bold-word-starts/src >&2
 then
     printf 'error: headless core crate source references a forbidden UI/NSH module\n' >&2

@@ -226,7 +226,7 @@ impl State {
     fn blit_typeset(
         &self,
         ctx: &CGContext,
-        image: superreader_typeset::PageRaster,
+        image: slowpage_typeset::PageRaster,
         x: f64,
         y: f64,
         w: f64,

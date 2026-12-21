@@ -116,7 +116,7 @@ jobs:
         with:
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
 
       - name: Build and verify ad-hoc DMG (PR check)
         if: github.event_name == 'pull_request'
@@ -376,11 +376,6 @@ jobs:
             done
           }
 
-          prerelease_flags=()
-          if [[ "$VERSION" == *-* ]]; then
-            prerelease_flags+=(--prerelease)
-          fi
-
           notes="${BUNDLE_NAME} ${tag}. Choose Slowpage → 检查更新… to check for signed releases. Automatic updates are off."
           if release_probe="$(gh release view "$tag" --json tagName 2>&1)"; then
             # A tag event can follow promotion of the tested, notarized artifact.
@@ -392,7 +387,10 @@ jobs:
             gh release upload "$tag" "${assets[@]}" --clobber
             verify_uploaded_assets
           elif [ "$release_probe" = "release not found" ]; then
-            create_flags=(--title "$tag" --notes "$notes" "${prerelease_flags[@]}")
+            create_flags=(--title "$tag" --notes "$notes")
+            if [[ "$VERSION" == *-* ]]; then
+              create_flags+=(--prerelease)
+            fi
             if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
               create_flags+=(--verify-tag)
             else

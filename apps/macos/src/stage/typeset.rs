@@ -4,7 +4,7 @@ impl State {
     pub(super) fn typeset_preview(
         &self,
         frame: crate::typeset_page::PageFrame,
-    ) -> Option<(superreader_typeset::Point, superreader_typeset::Point)> {
+    ) -> Option<(slowpage_typeset::Point, slowpage_typeset::Point)> {
         let (start, end) = self.drag?;
         if !crate::visit::click_is_drag(end.0 - start.0, end.1 - start.1) {
             return None;
@@ -14,8 +14,8 @@ impl State {
             .as_ref()
             .map(|session| session.page_size())
             .unwrap_or((
-                superreader_typeset::PAPERBACK_WIDTH,
-                superreader_typeset::PAPERBACK_HEIGHT,
+                slowpage_typeset::PAPERBACK_WIDTH,
+                slowpage_typeset::PAPERBACK_HEIGHT,
             ));
         let from = crate::typeset_page::layout_point_on(frame, start.0, start.1, page_w, page_h)?;
         let to = crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h)?;
@@ -32,8 +32,8 @@ impl State {
             .as_ref()
             .map(|session| session.page_size())
             .unwrap_or((
-                superreader_typeset::PAPERBACK_WIDTH,
-                superreader_typeset::PAPERBACK_HEIGHT,
+                slowpage_typeset::PAPERBACK_WIDTH,
+                slowpage_typeset::PAPERBACK_HEIGHT,
             ));
         let link = if click {
             self.typeset.as_ref().and_then(|session| {
@@ -407,12 +407,12 @@ impl State {
             .as_millis()
             .min(u128::from(u32::MAX)) as u32;
         if motion.ease {
-            if elapsed >= superreader_typeset::SLIDE_MS {
+            if elapsed >= slowpage_typeset::SLIDE_MS {
                 self.typeset_motion = None;
                 return TypesetPaint::Rest;
             }
             let forward = motion.slide.forward;
-            return TypesetPaint::Ease(superreader_typeset::blocked_ease(elapsed, width, forward));
+            return TypesetPaint::Ease(slowpage_typeset::blocked_ease(elapsed, width, forward));
         }
         let slide = motion.slide;
         let token = motion.token;
@@ -447,7 +447,7 @@ impl State {
                 return;
             };
             session.show_page(page);
-            let sentence = superreader_typeset::turn_sentence(false, session.sentence_near());
+            let sentence = slowpage_typeset::turn_sentence(false, session.sentence_near());
             session.hold(sentence);
             (
                 sentence,

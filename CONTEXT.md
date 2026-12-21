@@ -5,7 +5,7 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 ## Product & Naming Boundary
 
 - **Slowpage** — The product, macOS application, bundle identity, repository, and user-facing brand for an opinionated, agent-native PDF and EPUB reader built in Rust on Longbridge NSH.
-- **SuperReader** — Legacy working name retained strictly for backwards-compatible internal identifiers: the standalone headless typesetter crate (`crates/superreader-typeset`), legacy environment variable prefixes (`SUPERREADER_*`), and the default IPC directory path (`/tmp/superreader-spike`, overridable via `SLOWPAGE_IPC_DIR`). New product copy, docs, and user-facing surfaces use **Slowpage**.
+- **SuperReader** — Legacy working name retained strictly for backwards-compatible internal identifiers: the standalone headless typesetter crate (`crates/slowpage-typeset`), legacy environment variable prefixes (`SUPERREADER_*`), and the default IPC directory path (`/tmp/superreader-spike`, overridable via `SLOWPAGE_IPC_DIR`). New product copy, docs, and user-facing surfaces use **Slowpage**.
 
 ## Core Domain Terms
 
@@ -17,7 +17,7 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 | **Reading layout** | Reflowable Typeset EPUBs default to automatic facing pages when the window and type size permit. Readers may lock one column or scroll continuously. PDF and fixed-layout publications retain their page geometry. |
 | **Trim Preset** | A named page geometry preset (such as paperback trim) that adapts reading margins and measure cleanly across window widths. |
 | **Annotation Margin** | The right-hand marginalia stream in Reading Form where highlights, notes, and `@alan` replies align vertically with their highlighted passage and stay collapsed until hovered or selected. |
-| **Headless Typesetter (`superreader-typeset`)** | The pure-Rust EPUB chapter typesetter (`crates/superreader-typeset`) that shapes and breaks glyph runs off the UI thread (selected by default / `SPIKE_TYPESET=1`; `SPIKE_TYPESET=0` or unsupported chapters fall back to `WKWebView`). |
+| **Headless Typesetter (`slowpage-typeset`)** | The pure-Rust EPUB chapter typesetter (`crates/slowpage-typeset`) that shapes and breaks glyph runs off the UI thread (selected by default / `SPIKE_TYPESET=1`; `SPIKE_TYPESET=0` or unsupported chapters fall back to `WKWebView`). |
 | **Bold Word Starts (词首加粗)** | Slowpage's independent hybrid prefix-emphasis rule (`crates/bold-word-starts`): onset-based through 6 letters and tier-based from 7 letters, guarded by `just bold-word-starts-ip`. |
 | **Spike Shell (`spike-shell`)** | The macOS NSH application crate (`apps/macos`) that wires AppKit/NSH chrome, the reading stage, settings persistence, and the agent bridge. |
 | **Support Directory** | Persistent local storage for settings, reading history, and glyph caches, overridable via `SUPERREADER_SUPPORT_DIR` (or the `support-dir` file in the IPC directory for `open -a` launches). |
@@ -31,7 +31,7 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 - **Detached chat in Reading Form** — Reading-view agent replies belong in the passage-aligned Annotation Margin, not a standalone IM sidebar.
 - **Clipped or fixed-width layouts** — Every view must adapt from minimum window size to fullscreen; text truncates with an ellipsis while preserving the full string in tooltips and accessibility labels.
 - **Shell and measurement builds** — Use the separate package commands in [Tooling](docs/tooling.md).
-- **UI/AppKit dependencies in headless crates** — `superreader-typeset`, `spike-bold-word-starts`, `spike-library`, `spike-report`, `spike-epub`, `spike-pdf`, and `spike-icon` must never depend on `nsh-*`, AppKit, or Cocoa (`just arch`).
+- **UI/AppKit dependencies in headless crates** — `slowpage-typeset`, `spike-bold-word-starts`, `spike-library`, `spike-report`, `spike-epub`, `spike-pdf`, and `spike-icon` must never depend on `nsh-*`, AppKit, or Cocoa (`just arch`).
 - **Copyleft reader dependencies** — Do not introduce AGPL or GPL dependencies (such as MuPDF or the GPL `epub` crate); EPUB uses `rbook` and PDF uses `pdfium-render` / `hayro`.
 - **Direct `scripts/verify` invocations** — Always run macOS UI verification through `just verify` (`scripts/verify-lock.sh`) so lock and load-average gates hold.
 - **Claiming live GUI verification without running it** — Always declare the exact `Operated runtime:` surface actually exercised.

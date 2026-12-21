@@ -3,27 +3,27 @@
 Slowpage uses **Rust and shell** for repo automation. **`just`** at the repository root is the supported entry point for common tasks.
 
 - **Workspace root (`Cargo.toml`)**: `apps/macos` (`spike-shell`), `crates/report`, `crates/pdf`, `crates/epub`, `crates/measure`, `crates/bold-word-starts`, `crates/icon`, and `crates/library`.
-- **Excluded from the root workspace**: `crates/superreader-typeset` (independent Cargo graph) and `fuzz`.
+- **Excluded from the root workspace**: `crates/slowpage-typeset` (independent Cargo graph) and `fuzz`.
 - **Package checks**: Follow `justfile`, CI, and `scripts/verify`: run `spike-shell` and `spike-measure` in separate Cargo invocations. The old shared `taffy` feature conflict no longer applies: the EPUB stack enables `calc` on `taffy` 0.15, while NSH uses 0.16.
 
 ## `just` recipes
 
-All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-typeset/Cargo.toml` where applicable). Build artifacts live under the workspace **`target/`** at the repo root. This does not set `CARGO_TARGET_DIR`.
+All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/slowpage-typeset/Cargo.toml` where applicable). Build artifacts live under the workspace **`target/`** at the repo root. This does not set `CARGO_TARGET_DIR`.
 
 | Recipe | Action |
 |--------|--------|
 | `just build` | Release `spike-shell` |
-| `just test` | Headless Rust tests (`spike-report`, `spike-epub --lib`, `spike-bold-word-starts`, `spike-library`, `spike-icon`, `spike-pdf --lib`, `spike-shell --lib --test-threads 1`, `spike-shell --test material_host`, `superreader-typeset`, using `cargo nextest` when installed) plus JS, reader-bundle, and governance script tests |
-| `just fmt` / `just fmt-check` | `cargo fmt --all` across the root workspace and `crates/superreader-typeset` |
-| `just lint` | Fast-model scan, source-size ratchet, crate-DAG architecture ratchet, and `clippy -D warnings` across all workspace crates and `crates/superreader-typeset` |
+| `just test` | Headless Rust tests (`spike-report`, `spike-epub --lib`, `spike-bold-word-starts`, `spike-library`, `spike-icon`, `spike-pdf --lib`, `spike-shell --lib --test-threads 1`, `spike-shell --test material_host`, `slowpage-typeset`, using `cargo nextest` when installed) plus JS, reader-bundle, and governance script tests |
+| `just fmt` / `just fmt-check` | `cargo fmt --all` across the root workspace and `crates/slowpage-typeset` |
+| `just lint` | Fast-model scan, source-size ratchet, crate-DAG architecture ratchet, and `clippy -D warnings` across all workspace crates and `crates/slowpage-typeset` |
 | `just doc` | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` (`spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`) |
 | `just bold-word-starts-ip` | Prefix-length tests plus the name and input IP scan (`scripts/lint-bold-word-starts.sh`) |
-| `just deny` | `cargo deny check` on root `Cargo.lock` and `crates/superreader-typeset` |
+| `just deny` | `cargo deny check` on root `Cargo.lock` and `crates/slowpage-typeset` |
 | `just source-size` | `scripts/check-rust-source-size.sh` (1,200-line cap and shrinking baseline ratchet) |
 | `just arch` | `scripts/check-rust-architecture.sh` (crate-DAG baseline and UI isolation) |
 | `just test-governance` | `scripts/test-governance-scripts.sh` (self-tests for all four governance scripts) |
 | `just formal-check` | Typecheck and bounded simulation of `formal/settings_persistence.qnt`; fails if Quint is missing. Install the version pinned in `.github/workflows/ci.yml`. |
-| `just unused-deps` | `cargo machete` across root workspace and `crates/superreader-typeset` |
+| `just unused-deps` | `cargo machete` across root workspace and `crates/slowpage-typeset` |
 | `just hooks-install` | Configure `core.hooksPath` to `.githooks` |
 | `just verify` | Serialized `scripts/verify` via `scripts/verify-lock.sh` (macOS UI harness) |
 | `just icons-fetch` | Fetch IconMCP SVGs from `assets/icons/manifest.toml` |
@@ -78,15 +78,15 @@ Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask
 
 ## CI scope
 
-GitHub Actions (`.github/workflows/ci.yml`) runs from the repository root (and `crates/superreader-typeset` where separate):
+GitHub Actions (`.github/workflows/ci.yml`) runs from the repository root (and `crates/slowpage-typeset` where separate):
 
 | Job | Scope |
 |-----|-------|
-| `fmt` | `cargo fmt --all` across the root workspace and `crates/superreader-typeset` |
-| `clippy` | `-D warnings` across all workspace crates (`spike-shell` separate from `spike-measure`) and `crates/superreader-typeset` |
-| `test` | Shell/JS tests, `scripts/test-governance-scripts.sh`, headless workspace crates, `spike-pdf --lib` (with fetched pdfium), `spike-shell` unit/settings/material_host tests, admitted EPUB chapter check, `crates/superreader-typeset`, and both NSH tree suites when shell inputs change |
-| `doc` | `RUSTDOCFLAGS=-D warnings` on `spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`, and `crates/superreader-typeset` |
-| `deny` | Root `Cargo.lock` and `crates/superreader-typeset` (licenses, advisories, bans, sources) |
+| `fmt` | `cargo fmt --all` across the root workspace and `crates/slowpage-typeset` |
+| `clippy` | `-D warnings` across all workspace crates (`spike-shell` separate from `spike-measure`) and `crates/slowpage-typeset` |
+| `test` | Shell/JS tests, `scripts/test-governance-scripts.sh`, headless workspace crates, `spike-pdf --lib` (with fetched pdfium), `spike-shell` unit/settings/material_host tests, admitted EPUB chapter check, `crates/slowpage-typeset`, and both NSH tree suites when shell inputs change |
+| `doc` | `RUSTDOCFLAGS=-D warnings` on `spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`, and `crates/slowpage-typeset` |
+| `deny` | Root `Cargo.lock` and `crates/slowpage-typeset` (licenses, advisories, bans, sources) |
 | `no-fast-models` | `scripts/lint-no-fast-models.sh`, `scripts/harness-check`, and `scripts/verify --prebuilt-self-test` |
 | `bold-word-starts-ip` | `scripts/lint-bold-word-starts.sh` |
 | `governance` | `scripts/check-rust-source-size.sh` and `scripts/check-rust-architecture.sh` |

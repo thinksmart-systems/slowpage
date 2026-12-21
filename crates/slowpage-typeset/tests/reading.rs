@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use superreader_typeset::{ChapterInput, Typesetter, PAPERBACK_HEIGHT, PAPERBACK_WIDTH};
+use slowpage_typeset::{ChapterInput, Typesetter, PAPERBACK_HEIGHT, PAPERBACK_WIDTH};
 
 fn fonts() -> Option<Typesetter> {
     let dir = "/tmp/superreader-fixtures";
@@ -48,7 +48,7 @@ fn input(xhtml: &str) -> ChapterInput<'_> {
         base_href: "chapter.xhtml",
         measure: None,
         font_size: None,
-        tune: superreader_typeset::BreakTune::default(),
+        tune: slowpage_typeset::BreakTune::default(),
         bold_word_starts: false,
     }
 }
@@ -72,7 +72,7 @@ fn a_sentence_names_the_same_character_after_reflow() {
     assert_eq!(plain.page_width(), wide.page_width());
     assert_eq!(plain.page_height(), wide.page_height());
     assert_eq!(plain.plain(), wide.plain());
-    assert_eq!(superreader_typeset::chapter_plain(&xhtml), wide.plain());
+    assert_eq!(slowpage_typeset::chapter_plain(&xhtml), wide.plain());
     let sentence = wide.plain().find("word40").unwrap() as u32;
     assert_eq!(wide.sentence_slice(sentence, sentence + 6), "word40");
     assert_eq!(narrow.sentence_slice(sentence, sentence + 6), "word40");

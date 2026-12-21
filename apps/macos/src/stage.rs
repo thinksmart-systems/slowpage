@@ -252,7 +252,7 @@ enum Mode {
     Pdfium,
     Hayro,
     WebKit,
-    /// Glyph runs from `superreader-typeset`. EPUB opens here unless
+    /// Glyph runs from `slowpage-typeset`. EPUB opens here unless
     /// `SPIKE_TYPESET=0`, or the chapter cannot open.
     Typeset,
     Blitz,

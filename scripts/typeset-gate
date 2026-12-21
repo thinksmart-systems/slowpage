@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SPIKES = ROOT / "spikes"
-GATE_BIN = ROOT / "crates" / "superreader-typeset" / "target" / "release" / "typeset-gate"
+GATE_BIN = ROOT / "crates" / "slowpage-typeset" / "target" / "release" / "typeset-gate"
 FIXTURES = Path(os.environ.get("SPIKE_FIXTURES", "/tmp/superreader-fixtures"))
 PRIDE = Path(os.environ.get("SPIKE_PRIDE", str(FIXTURES / "pride-se.epub")))
 ZHAOHUA = Path(os.environ.get("SPIKE_ZHAOHUA", str(FIXTURES / "zhaohua.epub")))
@@ -353,7 +353,7 @@ def build() -> None:
     subprocess.run(["cargo", "build", "-p", "spike-shell", "--release"], cwd=ROOT, check=True)
     subprocess.run(
         ["cargo", "build", "--release", "--bin", "typeset-gate"],
-        cwd=ROOT / "crates" / "superreader-typeset",
+        cwd=ROOT / "crates" / "slowpage-typeset",
         check=True,
     )
 

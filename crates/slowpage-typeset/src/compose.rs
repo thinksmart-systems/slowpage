@@ -9,8 +9,11 @@ use icu_segmenter::LineSegmenter;
 use std::collections::HashSet;
 use std::time::Instant;
 mod contents;
+mod excerpt;
 mod invariants;
 mod raster;
+
+pub use excerpt::{ExcerptInput, ExcerptRaster};
 
 mod punctuation;
 use punctuation::{cjk_char, is_ambiguous_quote, is_close, is_open};

@@ -1,8 +1,8 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use superreader_typeset::parse::{cjk_book, parse_chapter};
-use superreader_typeset::{chapter_plain, chapter_text};
+use slowpage_typeset::parse::{cjk_book, parse_chapter};
+use slowpage_typeset::{chapter_plain, chapter_text};
 
 fuzz_target!(|data: &[u8]| {
     let split = data.iter().position(|&b| b == 0).unwrap_or(data.len());

@@ -503,6 +503,7 @@ pub fn register_agent_controls(
         let m_visit_export = handles.visit;
         let m_title_export = handles.title;
         let m_stage_create = Arc::clone(&handles.stage);
+        let m_gen_create = handles.margin_gen;
         let m_note = handles.margin_note;
         let m_fault = handles.margin_fault;
         register_control(
@@ -656,6 +657,10 @@ pub fn register_agent_controls(
                     };
                     if let Err(e) = store.insert(&note) {
                         return ActionOutcome::Error(e);
+                    }
+                    if let Some(gen_sig) = m_gen_create {
+                        let next = untracked(|| gen_sig.try_get()).unwrap_or(0).wrapping_add(1);
+                        let _ = gen_sig.try_set(next);
                     }
                     m_stage_create.stage_command("notes-changed", json!(null));
                     ActionOutcome::Ok

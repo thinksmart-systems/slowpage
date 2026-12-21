@@ -62,6 +62,7 @@ pub struct BridgeHandles {
     pub shelf_on: Option<Signal<bool>>,
     pub home_shown: Option<Signal<bool>>,
     pub pdf_mode: Option<Signal<Option<crate::layout::pdf::Fit>>>,
+    pub margin_gen: Option<Signal<u64>>,
 }
 
 /// Ensures an ambient [`AgentRegistry`] & layer stack exist and registers all sections.
@@ -407,6 +408,7 @@ mod tests {
             shelf_on: None,
             home_shown: None,
             pdf_mode: None,
+            margin_gen: Some(signal(0)),
         };
         (handles, epub)
     }
@@ -1036,6 +1038,11 @@ mod tests {
             );
             assert!(ok_note[0].ok, "{ok_note:?}");
             assert!(stage.take().iter().any(|(n, _)| n == "notes-changed"));
+            assert_eq!(
+                handles.margin_gen.map(|g| g.get_untracked()),
+                Some(1),
+                "createNote must bump margin_gen to refresh the margin"
+            );
             let snap = agent.snapshot(&AgentSnapshotOptions {
                 section: Some("Reader".into()),
                 ..Default::default()

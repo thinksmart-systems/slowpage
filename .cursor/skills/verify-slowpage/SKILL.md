@@ -17,7 +17,7 @@ From the repo root:
 just verify --out docs/verify/runs/$RUN_ID
 ```
 
-`just verify` takes `/tmp/superreader-verify.lock` with `mkdir`, exiting 75 once if already held (no waiting), and releases it with `rmdir` when the run exits. It then reads `sysctl -n vm.loadavg`. The prescribed ceiling is 8. `SR_VERIFY_MAX_LOAD` cannot raise it. If the 1-minute load is not under the ceiling, the run does not start. Do not start a second window run while the lock is held.
+`just verify` takes `/tmp/superreader-verify.lock` with `mkdir`, exiting 75 once if already held or if `spike-shell` is already running (no waiting, nothing killed), and releases it with `rmdir` when the run exits. It records 1-minute `loadavg` telemetry (`load_start` / `load_end`) without refusing startup on load. Do not start a second window run while the lock is held. Pass `--compact-summary` for a compact agent-facing `summary.json` (only `fail`/`blocked` rows plus `counts`). `scripts/verify` launches `spike-shell` with `NSH_AGENT_BACKGROUND=1` (also supported via `SLOWPAGE_NSH_BACKGROUND=1`) and a per-run `SLOWPAGE_CONTROL_SOCKET` (`nsh-agent/0.3`, enabled by default; opt out with `SLOWPAGE_CONTROL_IPC=0`). See [Tooling](../../../docs/tooling.md#agent-control-ipc-controlsock--background-mode) for registered semantic controls.
 
 The script builds `spike-shell` and `spike-measure` in release, then starts each drive as its own process. A PDF drive is ready when Accessibility shows the paper title and a `N pages left` footer. An EPUB drive is ready when the footer shows `N/M` with more than one page and `page left in this chapter` or `pages left in this chapter`. There is no shared server and no seeded database.
 
@@ -37,7 +37,7 @@ If doctor says one is missing, run `spikes/fetch-fixtures.sh`. That script downl
 scripts/verify --doctor
 ```
 
-This is read-only. It checks `nsh` is 0.7.2, the shell crate pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` at `=0.7.2`, the fixtures exist, Cargo.lock has neither the `epub` crate nor `mupdf`, the machine is macOS, and no `spike-shell` process is already running. A running shell belongs to someone else. Do not kill it.
+This is read-only. It checks `nsh` is 0.10.0, the shell crate pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` at `=0.10.0`, the fixtures exist, Cargo.lock has neither the `epub` crate nor `mupdf`, the machine is macOS, and no `spike-shell` process is already running. A running shell belongs to someone else. Do not kill it.
 
 Bookmarks and whole-book find are library tests in `spike-library` (`column`) plus `dom_text` in `spike-epub`. They cover a bookmark that survives reopen, undo, and a second book; the add path storing an excerpt or a place fallback; an EPUB anchor that survives a column-page change while a PDF page stays its own bookmark; a query that crosses units; EPUB next and previous by spine order, including the current hit, the adjacent hit, and a wrap; a scan that does not jump to an earlier chapter while the current one is still ahead; a late result and an unfinished composition; empty text versus a failed read versus an unfinished scan; Escape restoring only the same editor; and one return origin. `dom_text_matches_the_page_script` is the character contract with the reading page script: named and numeric entities, a leading em dash, the word joiner, UTF-16 and astral offsets, and the nodes the page walker drops. Shift+Return is bound only while find is open. The Mac window, WebKit, and `nsh test` are still required before those paths can pass. A green library run is not that pass.
 
@@ -57,11 +57,11 @@ Perf numbers come from `spike-measure pdf pdfium retina-1x`, five release runs. 
 
 ## Evidence
 
-The run directory holds `summary.json`, the screenshots, the Accessibility dumps, `nsh-junit.xml`, and `measure.json`. `summary.json` is the result. The run replaces any previous summary with a `running` file before the checks, and that file is not reusable. `ok` is true only when no check has status `fail` or `blocked`. A finished file records `run_id`, `head`, and `session`. `status` `failed` is not reusable. Its `head` field is `git rev-parse HEAD`. Each check has `id`, `feature`, `status` of `pass`, `fail`, `pending`, or `blocked`, `driver`, and `detail`.
+The run directory holds `summary.json`, `diagnostics.json`, the screenshots, the Accessibility dumps, `nsh-junit.xml`, and `measure.json`. `summary.json` is the agent-facing result (status, `counts`, check rows, and a pointer to `diagnostics.json`); host `loadavg`, `top` process snapshots, `warm_phases`, and full rows live in `diagnostics.json`. With `--compact-summary`, `summary.json` is compact JSON containing only `fail`/`blocked` checks. The run replaces any previous summary with a `running` file before the checks, and that file is not reusable. `ok` is true only when no check has status `fail` or `blocked`. A finished file records `run_id`, `head`, and `session`. `status` `failed` is not reusable. Its `head` field is `git rev-parse HEAD`. Each check has `id`, `feature`, `status` of `pass`, `fail`, `pending`, or `blocked`, `driver`, and `detail`.
 
 A proof shows the action and the resulting state. The PDF shots are the highlight at retina 1x and at zoom 2x. The EPUB shot is Pride with the footer and the mark. The highlight check counts yellow paper pixels and dark ink pixels inside that band. A yellow band with no ink fails.
 
-Copy a sample only when someone asks to keep one. The committed sample is `docs/verify/summary.json` plus the screenshots next to it. Later runs go under `docs/verify/runs/`, which is gitignored.
+Run outputs go under `docs/verify/runs/`, which is gitignored. Copy a sample into the repo only when someone explicitly asks to keep one.
 
 ## Cleanup
 
@@ -84,8 +84,6 @@ Before the full suite, prove the shell form on its own. This builds the release 
 ```sh
 just verify --subset preflight --out /tmp/superreader-preflight-s2-1-9
 ```
-
-Do not set `SR_VERIFY_MAX_LOAD` above 8. A load at or above 8 means this command does not start.
 
 `shell-form-fixture`, `shell-shelf-scroll`, and `shell-clip` have to pass. `frames/` has to contain `1440`, `minimum`, `fullscreen-enter`, `fullscreen-settled`, and `fullscreen-exit`. `form-minimum.png`, `form-fullscreen.png`, and `form-restored.png` have to exist, and the fullscreen capture has to differ from the windowed one. The wheel before and after captures have to differ. A pass here is the gate for the full suite. The full suite uses a new run directory and still scores every other row.
 

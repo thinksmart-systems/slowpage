@@ -31,21 +31,38 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/superreader-t
 | `just clean-worktrees` | `scripts/cleanup-worktrees.sh` |
 | `just app` / `just dmg` / `just install` | Package `Slowpage.app`, build DMG, or install locally |
 
-Use the Rust version in `rust-toolchain.toml`. NSH CLI/core compatibility is pinned in CI and `apps/macos/Cargo.toml` (0.10.0); `nsh-ui-sdk` is versioned separately (0.14). Full macOS verify also needs fixtures from `spikes/fetch-fixtures.sh`.
+Use the Rust version in `rust-toolchain.toml`. NSH CLI/core compatibility is pinned in CI and `apps/macos/Cargo.toml` (`=0.10.0`); `nsh-ui-sdk` is pinned separately (`v0.17.0`). Full macOS verify also needs fixtures from `spikes/fetch-fixtures.sh`.
+
+## Agent Control IPC (`control.sock`) & Background Mode
+
+Slowpage exposes a default-on, same-UID `0600` Unix domain socket speaking `nsh-agent/0.3` (`apps/macos/src/control_ipc.rs`, `apps/macos/src/agent_bridge.rs`) with fail-closed two-phase `confirmToken` confirmation on destructive actions:
+
+- **Enable / opt-out**: Enabled by default on launch; set `SLOWPAGE_CONTROL_IPC=0` (`false`/`off`/`no`) to disable.
+- **Socket path precedence**: `SLOWPAGE_CONTROL_SOCKET`, then legacy `SLOWPAGE_AGENT_SOCKET`, then `<support_dir>/control.sock` (falling back to `nsh_ui_sdk::app_socket_path("slowpage")` if `<support_dir>/control.sock` would exceed macOS `SUN_LEN`).
+- **Background launch**: Set `NSH_AGENT_BACKGROUND=1` or `SLOWPAGE_NSH_BACKGROUND=1` (`apps/macos/src/window_launch.rs`) to order the window back without activating Slowpage or stealing OS focus/cursor/keyboard input. `scripts/verify` sets `NSH_AGENT_BACKGROUND=1` and a per-run `SLOWPAGE_CONTROL_SOCKET` automatically.
+
+Available semantic controls:
+
+| Section | Control IDs & Actions |
+|---------|-----------------------|
+| Library (`apps/macos/src/shelf.rs`) | `library-section` (tabs: `all-books`, `reading`, `want`, `done`, `pdf`, `notes`, `settings`, `source:<label>`), `library-search` (search input), `library-books` (list: `open`, `scroll`), `library-sidebar` (switch), `library-chat` (switch) |
+| Reader (`apps/macos/src/reading/agent_controls.rs`) | `reader-navigation` (`nextPage`, `prevPage`, `returnToShelf`, `openFile`), `reader-immersive` (switch), `reader-margin` (switch), `reader-zoom` (select), `reader-pdf-fit` (select), `reader-notes` (panel) |
+| Appearance (`apps/macos/src/settings.rs`, revealed by `library-section=settings`) | `reading-trim` (select), `bold-word-starts` (switch) |
+| Settings (`apps/macos/src/settings.rs`) | `settings-summary` (status: `refreshHistory`), `clear-reading-history` (button, `confirmToken`), `reset-reading-preferences` (button, `confirmToken`) |
 
 ### Verify serialization (morris-mac)
 
 `just verify` runs `scripts/verify-lock.sh`, which wraps `scripts/verify` with a **machine-wide lock** at `/tmp/superreader-verify.lock` via **`mkdir`** (only one holder). The holder then writes **pid**, **git branch**, and **UTC start time** into that directory. If that lock is already held by a live process, the script exits **75** once. It does not wait. A lock whose pid is no longer running is removed. A lock directory **without** pid metadata is removed only if it is older than 60s. Verify runs as a **background child**; `EXIT` releases the lock and returns verify’s status. `INT`/`TERM` forward to the child, wait for it, then release the lock and exit.
 
-After acquiring the lock, the script reads the **1-minute load average** once (`sysctl -n vm.loadavg` on macOS, `/proc/loadavg` elsewhere). The prescribed ceiling is **8**. `SR_VERIFY_MAX_LOAD` can lower that ceiling and cannot raise it. If the load is not under the ceiling, or `spike-shell` is already running, the script exits **75** once. It does not wait, and it does not kill another process. **`verify starting`** is printed only when the gate passes. That 1-minute figure is `load_start` in `summary.json`. `load_end` is the 1-minute figure when the summary is written. Timing rows taken at or above the ceiling are `pending`, not a pass or a fail.
+After acquiring the lock, the script checks whether `spike-shell` is already running and exits **75** once if so (it does not wait or kill another process). It records the **1-minute load average** once at startup (`load_start` in `summary.json`) and again when writing the summary (`load_end` in `summary.json`), without refusing startup on loadavg. Host `loadavg`, `top` process snapshots, `warm_phases`, and full check rows are written to `diagnostics.json` alongside `summary.json`. Pass `--compact-summary` to emit compact JSON in `summary.json` containing `counts` and only `fail`/`blocked` rows. Timing rows taken at or above the prescribed ceiling (**8**) stay `pending`, not a pass or a fail.
 
-Do not invoke `scripts/verify` directly; always use **`just verify`** so the lock and the load gate apply. Agent operating rules are in [AGENTS.md](../AGENTS.md).
+Do not invoke `scripts/verify` directly; always use **`just verify`** so the lock and running-shell guard apply. Agent operating rules are in [AGENTS.md](../AGENTS.md).
 
 ## Python in the repository
 
 | File | Lines | Purpose | Replacement | Keep? |
 |------|------:|---------|-------------|-------|
-| `scripts/verify` | 12147 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
+| `scripts/verify` | 12076 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
 | `crates/epub/fixtures/build_books.py` | 376 | Build minimal EPUB fixtures with Literata for epub crate tests | Fixture generator (low churn) or Rust in `xtask` | **Keep** |
 
 Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask`) instead.

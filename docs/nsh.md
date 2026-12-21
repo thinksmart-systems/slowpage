@@ -1,6 +1,6 @@
-# NSH 0.9.0
+# NSH 0.10.0
 
-The shell pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` to 0.9.0. Use the same CLI release for shell tests. Cargo.lock resolves the published `nsh-ui-sdk` crate to 0.11.0. The toolchain is Rust 1.98.1.
+The shell pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` to 0.10.0. Use the same CLI release for shell tests. `apps/macos/Cargo.toml` pins `nsh-ui-sdk` to `v0.17.0`. The toolchain is Rust 1.98.1.
 
 The macOS platform crate builds with default features disabled. The workspace lockfile has no `nsh-updater` dependency.
 

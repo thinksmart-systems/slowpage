@@ -1,7 +1,7 @@
 //! Native Rust `nsh-agent/0.3` semantic bridge coordinator for Slowpage (`apps/macos`).
 //!
 //! Coordinates registration across owning domain modules (`shelf`, `reading`,
-//! `settings`) powered by `nsh-ui-sdk v0.11.0` (`use_*_parts`, `use_part`,
+//! `settings`) powered by `nsh-ui-sdk` (`use_*_parts`, `use_part`,
 //! `use_revealed_scope_unit`, `StatusParts`, and fail-closed two-phase `confirmToken` IPC).
 
 use std::io;

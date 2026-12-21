@@ -40,13 +40,13 @@ You need **Rust 1.98.1** (`rust-toolchain.toml` at the repo root and `spikes/rus
 
    Release binary: `spike-shell` in the target directory reported by `cargo metadata`. A cargo wrapper may put that outside `spikes/target`.
 
-4. Full UI verification (release build, NSH **0.9.0** on `PATH`, calm machine):
+4. Full UI verification (release build, NSH **0.10.0** on `PATH`):
 
    ```sh
    just verify
    ```
 
-   See [docs/nsh.md](docs/nsh.md) for the NSH pin. Use `just verify -- --subset cache` for a shorter cache-focused pass.
+   See [docs/nsh.md](docs/nsh.md) for the NSH pin and [docs/tooling.md](docs/tooling.md#agent-control-ipc-controlsock--background-mode) for `control.sock` (`nsh-agent/0.3`), `SLOWPAGE_CONTROL_IPC`/`SLOWPAGE_CONTROL_SOCKET`, and background launch (`NSH_AGENT_BACKGROUND=1` / `SLOWPAGE_NSH_BACKGROUND=1`). Use `just verify --subset cache` for a shorter cache-focused pass or `--compact-summary` for a compact `summary.json`.
 
 Other tasks: `just fmt`, `just lint`, `just doc`, `just deny`, `just clean-worktrees`. See [docs/tooling.md](docs/tooling.md).
 
@@ -54,7 +54,7 @@ Other tasks: `just fmt`, `just lint`, `just doc`, `just deny`, `just clean-workt
 
 | Path | Purpose |
 |------|---------|
-| `spikes/` | Rust workspace (`Cargo.toml`, crates `report`, `epub`, `pdf`, `shell`, `measure`) |
+| `apps/macos` & `crates/` | Rust workspace (`Cargo.toml`: `spike-shell` app plus `report`, `epub`, `pdf`, `measure`, `bold-word-starts`, `icon`, `library`, and standalone `superreader-typeset`) |
 | `justfile` | Entry point for build, test, lint, deny, verify |
 | `scripts/verify` | macOS verification driver (`nsh test`, window/chrome/reading checks) |
 | `scripts/cleanup-worktrees.sh` | Remove merged agent worktrees (morris-mac) |
@@ -67,7 +67,7 @@ Other tasks: `just fmt`, `just lint`, `just doc`, `just deny`, `just clean-workt
 
 - [North star](docs/design/north-star.md)
 - [Roadmap](docs/roadmap.md)
-- [NSH 0.5.0 in this shell](docs/nsh.md)
+- [NSH in this shell](docs/nsh.md)
 
 ## License
 

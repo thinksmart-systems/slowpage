@@ -190,7 +190,7 @@ ALTER TABLE replies ADD COLUMN alan_rollout_id TEXT;
 - Blocks and search are structurally read-only (`ErrorCode::NoAccess` on any write mode).
 - A book outside the search scope is excluded from search results and its `blocks/` paths do not resolve. Revoking consent takes effect on the next read.
 
-### 2.5 `ReadSourceLedger` (`spikes/library/src/slowpage_fs/citations.rs`)
+### 2.5 `ReadSourceLedger` (`crates/library/src/slowpage_fs/citations.rs`)
 
 - Records `(source_key, book_id, block_id, anchor, content_hash)` for every block or search hit actually read in a rollout.
 - `StreamingCitationParser` scans `TextDelta` chunks for `[S1]` and `[block_id]` tokens. Only tokens present in the ledger become clickable jump targets; unknown or hallucinated IDs stay plain text.
@@ -234,10 +234,10 @@ Each turn has four isolated channels: `activity` (one human-readable line per to
 
 | Component | Location | Isolation / Gate |
 | --- | --- | --- |
-| Wire-compatible `aP` types & JSONL framing | `spikes/library/src/slowpage_fs/wire.rs` | Headless (`spike-library`), zero `nsh-*`/AppKit, `<= 1,200` lines |
-| `/mnt/slowpage` `FileServer` & SQLite reply bridge | `spikes/library/src/slowpage_fs/server.rs` | Headless (`spike-library`), single-writer SQLite, structural RO |
-| Unix domain socket listener (`slowpage.ap.sock`) | `spikes/library/src/slowpage_fs/socket.rs` | Headless (`spike-library`), `std::os::unix::net`, zero `tokio` |
-| Behavior-driven tests (RO, commit-on-clunk, socket) | `spikes/library/src/slowpage_fs/tests.rs` | `just test`, `just lint`, `just arch`, `just source-size` |
-| Block views, scoped search, `alan_turn_commits` | `spikes/library/src/slowpage_fs/{blocks,server}.rs` | Headless, structural RO, scope-filtered |
-| `ReadSourceLedger` and streaming citation parser | `spikes/library/src/slowpage_fs/citations.rs` | Headless, ledger-only resolution |
+| Wire-compatible `aP` types & JSONL framing | `crates/library/src/slowpage_fs/wire.rs` | Headless (`spike-library`), zero `nsh-*`/AppKit, `<= 1,200` lines |
+| `/mnt/slowpage` `FileServer` & SQLite reply bridge | `crates/library/src/slowpage_fs/server.rs` | Headless (`spike-library`), single-writer SQLite, structural RO |
+| Unix domain socket listener (`slowpage.ap.sock`) | `crates/library/src/slowpage_fs/socket.rs` | Headless (`spike-library`), `std::os::unix::net`, zero `tokio` |
+| Behavior-driven tests (RO, commit-on-clunk, socket) | `crates/library/src/slowpage_fs/tests.rs` | `just test`, `just lint`, `just arch`, `just source-size` |
+| Block views, scoped search, `alan_turn_commits` | `crates/library/src/slowpage_fs/{blocks,server}.rs` | Headless, structural RO, scope-filtered |
+| `ReadSourceLedger` and streaming citation parser | `crates/library/src/slowpage_fs/citations.rs` | Headless, ledger-only resolution |
 | Four-channel stream state | `apps/macos/src/alan/stream_state.rs` | Done only after commit |

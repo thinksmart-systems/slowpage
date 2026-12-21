@@ -283,14 +283,23 @@ fn passage(
     let leading = (font * ratio).floor();
     if let Some((src, w, h)) = typeset_passage_image(copy, measure, font, leading, lines, cjk) {
         return view()
+            .relative()
+            .w(px(w))
+            .h(px(h))
             .max_h(px(leading * lines as f32))
             .overflow_hidden()
+            .child(image(src).w(px(w)).h(px(h)))
             .child(
-                image(src)
+                text(excerpt.to_owned())
+                    .absolute()
+                    .inset(px(0.))
+                    .opacity(0.)
+                    .pointer_events(PointerEvents::None)
                     .accessible(true)
                     .label(excerpt.to_owned())
-                    .w(px(w))
-                    .h(px(h)),
+                    .text_size(px(font))
+                    .line_height(px(leading))
+                    .number_of_lines(lines),
             )
             .into_element();
     }

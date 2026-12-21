@@ -50,25 +50,25 @@ impl State {
                             self.publish();
                         }
                         Mode::Typeset => {
-                            if !self.is_stream() && self.declared.is_none() {
+                            let has_book_pages = self
+                                .typeset
+                                .as_ref()
+                                .and_then(|s| s.book_pages())
+                                .is_some_and(|(_, total)| total > 0);
+                            if !self.is_stream() && self.declared.is_none() && has_book_pages {
                                 self.move_rail("reading-jump", &serde_json::json!(page));
                             } else if self.typeset.is_some() {
                                 self.drop_typeset_gesture();
-                                let mut chapter_changed = false;
-                                if let Some(s) = self.typeset.as_mut() {
-                                    let previous = s.href().to_owned();
-                                    s.jump_leaf(page);
-                                    chapter_changed = s.href() != previous;
+                                let moved = self
+                                    .typeset
+                                    .as_mut()
+                                    .is_some_and(|s| s.jump_local_page(page));
+                                if moved {
+                                    self.clear_selection();
+                                    self.sync_typeset_counts();
+                                    self.save_viewport();
+                                    self.publish();
                                 }
-                                if chapter_changed {
-                                    self.typeset_fragment.clear();
-                                    self.typeset_land = None;
-                                    self.paint_typeset_hits();
-                                }
-                                self.clear_selection();
-                                self.sync_typeset_counts();
-                                self.save_viewport();
-                                self.publish();
                             }
                         }
                         Mode::WebKit => {

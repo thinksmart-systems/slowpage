@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use spike_library::margin::{NewNote, Notes};
 use spike_library::slowpage_fs::BookEntry;
-use spike_library::{Home, Scope};
+use spike_library::{Home, Notice, Scope};
 
 const MAX_NOTE_BODY_BYTES: usize = 65_536;
 
@@ -117,7 +117,6 @@ fn parse_globals(raw: &[String]) -> Result<(GlobalOpts, Vec<String>), CliError> 
     let mut pretty = std::io::stdout().is_terminal();
     let mut cli_support: Option<PathBuf> = None;
     let mut cli_library: Option<PathBuf> = None;
-    let mut rest = Vec::new();
     let mut i = 0;
     while i < raw.len() {
         match raw[i].as_str() {
@@ -151,12 +150,10 @@ fn parse_globals(raw: &[String]) -> Result<(GlobalOpts, Vec<String>), CliError> 
                 cli_library = Some(PathBuf::from(val));
                 i += 2;
             }
-            other => {
-                rest.push(other.to_string());
-                i += 1;
-            }
+            _ => break,
         }
     }
+    let rest = raw[i..].to_vec();
     let env_support =
         env_nonempty("SLOWPAGE_SUPPORT_DIR").or_else(|| env_nonempty("SUPERREADER_SUPPORT_DIR"));
     let support_explicit = cli_support.is_some() || env_support.is_some();
@@ -204,6 +201,39 @@ fn load_books(opts: &GlobalOpts) -> Result<Vec<BookEntry>, CliError> {
         remembered: None,
         home,
     });
+    if let Some(notice) = catalog.notice() {
+        match notice {
+            Notice::Empty | Notice::NoLibrary => {}
+            Notice::PermissionDenied => {
+                return Err(CliError::new(
+                    "STORAGE_ERROR",
+                    "library access denied",
+                    Some("Grant read access to the library or pass --library <dir>."),
+                ));
+            }
+            Notice::CopyFailed => {
+                return Err(CliError::new(
+                    "STORAGE_ERROR",
+                    "failed to snapshot library database into support directory",
+                    Some("Check write permissions on SLOWPAGE_SUPPORT_DIR."),
+                ));
+            }
+            Notice::Unreadable => {
+                return Err(CliError::new(
+                    "STORAGE_ERROR",
+                    "library database could not be read",
+                    Some("Verify the library metadata.db / SQLite catalog is intact."),
+                ));
+            }
+            Notice::NotALibrary => {
+                return Err(CliError::new(
+                    "INVALID_ARGUMENT",
+                    "configured library directory is not a readable library",
+                    Some("Pass a Calibre, Apple Books, or EPUB/PDF directory to --library."),
+                ));
+            }
+        }
+    }
     Ok(BookEntry::from_catalog(&catalog))
 }
 
@@ -420,6 +450,13 @@ fn run_notes_add(opts: &GlobalOpts, book_id: &str, flags: &[&str]) -> Result<Val
     }
     let books = load_books(opts)?;
     let book = find_book(&books, book_id)?;
+    if !book.ready {
+        return Err(CliError::new(
+            "INVALID_ARGUMENT",
+            format!("book is not locally available/ready for notes: {}", book.id),
+            Some("Download or make the book locally available before adding notes."),
+        ));
+    }
     if let Err(e) = std::fs::create_dir_all(&opts.support_dir) {
         return Err(CliError::new("STORAGE_ERROR", e.to_string(), None));
     }

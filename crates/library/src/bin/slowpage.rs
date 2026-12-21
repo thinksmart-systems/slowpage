@@ -182,10 +182,14 @@ fn load_books(opts: &GlobalOpts) -> Result<Vec<BookEntry>, CliError> {
             ));
         }
     }
-    let override_root = opts.library_dir.clone().or_else(|| {
-        let local = opts.support_dir.join("library");
-        local.is_dir().then_some(local)
-    });
+    let override_root = opts
+        .library_dir
+        .clone()
+        .or_else(|| {
+            let local = opts.support_dir.join("library");
+            local.is_dir().then_some(local)
+        })
+        .map(|root| std::fs::canonicalize(&root).unwrap_or(root));
     let home = if opts.support_explicit || override_root.is_some() {
         Home::Closed
     } else {

@@ -50,13 +50,15 @@ impl State {
                             self.publish();
                         }
                         Mode::Typeset => {
-                            let has_book_pages = self
-                                .typeset
-                                .as_ref()
-                                .and_then(|s| s.book_pages())
-                                .is_some_and(|(_, total)| total > 0);
-                            if !self.is_stream() && self.declared.is_none() && has_book_pages {
-                                self.move_rail("reading-jump", &serde_json::json!(page));
+                            if !self.is_stream() && self.declared.is_none() {
+                                let ready = self
+                                    .typeset
+                                    .as_ref()
+                                    .and_then(|s| s.book_pages())
+                                    .is_some_and(|(_, total)| total > 0);
+                                if ready {
+                                    self.move_rail("reading-jump", &serde_json::json!(page));
+                                }
                             } else if self.typeset.is_some() {
                                 self.drop_typeset_gesture();
                                 let moved = self

@@ -11537,6 +11537,12 @@ def main():
 
     def finish(rows):
         return write_summary(out, rows, version, load_start, run_id, run_id, compact=args.compact_summary)
+    def publish_summary(name):
+        dest = ROOT / "docs" / "verify" / name
+        dest.mkdir(parents=True, exist_ok=True)
+        for fname in ("summary.json", "diagnostics.json"):
+            shutil.copy(out / fname, dest / fname)
+        return dest
 
     private_support(out)
     version = nsh_version()
@@ -11570,9 +11576,7 @@ def main():
         tool = compile_window_id(out)
         rows.extend(run_alpha(out, tool))
         code = finish(rows)
-        alpha_dir = ROOT / "docs" / "verify" / "alpha"
-        alpha_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy(out / "summary.json", alpha_dir / "summary.json")
+        publish_summary("alpha")
         return code
     if args.subset == "preflight":
         tool = compile_window_id(out)
@@ -11596,9 +11600,7 @@ def main():
         except Exception as exc:
             rows.append(check("smoke-launch", "smoke", "window", "fail", str(exc)))
         code = finish(rows)
-        shelf_dir = ROOT / "docs" / "verify" / "shelf"
-        shelf_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copy(out / "summary.json", shelf_dir / "summary.json")
+        shelf_dir = publish_summary("shelf")
         for png in out.glob("shelf-*.png"):
             shutil.copy(png, shelf_dir / png.name)
         return code
@@ -11672,9 +11674,7 @@ def main():
         )
     )
     summary_path = finish(rows)
-    alpha_dir = ROOT / "docs" / "verify" / "alpha"
-    alpha_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy(out / "summary.json", alpha_dir / "summary.json")
+    publish_summary("alpha")
     return summary_path
 
 

@@ -21,8 +21,8 @@ impl Geometry {
         let scroll = !fixed && prefs.mode == Mode::Scroll;
         // Pick the column count first so automatic size cannot oscillate at
         // the spread boundary. A manual size keeps the existing fit rule.
-        let split = prefs.size.map_or(1160., |n| {
-            (Self::type_size(n, english) * 45. + 112.).max(820.)
+        let split = prefs.size.map_or(980., |n| {
+            (Self::type_size(n, english) * 43. + 100.).max(820.)
         });
         let spread = !fixed && prefs.mode == Mode::Auto && width >= split;
         let gap = if spread {
@@ -487,6 +487,7 @@ mod tests {
         let mut p = Preferences::default();
         let geometry = |w, p| Geometry::fit(w, 740., p, false, false);
         assert_eq!(geometry(640., p).columns, 1);
+        assert_eq!(geometry(1000., p).columns, 2);
         assert_eq!(geometry(1360., p).columns, 2);
         assert!(geometry(640., p).size < geometry(1360., p).size);
         assert_eq!(Geometry::fit(1360., 740., p, false, true).columns, 1);

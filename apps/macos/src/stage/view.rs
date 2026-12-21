@@ -143,6 +143,17 @@ define_class!(
             state.borrow_mut().draw(self);
         }
 
+        #[unsafe(method(viewDidEndLiveResize))]
+        fn view_did_end_live_resize(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidEndLiveResize] };
+            {
+                let mut state = self.ivars().state.borrow_mut();
+                state.last_live_reflow = None;
+                state.reflow_typeset();
+            }
+            let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+        }
+
         #[unsafe(method(layout))]
         fn layout_view(&self) {
             let _: () = unsafe { msg_send![super(self), layout] };

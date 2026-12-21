@@ -160,6 +160,7 @@ struct State {
     typeset_swipe: crate::visit::Swipe,
     typeset_card: (f64, f64),
     typeset_fragment: String,
+    last_live_reflow: Option<Instant>,
     /// The sentence a jump shows when its glide lands. Empty while a finger
     /// or a key owns the glide.
     typeset_land: Option<u32>,
@@ -321,6 +322,7 @@ impl Stage {
             typeset_swipe: crate::visit::Swipe::default(),
             typeset_card: (0.0, 0.0),
             typeset_fragment: String::new(),
+            last_live_reflow: None,
             typeset_land: None,
             web_pages: 1,
             trim_id: crate::settings::load(&crate::settings::path()),

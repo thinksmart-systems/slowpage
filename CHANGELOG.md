@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1-beta.4] - 2026-12-21
+
+### Fixed
+
+- **Opaque floating popovers, menus, and overlay drawers** (#230): Make all reader popovers (`Aa` appearance menu, find bar/results, bookmarks, floating notes), the source dropdown menu, and the narrow-window overlay drawer opaque with a crisp hairline border so underlying book text never bleeds through.
+- **Dock minimize/restore on reopen** (#231): Register `on_reopen` in `ShellRoot` to deminiaturize minimized windows and bring Slowpage back to the foreground when clicking the Dock icon.
+
 ## [0.1.1-beta.3] - 2026-12-20
 
 ### Fixed

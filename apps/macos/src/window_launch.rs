@@ -18,6 +18,38 @@ pub(crate) fn should_activate_on_present(
     nsh_ui_sdk::should_activate_window(is_initial, visible, background)
 }
 
+/// Returns whether a Dock/Finder reopen should activate Slowpage to the foreground.
+pub(crate) fn should_activate_on_reopen(background: bool) -> bool {
+    !background
+}
+
+/// Restores any miniaturized or hidden Slowpage window when macOS fires a Dock/Finder reopen.
+pub(crate) fn restore_on_reopen() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let windows = app.windows();
+    let mut restored = false;
+    for window in windows.iter() {
+        if window.isMiniaturized() {
+            window.deminiaturize(None);
+            window.makeKeyAndOrderFront(None);
+            restored = true;
+        }
+    }
+    if !restored {
+        if let Some(window) = windows.iter().find(|w| w.canBecomeMainWindow()) {
+            window.makeKeyAndOrderFront(None);
+        }
+    }
+    if should_activate_on_reopen(background_launch()) {
+        unsafe {
+            let _: () = msg_send![&*app, activateIgnoringOtherApps: true];
+        }
+    }
+}
+
 /// Orders `window` on screen without stealing focus when [`background_launch`] is active.
 pub(crate) fn present_window(window: &NSWindow, expose: impl FnOnce(&NSWindow)) {
     let background = background_launch();
@@ -100,6 +132,12 @@ mod tests {
             let _g = BackgroundEnvGuard::set(Some("0"), Some("false"));
             assert!(!background_launch());
         }
+    }
+
+    #[test]
+    fn reopen_activates_foreground_unless_background_launch() {
+        assert!(should_activate_on_reopen(false));
+        assert!(!should_activate_on_reopen(true));
     }
 
     #[test]

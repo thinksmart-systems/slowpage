@@ -73,6 +73,37 @@ fn active_book_path(
         .unwrap_or_default()
 }
 
+fn canonical_target_path(path: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            return canon_parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn resolve_section_offset(book_path: &str, section: &spike_epub::Section) -> Result<u32, String> {
+    if let Some(offset) = section.offset {
+        return Ok(offset);
+    }
+    if section.fragment.is_empty() {
+        return Ok(0);
+    }
+    let doc = superreader_typeset::load_chapter(book_path, &section.href)
+        .map_err(|e| format!("failed to load chapter {}: {e}", section.href))?;
+    let text = superreader_typeset::chapter_text(&doc.xhtml);
+    let at = text.anchor(&section.fragment).ok_or_else(|| {
+        format!(
+            "TOC fragment '#{}' not found in {}",
+            section.fragment, section.href
+        )
+    })?;
+    Ok(text.to_web(at))
+}
+
 fn validate_export_path(raw: &str, book_path: &str) -> Result<std::path::PathBuf, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -88,8 +119,11 @@ fn validate_export_path(raw: &str, book_path: &str) -> Result<std::path::PathBuf
     {
         return Err("export target path must not contain '..'".to_string());
     }
-    if !book_path.is_empty() && dest == std::path::Path::new(book_path) {
-        return Err("export target path must not overwrite the source book".to_string());
+    if !book_path.is_empty() {
+        let src = std::path::Path::new(book_path);
+        if dest == src || canonical_target_path(&dest) == canonical_target_path(src) {
+            return Err("export target path must not overwrite the source book".to_string());
+        }
     }
     Ok(dest)
 }
@@ -443,7 +477,10 @@ pub fn register_agent_controls(
                     let Some(section) = target.filter(|s| !s.href.is_empty()) else {
                         return ActionOutcome::Error(format!("TOC entry not found: {arg}"));
                     };
-                    let offset = section.offset.unwrap_or(0);
+                    let offset = match resolve_section_offset(&cur.path, &section) {
+                        Ok(o) => o,
+                        Err(e) => return ActionOutcome::Error(e),
+                    };
                     toc_stage_jump.stage_command(
                         "jump",
                         json!({

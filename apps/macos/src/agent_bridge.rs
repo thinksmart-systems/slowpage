@@ -1051,6 +1051,19 @@ mod tests {
                 None,
             );
             assert!(!bad_dot[0].ok);
+            // Symlink alias to the source book directory must also be rejected.
+            let alias_dir = export_dir.join("books-alias");
+            std::os::unix::fs::symlink(&export_dir, &alias_dir).expect("symlink alias");
+            let active_name = Path::new(&handles.visit.get_untracked().path)
+                .file_name()
+                .expect("book file name")
+                .to_os_string();
+            let bad_alias = agent.act(
+                &[AgentStep::new("Margin Notes", "export")
+                    .with_arg(alias_dir.join(active_name).to_string_lossy().to_string())],
+                None,
+            );
+            assert!(!bad_alias[0].ok);
             let export_path = export_dir.join("notes-export.md");
             let ok_exp = agent.act(
                 &[AgentStep::new("Margin Notes", "export")

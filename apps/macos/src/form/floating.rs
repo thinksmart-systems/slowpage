@@ -192,19 +192,21 @@ fn rotated(name: &str, degrees: f32) -> AnyElement {
         .child(glyph_box(name, false, 16., None))
         .into_element()
 }
+pub(super) fn popover_surface_bg() -> Hsla {
+    rgb(t::CARD).to_hsla()
+}
+
 fn glass(id: &'static str, r: f32) -> nsh_core::element::View {
-    let base = view()
+    view()
         .absolute()
         .test_id(id)
         .window_drag(false)
         .rounded(px(r))
         .flex()
-        .shadow(t::card_shadows());
-    if crate::material::face(crate::material::Slot::Contents) == crate::material::Face::Solid {
-        base.bg(rgb(t::CARD).to_hsla())
-    } else {
-        base.bg(hsla(0., 0., 1., 0.75))
-    }
+        .bg(popover_surface_bg())
+        .border_1()
+        .border_color(wash(0.08))
+        .shadow(t::card_shadows())
 }
 // Fall below or above the selection if a full-width popover covers the line.
 fn note_origin(width: f32, height: f32, right: f32, y: f32, h: f32) -> (f32, f32) {
@@ -679,5 +681,10 @@ mod tests {
             assert!(x >= EDGE && x + NOTE_W <= 578. - EDGE && top >= TOP && top + NOTE_H <= 480.);
             assert!(y < top || y > top + NOTE_H);
         }
+    }
+
+    #[test]
+    fn floating_popover_surface_is_opaque_over_book_text() {
+        assert!((popover_surface_bg().a - 1.0).abs() < f32::EPSILON);
     }
 }

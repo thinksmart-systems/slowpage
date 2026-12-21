@@ -219,11 +219,9 @@ pub(super) fn attach_drawer(
         })
         .overflow_hidden();
     drawer = if covers {
-        let drawer = drawer.test_id("slowpage.anchor.drawer");
-        match crate::material::face(crate::material::Slot::Drawer) {
-            crate::material::Face::Solid => drawer.bg(rgb(FIELD_HEX).to_hsla()),
-            crate::material::Face::Glass | crate::material::Face::Vibrancy(_) => drawer,
-        }
+        drawer
+            .test_id("slowpage.anchor.drawer")
+            .bg(rgb(FIELD_HEX).to_hsla())
     } else {
         drawer.bg(rgb(crate::tokens::CARD).to_hsla())
     };

@@ -9,7 +9,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-superreader-typeset = { path = "../crates/superreader-typeset" }
+slowpage-typeset = { path = "../crates/slowpage-typeset" }
 
 # Standalone workspace so root `cargo test --workspace` stays unaffected.
 [workspace]

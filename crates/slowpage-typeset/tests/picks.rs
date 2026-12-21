@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
-use superreader_typeset::{
+use slowpage_typeset::{
     load_chapter, ChapterInput, Typesetter, PAPERBACK_HEIGHT, PAPERBACK_WIDTH, PAPER_RGB,
     TEX_HYPHEN_LEFT_MIN, TEX_HYPHEN_PENALTY, TEX_HYPHEN_RIGHT_MIN,
 };
@@ -41,7 +41,7 @@ fn fonts() -> Option<Typesetter> {
     )
 }
 
-fn lay(setter: &Typesetter, xhtml: &str, css: &str) -> superreader_typeset::ChapterLayout {
+fn lay(setter: &Typesetter, xhtml: &str, css: &str) -> slowpage_typeset::ChapterLayout {
     setter
         .compose(ChapterInput {
             xhtml,
@@ -49,13 +49,13 @@ fn lay(setter: &Typesetter, xhtml: &str, css: &str) -> superreader_typeset::Chap
             base_href: "",
             measure: None,
             font_size: None,
-            tune: superreader_typeset::BreakTune::default(),
+            tune: slowpage_typeset::BreakTune::default(),
             bold_word_starts: false,
         })
         .unwrap()
 }
 
-fn glyphs(layout: &superreader_typeset::ChapterLayout) -> Vec<superreader_typeset::PlacedGlyph> {
+fn glyphs(layout: &slowpage_typeset::ChapterLayout) -> Vec<slowpage_typeset::PlacedGlyph> {
     (0..layout.report().page_count)
         .flat_map(|page| layout.glyph_runs(page))
         .flat_map(|run| run.glyphs)
@@ -252,7 +252,7 @@ fn pride_justified_lines_reach_the_measure() {
             .into_iter()
             .flat_map(|run| run.glyphs)
             .collect();
-        let mut lines: Vec<Vec<superreader_typeset::PlacedGlyph>> = Vec::new();
+        let mut lines: Vec<Vec<slowpage_typeset::PlacedGlyph>> = Vec::new();
         for glyph in page_glyphs {
             if let Some(line) = lines
                 .iter_mut()
@@ -294,7 +294,7 @@ fn a_word_wider_than_the_measure_hyphenates_instead_of_overflowing() {
     assert!(sentence_layout.report().hyphenated_lines >= 1);
 }
 
-fn paragraph_texts(layout: &superreader_typeset::ChapterLayout) -> Vec<String> {
+fn paragraph_texts(layout: &slowpage_typeset::ChapterLayout) -> Vec<String> {
     let mut lines: Vec<(f32, String, bool)> = Vec::new();
     for glyph in glyphs(layout) {
         if lines
@@ -519,7 +519,7 @@ fn caret_hit_test_returns_the_glyph_under_the_point() {
     let caret = layout
         .hit_test(
             0,
-            superreader_typeset::Point {
+            slowpage_typeset::Point {
                 x: glyph.x + 0.5,
                 y: glyph.baseline_y,
             },
@@ -529,13 +529,13 @@ fn caret_hit_test_returns_the_glyph_under_the_point() {
     assert_eq!(caret.offset, glyph.offset);
     let rects = layout.selection_rects(
         0,
-        superreader_typeset::CaretRange {
-            start: superreader_typeset::Caret {
+        slowpage_typeset::CaretRange {
+            start: slowpage_typeset::Caret {
                 node: glyph.node,
                 offset: 0,
                 at_line_end: false,
             },
-            end: superreader_typeset::Caret {
+            end: slowpage_typeset::Caret {
                 node: glyph.node,
                 offset: 5,
                 at_line_end: false,
@@ -583,7 +583,7 @@ fn a_trailing_edge_caret_stays_on_the_line_that_was_hit() {
         .flat_map(|run| run.glyphs)
         .filter(|glyph| !glyph.hyphen)
         .collect();
-    let mut lines: Vec<Vec<superreader_typeset::PlacedGlyph>> = Vec::new();
+    let mut lines: Vec<Vec<slowpage_typeset::PlacedGlyph>> = Vec::new();
     for glyph in glyphs {
         let new_line = lines
             .last()
@@ -599,7 +599,7 @@ fn a_trailing_edge_caret_stays_on_the_line_that_was_hit() {
     let caret = layout
         .hit_test(
             0,
-            superreader_typeset::Point {
+            slowpage_typeset::Point {
                 x: last.x + last.advance + 4.0,
                 y: last.baseline_y,
             },
@@ -633,7 +633,7 @@ fn a_wrapped_line_start_keeps_the_caret_on_that_line() {
         &format!("<html><body><p>{body}</p></body></html>"),
         "",
     );
-    let mut lines: Vec<Vec<superreader_typeset::PlacedGlyph>> = Vec::new();
+    let mut lines: Vec<Vec<slowpage_typeset::PlacedGlyph>> = Vec::new();
     for glyph in layout
         .glyph_runs(0)
         .into_iter()
@@ -660,7 +660,7 @@ fn a_wrapped_line_start_keeps_the_caret_on_that_line() {
     let caret = layout
         .hit_test(
             0,
-            superreader_typeset::Point {
+            slowpage_typeset::Point {
                 x: start.x + start.advance * 0.25,
                 y: start.baseline_y,
             },
@@ -678,7 +678,7 @@ fn a_wrapped_line_start_keeps_the_caret_on_that_line() {
     let trailing = layout
         .hit_test(
             0,
-            superreader_typeset::Point {
+            slowpage_typeset::Point {
                 x: previous.x + previous.advance + 4.0,
                 y: previous.baseline_y,
             },
@@ -697,12 +697,12 @@ fn lay_at(
     setter: &Typesetter,
     xhtml: &str,
     measure: Option<f32>,
-) -> superreader_typeset::ChapterLayout {
+) -> slowpage_typeset::ChapterLayout {
     lay_tuned(
         setter,
         xhtml,
         measure,
-        superreader_typeset::BreakTune::default(),
+        slowpage_typeset::BreakTune::default(),
     )
 }
 
@@ -710,8 +710,8 @@ fn lay_tuned(
     setter: &Typesetter,
     xhtml: &str,
     measure: Option<f32>,
-    tune: superreader_typeset::BreakTune,
-) -> superreader_typeset::ChapterLayout {
+    tune: slowpage_typeset::BreakTune,
+) -> slowpage_typeset::ChapterLayout {
     setter
         .compose(ChapterInput {
             xhtml,
@@ -725,10 +725,8 @@ fn lay_tuned(
         .unwrap()
 }
 
-fn justified_line(
-    layout: &superreader_typeset::ChapterLayout,
-) -> Vec<superreader_typeset::PlacedGlyph> {
-    let mut lines: Vec<Vec<superreader_typeset::PlacedGlyph>> = Vec::new();
+fn justified_line(layout: &slowpage_typeset::ChapterLayout) -> Vec<slowpage_typeset::PlacedGlyph> {
+    let mut lines: Vec<Vec<slowpage_typeset::PlacedGlyph>> = Vec::new();
     for glyph in glyphs(layout) {
         let slot = lines
             .iter()
@@ -753,11 +751,11 @@ fn font_expansion_scales_advances_and_the_caret_follows() {
         &setter,
         xhtml,
         Some(180.0),
-        superreader_typeset::BreakTune::default(),
+        slowpage_typeset::BreakTune::default(),
     );
-    let tune = superreader_typeset::BreakTune {
+    let tune = slowpage_typeset::BreakTune {
         font_expand: 0.02,
-        ..superreader_typeset::BreakTune::default()
+        ..slowpage_typeset::BreakTune::default()
     };
     let expanded = lay_tuned(&setter, xhtml, Some(180.0), tune);
     let base_line = justified_line(&base);
@@ -778,7 +776,7 @@ fn font_expansion_scales_advances_and_the_caret_follows() {
     let hit = expanded
         .hit_test(
             0,
-            superreader_typeset::Point {
+            slowpage_typeset::Point {
                 x: glyph.x + glyph.advance * 0.3,
                 y: glyph.baseline_y,
             },
@@ -792,7 +790,7 @@ fn font_expansion_scales_advances_and_the_caret_follows() {
     let after = expanded
         .hit_test(
             0,
-            superreader_typeset::Point {
+            slowpage_typeset::Point {
                 x: glyph.x + glyph.advance + 0.15,
                 y: glyph.baseline_y,
             },
@@ -802,13 +800,13 @@ fn font_expansion_scales_advances_and_the_caret_follows() {
     let end = line.iter().rev().find(|glyph| !glyph.hyphen).unwrap();
     let rects = expanded.selection_rects(
         0,
-        superreader_typeset::CaretRange {
-            start: superreader_typeset::Caret {
+        slowpage_typeset::CaretRange {
+            start: slowpage_typeset::Caret {
                 node: glyph.node,
                 offset: glyph.offset,
                 at_line_end: false,
             },
-            end: superreader_typeset::Caret {
+            end: slowpage_typeset::Caret {
                 node: end.node,
                 offset: end.offset + end.span,
                 at_line_end: false,
@@ -828,11 +826,11 @@ fn letter_spacing_changes_advances_without_scaling_the_outline() {
         &setter,
         xhtml,
         Some(180.0),
-        superreader_typeset::BreakTune::default(),
+        slowpage_typeset::BreakTune::default(),
     );
-    let tune = superreader_typeset::BreakTune {
+    let tune = slowpage_typeset::BreakTune {
         letter_space: 0.01,
-        ..superreader_typeset::BreakTune::default()
+        ..slowpage_typeset::BreakTune::default()
     };
     let tracked = lay_tuned(&setter, xhtml, Some(180.0), tune);
     let line = justified_line(&tracked);
@@ -851,7 +849,7 @@ fn letter_spacing_changes_advances_without_scaling_the_outline() {
     let hit = tracked
         .hit_test(
             0,
-            superreader_typeset::Point {
+            slowpage_typeset::Point {
                 x: glyph.x + glyph.advance * 0.3,
                 y: glyph.baseline_y,
             },
@@ -865,9 +863,9 @@ fn tolerance_tune_keeps_hyphen_runs_to_two() {
     let Some(setter) = fonts() else { return };
     let chapter =
         load_chapter("/tmp/superreader-fixtures/pride-se.epub", "chapter-1.xhtml").unwrap();
-    let tune = superreader_typeset::BreakTune {
+    let tune = slowpage_typeset::BreakTune {
         tolerance: true,
-        ..superreader_typeset::BreakTune::default()
+        ..slowpage_typeset::BreakTune::default()
     };
     let layout = setter
         .compose(ChapterInput {
@@ -919,7 +917,7 @@ fn opening_brackets_paint_in_their_own_cell_before_the_next_han_character() {
 
 #[test]
 fn highlight_and_caret_center_on_the_printed_line_at_both_scales() {
-    use superreader_typeset::{Caret, CaretRange};
+    use slowpage_typeset::{Caret, CaretRange};
     let Some(setter) = fonts() else { return };
     let layout = lay(
         &setter,

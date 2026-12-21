@@ -4,6 +4,26 @@
 use super::*;
 use crate::layout::Preferences;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::OnceLock;
+
+pub(crate) fn shared_typesetter() -> Option<Arc<Typesetter>> {
+    static SHARED: OnceLock<Option<Arc<Typesetter>>> = OnceLock::new();
+    SHARED
+        .get_or_init(|| {
+            let faces = super::face_paths()?;
+            Typesetter::open_at(
+                &faces.latin,
+                faces.latin_index,
+                &faces.italic,
+                faces.italic_index,
+                &faces.cjk,
+                faces.cjk_index,
+            )
+            .ok()
+            .map(Arc::new)
+        })
+        .clone()
+}
 
 #[derive(Clone, Copy, PartialEq)]
 struct Grid {
@@ -79,7 +99,7 @@ impl Session {
                         let Ok(ch) = open_chapter(&path, &href, &href) else {
                             return;
                         };
-                        let english = !superreader_typeset::parse::cjk_book(&ch.xhtml);
+                        let english = !slowpage_typeset::parse::cjk_book(&ch.xhtml);
                         let Ok(layout) = compose_chapter(
                             &sections,
                             &setter,

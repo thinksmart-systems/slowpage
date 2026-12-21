@@ -74,7 +74,7 @@ pub(super) fn paint(
     CGContext::translate_ctm(c, frame.x + frame.w / 2., frame.y);
     // Match the fitted raster even while live resize defers composition.
     CGContext::scale_ctm(c, scale, -scale);
-    let (r, g, b) = superreader_typeset::INK_RGB;
+    let (r, g, b) = slowpage_typeset::INK_RGB;
     CGContext::set_rgb_fill_color(
         c,
         f64::from(r) / 255.,

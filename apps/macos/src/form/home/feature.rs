@@ -1,5 +1,6 @@
 //! The reading place stays primary, including on navigation and image-only pages.
 use super::*;
+use nsh_core::element::ImageSrc;
 
 #[derive(Clone, Copy)]
 pub(super) struct Layout {
@@ -199,6 +200,60 @@ fn publication(book: &CoverCard) -> String {
         .join("   ·   ")
 }
 
+fn typeset_passage_image(
+    copy: &str,
+    measure: f32,
+    font: f32,
+    leading: f32,
+    lines: u32,
+    cjk: bool,
+) -> Option<(ImageSrc, f32, f32)> {
+    use std::sync::{Mutex, OnceLock};
+    #[derive(PartialEq, Eq)]
+    struct Key {
+        copy: String,
+        measure_q: i32,
+        font_q: i32,
+        leading_q: i32,
+        lines: u32,
+        cjk: bool,
+    }
+    static CACHE: OnceLock<Mutex<Option<(Key, ImageSrc, f32, f32)>>> = OnceLock::new();
+    let key = Key {
+        copy: copy.to_owned(),
+        measure_q: measure.round() as i32,
+        font_q: (font * 4.0).round() as i32,
+        leading_q: (leading * 4.0).round() as i32,
+        lines,
+        cjk,
+    };
+    let cell = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cell.lock() {
+        if let Some((cached, src, w, h)) = guard.as_ref() {
+            if *cached == key {
+                return Some((src.clone(), *w, *h));
+            }
+        }
+    }
+    let setter = crate::typeset_page::shared_typesetter()?;
+    let raster = setter.raster_excerpt(slowpage_typeset::ExcerptInput {
+        text: copy,
+        measure,
+        font_size: font,
+        leading,
+        max_lines: lines,
+        cjk,
+        scale: 2.0,
+    })?;
+    let src = ImageSrc::rgba(raster.width, raster.height, raster.rgba);
+    let w = raster.width_pt;
+    let h = raster.height_pt;
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some((key, src.clone(), w, h));
+    }
+    Some((src, w, h))
+}
+
 fn passage(
     book: &CoverCard,
     excerpt: &str,
@@ -226,6 +281,19 @@ fn passage(
         })
         .max(18.);
     let leading = (font * ratio).floor();
+    if let Some((src, w, h)) = typeset_passage_image(copy, measure, font, leading, lines, cjk) {
+        return view()
+            .max_h(px(leading * lines as f32))
+            .overflow_hidden()
+            .child(
+                image(src)
+                    .accessible(true)
+                    .label(excerpt.to_owned())
+                    .w(px(w))
+                    .h(px(h)),
+            )
+            .into_element();
+    }
     let cells = (measure / font).floor() as usize;
     let phrases = phrase_lines(copy, cells, lines as usize)
         .or_else(|| balanced_clauses(copy, cells, lines as usize));

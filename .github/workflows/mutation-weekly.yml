@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       mutate_file:
-        description: "Optional single file path to mutate (e.g. crates/superreader-typeset/src/kp.rs or crates/bold-word-starts/src/lib.rs)"
+        description: "Optional single file path to mutate (e.g. crates/slowpage-typeset/src/kp.rs or crates/bold-word-starts/src/lib.rs)"
         required: false
         type: string
         default: ""
@@ -34,13 +34,13 @@ jobs:
         with:
           workspaces: |
             .
-            crates/superreader-typeset
+            crates/slowpage-typeset
 
       - name: Install cargo-mutants
         uses: taiki-e/install-action@cargo-mutants
 
       - name: Fetch typesetter test fixtures
-        if: inputs.mutate_file == '' || startsWith(inputs.mutate_file, 'crates/superreader-typeset/')
+        if: inputs.mutate_file == '' || startsWith(inputs.mutate_file, 'crates/slowpage-typeset/')
         run: |
           bash scripts/fixtures-fonts.sh
           bash scripts/fixtures-epubs.sh
@@ -103,9 +103,9 @@ jobs:
 
           if [ -n "$MUTATE_FILE" ]; then
             case "$MUTATE_FILE" in
-              crates/superreader-typeset/*)
-                rel="${MUTATE_FILE#crates/superreader-typeset/}"
-                run_mutants "crates/superreader-typeset" "" "$rel" "$out_root/custom"
+              crates/slowpage-typeset/*)
+                rel="${MUTATE_FILE#crates/slowpage-typeset/}"
+                run_mutants "crates/slowpage-typeset" "" "$rel" "$out_root/custom"
                 ;;
               crates/bold-word-starts/*)
                 run_mutants "." "spike-bold-word-starts" "$MUTATE_FILE" "$out_root/custom"
@@ -115,7 +115,7 @@ jobs:
                 ;;
             esac
           else
-            run_mutants "crates/superreader-typeset" "" "src/kp.rs" "$out_root/superreader-typeset"
+            run_mutants "crates/slowpage-typeset" "" "src/kp.rs" "$out_root/slowpage-typeset"
             run_mutants "." "spike-bold-word-starts" "crates/bold-word-starts/src/lib.rs" "$out_root/bold-word-starts"
           fi
 

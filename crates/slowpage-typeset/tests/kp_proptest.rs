@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 
 use proptest::prelude::*;
-use superreader_typeset::kp::{break_lines, BreakOpts, Item, Kind};
+use slowpage_typeset::kp::{break_lines, BreakOpts, Item, Kind};
 
 fn arb_item() -> impl Strategy<Value = Item> {
     prop_oneof![

@@ -1,9 +1,9 @@
 //! Size drags can outpace composition. Only one chapter job runs per session.
 //! Always reconcile its result against the latest requested viewport.
 use super::*;
+use slowpage_typeset::PlacedGlyph;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Instant;
-use superreader_typeset::PlacedGlyph;
 
 #[derive(Default)]
 pub(super) struct Resize {
@@ -323,7 +323,7 @@ mod tests {
         Ink {
             alpha: 1.,
             g: PlacedGlyph {
-                font: superreader_typeset::FontId(2),
+                font: slowpage_typeset::FontId(2),
                 glyph_id: 1,
                 x,
                 baseline_y: y,

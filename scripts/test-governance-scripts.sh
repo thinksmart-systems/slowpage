@@ -96,11 +96,11 @@ mkdir -p "$arch_repo/scripts"
 init_git_repo "$arch_repo"
 cat > "$arch_repo/scripts/rust-dependency-baseline.txt" << 'EOF'
 # Baseline
+slowpage-typeset|spike-bold-word-starts
 spike-bold-word-starts|
 spike-epub|spike-report
 spike-report|
-spike-shell|spike-bold-word-starts spike-epub spike-report superreader-typeset
-superreader-typeset|spike-bold-word-starts
+spike-shell|slowpage-typeset spike-bold-word-starts spike-epub spike-report
 EOF
 git -C "$arch_repo" add .
 git -C "$arch_repo" commit -q -m "base"
@@ -111,11 +111,11 @@ SLOWPAGE_QUALITY_ROOT="$arch_repo" SLOWPAGE_QUALITY_SKIP_CARGO=1 \
 # Reject expanding internal dependency allowance relative to base ref.
 cat > "$arch_repo/scripts/rust-dependency-baseline.txt" << 'EOF'
 # Baseline
+slowpage-typeset|spike-bold-word-starts
 spike-bold-word-starts|spike-report
 spike-epub|spike-report
 spike-report|
-spike-shell|spike-bold-word-starts spike-epub spike-report superreader-typeset
-superreader-typeset|spike-bold-word-starts
+spike-shell|slowpage-typeset spike-bold-word-starts spike-epub spike-report
 EOF
 if SLOWPAGE_QUALITY_ROOT="$arch_repo" SLOWPAGE_QUALITY_SKIP_CARGO=1 \
     "$root/scripts/check-rust-architecture.sh" >/dev/null 2>"$work/arch-expand.err"; then
@@ -126,11 +126,11 @@ grep -F -q "Rust dependency allowance expanded: spike-bold-word-starts -> spike-
 # Reject depending on spike-shell composition root.
 cat > "$arch_repo/scripts/rust-dependency-baseline.txt" << 'EOF'
 # Baseline
+slowpage-typeset|spike-bold-word-starts
 spike-bold-word-starts|spike-shell
 spike-epub|spike-report
 spike-report|
-spike-shell|spike-bold-word-starts spike-epub spike-report superreader-typeset
-superreader-typeset|spike-bold-word-starts
+spike-shell|slowpage-typeset spike-bold-word-starts spike-epub spike-report
 EOF
 if SLOWPAGE_QUALITY_ROOT="$arch_repo" SLOWPAGE_QUALITY_SKIP_CARGO=1 \
     "$root/scripts/check-rust-architecture.sh" >/dev/null 2>"$work/arch-root.err"; then

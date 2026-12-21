@@ -13,7 +13,7 @@
 //! scalars.
 
 mod book;
-pub(crate) use book::PollBook;
+pub(crate) use book::{shared_typesetter, PollBook};
 mod resize;
 mod scrub;
 pub(crate) use resize::Ink;
@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::Arc;
 use viewport::Geometry;
 
-use superreader_typeset::{
+use slowpage_typeset::{
     load_chapter, BreakTune, Caret, CaretRange, ChapterInput, ChapterLayout, PageRaster, Point,
     SelectionRect, Typesetter, INK_RGB,
 };
@@ -86,8 +86,8 @@ fn layout_point(frame: PageFrame, x: f64, y: f64) -> Option<Point> {
         frame,
         x,
         y,
-        superreader_typeset::PAPERBACK_WIDTH,
-        superreader_typeset::PAPERBACK_HEIGHT,
+        slowpage_typeset::PAPERBACK_WIDTH,
+        slowpage_typeset::PAPERBACK_HEIGHT,
     )
 }
 
@@ -126,10 +126,10 @@ impl FacePaths {
             0 => Some((&self.latin, self.latin_index)),
             1 => Some((&self.italic, self.italic_index)),
             2 => Some((&self.cjk, self.cjk_index)),
-            i if i == u16::from(superreader_typeset::BOLD_FACE) => {
+            i if i == u16::from(slowpage_typeset::BOLD_FACE) => {
                 self.bold.as_ref().map(|(p, i)| (p.as_str(), *i))
             }
-            i if i == u16::from(superreader_typeset::BOLD_ITALIC_FACE) => {
+            i if i == u16::from(slowpage_typeset::BOLD_ITALIC_FACE) => {
                 self.bold_italic.as_ref().map(|(p, i)| (p.as_str(), *i))
             }
             _ => None,
@@ -137,15 +137,15 @@ impl FacePaths {
     }
 }
 
-struct FacePaths {
-    latin: String,
-    italic: String,
-    cjk: String,
-    latin_index: u32,
-    italic_index: u32,
-    cjk_index: u32,
-    bold: Option<(String, u32)>,
-    bold_italic: Option<(String, u32)>,
+pub(super) struct FacePaths {
+    pub(super) latin: String,
+    pub(super) italic: String,
+    pub(super) cjk: String,
+    pub(super) latin_index: u32,
+    pub(super) italic_index: u32,
+    pub(super) cjk_index: u32,
+    pub(super) bold: Option<(String, u32)>,
+    pub(super) bold_italic: Option<(String, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,7 +252,7 @@ impl Session {
             resize: Default::default(),
             scrub: Default::default(),
             book: None,
-            english: !superreader_typeset::parse::cjk_book(&loaded.xhtml),
+            english: !slowpage_typeset::parse::cjk_book(&loaded.xhtml),
             stream: Default::default(),
             caret_leaf: 0,
             layout,
@@ -366,7 +366,7 @@ impl Session {
             return self.layout.anchor_sentence(id);
         }
         let loaded = open_chapter(&self.epub_path, href, href).ok()?;
-        superreader_typeset::chapter_text(&loaded.xhtml).anchor(id)
+        slowpage_typeset::chapter_text(&loaded.xhtml).anchor(id)
     }
 
     pub fn generation(&self) -> u64 {
@@ -766,7 +766,7 @@ fn open_chapter(
     epub_path: &str,
     href: &str,
     fallback: &str,
-) -> Result<superreader_typeset::LoadedChapter, String> {
+) -> Result<slowpage_typeset::LoadedChapter, String> {
     let requested = href_suffix(href);
     if !requested.is_empty() {
         if let Ok(chapter) = load_chapter(epub_path, requested) {
@@ -783,7 +783,7 @@ fn href_suffix(href: &str) -> &str {
         .trim_start_matches('/')
 }
 
-fn face_paths() -> Option<FacePaths> {
+pub(super) fn face_paths() -> Option<FacePaths> {
     if let Some(paths) = env_faces() {
         if files_ok(&paths) {
             return Some(paths);
@@ -937,7 +937,7 @@ fn system_face(names: &[&str], accept: &[&str], reject: &[&str]) -> Option<(Stri
 
 #[cfg(target_os = "macos")]
 fn pick_index(path: &str, accept: &[&str], reject: &[&str]) -> Option<u32> {
-    let faces = superreader_typeset::list_faces(path).ok()?;
+    let faces = slowpage_typeset::list_faces(path).ok()?;
     let mut chosen: Option<(u32, bool)> = None;
     for (index, name) in faces {
         let low = name.to_lowercase();
@@ -967,7 +967,7 @@ fn reader_can_open_system_faces_without_fixture_fonts() {
         return;
     }
     let faces = reader_faces().expect("installed system fonts should enable book pagination");
-    let labels = superreader_typeset::list_faces(&faces.cjk).expect("CJK collection");
+    let labels = slowpage_typeset::list_faces(&faces.cjk).expect("CJK collection");
     let name = &labels[faces.cjk_index as usize].1;
     assert!(
         name.contains("Songti") && name.contains("Regular"),
@@ -1031,8 +1031,8 @@ fn paint_rect(image: &mut PageRaster, rect: SelectionRect, paint: impl Fn(&mut [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use superreader_typeset::INK_RGB;
-    use superreader_typeset::{PAPERBACK_HEIGHT, PAPERBACK_WIDTH};
+    use slowpage_typeset::INK_RGB;
+    use slowpage_typeset::{PAPERBACK_HEIGHT, PAPERBACK_WIDTH};
 
     #[test]
     #[ignore = "requires the Chinese EPUB and fixture fonts"]

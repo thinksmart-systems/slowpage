@@ -54,7 +54,7 @@ Other tasks: `just fmt`, `just lint`, `just doc`, `just deny`, `just clean-workt
 
 | Path | Purpose |
 |------|---------|
-| `apps/macos` & `crates/` | Rust workspace (`Cargo.toml`: `spike-shell` app plus `report`, `epub`, `pdf`, `measure`, `bold-word-starts`, `icon`, `library`, and standalone `superreader-typeset`) |
+| `apps/macos` & `crates/` | Rust workspace (`Cargo.toml`: `spike-shell` app plus `report`, `epub`, `pdf`, `measure`, `bold-word-starts`, `icon`, `library`, and standalone `slowpage-typeset`) |
 | `justfile` | Entry point for build, test, lint, deny, verify |
 | `scripts/verify` | macOS verification driver (`nsh test`, window/chrome/reading checks) |
 | `scripts/cleanup-worktrees.sh` | Remove merged agent worktrees (morris-mac) |

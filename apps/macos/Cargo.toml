@@ -24,7 +24,7 @@ png = "0.18"
 spike-epub = { path = "../../crates/epub" }
 spike-bold-word-starts = { path = "../../crates/bold-word-starts" }
 spike-library = { path = "../../crates/library" }
-superreader-typeset = { path = "../../crates/superreader-typeset" }
+slowpage-typeset = { path = "../../crates/slowpage-typeset" }
 nsh-core = "=0.10.0"
 nsh-base = "=0.10.0"
 nsh-platform-macos = { version = "=0.10.0", default-features = false }

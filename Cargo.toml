@@ -10,7 +10,7 @@ members = [
     "crates/icon",
     "crates/library",
 ]
-exclude = ["crates/superreader-typeset", "fuzz"]
+exclude = ["crates/slowpage-typeset", "fuzz"]
 
 [workspace.package]
 edition = "2021"

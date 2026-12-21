@@ -1,8 +1,8 @@
 //! The slider has its own paint target. Dragging never changes the session's
 //! location, chapter, selection or history. Only release navigates.
 use super::*;
+use slowpage_typeset::LoadedChapter;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use superreader_typeset::LoadedChapter;
 
 #[derive(Default)]
 pub(super) struct Scrub {
@@ -27,7 +27,7 @@ impl Prepared {
         flows: [Option<Geometry>; 2],
         bold: bool,
     ) -> Result<Self, String> {
-        let english = !superreader_typeset::parse::cjk_book(&loaded.xhtml);
+        let english = !slowpage_typeset::parse::cjk_book(&loaded.xhtml);
         let flow = flows[english as usize];
         let layout = compose_chapter(
             sections,

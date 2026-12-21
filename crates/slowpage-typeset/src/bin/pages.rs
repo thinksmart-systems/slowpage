@@ -1,4 +1,4 @@
-use superreader_typeset::{
+use slowpage_typeset::{
     load_chapter, BreakTune, ChapterInput, Typesetter, PAPERBACK_HEIGHT, PAPERBACK_WIDTH,
 };
 use tiny_skia::Pixmap;
@@ -188,11 +188,7 @@ fn unwrap_or_exit<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
     })
 }
 
-fn page_with(
-    xhtml: &str,
-    layout: &superreader_typeset::ChapterLayout,
-    needle: &str,
-) -> Option<u32> {
+fn page_with(xhtml: &str, layout: &slowpage_typeset::ChapterLayout, needle: &str) -> Option<u32> {
     let _ = xhtml;
     for page in 0..layout.report().page_count {
         let text: String = layout
@@ -209,7 +205,7 @@ fn page_with(
 
 fn side_by_side(
     setter: &Typesetter,
-    layout: &superreader_typeset::ChapterLayout,
+    layout: &slowpage_typeset::ChapterLayout,
     a: u32,
     b: u32,
     path: &str,
@@ -247,7 +243,7 @@ fn json_str(text: &str) -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn serde_like(
-    report: &superreader_typeset::LayoutReport,
+    report: &slowpage_typeset::LayoutReport,
     href: &str,
     cold_ms: f64,
     median: f64,
@@ -256,7 +252,7 @@ fn serde_like(
     files: &[String],
     measure: f32,
     font_size: Option<f32>,
-    stats: superreader_typeset::LineStats,
+    stats: slowpage_typeset::LineStats,
 ) -> String {
     let files = files
         .iter()

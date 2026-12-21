@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use slowpage_typeset::{load_chapter, ChapterInput, Typesetter, BOLD_FACE, BOLD_ITALIC_FACE};
 use spike_bold_word_starts::{bold_prefix_len, LetterRun};
-use superreader_typeset::{load_chapter, ChapterInput, Typesetter, BOLD_FACE, BOLD_ITALIC_FACE};
 
 const PROBES: [&str; 15] = [
     "a",
@@ -57,7 +57,7 @@ fn bold_setter() -> Option<Typesetter> {
     )
 }
 
-fn layout(setter: &Typesetter, xhtml: &str, on: bool) -> superreader_typeset::ChapterLayout {
+fn layout(setter: &Typesetter, xhtml: &str, on: bool) -> slowpage_typeset::ChapterLayout {
     setter
         .compose(ChapterInput {
             xhtml,
@@ -65,13 +65,13 @@ fn layout(setter: &Typesetter, xhtml: &str, on: bool) -> superreader_typeset::Ch
             base_href: "",
             measure: None,
             font_size: Some(22.0),
-            tune: superreader_typeset::BreakTune::default(),
+            tune: slowpage_typeset::BreakTune::default(),
             bold_word_starts: on,
         })
         .unwrap()
 }
 
-fn letters(layout: &superreader_typeset::ChapterLayout) -> Vec<superreader_typeset::PlacedGlyph> {
+fn letters(layout: &slowpage_typeset::ChapterLayout) -> Vec<slowpage_typeset::PlacedGlyph> {
     (0..layout.report().page_count)
         .flat_map(|page| layout.glyph_runs(page))
         .flat_map(|run| run.glyphs)
@@ -160,7 +160,7 @@ fn a_publisher_bold_letter_does_not_end_the_prefix() {
         base_href: "",
         measure: Some(144.875),
         font_size: Some(22.0),
-        tune: superreader_typeset::BreakTune::default(),
+        tune: slowpage_typeset::BreakTune::default(),
         bold_word_starts: on,
     };
     let off_line = first_line_letters(&letters(&setter.compose(input(false)).unwrap()));
@@ -172,7 +172,7 @@ fn a_publisher_bold_letter_does_not_end_the_prefix() {
     );
 }
 
-fn first_line_letters(glyphs: &[superreader_typeset::PlacedGlyph]) -> String {
+fn first_line_letters(glyphs: &[slowpage_typeset::PlacedGlyph]) -> String {
     let mut lines = 0u32;
     let mut out = String::new();
     for glyph in glyphs {
@@ -217,7 +217,7 @@ fn the_flag_is_the_layout_input_the_crate_would_cache() {
         base_href: "",
         measure: None,
         font_size: None,
-        tune: superreader_typeset::BreakTune::default(),
+        tune: slowpage_typeset::BreakTune::default(),
         bold_word_starts: false,
     };
     let on = ChapterInput {
@@ -280,7 +280,7 @@ fn pride_chapter_one_on_has_no_overflow() {
         base_href: &chapter.href,
         measure: None,
         font_size: None,
-        tune: superreader_typeset::BreakTune::default(),
+        tune: slowpage_typeset::BreakTune::default(),
         bold_word_starts: on,
     };
     let off = setter.compose(input(false)).unwrap();
@@ -360,7 +360,7 @@ fn italic_prefix_hyphen_crop_matches_the_committed_png() {
     assert_eq!(png, committed.as_slice());
 }
 
-fn hyphen_inside_prefix(setter: &Typesetter, italic: bool) -> superreader_typeset::PlacedGlyph {
+fn hyphen_inside_prefix(setter: &Typesetter, italic: bool) -> slowpage_typeset::PlacedGlyph {
     let glyphs = placed(&prefix_hyphen_layout(setter, italic));
     glyphs
         .iter()
@@ -369,7 +369,7 @@ fn hyphen_inside_prefix(setter: &Typesetter, italic: bool) -> superreader_typese
         .expect("no discretionary hyphen fell inside a bold prefix")
 }
 
-fn italic_hyphen_crop_layout(setter: &Typesetter) -> superreader_typeset::ChapterLayout {
+fn italic_hyphen_crop_layout(setter: &Typesetter) -> slowpage_typeset::ChapterLayout {
     let xhtml = "<html><body><p style=\"font-style:italic;text-align:left;text-indent:0\">acknowledged</p></body></html>";
     let layout = setter
         .compose(ChapterInput {
@@ -378,7 +378,7 @@ fn italic_hyphen_crop_layout(setter: &Typesetter) -> superreader_typeset::Chapte
             base_href: "",
             measure: Some(80.0),
             font_size: Some(22.0),
-            tune: superreader_typeset::BreakTune::default(),
+            tune: slowpage_typeset::BreakTune::default(),
             bold_word_starts: true,
         })
         .unwrap();
@@ -391,7 +391,7 @@ fn italic_hyphen_crop_layout(setter: &Typesetter) -> superreader_typeset::Chapte
     layout
 }
 
-fn prefix_hyphen_layout(setter: &Typesetter, italic: bool) -> superreader_typeset::ChapterLayout {
+fn prefix_hyphen_layout(setter: &Typesetter, italic: bool) -> slowpage_typeset::ChapterLayout {
     let style = if italic { "font-style:italic;" } else { "" };
     let body = "acknowledged acknowledged acknowledged acknowledged";
     let xhtml = format!(
@@ -405,7 +405,7 @@ fn prefix_hyphen_layout(setter: &Typesetter, italic: bool) -> superreader_typese
                 base_href: "",
                 measure: Some(measure as f32),
                 font_size: Some(22.0),
-                tune: superreader_typeset::BreakTune::default(),
+                tune: slowpage_typeset::BreakTune::default(),
                 bold_word_starts: true,
             })
             .unwrap();
@@ -422,10 +422,10 @@ fn prefix_hyphen_layout(setter: &Typesetter, italic: bool) -> superreader_typese
 }
 
 fn inside_prefix_hyphen(
-    glyphs: &[superreader_typeset::PlacedGlyph],
+    glyphs: &[slowpage_typeset::PlacedGlyph],
     index: usize,
-    glyph: &superreader_typeset::PlacedGlyph,
-) -> Option<superreader_typeset::PlacedGlyph> {
+    glyph: &slowpage_typeset::PlacedGlyph,
+) -> Option<slowpage_typeset::PlacedGlyph> {
     if !glyph.hyphen {
         return None;
     }
@@ -449,7 +449,7 @@ fn png_size(bytes: &[u8]) -> (u32, u32) {
     (width, height)
 }
 
-fn placed(layout: &superreader_typeset::ChapterLayout) -> Vec<superreader_typeset::PlacedGlyph> {
+fn placed(layout: &slowpage_typeset::ChapterLayout) -> Vec<slowpage_typeset::PlacedGlyph> {
     (0..layout.report().page_count)
         .flat_map(|page| layout.glyph_runs(page))
         .flat_map(|run| run.glyphs)

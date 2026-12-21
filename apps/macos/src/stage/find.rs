@@ -325,7 +325,7 @@ impl State {
             .as_ref()
             .map(|job| job.query.clone())
             .unwrap_or_default();
-        let chapter = superreader_typeset::chapter_text(&text);
+        let chapter = slowpage_typeset::chapter_text(&text);
         let plain = chapter.plain().to_string();
         let mut hits = if plain.trim().is_empty() {
             Vec::new()

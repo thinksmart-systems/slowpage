@@ -704,8 +704,20 @@ pub fn register_agent_controls(
                             )
                             .map(|_| ())
                         }
-                        "pdf" => crate::form::notebook::export_annotated_pdf(&book, &db, &dest)
-                            .map(|_| ()),
+                        "pdf" => spike_library::margin::Notes::open(&db)
+                            .and_then(|s| s.list_book(&book))
+                            .and_then(|notes| {
+                                let missing_quads =
+                                    notes.iter().filter(|n| n.quads.is_empty()).count();
+                                if missing_quads > 0 {
+                                    Err(format!(
+                                        "{missing_quads} note(s) have no PDF highlight quad geometry and cannot be embedded in an annotated PDF; export with format \"markdown\" to include all notes"
+                                    ))
+                                } else {
+                                    crate::form::notebook::export_annotated_pdf(&book, &db, &dest)
+                                        .map(|_| ())
+                                }
+                            }),
                         other => Err(format!("unsupported export format: {other}")),
                     };
                     match res {

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1-beta.6] - 2026-12-21
+
+### Fixed
+
+- **Stable reading progress handle & live-resize auto-spread** (#237): Remove spring transform + `NSGlassEffectView` lag from the bottom orange reading progress thumb so it stays locked to the rail during window resize, enable live-resize EPUB reflow (immediate on 1↔2 column auto-spread switches, 64ms throttled during continuous drag) with `viewDidEndLiveResize` finalization, and lower the auto-spread threshold from `1160pt` to `980pt`.
+
 ## [0.1.1-beta.5] - 2026-12-21
 
 ### Fixed

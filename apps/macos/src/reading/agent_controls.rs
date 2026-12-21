@@ -236,7 +236,7 @@ pub fn register_agent_controls(
                             "goToPage requires a positive integer page >= 1".to_string(),
                         );
                     };
-                    stage_goto.stage_command("reading-jump", json!(page));
+                    stage_goto.stage_command("goto-page", json!(page));
                     visit_goto.try_set(crate::visit::note_page(&cur, page));
                     ActionOutcome::Ok
                 })
@@ -567,31 +567,60 @@ pub fn register_agent_controls(
                     let visit_page = untracked(|| m_visit_create.try_get())
                         .map(|v| v.page)
                         .unwrap_or(1);
-                    let (body, passage, page, spine, author) = match args.first() {
-                        Some(Value::Object(obj)) => (
-                            obj.get("body").and_then(Value::as_str).unwrap_or(""),
-                            obj.get("passage").and_then(Value::as_str).unwrap_or(""),
-                            obj.get("page")
+                    let (body, passage, page, spine, author, start, end) = match args.first() {
+                        Some(Value::Object(obj)) => {
+                            let explicit_start = obj
+                                .get("start")
                                 .and_then(Value::as_u64)
-                                .and_then(|n| u32::try_from(n).ok())
-                                .unwrap_or(if live.page > 0 { live.page } else { visit_page }),
-                            obj.get("spine")
-                                .and_then(Value::as_str)
-                                .unwrap_or(&live.spine)
-                                .to_string(),
-                            obj.get("author")
-                                .and_then(Value::as_str)
-                                .map(str::trim)
-                                .filter(|a| !a.is_empty())
-                                .unwrap_or("@agent")
-                                .to_string(),
-                        ),
+                                .and_then(|n| u32::try_from(n).ok());
+                            let explicit_end = obj
+                                .get("end")
+                                .and_then(Value::as_u64)
+                                .and_then(|n| u32::try_from(n).ok());
+                            let (start, end) = match (explicit_start, explicit_end) {
+                                (Some(s), Some(e)) if e >= s => (s, e),
+                                (Some(_), Some(_)) => {
+                                    return ActionOutcome::Error(
+                                        "createNote end offset must be >= start offset".to_string(),
+                                    );
+                                }
+                                (Some(_), None) | (None, Some(_)) => {
+                                    return ActionOutcome::Error(
+                                        "createNote requires both start and end offsets when anchoring"
+                                            .to_string(),
+                                    );
+                                }
+                                (None, None) => (0, 0),
+                            };
+                            (
+                                obj.get("body").and_then(Value::as_str).unwrap_or(""),
+                                obj.get("passage").and_then(Value::as_str).unwrap_or(""),
+                                obj.get("page")
+                                    .and_then(Value::as_u64)
+                                    .and_then(|n| u32::try_from(n).ok())
+                                    .unwrap_or(if live.page > 0 { live.page } else { visit_page }),
+                                obj.get("spine")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(&live.spine)
+                                    .to_string(),
+                                obj.get("author")
+                                    .and_then(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|a| !a.is_empty())
+                                    .unwrap_or("@agent")
+                                    .to_string(),
+                                start,
+                                end,
+                            )
+                        }
                         Some(Value::String(text)) => (
                             text.as_str(),
                             args.get(1).and_then(Value::as_str).unwrap_or(""),
                             if live.page > 0 { live.page } else { visit_page },
                             live.spine.clone(),
                             "@agent".to_string(),
+                            0,
+                            0,
                         ),
                         _ => {
                             return ActionOutcome::Error(
@@ -617,8 +646,8 @@ pub fn register_agent_controls(
                         book,
                         page: page.max(1),
                         spine,
-                        start: 0,
-                        end: passage.len() as u32,
+                        start,
+                        end,
                         passage: passage.to_string(),
                         body: trimmed.to_string(),
                         author,

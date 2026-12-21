@@ -1011,14 +1011,20 @@ mod tests {
             assert!(stage
                 .take()
                 .iter()
-                .any(|(n, a)| n == "reading-jump" && a == &json!(12)));
+                .any(|(n, a)| n == "goto-page" && a == &json!(12)));
 
-            // createNote persists to SQLite, appears in reader-notes snapshot, and emits notes-changed.
+            // createNote rejects invalid anchor ranges, persists unanchored notes with (0, 0), and emits notes-changed.
             let bad_note = agent.act(
                 &[AgentStep::new("Margin Notes", "createNote").with_arg("   ")],
                 None,
             );
             assert!(!bad_note[0].ok);
+            let bad_range = agent.act(
+                &[AgentStep::new("Margin Notes", "createNote")
+                    .with_arg(json!({"body": "Bad range", "start": 20, "end": 10}))],
+                None,
+            );
+            assert!(!bad_range[0].ok);
             let ok_note = agent.act(
                 &[
                     AgentStep::new("Margin Notes", "createNote").with_arg(json!({

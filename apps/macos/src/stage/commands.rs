@@ -38,6 +38,47 @@ impl State {
             "reading-seek" | "reading-jump" | "preview-jump" | "preview-seek" => {
                 self.move_rail(name, args);
             }
+            "goto-page" => {
+                if let Some(page) = args
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|&n| n >= 1)
+                {
+                    match self.mode {
+                        Mode::Pdfium | Mode::Hayro => {
+                            let _ = self.show_pdf_page(page);
+                            self.publish();
+                        }
+                        Mode::Typeset => {
+                            if !self.is_stream() && self.declared.is_none() {
+                                self.move_rail("reading-jump", &serde_json::json!(page));
+                            } else if self.typeset.is_some() {
+                                self.drop_typeset_gesture();
+                                if let Some(s) = self.typeset.as_mut() {
+                                    s.jump_leaf(page);
+                                }
+                                self.clear_selection();
+                                self.publish();
+                            }
+                        }
+                        Mode::WebKit => {
+                            let cur_page = self.visit_place().page.max(1);
+                            let delta = page as i32 - cur_page as i32;
+                            if delta != 0 {
+                                if let Some(web) = &self.web {
+                                    web.turn(delta, crate::visit::TurnSource::User);
+                                }
+                            }
+                            self.publish();
+                        }
+                        Mode::Blitz | Mode::Text => {
+                            self.epub_page = page.saturating_sub(1) as usize;
+                            self.publish();
+                        }
+                        Mode::Empty => {}
+                    }
+                }
+            }
             "bold" => {
                 let on = args
                     .as_bool()

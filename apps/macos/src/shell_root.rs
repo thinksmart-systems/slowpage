@@ -451,6 +451,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
         shelf_on: Some(shelf_on),
         home_shown: use_context::<form::home::Home>().map(|h| h.shown),
         pdf_mode: Some(controls.pdf_mode),
+        margin_gen: Some(margin_gen),
     });
     let agent_presence = agent_presence::install();
     let _live_bridge = agent_bridge::use_live_agent_bridge();

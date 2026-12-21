@@ -38,6 +38,55 @@ impl State {
             "reading-seek" | "reading-jump" | "preview-jump" | "preview-seek" => {
                 self.move_rail(name, args);
             }
+            "goto-page" => {
+                if let Some(page) = args
+                    .as_u64()
+                    .and_then(|n| u32::try_from(n).ok())
+                    .filter(|&n| n >= 1)
+                {
+                    match self.mode {
+                        Mode::Pdfium | Mode::Hayro => {
+                            let _ = self.show_pdf_page(page);
+                            self.publish();
+                        }
+                        Mode::Typeset => {
+                            if !self.is_stream() && self.declared.is_none() {
+                                let ready = self
+                                    .typeset
+                                    .as_ref()
+                                    .and_then(|s| s.book_pages())
+                                    .is_some_and(|(_, total)| total > 0);
+                                if ready {
+                                    self.move_rail("reading-jump", &serde_json::json!(page));
+                                }
+                            } else if self.typeset.is_some() {
+                                self.drop_typeset_gesture();
+                                let moved = self
+                                    .typeset
+                                    .as_mut()
+                                    .is_some_and(|s| s.jump_local_page(page));
+                                if moved {
+                                    self.clear_selection();
+                                    self.sync_typeset_counts();
+                                    self.save_viewport();
+                                    self.publish();
+                                }
+                            }
+                        }
+                        Mode::WebKit => {
+                            if let Some(web) = &self.web {
+                                web.seek_page(page);
+                            }
+                            self.publish();
+                        }
+                        Mode::Blitz | Mode::Text => {
+                            self.epub_page = page.saturating_sub(1) as usize;
+                            self.publish();
+                        }
+                        Mode::Empty => {}
+                    }
+                }
+            }
             "bold" => {
                 let on = args
                     .as_bool()

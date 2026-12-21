@@ -47,6 +47,95 @@ fn parse_pdf_fit(raw: &str) -> Option<crate::layout::pdf::Fit> {
     }
 }
 
+fn toc_item_id(idx: usize, sec: &spike_epub::Section) -> String {
+    if sec.fragment.is_empty() {
+        format!("{idx}:{}", sec.href)
+    } else {
+        format!("{idx}:{}#{}", sec.href, sec.fragment)
+    }
+}
+
+fn load_epub_toc(book_path: &str) -> Vec<spike_epub::Section> {
+    if book_path.is_empty() {
+        return Vec::new();
+    }
+    let path = std::path::Path::new(book_path);
+    let Ok(index) = spike_epub::reading_index(path) else {
+        return Vec::new();
+    };
+    spike_epub::contents(path, &index.spine)
+}
+
+fn active_book_path(
+    margin_live: nsh_core::prelude::Signal<spike_library::margin::LivePage>,
+    visit: nsh_core::prelude::Signal<crate::visit::Visit>,
+) -> String {
+    if let Some(live) = nsh_core::prelude::untracked(|| margin_live.try_get()) {
+        if !live.book.is_empty() {
+            return live.book;
+        }
+    }
+    nsh_core::prelude::untracked(|| visit.try_get())
+        .filter(|v| v.surface == crate::visit::Surface::Reading)
+        .map(|v| v.path)
+        .unwrap_or_default()
+}
+
+fn canonical_target_path(path: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+            return canon_parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn resolve_section_offset(book_path: &str, section: &spike_epub::Section) -> Result<u32, String> {
+    if let Some(offset) = section.offset {
+        return Ok(offset);
+    }
+    if section.fragment.is_empty() {
+        return Ok(0);
+    }
+    let doc = superreader_typeset::load_chapter(book_path, &section.href)
+        .map_err(|e| format!("failed to load chapter {}: {e}", section.href))?;
+    let text = superreader_typeset::chapter_text(&doc.xhtml);
+    let at = text.anchor(&section.fragment).ok_or_else(|| {
+        format!(
+            "TOC fragment '#{}' not found in {}",
+            section.fragment, section.href
+        )
+    })?;
+    Ok(text.to_web(at))
+}
+
+fn validate_export_path(raw: &str, book_path: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("missing export target path".to_string());
+    }
+    let dest = std::path::PathBuf::from(trimmed);
+    if !dest.is_absolute() {
+        return Err("export target path must be absolute".to_string());
+    }
+    if dest
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("export target path must not contain '..'".to_string());
+    }
+    if !book_path.is_empty() {
+        let src = std::path::Path::new(book_path);
+        if dest == src || canonical_target_path(&dest) == canonical_target_path(src) {
+            return Err("export target path must not overwrite the source book".to_string());
+        }
+    }
+    Ok(dest)
+}
+
 fn turn_reader_page(
     visit_sig: nsh_core::prelude::Signal<crate::visit::Visit>,
     stage: &dyn crate::form::StageCommand,
@@ -89,9 +178,11 @@ pub fn register_agent_controls(
         let h_state = handles.clone();
         let stage_next = Arc::clone(&handles.stage);
         let stage_prev = Arc::clone(&handles.stage);
+        let stage_goto = Arc::clone(&handles.stage);
         let stage_leave = Arc::clone(&handles.stage);
         let visit_next = handles.visit;
         let visit_prev = handles.visit;
+        let visit_goto = handles.visit;
         let visit_leave = handles.visit;
         let form_leave = handles.shell_form;
         let note_leave = handles.margin_note;
@@ -135,6 +226,27 @@ pub fn register_agent_controls(
                 })
                 .action("prevPage", move |_| {
                     turn_reader_page(visit_prev, &*stage_prev, shell_on, false)
+                })
+                .action("goToPage", move |args: &[Value]| {
+                    let Some(cur) = untracked(|| visit_goto.try_get()) else {
+                        return ActionOutcome::Error("visit signal disposed".to_string());
+                    };
+                    if cur.surface != crate::visit::Surface::Reading {
+                        return ActionOutcome::Error("not currently reading a book".to_string());
+                    }
+                    let Some(page) = args
+                        .first()
+                        .and_then(Value::as_u64)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .filter(|&n| n >= 1)
+                    else {
+                        return ActionOutcome::Error(
+                            "goToPage requires a positive integer page >= 1".to_string(),
+                        );
+                    };
+                    stage_goto.stage_command("goto-page", json!(page));
+                    visit_goto.try_set(crate::visit::note_page(&cur, page));
+                    ActionOutcome::Ok
                 })
                 .action("returnToShelf", move |_| {
                     let Some(cur) = untracked(|| visit_leave.try_get()) else {
@@ -294,7 +406,117 @@ pub fn register_agent_controls(
             }),
         );
 
+        let toc_visit_items = handles.visit;
+        let toc_visit_state = handles.visit;
+        let toc_visit_jump = handles.visit;
+        let toc_stage_jump = Arc::clone(&handles.stage);
+        register_control(
+            ComponentDescriptor::new("list")
+                .id("reader-toc")
+                .label("Table of Contents")
+                .auto_observe(true)
+                .items_fn(move || {
+                    let Some(cur) = untracked(|| toc_visit_items.try_get()) else {
+                        return Vec::new();
+                    };
+                    if cur.surface != crate::visit::Surface::Reading {
+                        return Vec::new();
+                    }
+                    load_epub_toc(&cur.path)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, sec)| {
+                            if sec.href.is_empty() {
+                                nsh_ui_sdk::AgentItem::with_disabled(
+                                    format!("{idx}:"),
+                                    sec.title,
+                                    true,
+                                )
+                            } else {
+                                nsh_ui_sdk::AgentItem::new(toc_item_id(idx, &sec), sec.title)
+                            }
+                        })
+                        .collect()
+                })
+                .state_fn(move || {
+                    let mut map = BTreeMap::new();
+                    if let Some(cur) = untracked(|| toc_visit_state.try_get()) {
+                        map.insert(
+                            "surface".to_string(),
+                            json!(crate::agent_bridge::surface_name(cur.surface)),
+                        );
+                        map.insert("book".to_string(), json!(cur.path));
+                        let count = if cur.surface == crate::visit::Surface::Reading {
+                            load_epub_toc(&cur.path).len()
+                        } else {
+                            0
+                        };
+                        map.insert("count".to_string(), json!(count));
+                    }
+                    map
+                })
+                .action("jump", move |args: &[Value]| {
+                    let Some(cur) = untracked(|| toc_visit_jump.try_get()) else {
+                        return ActionOutcome::Error("visit signal disposed".to_string());
+                    };
+                    if cur.surface != crate::visit::Surface::Reading {
+                        return ActionOutcome::Error("not currently reading a book".to_string());
+                    }
+                    let Some(arg) = args.first() else {
+                        return ActionOutcome::Error(
+                            "jump requires a TOC index, chapter href, or title".to_string(),
+                        );
+                    };
+                    let sections = load_epub_toc(&cur.path);
+                    let target = if let Some(idx) = arg.as_u64().map(|n| n as usize) {
+                        sections.get(idx).cloned()
+                    } else if let Some(raw) = arg.as_str() {
+                        sections
+                            .iter()
+                            .enumerate()
+                            .find(|(idx, s)| {
+                                !s.href.is_empty()
+                                    && (toc_item_id(*idx, s) == raw
+                                        || (!s.fragment.is_empty()
+                                            && format!("{}#{}", s.href, s.fragment) == raw)
+                                        || s.href == raw
+                                        || s.title.eq_ignore_ascii_case(raw)
+                                        || s.title == raw)
+                            })
+                            .map(|(_, s)| s.clone())
+                    } else {
+                        None
+                    };
+                    let Some(section) = target.filter(|s| !s.href.is_empty()) else {
+                        return ActionOutcome::Error(format!("TOC entry not found: {arg}"));
+                    };
+                    let offset = match resolve_section_offset(&cur.path, &section) {
+                        Ok(o) => o,
+                        Err(e) => return ActionOutcome::Error(e),
+                    };
+                    toc_stage_jump.stage_command(
+                        "jump",
+                        json!({
+                            "href": section.href,
+                            "page": 0,
+                            "offset": offset,
+                            "end": offset,
+                            "intent": "toc"
+                        }),
+                    );
+                    ActionOutcome::Ok
+                }),
+        );
+
         let m_live = handles.margin_live;
+        let m_live_create = handles.margin_live;
+        let m_live_export = handles.margin_live;
+        let m_visit_state = handles.visit;
+        let m_visit_create = handles.visit;
+        let m_visit_export = handles.visit;
+        let m_title_export = handles.title;
+        let m_stage_create = Arc::clone(&handles.stage);
+        let m_gen_create = handles.margin_gen;
         let m_note = handles.margin_note;
         let m_fault = handles.margin_fault;
         register_control(
@@ -304,8 +526,9 @@ pub fn register_agent_controls(
                 .auto_observe(true)
                 .state_fn(move || {
                     let mut map = BTreeMap::new();
+                    let book = active_book_path(m_live, m_visit_state);
                     if let Some(live) = untracked(|| m_live.try_get()) {
-                        map.insert("book".to_string(), json!(live.book));
+                        map.insert("book".to_string(), json!(book));
                         map.insert("page".to_string(), json!(live.page));
                         map.insert("spine".to_string(), json!(live.spine));
                     }
@@ -321,7 +544,186 @@ pub fn register_agent_controls(
                     if let Some(fault) = untracked(|| m_fault.try_get()) {
                         map.insert("fault".to_string(), json!(fault));
                     }
+                    if !book.is_empty() {
+                        let db = crate::settings::support_dir().join("annotations.sqlite");
+                        if let Ok(notes) =
+                            spike_library::margin::Notes::open(&db).and_then(|s| s.list_book(&book))
+                        {
+                            const MAX_SNAPSHOT_NOTES: usize = 50;
+                            let truncated = notes.len() > MAX_SNAPSHOT_NOTES;
+                            map.insert("noteCount".to_string(), json!(notes.len()));
+                            map.insert("notesTruncated".to_string(), json!(truncated));
+                            let compact: Vec<Value> = notes
+                                .iter()
+                                .take(MAX_SNAPSHOT_NOTES)
+                                .map(|n| {
+                                    json!({
+                                        "id": n.id,
+                                        "page": n.page,
+                                        "spine": n.spine,
+                                        "passage": n.passage,
+                                        "body": n.body,
+                                        "replyCount": n.replies.len(),
+                                    })
+                                })
+                                .collect();
+                            map.insert("notes".to_string(), json!(compact));
+                        }
+                    }
                     map
+                })
+                .action("createNote", move |args: &[Value]| {
+                    let book = active_book_path(m_live_create, m_visit_create);
+                    if book.is_empty() {
+                        return ActionOutcome::Error("no active book for annotation".to_string());
+                    }
+                    let live = untracked(|| m_live_create.try_get()).unwrap_or_default();
+                    let visit_page = untracked(|| m_visit_create.try_get())
+                        .map(|v| v.page)
+                        .unwrap_or(1);
+                    let (body, passage, page, spine, author, start, end) = match args.first() {
+                        Some(Value::Object(obj)) => {
+                            let explicit_start = obj
+                                .get("start")
+                                .and_then(Value::as_u64)
+                                .and_then(|n| u32::try_from(n).ok());
+                            let explicit_end = obj
+                                .get("end")
+                                .and_then(Value::as_u64)
+                                .and_then(|n| u32::try_from(n).ok());
+                            let (start, end) = match (explicit_start, explicit_end) {
+                                (Some(s), Some(e)) if e >= s => (s, e),
+                                (Some(_), Some(_)) => {
+                                    return ActionOutcome::Error(
+                                        "createNote end offset must be >= start offset".to_string(),
+                                    );
+                                }
+                                (Some(_), None) | (None, Some(_)) => {
+                                    return ActionOutcome::Error(
+                                        "createNote requires both start and end offsets when anchoring"
+                                            .to_string(),
+                                    );
+                                }
+                                (None, None) => (0, 0),
+                            };
+                            (
+                                obj.get("body").and_then(Value::as_str).unwrap_or(""),
+                                obj.get("passage").and_then(Value::as_str).unwrap_or(""),
+                                obj.get("page")
+                                    .and_then(Value::as_u64)
+                                    .and_then(|n| u32::try_from(n).ok())
+                                    .unwrap_or(if live.page > 0 { live.page } else { visit_page }),
+                                obj.get("spine")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or(&live.spine)
+                                    .to_string(),
+                                obj.get("author")
+                                    .and_then(Value::as_str)
+                                    .map(str::trim)
+                                    .filter(|a| !a.is_empty())
+                                    .unwrap_or("@agent")
+                                    .to_string(),
+                                start,
+                                end,
+                            )
+                        }
+                        Some(Value::String(text)) => (
+                            text.as_str(),
+                            args.get(1).and_then(Value::as_str).unwrap_or(""),
+                            if live.page > 0 { live.page } else { visit_page },
+                            live.spine.clone(),
+                            "@agent".to_string(),
+                            0,
+                            0,
+                        ),
+                        _ => {
+                            return ActionOutcome::Error(
+                                "createNote requires a non-empty note body".to_string(),
+                            );
+                        }
+                    };
+                    let trimmed = body.trim();
+                    if trimmed.is_empty() {
+                        return ActionOutcome::Error("note body must not be empty".to_string());
+                    }
+                    if trimmed.len() > 65_536 {
+                        return ActionOutcome::Error(
+                            "note body exceeds 65536 byte limit".to_string(),
+                        );
+                    }
+                    let db = crate::settings::support_dir().join("annotations.sqlite");
+                    let store = match spike_library::margin::Notes::open(&db) {
+                        Ok(s) => s,
+                        Err(e) => return ActionOutcome::Error(e),
+                    };
+                    let note = spike_library::margin::NewNote {
+                        book,
+                        page: page.max(1),
+                        spine,
+                        start,
+                        end,
+                        passage: passage.to_string(),
+                        body: trimmed.to_string(),
+                        author,
+                        quads: Vec::new(),
+                        text_right: 0.0,
+                    };
+                    if let Err(e) = store.insert(&note) {
+                        return ActionOutcome::Error(e);
+                    }
+                    if let Some(gen_sig) = m_gen_create {
+                        let next = untracked(|| gen_sig.try_get()).unwrap_or(0).wrapping_add(1);
+                        let _ = gen_sig.try_set(next);
+                    }
+                    m_stage_create.stage_command("notes-changed", json!(null));
+                    ActionOutcome::Ok
+                })
+                .action("export", move |args: &[Value]| {
+                    let book = active_book_path(m_live_export, m_visit_export);
+                    if book.is_empty() {
+                        return ActionOutcome::Error("no active book to export".to_string());
+                    }
+                    let Some(raw_dest) = args.first().and_then(Value::as_str) else {
+                        return ActionOutcome::Error(
+                            "export requires an absolute target path".to_string(),
+                        );
+                    };
+                    let dest = match validate_export_path(raw_dest, &book) {
+                        Ok(p) => p,
+                        Err(e) => return ActionOutcome::Error(e),
+                    };
+                    let format = args.get(1).and_then(Value::as_str).unwrap_or("markdown");
+                    let db = crate::settings::support_dir().join("annotations.sqlite");
+                    let res = match format {
+                        "markdown" | "md" => {
+                            let title = untracked(|| m_title_export.try_get())
+                                .filter(|t| !t.trim().is_empty())
+                                .unwrap_or_else(|| "Slowpage".to_string());
+                            crate::form::notebook::export_book_markdown(
+                                &book, &title, None, &db, &dest,
+                            )
+                            .map(|_| ())
+                        }
+                        "pdf" => spike_library::margin::Notes::open(&db)
+                            .and_then(|s| s.list_book(&book))
+                            .and_then(|notes| {
+                                let missing_quads =
+                                    notes.iter().filter(|n| n.quads.is_empty()).count();
+                                if missing_quads > 0 {
+                                    Err(format!(
+                                        "{missing_quads} note(s) have no PDF highlight quad geometry and cannot be embedded in an annotated PDF; export with format \"markdown\" to include all notes"
+                                    ))
+                                } else {
+                                    crate::form::notebook::export_annotated_pdf(&book, &db, &dest)
+                                        .map(|_| ())
+                                }
+                            }),
+                        other => Err(format!("unsupported export format: {other}")),
+                    };
+                    match res {
+                        Ok(()) => ActionOutcome::Ok,
+                        Err(e) => ActionOutcome::Error(e),
+                    }
                 })
                 .action("cancelDraft", move |_| {
                     let Some(cur) = untracked(|| m_note.try_get()) else {

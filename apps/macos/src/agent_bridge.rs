@@ -62,6 +62,7 @@ pub struct BridgeHandles {
     pub shelf_on: Option<Signal<bool>>,
     pub home_shown: Option<Signal<bool>>,
     pub pdf_mode: Option<Signal<Option<crate::layout::pdf::Fit>>>,
+    pub margin_gen: Option<Signal<u64>>,
 }
 
 /// Ensures an ambient [`AgentRegistry`] & layer stack exist and registers all sections.
@@ -407,6 +408,7 @@ mod tests {
             shelf_on: None,
             home_shown: None,
             pdf_mode: None,
+            margin_gen: Some(signal(0)),
         };
         (handles, epub)
     }
@@ -967,6 +969,154 @@ mod tests {
             let r = agent.act(&[AgentStep::new("Current Book", "returnToShelf")], None);
             assert!(r.iter().all(|s| s.ok), "returnToShelf failed: {r:?}");
             assert!(!body_on.get_untracked());
+        });
+    }
+
+    #[test]
+    fn reader_go_to_page_toc_create_note_and_semantic_export() {
+        let guard = SupportDirGuard::new("reader-parity");
+        let dir = guard.dir.clone();
+        let export_dir = guard.dir.clone();
+        let stage = Arc::new(MockStage::default());
+        let stage_ref = Arc::clone(&stage);
+        let mut harness = AgentCoreHarness::mount(move || {
+            let (handles, _book) = make_handles(&dir, stage_ref);
+            let _registry = mount(handles.clone());
+            provide_context(handles);
+            view()
+        });
+        harness.with_agent(move |agent| {
+            let handles = use_context::<BridgeHandles>().expect("handles in context");
+
+            // goToPage fails before opening a book, succeeds after opening, and rejects 0.
+            let bad_idle = agent.act(
+                &[AgentStep::new("Current Book", "goToPage").with_arg(5)],
+                None,
+            );
+            assert!(!bad_idle[0].ok);
+            let open = agent.act(
+                &[AgentStep::new("Shelf Books", "open").with_arg("Pride and Prejudice")],
+                None,
+            );
+            assert!(open[0].ok, "{open:?}");
+            let bad_zero = agent.act(
+                &[AgentStep::new("Current Book", "goToPage").with_arg(0)],
+                None,
+            );
+            assert!(!bad_zero[0].ok);
+            let ok_goto = agent.act(
+                &[AgentStep::new("Current Book", "goToPage").with_arg(12)],
+                None,
+            );
+            assert!(ok_goto[0].ok, "{ok_goto:?}");
+            assert_eq!(handles.visit.get_untracked().page, 12);
+            assert!(stage
+                .take()
+                .iter()
+                .any(|(n, a)| n == "goto-page" && a == &json!(12)));
+
+            // createNote rejects invalid anchor ranges, persists unanchored notes with (0, 0), and emits notes-changed.
+            let bad_note = agent.act(
+                &[AgentStep::new("Margin Notes", "createNote").with_arg("   ")],
+                None,
+            );
+            assert!(!bad_note[0].ok);
+            let bad_range = agent.act(
+                &[AgentStep::new("Margin Notes", "createNote")
+                    .with_arg(json!({"body": "Bad range", "start": 20, "end": 10}))],
+                None,
+            );
+            assert!(!bad_range[0].ok);
+            let ok_note = agent.act(
+                &[
+                    AgentStep::new("Margin Notes", "createNote").with_arg(json!({
+                        "body": "Key insight",
+                        "passage": "Truth universally acknowledged"
+                    })),
+                ],
+                None,
+            );
+            assert!(ok_note[0].ok, "{ok_note:?}");
+            assert!(stage.take().iter().any(|(n, _)| n == "notes-changed"));
+            assert_eq!(
+                handles.margin_gen.map(|g| g.get_untracked()),
+                Some(1),
+                "createNote must bump margin_gen to refresh the margin"
+            );
+            let snap = agent.snapshot(&AgentSnapshotOptions {
+                section: Some("Reader".into()),
+                ..Default::default()
+            });
+            let notes_ctrl = snap
+                .iter()
+                .find(|c| c.label.as_deref() == Some("Margin Notes"))
+                .expect("reader-notes");
+            assert_eq!(notes_ctrl.state.get("noteCount"), Some(&json!(1)));
+
+            // Semantic export rejects relative / traversal paths and writes Markdown directly.
+            let bad_rel = agent.act(
+                &[AgentStep::new("Margin Notes", "export").with_arg("rel.md")],
+                None,
+            );
+            assert!(!bad_rel[0].ok);
+            let bad_dot = agent.act(
+                &[AgentStep::new("Margin Notes", "export").with_arg("/tmp/../out.md")],
+                None,
+            );
+            assert!(!bad_dot[0].ok);
+            // Symlink alias to the source book directory must also be rejected.
+            let alias_dir = export_dir.join("books-alias");
+            std::os::unix::fs::symlink(&export_dir, &alias_dir).expect("symlink alias");
+            let active_name = Path::new(&handles.visit.get_untracked().path)
+                .file_name()
+                .expect("book file name")
+                .to_os_string();
+            let bad_alias = agent.act(
+                &[AgentStep::new("Margin Notes", "export")
+                    .with_arg(alias_dir.join(active_name).to_string_lossy().to_string())],
+                None,
+            );
+            assert!(!bad_alias[0].ok);
+            let export_path = export_dir.join("notes-export.md");
+            let ok_exp = agent.act(
+                &[AgentStep::new("Margin Notes", "export")
+                    .with_arg(export_path.to_string_lossy().to_string())],
+                None,
+            );
+            assert!(ok_exp[0].ok, "{ok_exp:?}");
+            let md = std::fs::read_to_string(&export_path).expect("exported markdown");
+            assert!(md.contains("Key insight") && md.contains("Truth universally acknowledged"));
+
+            // reader-toc lists chapters and dispatches jump when a real EPUB fixture is available.
+            let pride = spike_report::pride_path();
+            if Path::new(&pride).is_file() {
+                let open_epub = agent.act(
+                    &[AgentStep::new("Current Book", "openFile").with_arg(pride)],
+                    None,
+                );
+                assert!(open_epub[0].ok, "{open_epub:?}");
+                let toc_snap = agent.snapshot(&AgentSnapshotOptions {
+                    section: Some("Reader".into()),
+                    ..Default::default()
+                });
+                let toc_ctrl = toc_snap
+                    .iter()
+                    .find(|c| c.label.as_deref() == Some("Table of Contents"))
+                    .expect("reader-toc");
+                assert!(
+                    toc_ctrl.items.as_deref().is_some_and(|i| !i.is_empty()),
+                    "expected non-empty EPUB TOC"
+                );
+                let jumped = agent.act(
+                    &[AgentStep::new("Table of Contents", "jump").with_arg(0)],
+                    None,
+                );
+                assert!(jumped[0].ok, "{jumped:?}");
+                assert!(stage
+                    .take()
+                    .iter()
+                    .any(|(n, a)| n == "jump" && a["intent"] == "toc"));
+            }
         });
     }
 }

@@ -46,7 +46,7 @@ Available semantic controls:
 | Section | Control IDs & Actions |
 |---------|-----------------------|
 | Library (`apps/macos/src/shelf.rs`) | `library-section` (tabs: `all-books`, `reading`, `want`, `done`, `pdf`, `notes`, `settings`, `source:<label>`), `library-search` (search input), `library-books` (list: `open`, `scroll`), `library-sidebar` (switch), `library-chat` (switch) |
-| Reader (`apps/macos/src/reading/agent_controls.rs`) | `reader-navigation` (`nextPage`, `prevPage`, `returnToShelf`, `openFile`), `reader-immersive` (switch), `reader-margin` (switch), `reader-zoom` (select), `reader-pdf-fit` (select), `reader-notes` (panel) |
+| Reader (`apps/macos/src/reading/agent_controls.rs`) | `reader-navigation` (`nextPage`, `prevPage`, `goToPage`, `returnToShelf`, `openFile`), `reader-toc` (list: `jump` by index/href/title), `reader-immersive` (switch), `reader-margin` (switch), `reader-zoom` (select), `reader-pdf-fit` (select), `reader-notes` (panel: `noteCount`/`notes`, `createNote`, `export` to explicit absolute path, `cancelDraft`) |
 | Appearance (`apps/macos/src/settings.rs`, revealed by `library-section=settings`) | `reading-trim` (select), `bold-word-starts` (switch) |
 | Settings (`apps/macos/src/settings.rs`) | `settings-summary` (status: `refreshHistory`), `clear-reading-history` (button, `confirmToken`), `reset-reading-preferences` (button, `confirmToken`) |
 

@@ -175,6 +175,17 @@ impl Session {
         self.show_page(self.view_for_leaf(local));
         self.hold(self.layout.sentence_on_page(local));
     }
+
+    pub(crate) fn jump_local_page(&mut self, n: u32) -> bool {
+        let total = self.leaves();
+        if total == 0 || n == 0 {
+            return false;
+        }
+        let local = n.min(total) - 1;
+        self.show_page(self.view_for_leaf(local));
+        self.hold(self.layout.sentence_on_page(local));
+        true
+    }
 }
 
 #[cfg(test)]

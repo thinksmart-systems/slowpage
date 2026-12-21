@@ -210,7 +210,7 @@ impl State {
             self.save_viewport();
         }
     }
-    fn save_viewport(&mut self) {
+    pub(super) fn save_viewport(&mut self) {
         self.scrolled_at = None;
         let Some(s) = self.typeset.as_ref() else {
             return;

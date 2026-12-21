@@ -101,6 +101,7 @@ mod tests {
             shelf_on: None,
             home_shown: None,
             pdf_mode: None,
+            margin_gen: None,
         }
     }
 

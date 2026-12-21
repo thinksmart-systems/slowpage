@@ -1041,6 +1041,22 @@
     settled = column().page;
     post(arrival ? { kind: "turn", arrived: true } : { kind: "seek" });
   };
+  window.spikeSeekPage = function (page) {
+    const token = commitToken || queuedToken;
+    commitToken = 0;
+    endFollow();
+    const leaf = document.getElementById("spike-leaf");
+    if (leaf) leaf.remove();
+    document.documentElement.style.transform = "none";
+    window.spikeBusy = false;
+    if (token) post({ swipe: token, dropped: true });
+    const w = pageWidth();
+    const pages = Math.max(1, Math.round(Math.max(root.scrollWidth, w) / w));
+    const goal = Math.max(1, Math.min(pages, page | 0));
+    seek((goal - 1) * w);
+    settled = column().page;
+    post({ kind: "turn", arrived: true });
+  };
   let edgeX = 0;
   let edgeY = 0;
   let edgeDrag = false;

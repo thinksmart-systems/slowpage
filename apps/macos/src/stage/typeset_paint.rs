@@ -20,7 +20,10 @@ impl State {
             self.note_typeset_card(frame.w, frame.h);
         }
         let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
-        if !window.is_some_and(|w| w.inLiveResize()) {
+        if window.is_some_and(|w| w.inLiveResize()) {
+            self.reflow_typeset_live(Instant::now());
+        } else {
+            self.last_live_reflow = None;
             self.reflow_typeset();
             if let (Some(frame), Some(s)) = (self.layout_box(), self.typeset.as_mut()) {
                 use crate::typeset_page::PollBook;

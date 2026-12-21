@@ -485,10 +485,8 @@ fn folio(
     let inactive = move || maximum() <= minimum;
     // The slider owns the whole drag, including excursions off the thin
     // rail. Preview in the stage without committing history until release.
-    const HIT: f32 = 26.;
+    const THUMB: f32 = 12.;
     const BUBBLE: f32 = 57.;
-    let glass = crate::material::glass_runtime() && !crate::material::reduce_transparency();
-    let reduced = crate::material::reduce_motion();
     // A pointer moves in points. Only keys and accessibility actions step
     // in whole pages. Keep the page preview independent of the thumb.
     let tracking = signal(false);
@@ -511,7 +509,7 @@ fn folio(
                 minimum + f64::from(controls.fraction.get()) * (maximum() - minimum),
             )
         })
-        .track_style(move |s| s.w(px(rail)).h(px(28.)).justify_center())
+        .track_style(move |s| s.w_full().h(px(28.)).justify_center())
         .indicator_style(|s| s.h(px(3.)).rounded(px(2.)).bg(wash(0.13)))
         .range_style(move |s| {
             s.rounded(px(2.)).bg(if scroll {
@@ -520,38 +518,10 @@ fn folio(
                 rgb(0x424242).to_hsla()
             })
         })
-        // AppKit needs the hit view inside the glass. NSH's render_thumb
-        // decoration ignores pointer events, so put it on the responder.
-        .thumb_class(
-            "rounded-full focus-visible:ring-2 scale-46 hover:scale-54 data-dragging:scale-84",
-        )
-        .thumb_style(move |s| {
-            let s = s.size(px(HIT));
-            let s = if reduced {
-                s
-            } else {
-                s.transition_transform()
-                    .ease_spring(nsh_core::element::Spring {
-                        stiffness: 620.,
-                        damping: 36.,
-                        ..Default::default()
-                    })
-            };
-            if glass {
-                // Clear refracts the rail. Only tint the glass, so its
-                // specular edge stays at full opacity during the drag.
-                let effect = nsh_core::GlassEffect::Clear;
-                let material = if reduced {
-                    effect.into()
-                } else {
-                    effect.interactive()
-                };
-                s.glass_effect(material)
-                    .glass_tint_color(Hsla { a: 0.82, ..accent })
-            } else {
-                s.bg(accent)
-            }
-        })
+        // Keep the thumb at its exact visual size without NSGlassEffectView or
+        // spring transform transitions so window resizes never cause handle drift.
+        .thumb_class("rounded-full focus-visible:ring-2 hover:scale-110 data-dragging:scale-125")
+        .thumb_style(move |s| s.size(px(THUMB)).bg(accent).shadow_sm())
         .on_change(move |v: &SliderValue| {
             let target = if scroll { v.end() } else { v.end().round() };
             let previous = preview.get_untracked();

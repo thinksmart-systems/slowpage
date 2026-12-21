@@ -90,6 +90,38 @@ impl State {
         }
     }
     pub(super) fn reflow_typeset(&mut self) {
+        self.reflow_typeset_with(!crate::material::reduce_motion());
+    }
+
+    pub(super) fn reflow_typeset_live(&mut self, now: Instant) {
+        if crate::visit::on_library()
+            || self.typeset_motion.is_some()
+            || self.typeset_drag != 0.
+            || self.typeset_glide.is_some()
+        {
+            return;
+        }
+        let Some(frame) = self.layout_box() else {
+            return;
+        };
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
+        let mut prefs = self.prefs;
+        prefs.size = session.draft_size().or(prefs.size);
+        let next = session.geometry(frame.w as f32, frame.h as f32, prefs);
+        let columns_changed = next.columns != session.columns();
+        let elapsed_ms = self
+            .last_live_reflow
+            .map(|prev| now.saturating_duration_since(prev).as_millis());
+        if !live_reflow_due(elapsed_ms, columns_changed) {
+            return;
+        }
+        self.last_live_reflow = Some(now);
+        self.reflow_typeset_with(false);
+    }
+
+    fn reflow_typeset_with(&mut self, animate: bool) {
         if crate::visit::on_library()
             || self.typeset_motion.is_some()
             || self.typeset_drag != 0.
@@ -107,7 +139,7 @@ impl State {
         let mut prefs = self.prefs;
         prefs.size = draft.or(prefs.size);
         let g = session.geometry(frame.w as f32, frame.h as f32, prefs);
-        if !session.reconcile(g, !crate::material::reduce_motion()) {
+        if !session.reconcile(g, animate) {
             return;
         }
         self.clear_selection();
@@ -191,5 +223,24 @@ impl State {
         self.sync_typeset_counts();
         self.write_typeset_place(page, shared, &href);
         self.publish();
+    }
+}
+
+const LIVE_REFLOW_INTERVAL_MS: u128 = 64;
+
+pub(crate) fn live_reflow_due(elapsed_ms: Option<u128>, columns_changed: bool) -> bool {
+    columns_changed || elapsed_ms.is_none_or(|ms| ms >= LIVE_REFLOW_INTERVAL_MS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::live_reflow_due;
+
+    #[test]
+    fn live_reflow_fires_immediately_on_column_switch_and_throttles_continuous_drag() {
+        assert!(live_reflow_due(None, false));
+        assert!(!live_reflow_due(Some(16), false));
+        assert!(live_reflow_due(Some(16), true));
+        assert!(live_reflow_due(Some(64), false));
     }
 }

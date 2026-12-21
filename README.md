@@ -46,7 +46,7 @@ You need **Rust 1.98.1** (`rust-toolchain.toml` at the repo root and `spikes/rus
    just verify
    ```
 
-   See [docs/nsh.md](docs/nsh.md) for the NSH pin and [docs/tooling.md](docs/tooling.md#agent-control-ipc-controlsock--background-mode) for `control.sock` (`nsh-agent/0.3`), `SLOWPAGE_CONTROL_IPC`/`SLOWPAGE_CONTROL_SOCKET`, and background launch (`NSH_AGENT_BACKGROUND=1` / `SLOWPAGE_NSH_BACKGROUND=1`). Use `just verify --subset cache` for a shorter cache-focused pass or `--compact-summary` for a compact `summary.json`.
+   See [docs/nsh.md](docs/nsh.md) for the NSH pin and [docs/tooling.md](docs/tooling.md#agent-control-ipc-controlsock--background-mode) for `control.sock` (`nsh-agent/0.3`), `SLOWPAGE_CONTROL_IPC`/`SLOWPAGE_CONTROL_SOCKET`, background launch (`NSH_AGENT_BACKGROUND=1` / `SLOWPAGE_NSH_BACKGROUND=1`), and the headless JSON CLI (`cargo run -p spike-library --bin slowpage -- --help`). Use `just verify --subset cache` for a shorter cache-focused pass or `--compact-summary` for a compact `summary.json`.
 
 Other tasks: `just fmt`, `just lint`, `just doc`, `just deny`, `just clean-worktrees`. See [docs/tooling.md](docs/tooling.md).
 

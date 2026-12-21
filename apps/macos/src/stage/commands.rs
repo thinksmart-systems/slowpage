@@ -54,10 +54,20 @@ impl State {
                                 self.move_rail("reading-jump", &serde_json::json!(page));
                             } else if self.typeset.is_some() {
                                 self.drop_typeset_gesture();
+                                let mut chapter_changed = false;
                                 if let Some(s) = self.typeset.as_mut() {
+                                    let previous = s.href().to_owned();
                                     s.jump_leaf(page);
+                                    chapter_changed = s.href() != previous;
+                                }
+                                if chapter_changed {
+                                    self.typeset_fragment.clear();
+                                    self.typeset_land = None;
+                                    self.paint_typeset_hits();
                                 }
                                 self.clear_selection();
+                                self.sync_typeset_counts();
+                                self.save_viewport();
                                 self.publish();
                             }
                         }

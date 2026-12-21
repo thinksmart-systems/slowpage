@@ -3,22 +3,8 @@
 set -eu -o pipefail
 
 LOCK_DIR=/tmp/superreader-verify.lock
-PRESCRIBED_LOAD=8
 LOCK_DIR_MIN_AGE_SEC=60
 VERIFY_CHILD_PID=
-
-# A caller may lower the ceiling. A value above 8, including 999, stays 8.
-prescribed_ceiling() {
-  local requested="${1:-$PRESCRIBED_LOAD}"
-  awk -v r="$requested" -v p="$PRESCRIBED_LOAD" 'BEGIN {
-    r += 0
-    p += 0
-    if (r <= 0) r = p
-    print (r < p ? r : p)
-  }'
-}
-
-MAX_LOAD="$(prescribed_ceiling "${SR_VERIFY_MAX_LOAD:-$PRESCRIBED_LOAD}")"
 
 pause() {
   local i

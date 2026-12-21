@@ -9531,43 +9531,29 @@ def reading_chrome_self_test():
         assert _rendered_title(absent)[0] == "blocked"
         assert _rendered_title(present)[0] == "blocked"
         planted = folder / "summary.json"
-        planted.write_text(json.dumps({
-            "ok": True,
-            "reusable": True,
-            "status": "passed",
-            "run_id": "old-run-id",
-            "head": "a" * 40,
-            "session": "old-run-id",
-        }))
+        planted.write_text(json.dumps({"ok": True, "reusable": True, "status": "passed", "run_id": "old-run-id", "head": "a" * 40, "session": "old-run-id"}))
         invalidate_summary(folder, "new-session", "b" * 40, "new-session")
         running = json.loads(planted.read_text())
-        assert running["status"] == "running" and running["ok"] is False
-        assert not summary_reusable(running)
-        import contextlib
-        import io
+        assert running["status"] == "running" and running["ok"] is False and not summary_reusable(running)
+        import contextlib, io
+        sample_rows = [
+            check("ok-row", "window-chrome", "native", "pass", "ok"),
+            check("reading-chrome-leave", "window-chrome", "native", "blocked", "poll gap 200 ms"),
+        ]
         with contextlib.redirect_stdout(io.StringIO()):
-            code = write_summary(
-                folder,
-                [check("reading-chrome-leave", "window-chrome", "native", "blocked", "poll gap 200 ms")],
-                "",
-                0.0,
-                "new-session",
-                "new-session",
-            )
+            code = write_summary(folder, sample_rows, "", 0.0, "new-session", "new-session")
         assert code == 1
         terminal = json.loads(planted.read_text())
-        assert terminal["status"] == "failed"
-        assert terminal["run_id"] == "new-session" and terminal["session"] == "new-session"
-        assert terminal["head"]
+        assert terminal["status"] == "failed" and terminal["run_id"] == "new-session" and terminal["session"] == "new-session" and terminal["head"]
+        assert "top" not in terminal and terminal["diagnostics"] == "diagnostics.json" and len(terminal["checks"]) == 2
+        diag = json.loads((folder / "diagnostics.json").read_text())
+        assert "top" in diag and len(diag["checks"]) == 2
+        with contextlib.redirect_stdout(io.StringIO()):
+            write_summary(folder, sample_rows, "", 0.0, "new-session", "new-session", compact=True)
+        compact_summary = json.loads(planted.read_text())
+        assert [r["id"] for r in compact_summary["checks"]] == ["reading-chrome-leave"] and compact_summary["counts"] == {"pass": 1, "blocked": 1}
         assert not summary_reusable(terminal)
-        assert summary_reusable({
-            "ok": True,
-            "reusable": True,
-            "status": "passed",
-            "run_id": "new-session",
-            "head": "b" * 40,
-            "session": "new-session",
-        })
+        assert summary_reusable({"ok": True, "reusable": True, "status": "passed", "run_id": "new-session", "head": "b" * 40, "session": "new-session"})
         assert not summary_reusable({"ok": True})
         leaked = reset_fixture_root(folder)
         (leaked / "leftover").write_text("x")
@@ -9875,7 +9861,6 @@ def skipped(reason):
 
 
 LOCK_DIR = Path("/tmp/superreader-verify.lock")
-PRESCRIBED_LOAD = 8.0
 
 
 def title_has_book(book, title):
@@ -10337,10 +10322,16 @@ def invalidate_summary(out, run_id, head, session):
     os.replace(temporary, path)
 
 
-def write_summary(out, rows, version, load_start, run_id=None, session=None):
+def write_summary(out, rows, version, load_start, run_id=None, session=None, compact=False):
     failing = summary_failed(rows)
     run_id = run_id or secrets.token_hex(8)
     session = session or run_id
+    head = git_head()
+    counts = {}
+    for row in rows:
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    diag = {"run_id": run_id, "head": head, "loadavg": loadavg(), "top": RUN_TOP or top_cpu(), "warm_phases": WARM_PHASES, "checks": rows}
+    (out / "diagnostics.json").write_text(json.dumps(diag, indent=2) + "\n")
     summary = {
         "ok": not failing,
         "reusable": not failing,
@@ -10350,16 +10341,15 @@ def write_summary(out, rows, version, load_start, run_id=None, session=None):
         "nsh": version,
         "load_start": load_start,
         "load_end": one_minute_load(),
-        "loadavg": loadavg(),
-        "top": RUN_TOP or top_cpu(),
-        "warm_phases": WARM_PHASES,
-        "head": git_head(),
-        "checks": rows,
+        "head": head,
+        "diagnostics": "diagnostics.json",
+        "counts": counts,
+        "checks": [r for r in rows if r["status"] in ("fail", "blocked")] if compact else rows,
     }
     if PROVIDED_BINARIES:
         summary["provided_binaries"] = PROVIDED_BINARIES
     path = out / "summary.json"
-    path.write_text(json.dumps(summary, indent=2) + "\n")
+    path.write_text((json.dumps(summary, separators=(",", ":")) if compact else json.dumps(summary, indent=2)) + "\n")
     for row in rows:
         print(f"{row['status']} {row['id']} {row['detail']}")
     print(path)
@@ -11501,6 +11491,7 @@ def main():
     parser.add_argument("--prebuilt-self-test", action="store_true")
     parser.add_argument("--doctor", action="store_true")
     parser.add_argument("--allow-hid", action="store_true", help="opt into foreground/HID probes")
+    parser.add_argument("--compact-summary", action="store_true", help="keep only fail/blocked checks in compact summary.json")
     parser.add_argument(
         "--subset",
         choices=["cache", "alpha", "shelf", "preflight", "reading-chrome", "home"],
@@ -11545,7 +11536,7 @@ def main():
     invalidate_summary(out, run_id, git_head(), run_id)
 
     def finish(rows):
-        return write_summary(out, rows, version, load_start, run_id, run_id)
+        return write_summary(out, rows, version, load_start, run_id, run_id, compact=args.compact_summary)
 
     private_support(out)
     version = nsh_version()

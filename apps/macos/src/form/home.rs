@@ -22,7 +22,7 @@ pub(crate) fn install(arrival: Signal<(u64, String)>, dismissed: Signal<bool>, f
         visited: signal(false),
         focus_search: signal(false),
         arrival,
-        shown: signal(std::env::var("SUPERREADER_FORM_FIXTURE").as_deref() != Ok("1")),
+        shown: signal(!crate::scopes::form_fixture_enabled()),
         pick: signal(String::new()),
     });
 }

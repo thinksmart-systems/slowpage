@@ -17,7 +17,7 @@ pub(super) fn env_path_or(primary: &str, legacy: &str) -> Option<PathBuf> {
     env_path(primary).or_else(|| env_path(legacy))
 }
 
-pub(super) fn form_fixture_enabled() -> bool {
+pub(crate) fn form_fixture_enabled() -> bool {
     std::env::var("SLOWPAGE_FORM_FIXTURE")
         .ok()
         .filter(|value| !value.trim().is_empty())

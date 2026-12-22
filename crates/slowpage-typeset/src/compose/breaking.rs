@@ -513,12 +513,17 @@ fn push_cjk(atoms: &mut Vec<Atom>, rec: &Rec, index: usize, recs: &[Rec], allow:
         atoms.push(box_atom(aki, vec![opening]));
     } else if is_close(rec.ch) {
         atoms.push(box_atom(aki, vec![glyph_of(rec, 0.0)]));
+        let trailing_aki = if is_close_bracket(rec.ch) {
+            rec.size as f64 * 0.15
+        } else {
+            aki
+        };
         let next_ok = index + 1 == recs.len() || !is_open(recs[index + 1].ch);
         if break_after && next_ok {
             atoms.push(glue_atom(0.0, 1.0, 0.0));
-            atoms.push(glue_atom(aki, 0.0, 0.0));
+            atoms.push(glue_atom(trailing_aki, 0.0, 0.0));
         } else if index + 1 < recs.len() {
-            atoms.push(box_atom(aki, Vec::new()));
+            atoms.push(box_atom(trailing_aki, Vec::new()));
         }
     } else {
         let width = rec.advance as f64;

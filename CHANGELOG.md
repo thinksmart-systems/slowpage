@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-22
+
+### Fixed
+
+- **CJK lining figures (`lnum`)**: Restrict OpenType old-style figures (`onum`) to Latin books and enable lining figures (`lnum`) for numerals inside CJK books and Resume excerpts so digits like `1940` sit evenly on the baseline alongside Chinese characters.
+- **Symmetric CJK closing brackets (`》`/`」`/`』`/`）`/`】`)**: Tighten trailing spacing after closing CJK brackets from `0.5em` to `0.15em` so guillemets like `《如何阅读一本书》的第一` no longer leave a half-em gap after `》`.
+- **Zero left-edge clipping on Resume opening brackets**: Reserve a `0.12em` left safety pad in `Typesetter::raster_excerpt` so optically aligned opening `《` never clips against `x=0`.
+
 ## [0.1.3] - 2026-12-22
 
 ### Added

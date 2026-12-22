@@ -2,6 +2,7 @@ use crate::types::PlacedGlyph;
 
 const OPEN: &str = "「『（〈《【〔〖〘〚“‘";
 const CLOSE: &str = "」』）〉》】〕〗〙〛”’。、，．！？；：｡､";
+const CLOSE_BRACKET: &str = "」』）〉》】〕〗〙〛";
 
 pub(super) fn is_ambiguous_quote(ch: char) -> bool {
     matches!(ch, '\u{2018}' | '\u{2019}' | '\u{201C}' | '\u{201D}')
@@ -25,6 +26,10 @@ pub(super) fn is_open(ch: char) -> bool {
 
 pub(super) fn is_close(ch: char) -> bool {
     CLOSE.contains(ch)
+}
+
+pub(super) fn is_close_bracket(ch: char) -> bool {
+    CLOSE_BRACKET.contains(ch)
 }
 
 impl PlacedGlyph {

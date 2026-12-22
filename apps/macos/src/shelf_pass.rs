@@ -1048,4 +1048,41 @@ mod tests {
             crate::form::drawn_cover(form, window, chrome, &library, "continue.0.cover").is_none()
         );
     }
+
+    #[test]
+    fn continuity_reverse_return_has_no_overshoot_and_chrome_waits_past_midpoint() {
+        reset();
+        for p in [0.0, 0.25, 0.50, 0.54] {
+            assert_eq!(
+                alphas(p).body,
+                0.0,
+                "body appeared before midpoint at p={p}"
+            );
+        }
+        assert!(alphas(0.60).body > 0.0);
+        assert_eq!(alphas(1.0).body, 1.0);
+
+        intend_reading("guide.epub", Some(crate::form::CoverFrom::Shelf));
+        let mut prev = 0.0;
+        for ms in [20, 40, 80, 120, 160] {
+            advance(ms);
+            let p = progress();
+            assert!((0.0..=1.0).contains(&p), "forward overshoot at {ms}ms: {p}");
+            assert!(p >= prev - 1e-9);
+            prev = p;
+        }
+        assert!((progress() - 1.0).abs() < 1e-6);
+
+        intend_shelf();
+        let mut prev = 1.0;
+        for ms in [20, 40, 80, 120, 160] {
+            advance(ms);
+            let p = progress();
+            assert!((0.0..=1.0).contains(&p), "reverse overshoot at {ms}ms: {p}");
+            assert!(p <= prev + 1e-9);
+            prev = p;
+        }
+        assert!(progress() < 1e-6);
+        reset();
+    }
 }

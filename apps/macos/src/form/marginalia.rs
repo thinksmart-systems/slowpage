@@ -172,6 +172,30 @@ pub(super) fn cards_clip(
                 list
             })
         }))
+        .child(when(
+            move || {
+                let cur = hold.get();
+                crate::scroll_fade::ScrollFade::from_bounds(
+                    cur.scroll,
+                    cur.scroll_min,
+                    cur.scroll_max,
+                )
+                .top
+            },
+            || crate::scroll_fade::edge_mask(true, FIELD_HEX, crate::scroll_fade::FADE_HEIGHT),
+        ))
+        .child(when(
+            move || {
+                let cur = hold.get();
+                crate::scroll_fade::ScrollFade::from_bounds(
+                    cur.scroll,
+                    cur.scroll_min,
+                    cur.scroll_max,
+                )
+                .bottom
+            },
+            || crate::scroll_fade::edge_mask(false, FIELD_HEX, crate::scroll_fade::FADE_HEIGHT),
+        ))
         .into_element()
 }
 
@@ -683,9 +707,10 @@ pub(super) fn mark_list(
                         );
                     }
                 })
-                .child(
-                    line!(
-                        snippet(&mark.label),
+                .child({
+                    let shown = snippet(&mark.label);
+                    let mut label = line!(
+                        shown.clone(),
                         crate::tokens::BODY_SIZE,
                         if at {
                             crate::tokens::NAME_WEIGHT
@@ -697,9 +722,18 @@ pub(super) fn mark_list(
                     )
                     .line_height(px(18.0))
                     .flex_1()
-                    .number_of_lines(3)
-                    .tooltip(hint(mark.label.clone())),
-                )
+                    .number_of_lines(3);
+                    if shown != mark.label
+                        || crate::hover_warmup::is_truncated(
+                            &mark.label,
+                            crate::tokens::BODY_SIZE,
+                            180.0 * 3.0,
+                        )
+                    {
+                        label = label.tooltip(hint(mark.label.clone()));
+                    }
+                    label
+                })
                 .child(
                     view()
                         .size(px(26.))

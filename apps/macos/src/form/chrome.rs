@@ -339,7 +339,19 @@ pub(super) fn sidebar_pane(
             ));
         }
     }
-    column = column.child(groups);
+    let side_h = rect.map(|r| r.h as f32).unwrap_or(900.0);
+    let row_n = placed
+        .rows
+        .iter()
+        .filter(|r| r.id != SelectId::Settings)
+        .count();
+    column = column.child(crate::scroll_fade::wrap_sidebar_scroll(
+        groups,
+        side_h,
+        crate::tokens::chrome_row(placed.chrome).height,
+        placed.groups.len(),
+        row_n,
+    ));
     if let Some(settings) = placed.rows.iter().find(|row| row.id == SelectId::Settings) {
         column = column.child(
             view()

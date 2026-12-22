@@ -269,9 +269,13 @@ pub(super) fn controls(browse: Browse, mode: bool) -> AnyElement {
             })
             .flatten();
         if let Some(path) = icon {
-            item = item
-                .child(image(path).size(px(t::VIEW_ICON)))
-                .tooltip(hint(name));
+            item = crate::hover_warmup::attach_group_tooltip(
+                item.child(image(path).size(px(t::VIEW_ICON))),
+                crate::hover_warmup::GROUP_LIBRARY_TOOLBAR,
+                (*key).to_string(),
+                name,
+                nsh_core::overlay::Align::Center,
+            );
         } else {
             item = item.child(
                 text(name)

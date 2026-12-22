@@ -160,7 +160,13 @@ fn tool(
     icon: AnyElement,
     press: impl Fn() + 'static,
 ) -> nsh_core::element::View {
-    view()
+    let align = match label {
+        "关闭搜索" | "搜索" | "关闭书签" | "关闭笔记" | "保存笔记" => {
+            nsh_core::overlay::Align::End
+        }
+        _ => nsh_core::overlay::Align::Center,
+    };
+    let button = view()
         .window_drag(false)
         .flex()
         .flex_row()
@@ -172,12 +178,6 @@ fn tool(
         .accessible(true)
         .role(AccessibilityRole::Button)
         .label(label)
-        .tooltip(hint(tool_help(label)).align(match label {
-            "关闭搜索" | "搜索" | "关闭书签" | "关闭笔记" | "保存笔记" => {
-                nsh_core::overlay::Align::End
-            }
-            _ => nsh_core::overlay::Align::Center,
-        }))
         .focusable(true)
         .focus_visible(masthead::focus_ring)
         .hover(|s| s.bg(wash(0.065)))
@@ -185,7 +185,14 @@ fn tool(
         .transition_colors()
         .duration(masthead::feedback_ms())
         .on_press(press)
-        .child(icon)
+        .child(icon);
+    crate::hover_warmup::attach_group_tooltip(
+        button,
+        crate::hover_warmup::GROUP_READING_TOOLBAR,
+        label.to_string(),
+        tool_help(label),
+        align,
+    )
 }
 fn rotated(name: &str, degrees: f32) -> AnyElement {
     view()

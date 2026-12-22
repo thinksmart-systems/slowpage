@@ -2999,10 +2999,10 @@ def control_self_test():
             ("Current Book", "prevPage"): lambda a: st.update(page=max(1, st["page"] - 1)),
             ("Current Book", "goToPage"): lambda a: st.update(page=int(a[0])),
             ("Current Book", "returnToShelf"): lambda a: st.update(surface="library"),
-            ("Page Zoom", "setValue"): lambda a: st.update(zoom=str(a[0])),
+            ("Page Zoom", "select"): lambda a: st.update(zoom=str(a[0])),
             ("Immersive Reading", "setChecked"): lambda a: st.update(immersive=bool(a[0])),
             ("Annotation Margin", "setChecked"): lambda a: st.update(margin=bool(a[0])),
-            ("Page Trim", "setValue"): lambda a: st.update(trim=str(a[0])),
+            ("Page Trim", "select"): lambda a: st.update(trim=str(a[0])),
             ("Bold Word Starts", "setChecked"): lambda a: st.update(bold=bool(a[0])),
         }
 
@@ -3064,7 +3064,7 @@ def control_self_test():
             assert control_state(sock_path, "reader-navigation").get("page") == 2
             assert control_set(sock_path, "Current Book", "prevPage") and control_state(sock_path, "reader-navigation").get("page") == 1
             assert control_set(sock_path, "Current Book", "goToPage", 5) and control_state(sock_path, "reader-navigation").get("page") == 5
-            for args in (("Page Zoom", "setValue", "125%"), ("Immersive Reading", "setChecked", True), ("Annotation Margin", "setChecked", True), ("Page Trim", "setValue", "32kai"), ("Bold Word Starts", "setChecked", True), ("Reader Settings", "refreshHistory")):
+            for args in (("Page Zoom", "select", "125%"), ("Immersive Reading", "setChecked", True), ("Annotation Margin", "setChecked", True), ("Page Trim", "select", "32kai"), ("Bold Word Starts", "setChecked", True), ("Reader Settings", "refreshHistory")):
                 assert control_set(sock_path, *args), args
             assert control_state(sock_path, "reader-zoom").get("value") == "125%"
             assert control_state(sock_path, "reader-immersive").get("checked") is True
@@ -11995,7 +11995,7 @@ def run_alpha(out, window_tool):
         shown = wait_until(ready, 40)
         shoot(window_tool, state["pid"], shot_dir / f"{shot_name}.png")
         press_right(state)
-        page_after = wait_until(lambda: (p := ready()) if isinstance(p, int) and p >= 2 else None, 25)
+        page_after = wait_until(lambda: p if isinstance((p := ready()), int) and p >= 2 else None, 25)
         names_now, _ = control_names(state.get("control_socket"))
         if not names_now:
             names_now, _ = ax_names(state["pid"])
@@ -12009,7 +12009,7 @@ def run_alpha(out, window_tool):
         if kind == "epub" and WEBKIT_JSON.exists():
             WEBKIT_JSON.unlink()
         again = launch(out, f"alpha-{kind}-again", product_env(support), lambda names: True, 8, binary=binary)
-        restored = wait_until(lambda: (p := ready()) if isinstance(p, int) and p >= 2 else None, 40)
+        restored = wait_until(lambda: p if isinstance((p := ready()), int) and p >= 2 else None, 40)
         finish_launch(again)
         return opened, shown, page_after, restored, surface
 
@@ -12040,16 +12040,16 @@ def run_alpha(out, window_tool):
             return displayed_pdf_page(names), names
 
         pdf_names = []
-        first = wait_until(lambda: (pair := current_pdf(state))[0] if pair[0] == 1 else None, 40)
+        first = wait_until(lambda: pair[0] if (pair := current_pdf(state))[0] == 1 else None, 40)
         _, pdf_names = current_pdf(state)
         shoot(window_tool, state["pid"], shot_dir / "pdf.png")
         press_right(state)
-        second = wait_until(lambda: (pair := current_pdf(state))[0] if isinstance(pair[0], int) and pair[0] >= 2 else None, 20)
+        second = wait_until(lambda: pair[0] if isinstance((pair := current_pdf(state))[0], int) and pair[0] >= 2 else None, 20)
         _, pdf_names = current_pdf(state)
         finish_launch(state)
         time.sleep(0.6)
         again = launch(out, "alpha-pdf-again", product_env(support), lambda names: True, 8, binary=binary)
-        back = wait_until(lambda: (pair := current_pdf(again))[0] if isinstance(pair[0], int) and pair[0] >= 2 else None, 40)
+        back = wait_until(lambda: pair[0] if isinstance((pair := current_pdf(again))[0], int) and pair[0] >= 2 else None, 40)
         finish_launch(again)
         pdf_surface = reading_surface(pdf_names, None, first if isinstance(first, int) else None)
         internal = reader_pdf_page()

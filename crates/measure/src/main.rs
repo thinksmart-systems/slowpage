@@ -64,7 +64,7 @@ fn main() {
 }
 
 fn campaign() {
-    std::fs::create_dir_all("/tmp/superreader-spike").ok();
+    std::fs::create_dir_all("/tmp/slowpage-spike").ok();
     let exe = unwrap_or_exit(std::env::current_exe(), "current exe");
     let mut runs = Vec::new();
     for scale in PixelScale::ALL {
@@ -131,7 +131,7 @@ fn campaign() {
             });
         }
     }
-    let path = "/tmp/superreader-spike/pdf-summary.json";
+    let path = "/tmp/slowpage-spike/pdf-summary.json";
     let json = unwrap_or_exit(
         serde_json::to_string_pretty(&summaries),
         "serialize PDF summary JSON",

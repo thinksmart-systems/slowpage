@@ -33,7 +33,7 @@ expect_lock 4 5 0
 expect_lock 4 3.9 0
 
 shared_before=0
-if [ -d /tmp/superreader-verify.lock ]; then
+if [ -d /tmp/slowpage-verify.lock ]; then
   shared_before=1
 fi
 
@@ -58,11 +58,11 @@ expect_case held 75
 expect_case shell 75
 
 shared_after=0
-if [ -d /tmp/superreader-verify.lock ]; then
+if [ -d /tmp/slowpage-verify.lock ]; then
   shared_after=1
 fi
 if [ "$shared_before" -eq 0 ] && [ "$shared_after" -eq 1 ]; then
-  echo "harness-check created /tmp/superreader-verify.lock" >&2
+  echo "harness-check created /tmp/slowpage-verify.lock" >&2
   exit 1
 fi
 

@@ -215,6 +215,9 @@ pub fn support_dir() -> PathBuf {
 /// the real directory. The file is the same override for a process that was
 /// not given the env, such as `open -a`.
 pub fn configured_support_dir() -> Option<PathBuf> {
+    if let Ok(value) = std::env::var("SLOWPAGE_SUPPORT_DIR") {
+        return trimmed_dir(value.trim());
+    }
     if let Ok(value) = std::env::var("SUPERREADER_SUPPORT_DIR") {
         return trimmed_dir(value.trim());
     }

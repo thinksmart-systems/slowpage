@@ -175,7 +175,7 @@ pub(super) fn stream_import(
     scope: Scope,
     source: SourceName,
 ) {
-    let intent = if std::env::var("SUPERREADER_FORM_FIXTURE").as_deref() == Ok("1") {
+    let intent = if crate::scopes::form_fixture_enabled() {
         Intent::Fixture
     } else {
         Intent::Import

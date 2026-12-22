@@ -5,7 +5,7 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 ## Product & Naming Boundary
 
 - **Slowpage** — The product, macOS application, bundle identity, repository, and user-facing brand for an opinionated, agent-native PDF and EPUB reader built in Rust on Longbridge NSH.
-- **SuperReader** — Legacy working name retained strictly for backwards-compatible internal identifiers: the standalone headless typesetter crate (`crates/slowpage-typeset`), legacy environment variable prefixes (`SUPERREADER_*`), and the default IPC directory path (`/tmp/superreader-spike`, overridable via `SLOWPAGE_IPC_DIR`). New product copy, docs, and user-facing surfaces use **Slowpage**.
+- **SuperReader** — Legacy working name retained strictly as read-only backwards-compatible env fallbacks (`SUPERREADER_*`) and fixture cache paths (`/tmp/superreader-fixtures`). Canonical env vars (`SLOWPAGE_*`), lock path (`/tmp/slowpage-verify.lock`), default IPC directory (`/tmp/slowpage-spike`, overridable via `SLOWPAGE_IPC_DIR`), crate names (`crates/slowpage-typeset`), docs, and user-facing surfaces all use **Slowpage**.
 
 ## Core Domain Terms
 
@@ -20,8 +20,8 @@ This file is the canonical domain vocabulary for Slowpage. Use these terms consi
 | **Headless Typesetter (`slowpage-typeset`)** | The pure-Rust EPUB chapter typesetter (`crates/slowpage-typeset`) that shapes and breaks glyph runs off the UI thread (selected by default / `SPIKE_TYPESET=1`; `SPIKE_TYPESET=0` or unsupported chapters fall back to `WKWebView`). |
 | **Bold Word Starts (词首加粗)** | Slowpage's independent hybrid prefix-emphasis rule (`crates/bold-word-starts`): onset-based through 6 letters and tier-based from 7 letters, guarded by `just bold-word-starts-ip`. |
 | **Spike Shell (`spike-shell`)** | The macOS NSH application crate (`apps/macos`) that wires AppKit/NSH chrome, the reading stage, settings persistence, and the agent bridge. |
-| **Support Directory** | Persistent local storage for settings, reading history, and glyph caches, overridable via `SUPERREADER_SUPPORT_DIR` (or the `support-dir` file in the IPC directory for `open -a` launches). |
-| **Verify Session & IPC Directory** | Run-scoped verification hooks (`SUPERREADER_VERIFY_SESSION`) and diagnostic JSON/flag files exchanged between `spike-shell` and `scripts/verify`. The IPC directory defaults to `/tmp/superreader-spike` and can be overridden per run with `SLOWPAGE_IPC_DIR`. |
+| **Support Directory** | Persistent local storage for settings, reading history, and glyph caches, overridable via `SLOWPAGE_SUPPORT_DIR` (legacy fallback: `SUPERREADER_SUPPORT_DIR`, or the `support-dir` file in the IPC directory for `open -a` launches). |
+| **Verify Session & IPC Directory** | Run-scoped verification hooks (`SLOWPAGE_VERIFY_SESSION`, legacy fallback `SUPERREADER_VERIFY_SESSION`) and diagnostic JSON/flag files exchanged between `spike-shell` and `scripts/verify`. The IPC directory defaults to `/tmp/slowpage-spike` and can be overridden per run with `SLOWPAGE_IPC_DIR`. |
 | **Evidence Classes** | Verification outcomes classified strictly as `Product defect`, `Verifier fault`, `Not executed`, or `Future scope` (see `docs/agents.md`); `failed`, `skipped`, and `not-run` are never reported as `pass`. |
 
 ## _Avoid_

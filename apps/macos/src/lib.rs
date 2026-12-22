@@ -81,7 +81,7 @@ pub use stage::register;
 pub use web::mark_process_start;
 
 mod scopes;
-use scopes::{apple_scope, calibre_scope, empty_catalog, env_path, root_scope};
+use scopes::{apple_scope, calibre_scope, empty_catalog, env_path_or, root_scope};
 // Native readers record history in State::open_at only after the document opens.
 // The manual-clock tree has no native stage to acknowledge a validated fixture.
 fn record_simulated_open(path: &str, page: u32) {
@@ -155,8 +155,8 @@ pub fn initial_window_size() -> (i32, i32) {
 fn shelf_launch() -> bool {
     product_shell()
         && (in_app_bundle()
-            || env_path("SUPERREADER_LIBRARY").is_some()
-            || env_path("SUPERREADER_CALIBRE").is_some()
+            || env_path_or("SLOWPAGE_LIBRARY", "SUPERREADER_LIBRARY").is_some()
+            || env_path_or("SLOWPAGE_CALIBRE", "SUPERREADER_CALIBRE").is_some()
             || onboarding::preview().is_some())
 }
 

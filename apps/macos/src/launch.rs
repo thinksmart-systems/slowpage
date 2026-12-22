@@ -24,7 +24,10 @@ pub(super) fn launch_file() -> Option<&'static Path> {
             .skip(1)
             .map(PathBuf::from)
             .find(|p| p.exists() && spike_library::dropped_open(p).is_some())
-            .or_else(|| crate::scopes::env_path("SUPERREADER_OPEN_PATH").filter(|p| p.exists()))
+            .or_else(|| {
+                crate::scopes::env_path_or("SLOWPAGE_OPEN_PATH", "SUPERREADER_OPEN_PATH")
+                    .filter(|p| p.exists())
+            })
     })
     .as_deref()
 }

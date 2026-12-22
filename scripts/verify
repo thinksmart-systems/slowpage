@@ -38,16 +38,16 @@ FIXTURES = Path(os.environ.get("SPIKE_FIXTURES", "/tmp/superreader-fixtures"))
 GPT3 = Path(os.environ.get("SPIKE_GPT3", str(FIXTURES / "gpt3.pdf")))
 PRIDE = Path(os.environ.get("SPIKE_PRIDE", str(FIXTURES / "pride-se.epub")))
 PDFIUM = Path(os.environ.get("SPIKE_PDFIUM", "/tmp/pdfium/lib"))
-WEBKIT_JSON = Path("/tmp/superreader-spike/webkit.json")
-CHROME_JSON = Path("/tmp/superreader-spike/chrome.json")
-DRAG_TXT = Path("/tmp/superreader-spike/drag.txt")
+WEBKIT_JSON = Path("/tmp/slowpage-spike/webkit.json")
+CHROME_JSON = Path("/tmp/slowpage-spike/chrome.json")
+DRAG_TXT = Path("/tmp/slowpage-spike/drag.txt")
 CHROME_SIDE = 52.0
 CHROME_TOP = 48.0
 CHROME_FIT = 0.88
 CHROME_LIGHTS = 44.0
-SHELL_FRAME = Path("/tmp/superreader-spike/shell-frame")
-BAR_IMMERSIVE = Path("/tmp/superreader-spike/bar-immersive")
-BAR_FULLSCREEN = Path("/tmp/superreader-spike/bar-fullscreen")
+SHELL_FRAME = Path("/tmp/slowpage-spike/shell-frame")
+BAR_IMMERSIVE = Path("/tmp/slowpage-spike/bar-immersive")
+BAR_FULLSCREEN = Path("/tmp/slowpage-spike/bar-fullscreen")
 
 PAGE_NO = re.compile(r"^\d+/\d+$")
 CHAPTER_LEFT = re.compile(r"^\d+ pages? left in this chapter$")
@@ -517,7 +517,7 @@ def write_region_diffs(mock_path, app_path, out):
 
 
 def read_font_notes():
-    path = Path("/tmp/superreader-spike/fonts.json")
+    path = Path("/tmp/slowpage-spike/fonts.json")
     if not path.is_file():
         return False, "fonts.json was not written from the view tree"
     try:
@@ -606,7 +606,7 @@ def geometry_detail(geo):
 
 
 def read_geometry():
-    path = Path("/tmp/superreader-spike/geometry.json")
+    path = Path("/tmp/slowpage-spike/geometry.json")
     if not path.is_file():
         return None
     try:
@@ -1688,8 +1688,8 @@ for window in windows {
 
 def ax_swift_dump(pid):
     """System Events sometimes lists no windows for a process CG can see."""
-    binary = Path("/tmp/superreader-spike/ax-walk")
-    source = Path("/tmp/superreader-spike/ax-walk.swift")
+    binary = Path("/tmp/slowpage-spike/ax-walk")
+    source = Path("/tmp/slowpage-spike/ax-walk.swift")
     try:
         refresh_swift(binary, source, ax_swift_source(), "ax walker")
     except RuntimeError as exc:
@@ -1798,7 +1798,7 @@ end tell
 
 
 def read_layout_frames():
-    path = Path("/tmp/superreader-spike/layout.json")
+    path = Path("/tmp/slowpage-spike/layout.json")
     if not path.is_file():
         return None
     try:
@@ -1809,7 +1809,7 @@ def read_layout_frames():
 
 
 def read_shell_layout():
-    path = Path("/tmp/superreader-spike/shell-layout.json")
+    path = Path("/tmp/slowpage-spike/shell-layout.json")
     if not path.is_file():
         return {}
     try:
@@ -1822,7 +1822,7 @@ def read_shell_layout():
 def archive_frame(out, label):
     dest = out / "frames"
     dest.mkdir(parents=True, exist_ok=True)
-    root = Path("/tmp/superreader-spike")
+    root = Path("/tmp/slowpage-spike")
     for name in ("layout.json", "chrome.json", "geometry.json", "shell-layout.json"):
         src = root / name
         if src.is_file():
@@ -1830,7 +1830,7 @@ def archive_frame(out, label):
 
 
 def read_chrome():
-    path = Path("/tmp/superreader-spike/chrome.json")
+    path = Path("/tmp/slowpage-spike/chrome.json")
     if not path.is_file():
         return {}
     try:
@@ -1867,7 +1867,7 @@ def fullscreen_shot_problems(chrome, windowed_png, full_png, windowed_size):
 
 def clear_layout_files():
     for name in ("geometry.json", "layout.json", "shell-layout.json", "chrome.json"):
-        path = Path("/tmp/superreader-spike") / name
+        path = Path("/tmp/slowpage-spike") / name
         if path.is_file():
             path.unlink()
 
@@ -1875,7 +1875,7 @@ def clear_layout_files():
 def placeholder_seen(names):
     if "问 Alan…" in names:
         return True
-    path = Path("/tmp/superreader-spike/fonts.json")
+    path = Path("/tmp/slowpage-spike/fonts.json")
     if not path.is_file():
         return False
     try:
@@ -2284,7 +2284,7 @@ def form_diff_self_check():
     assert head == "" or (len(head) == 40 and int(head, 16) >= 0)
     real_before = READER_PROFILE.exists()
     try:
-        require_isolated_support({"SUPERREADER_SUPPORT_DIR": str(READER_PROFILE)})
+        require_isolated_support({"SLOWPAGE_SUPPORT_DIR": str(READER_PROFILE)})
     except RuntimeError as err:
         assert "real support directory" in str(err), err
     else:
@@ -2302,7 +2302,7 @@ def form_diff_self_check():
             (1440, 855),
         )
         isolated = Path(support_root) / "support"
-        isolated_got = require_isolated_support({"SUPERREADER_SUPPORT_DIR": str(isolated)})
+        isolated_got = require_isolated_support({"SLOWPAGE_SUPPORT_DIR": str(isolated)})
         assert isolated_got == isolated.resolve(), (
             f"support path is not canonical\n  given {isolated}\n  got {isolated_got}\n  want {isolated.resolve()}"
         )
@@ -2312,7 +2312,7 @@ def form_diff_self_check():
         var_link.symlink_to(Path(support_root) / "private", target_is_directory=True)
         given = var_link / "folders" / "support"
         want = (private / "support").resolve()
-        got = require_isolated_support({"SUPERREADER_SUPPORT_DIR": str(given)})
+        got = require_isolated_support({"SLOWPAGE_SUPPORT_DIR": str(given)})
         assert got == want, f"symlinked support path is not canonical\n  given {given}\n  got {got}\n  want {want}"
         assert got.is_dir() and not got.is_symlink(), f"canonical support path is not a real directory: {got}"
         (got / "marker").write_text("ok")
@@ -2320,7 +2320,7 @@ def form_diff_self_check():
         alias = Path(support_root) / "alias-real"
         alias.symlink_to(READER_PROFILE)
         try:
-            require_isolated_support({"SUPERREADER_SUPPORT_DIR": str(alias)})
+            require_isolated_support({"SLOWPAGE_SUPPORT_DIR": str(alias)})
         except RuntimeError as err:
             assert "real support directory" in str(err), err
         else:
@@ -2328,7 +2328,7 @@ def form_diff_self_check():
         nested = Path(support_root) / "alias-nested"
         nested.symlink_to(READER_PROFILE)
         try:
-            require_isolated_support({"SUPERREADER_SUPPORT_DIR": str(nested / "child")})
+            require_isolated_support({"SLOWPAGE_SUPPORT_DIR": str(nested / "child")})
         except RuntimeError as err:
             assert "real support directory" in str(err), err
         else:
@@ -2450,12 +2450,12 @@ def run_form_fixture(out, window_tool):
         "form-fixture",
         child_env(
             {
-                "SUPERREADER_SUPPORT_DIR": str(root / "support"),
+                "SLOWPAGE_SUPPORT_DIR": str(root / "support"),
                 "SPIKE_WINDOW": "1440x900",
-                "SUPERREADER_FORM_FIXTURE": "1",
-                "SUPERREADER_LIBRARY": str(libs.apple),
-                "SUPERREADER_CALIBRE": str(libs.calibre),
-                "SUPERREADER_FOLDER": str(libs.folder),
+                "SLOWPAGE_FORM_FIXTURE": "1",
+                "SLOWPAGE_LIBRARY": str(libs.apple),
+                "SLOWPAGE_CALIBRE": str(libs.calibre),
+                "SLOWPAGE_FOLDER": str(libs.folder),
             }
         ),
         lambda names: "Pride and Prejudice" in names and "人间词话" in names,
@@ -2465,7 +2465,7 @@ def run_form_fixture(out, window_tool):
         names = state["names"]
         (out / "form-fixture-ax.txt").write_text(state["dump"])
         layout = {}
-        layout_path = Path("/tmp/superreader-spike/shell-layout.json")
+        layout_path = Path("/tmp/slowpage-spike/shell-layout.json")
         if layout_path.is_file():
             try:
                 layout = json.loads(layout_path.read_text())
@@ -2637,11 +2637,11 @@ def _capture_form(out, window_tool, state, png_name):
 
 def _form_env(root, libs, extra):
     base = {
-        "SUPERREADER_SUPPORT_DIR": str(root / "support"),
-        "SUPERREADER_FORM_FIXTURE": "1",
-        "SUPERREADER_LIBRARY": str(libs.apple),
-        "SUPERREADER_CALIBRE": str(libs.calibre),
-        "SUPERREADER_FOLDER": str(libs.folder),
+        "SLOWPAGE_SUPPORT_DIR": str(root / "support"),
+        "SLOWPAGE_FORM_FIXTURE": "1",
+        "SLOWPAGE_LIBRARY": str(libs.apple),
+        "SLOWPAGE_CALIBRE": str(libs.calibre),
+        "SLOWPAGE_FOLDER": str(libs.folder),
     }
     base.update(extra)
     return child_env(base)
@@ -3175,7 +3175,7 @@ class _LiveAdaptive:
         dest.mkdir(parents=True, exist_ok=True)
         (dest / f"{label}-layout.json").write_text(json.dumps(layout))
         (dest / f"{label}-chrome.json").write_text(json.dumps(chrome))
-        root = Path("/tmp/superreader-spike")
+        root = Path("/tmp/slowpage-spike")
         for name in ("geometry.json", "shell-layout.json"):
             src = root / name
             if src.is_file():
@@ -3277,7 +3277,7 @@ def adaptive_layout(out, window_tool, root, libs, state, mock_shot, io=None):
     except Exception as exc:
         _stage_error(notes, "minimum", exc)
         ok = False
-    exit_flag = Path("/tmp/superreader-spike/fullscreen-exit")
+    exit_flag = Path("/tmp/slowpage-spike/fullscreen-exit")
     try:
         exit_flag.unlink(missing_ok=True)
     except OSError as exc:
@@ -3286,7 +3286,7 @@ def adaptive_layout(out, window_tool, root, libs, state, mock_shot, io=None):
     transition = []
     seen_full = {"value": False}
     entered = {"ok": False}
-    arm = Path("/tmp/superreader-spike/fullscreen-arm")
+    arm = Path("/tmp/slowpage-spike/fullscreen-arm")
 
     def watch_transition(_started, bucket=transition):
         try:
@@ -3330,7 +3330,7 @@ def adaptive_layout(out, window_tool, root, libs, state, mock_shot, io=None):
         io.clear()
         arm.parent.mkdir(parents=True, exist_ok=True)
         arm.write_text("0")
-        Path("/tmp/superreader-spike/bar-fullscreen").unlink(missing_ok=True)
+        Path("/tmp/slowpage-spike/bar-fullscreen").unlink(missing_ok=True)
         state = io.launch(
             out,
             "form-fullscreen",
@@ -3482,7 +3482,7 @@ def adaptive_layout(out, window_tool, root, libs, state, mock_shot, io=None):
 
 
 def _chrome_fullscreen():
-    path = Path("/tmp/superreader-spike/chrome.json")
+    path = Path("/tmp/slowpage-spike/chrome.json")
     if not path.is_file():
         return False
     try:
@@ -3754,7 +3754,7 @@ class _ScriptedAdaptive:
         if self.blank_windowed and not self._blanked:
             self._blanked = True
             return {"fullscreen": False}
-        flag = Path("/tmp/superreader-spike/fullscreen-exit")
+        flag = Path("/tmp/slowpage-spike/fullscreen-exit")
         launched = any(name == "form-fullscreen" for name, _window, _full in self.launches)
         if flag.is_file() and launched:
             self.exit_reads += 1
@@ -5666,21 +5666,19 @@ def run_nsh(out):
     calibre = ROOT / "crates" / "library" / "fixtures" / "calibre"
     env = os.environ.copy()
     for key in (
-        "SPIKE_ONBOARDING",
-        "SUPERREADER_OPEN_KIND",
-        "SUPERREADER_OPEN_PATH",
-        "SUPERREADER_OPEN_TITLE",
+        "SPIKE_ONBOARDING", "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE",
+        "SUPERREADER_OPEN_KIND", "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE", "SUPERREADER_CALIBRE",
+        "SUPERREADER_LIBRARY", "SUPERREADER_SUPPORT_DIR", "SUPERREADER_FORM_FIXTURE", "SUPERREADER_FOLDER",
+        "SLOWPAGE_FORM_FIXTURE", "SLOWPAGE_FOLDER",
     ):
         env.pop(key, None)
     env["SPIKE_LANG"] = "en"
-    env["SUPERREADER_LIBRARY"] = str(apple)
-    env["SUPERREADER_CALIBRE"] = str(calibre)
+    env["SLOWPAGE_LIBRARY"] = str(apple)
+    env["SLOWPAGE_CALIBRE"] = str(calibre)
     # The form fixture writes lists and history. A shared support directory
     # makes that chrome show up in this tree and hides nothing about the books,
     # but the headless cases have to see the small fixtures alone.
-    env["SUPERREADER_SUPPORT_DIR"] = str(out / "nsh-support")
-    env.pop("SUPERREADER_FORM_FIXTURE", None)
-    env.pop("SUPERREADER_FOLDER", None)
+    env["SLOWPAGE_SUPPORT_DIR"] = str(out / "nsh-support")
     parsed, err = invoke_nsh(
         "shell.test.tsx",
         env,
@@ -5701,17 +5699,17 @@ def run_nsh(out):
     deny.mkdir()
     os.chmod(deny, 0o000)
     deny_env = env.copy()
-    deny_env["SUPERREADER_SUPPORT_DIR"] = str(out / "nsh-denied-support")
+    deny_env["SLOWPAGE_SUPPORT_DIR"] = str(out / "nsh-denied-support")
     for key in (
-        "SPIKE_ONBOARDING",
-        "SUPERREADER_CALIBRE",
-        "SUPERREADER_OPEN_KIND",
-        "SUPERREADER_OPEN_PATH",
-        "SUPERREADER_OPEN_TITLE",
+        "SPIKE_ONBOARDING", "SLOWPAGE_CALIBRE", "SUPERREADER_CALIBRE",
+        "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE",
+        "SUPERREADER_OPEN_KIND", "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE",
+        "SUPERREADER_LIBRARY", "SUPERREADER_SUPPORT_DIR",
+        "SUPERREADER_FORM_FIXTURE", "SUPERREADER_FOLDER",
     ):
         deny_env.pop(key, None)
     deny_env["SPIKE_LANG"] = "en"
-    deny_env["SUPERREADER_LIBRARY"] = str(deny)
+    deny_env["SLOWPAGE_LIBRARY"] = str(deny)
     try:
         denied, deny_err = invoke_nsh(
             "shell.access.test.tsx",
@@ -5745,9 +5743,9 @@ def child_env(extra):
         "SPIKE_BOOK", "SPIKE_ENGINE", "SPIKE_NEEDLE", "SPIKE_READING", "SPIKE_PLAY", "SPIKE_AT",
         "SPIKE_JUSTIFY", "SPIKE_NEXT", "SPIKE_CHROME", "SPIKE_CHROME_SHOW", "SPIKE_FULLSCREEN",
         "SPIKE_BOLD_PROBES", "SPIKE_LIGHTS", "SPIKE_APPEARANCE", "SPIKE_WINDOW", "SPIKE_ICON",
-        "SPIKE_ONBOARDING", "SPIKE_LANG", "SUPERREADER_LIBRARY", "SUPERREADER_CALIBRE",
-        "SUPERREADER_FOLDER", "SUPERREADER_FORM_FIXTURE", "SUPERREADER_OPEN_KIND",
-        "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE", "SUPERREADER_VERIFY_SESSION",
+        "SPIKE_ONBOARDING", "SPIKE_LANG", "SLOWPAGE_LIBRARY", "SLOWPAGE_CALIBRE", "SLOWPAGE_FOLDER",
+        "SLOWPAGE_FORM_FIXTURE", "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE", "SLOWPAGE_VERIFY_SESSION",
+        "SUPERREADER_LIBRARY", "SUPERREADER_CALIBRE", "SUPERREADER_FOLDER", "SUPERREADER_FORM_FIXTURE", "SUPERREADER_OPEN_KIND", "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE", "SUPERREADER_VERIFY_SESSION",
     ):
         env.pop(key, None)
     env.update(extra)
@@ -6033,9 +6031,9 @@ def ocr_lines(tool, png):
 
 
 def require_isolated_support(env):
-    raw = env.get("SUPERREADER_SUPPORT_DIR") or ""
+    raw = env.get("SLOWPAGE_SUPPORT_DIR") or env.get("SUPERREADER_SUPPORT_DIR") or ""
     if not raw:
-        raise RuntimeError("refusing to launch without SUPERREADER_SUPPORT_DIR")
+        raise RuntimeError("refusing to launch without SLOWPAGE_SUPPORT_DIR")
     given = Path(raw)
     real = READER_PROFILE.resolve()
     canonical = given.resolve()
@@ -7291,9 +7289,9 @@ def clear_breaks():
 def private_support(out):
     global SETTINGS
     support = Path(tempfile.mkdtemp(prefix=f"superreader-verify-{out.name}-"))
-    os.environ["SUPERREADER_SUPPORT_DIR"] = str(support)
+    os.environ["SLOWPAGE_SUPPORT_DIR"] = str(support)
     SETTINGS = support / "settings.json"
-    marker = Path("/tmp/superreader-spike/support-dir")
+    marker = Path("/tmp/slowpage-spike/support-dir")
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.write_text(str(support))
     atexit.register(lambda path=marker: path.unlink(missing_ok=True))
@@ -9719,7 +9717,7 @@ def reading_chrome_self_test():
 
 
 def verify_session_root(session_id):
-    return Path("/tmp/superreader-spike") / f"verify-{session_id}"
+    return Path("/tmp/slowpage-spike") / f"verify-{session_id}"
 
 
 def reset_fixture_root(out):
@@ -9749,7 +9747,7 @@ def read_status_lines(session_id):
 
 
 def sweep_verify_sessions(keep):
-    base = Path("/tmp/superreader-spike")
+    base = Path("/tmp/slowpage-spike")
     if not base.is_dir():
         return
     for child in base.glob("verify-*"):
@@ -9836,13 +9834,13 @@ def run_reading_chrome(out, session_id):
             "reading-chrome",
             child_env(
                 {
-                    "SUPERREADER_SUPPORT_DIR": str(root / "support"),
+                    "SLOWPAGE_SUPPORT_DIR": str(root / "support"),
                     "SPIKE_WINDOW": "1440x900",
-                    "SUPERREADER_FORM_FIXTURE": "1",
-                    "SUPERREADER_LIBRARY": str(libs.apple),
-                    "SUPERREADER_CALIBRE": str(libs.calibre),
-                    "SUPERREADER_FOLDER": str(libs.folder),
-                    "SUPERREADER_VERIFY_SESSION": session_id,
+                    "SLOWPAGE_FORM_FIXTURE": "1",
+                    "SLOWPAGE_LIBRARY": str(libs.apple),
+                    "SLOWPAGE_CALIBRE": str(libs.calibre),
+                    "SLOWPAGE_FOLDER": str(libs.folder),
+                    "SLOWPAGE_VERIFY_SESSION": session_id,
                 }
             ),
             lambda names: "Pride and Prejudice" in names
@@ -10022,7 +10020,7 @@ def skipped(reason):
     return [check(check_id, feature, driver, "fail", reason) for check_id, feature, driver in ids]
 
 
-LOCK_DIR = Path("/tmp/superreader-verify.lock")
+LOCK_DIR = Path("/tmp/slowpage-verify.lock")
 
 
 def title_has_book(book, title):
@@ -11101,7 +11099,7 @@ if !CGImageDestinationFinalize(dest) { exit(1) }
             child_env({
                 "SPIKE_MODE": "webkit",
                 "SPIKE_BOOK": "pride",
-                "SUPERREADER_VERIFY_SESSION": session_id,
+                "SLOWPAGE_VERIFY_SESSION": session_id,
             }),
             lambda names: False,
             40,
@@ -11351,7 +11349,7 @@ if !CGImageDestinationFinalize(dest) { exit(1) }
     return rows
 
 
-READER_JSON = Path("/tmp/superreader-spike/reader.json")
+READER_JSON = Path("/tmp/slowpage-spike/reader.json")
 
 
 def reader_body(started):
@@ -11413,7 +11411,7 @@ def run_shelf_windows(out, window_tool):
     apple, support = ROOT / "crates" / "library" / "fixtures" / "apple", out / "shelf-support"
     support.mkdir(parents=True, exist_ok=True)
     (support / "settings.json").write_text(json.dumps({"sources": ["Apple Books"]}))
-    env = child_env({"SPIKE_LANG": "en", "SUPERREADER_LIBRARY": str(apple), "SUPERREADER_SUPPORT_DIR": str(support)})
+    env = child_env({"SPIKE_LANG": "en", "SLOWPAGE_LIBRARY": str(apple), "SLOWPAGE_SUPPORT_DIR": str(support)})
     state = launch(out, "shelf-window", env, lambda names: "Plain Essay" in names and "Field Guide" in names, 20)
     rows = []
     try:
@@ -11729,7 +11727,7 @@ FINDER_GAP = (
     "This driver does not perform the Finder double-click, so the check stays pending."
 )
 
-OPENS_LOG = Path("/tmp/superreader-spike/opens.log")
+OPENS_LOG = Path("/tmp/slowpage-spike/opens.log")
 OPEN_IDS = ("open-cold-epub", "open-running-pdf", "open-dock-equivalent")
 READER_PROFILE = Path.home() / "Library/Application Support/app.slowpage.reader"
 
@@ -11806,7 +11804,7 @@ def run_system_open(out):
             )
         return rows
     support = Path(tempfile.mkdtemp(prefix=f"superreader-open-{out.name}-"))
-    require_isolated_support({"SUPERREADER_SUPPORT_DIR": str(support)})
+    require_isolated_support({"SLOWPAGE_SUPPORT_DIR": str(support)})
     packaged, app = package_app(out / "package", support)
     if packaged.returncode != 0 or not app.is_dir():
         detail = (packaged.stderr or packaged.stdout or "package-macos.sh failed").strip()
@@ -11889,7 +11887,7 @@ def app_binary(app):
 
 def product_env(support):
     env = child_env({})
-    env["SUPERREADER_SUPPORT_DIR"] = str(support)
+    env["SLOWPAGE_SUPPORT_DIR"] = str(support)
     return env
 
 
@@ -11906,7 +11904,7 @@ def menu_open(state_or_pid, path, app=None):
 
 
 def reader_pdf_page():
-    path = Path("/tmp/superreader-spike/reader.json")
+    path = Path("/tmp/slowpage-spike/reader.json")
     try:
         body = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError):
@@ -11961,7 +11959,7 @@ def run_alpha(out, window_tool):
         "alpha-pdf-reopen",
     )
     support_root = Path(tempfile.mkdtemp(prefix=f"superreader-alpha-{out.name}-"))
-    require_isolated_support({"SUPERREADER_SUPPORT_DIR": str(support_root)})
+    require_isolated_support({"SLOWPAGE_SUPPORT_DIR": str(support_root)})
     packaged, app = package_app(out / "app", support_root)
     if packaged.returncode != 0 or not app.is_dir():
         detail = (packaged.stderr or packaged.stdout or "package-macos.sh failed").strip()

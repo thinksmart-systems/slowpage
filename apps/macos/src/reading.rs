@@ -73,7 +73,7 @@ pub const PAGE_OVERRIDES: &[(&str, &str)] = &[
     ),
     (
         "body columns, overflow, and page padding",
-        "The page box, the measure, and the page margins belong to SuperReader.",
+        "The page box, the measure, and the page margins belong to Slowpage.",
     ),
     (
         "direct children width, height, side margins, and float",

@@ -540,7 +540,7 @@ fn opened_key(book: &Book, history: &[ReadingRecord]) -> i64 {
 }
 
 fn form_rank(title: &str) -> Option<i64> {
-    if std::env::var("SUPERREADER_FORM_FIXTURE").ok().as_deref() != Some("1") {
+    if !crate::scopes::form_fixture_enabled() {
         return None;
     }
     const ORDER: [&str; 9] = [
@@ -606,7 +606,7 @@ fn card_with(
 fn read_plate_color(cover: &spike_library::CoverFile) -> Option<u32> {
     // Only the generated form library uses private PNG markers.
     // Avoid reading every real cover on each library projection.
-    if std::env::var("SUPERREADER_FORM_FIXTURE").as_deref() != Ok("1") {
+    if !crate::scopes::form_fixture_enabled() {
         return None;
     }
     let bytes = std::fs::read(cover.as_path()).ok()?;
@@ -671,7 +671,7 @@ fn local_opened_line(opened: i64, now: i64, zone: &NSTimeZone) -> String {
 }
 
 pub fn stamp_form(catalog: &Catalog) {
-    if std::env::var("SUPERREADER_FORM_FIXTURE").ok().as_deref() != Some("1") {
+    if !crate::scopes::form_fixture_enabled() {
         return;
     }
     let path = crate::settings::path();

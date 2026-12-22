@@ -185,7 +185,7 @@ pub fn clean_lang(lang: &str) -> String {
 pub fn fallback_css(lang: &str) -> String {
     let face = face(lang);
     let cjk = if face.cjk {
-        "text-autospace: normal; line-break: strict;"
+        "text-autospace: normal; text-spacing-trim: trim-start; line-break: strict;"
     } else {
         ""
     };

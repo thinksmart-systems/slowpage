@@ -99,8 +99,8 @@ pub(crate) fn footer(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .child(text(move || left.get()).text_size(px(13.0)))
-                .child(text(move || right.get()).text_size(px(13.0)));
+                .child(text(move || left.get()).text_size(px(13.0)).tabular_nums())
+                .child(text(move || right.get()).text_size(px(13.0)).tabular_nums());
         }
         let (start, end) = footer_insets(form.get());
         let width = (window.get().width as f32 - start - end).max(0.);
@@ -135,6 +135,7 @@ pub(crate) fn footer(
                 })
                 .font_family(SharedString::from("Menlo"))
                 .text_size(px(11.5))
+                .tabular_nums()
                 .text_color(icon_ink()),
             )
             .child(
@@ -155,6 +156,7 @@ pub(crate) fn footer(
                     .child(
                         text(move || right.get())
                             .text_size(px(12.0))
+                            .tabular_nums()
                             .text_color(quiet()),
                     ),
             )
@@ -394,6 +396,7 @@ fn folio(
             return view().px(px(9.)).child(
                 text(move || left.get())
                     .text_size(px(12.))
+                    .tabular_nums()
                     .text_color(quiet()),
             );
         }
@@ -463,7 +466,8 @@ fn folio(
                 let mut label = text(move || left.get())
                     .opacity(caption_opacity)
                     .text_color(icon_ink())
-                    .text_size(px(12.));
+                    .text_size(px(12.))
+                    .tabular_nums();
                 if !scroll {
                     label = label.font_family(SharedString::from("Menlo"));
                 }

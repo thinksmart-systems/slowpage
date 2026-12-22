@@ -560,6 +560,7 @@ fn fallbacks_stay_under_the_book() {
     assert!(zh.contains("20px"));
     assert!(zh.contains("1.70"));
     assert!(zh.contains("text-autospace: normal"));
+    assert!(zh.contains("text-spacing-trim: trim-start"));
     assert!(zh.contains("line-break: strict"));
     let ja = fallback_css("ja");
     assert!(ja.contains("text-autospace: normal"));

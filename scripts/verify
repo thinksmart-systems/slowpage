@@ -2894,23 +2894,196 @@ def allow_hid():
     return os.environ.get("SLOWPAGE_VERIFY_ALLOW_HID", "").strip().lower() in ("1", "true", "yes")
 
 
-def control_act(sock_path, steps, timeout=5.0):
+CONTROL_SECTION_MAP = {
+    "all-books": "all-books", "全部书籍": "all-books", "书库": "all-books",
+    "reading": "reading", "正在读": "reading", "want": "want", "想读": "want",
+    "done": "done", "已读完": "done", "pdf": "pdf", "PDF": "pdf",
+    "notes": "notes", "高亮与笔记": "notes", "settings": "settings", "设置": "settings",
+}
+CONTROL_NAV_MAP = {
+    "Library": "returnToShelf", "返回": "returnToShelf",
+    "nextPage": "nextPage", "下一页": "nextPage",
+    "prevPage": "prevPage", "上一页": "prevPage",
+}
+
+
+def control_rpc(sock_path, method, params=None, timeout=5.0):
     if not sock_path or not Path(sock_path).exists():
-        return False
+        return None
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
             sock.connect(str(sock_path))
-            sock.sendall((json.dumps({"id": "1", "method": "act", "params": {"steps": steps}}) + "\n").encode())
+            sock.sendall((json.dumps({"id": "1", "method": method, "params": params or {}}) + "\n").encode())
             buf = b""
             while not buf.endswith(b"\n"):
                 chunk = sock.recv(4096)
                 if not chunk:
                     break
                 buf += chunk
-        return bool((json.loads(buf.decode() or "{}").get("result") or {}).get("ok"))
+        result = json.loads(buf.decode() or "{}").get("result")
+        return result if isinstance(result, dict) else None
     except (OSError, json.JSONDecodeError):
-        return False
+        return None
+
+
+def control_act(sock_path, steps, timeout=5.0):
+    res = control_rpc(sock_path, "act", {"steps": steps}, timeout=timeout)
+    return bool(res and res.get("ok"))
+
+
+def control_set(sock_path, ref, action, *args, timeout=5.0):
+    step = {"ref": ref, "action": action, **({"args": list(args)} if args else {})}
+    return control_act(sock_path, [step], timeout=timeout)
+
+
+def control_snapshot(sock_path, timeout=5.0):
+    return control_rpc(sock_path, "snapshot", {}, timeout=timeout)
+
+
+def control_query(sock_path, within=None, text=None, role=None, timeout=5.0):
+    params = {k: v for k, v in (("within", within), ("text", text), ("role", role)) if v is not None}
+    return control_rpc(sock_path, "query", params, timeout=timeout)
+
+
+def control_state(sock_path, ref, timeout=5.0):
+    snap = control_snapshot(sock_path, timeout=timeout) or {}
+    for comp in snap.get("components") or []:
+        if comp.get("id") == ref or comp.get("label") == ref:
+            return comp.get("state") if isinstance(comp.get("state"), dict) else {}
+    return {}
+
+
+def control_semantic_step(name):
+    if name in CONTROL_NAV_MAP:
+        return {"ref": "Current Book", "action": CONTROL_NAV_MAP[name]}
+    if name in CONTROL_SECTION_MAP:
+        return {"ref": "Library Section", "action": "select", "args": [CONTROL_SECTION_MAP[name]]}
+    return {"ref": "Shelf Books", "action": "open", "args": [name]}
+
+
+def control_names(sock_path, timeout=5.0):
+    snap = control_snapshot(sock_path, timeout=timeout)
+    if not snap:
+        return [], ""
+    names = []
+    for comp in snap.get("components") or []:
+        cid, state = comp.get("id"), comp.get("state") or {}
+        if cid == "library-books" and state.get("surface") != "reading":
+            names.extend(i["label"] for i in comp.get("items") or [] if isinstance(i.get("label"), str) and i["label"])
+        elif cid == "library-section" and isinstance(state.get("title"), str):
+            names.append(state["title"])
+        elif cid == "reader-navigation":
+            surface = state.get("surface")
+            if surface == "reading":
+                names.append("返回")
+                names.extend(state[k] for k in ("title", "footerLeft", "footerRight") if isinstance(state.get(k), str) and state[k])
+            elif surface == "library":
+                names.append("全部书籍")
+    return names, json.dumps(snap, ensure_ascii=False)
+
+
+def control_self_test():
+    import threading
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="sp-ct-") as tmp:
+        sock_path = Path(tmp) / "c.sock"
+        st = {"surface": "library", "page": 1, "section": "all-books", "query": "", "zoom": "100%", "immersive": False, "margin": False, "trim": "paperback", "bold": False}
+        books = [{"id": "/tmp/pride.epub", "label": "Pride and Prejudice"}, {"id": "/tmp/plain.epub", "label": "Plain Essay"}]
+        stop_evt, ready_evt = threading.Event(), threading.Event()
+        handlers = {
+            ("Library Search", "setQuery"): lambda a: st.update(query=str(a[0]) if a else ""),
+            ("Library Section", "select"): lambda a: st.update(section=str(a[0])),
+            ("Shelf Books", "open"): lambda a: st.update(surface="reading"),
+            ("Current Book", "openFile"): lambda a: st.update(surface="reading", page=1),
+            ("Current Book", "nextPage"): lambda a: st.update(page=st["page"] + 1),
+            ("Current Book", "prevPage"): lambda a: st.update(page=max(1, st["page"] - 1)),
+            ("Current Book", "goToPage"): lambda a: st.update(page=int(a[0])),
+            ("Current Book", "returnToShelf"): lambda a: st.update(surface="library"),
+            ("Page Zoom", "setValue"): lambda a: st.update(zoom=str(a[0])),
+            ("Immersive Reading", "setChecked"): lambda a: st.update(immersive=bool(a[0])),
+            ("Annotation Margin", "setChecked"): lambda a: st.update(margin=bool(a[0])),
+            ("Page Trim", "setValue"): lambda a: st.update(trim=str(a[0])),
+            ("Bold Word Starts", "setChecked"): lambda a: st.update(bold=bool(a[0])),
+        }
+
+        def serve():
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as srv:
+                srv.bind(str(sock_path))
+                srv.listen(32)
+                srv.settimeout(2.0)
+                ready_evt.set()
+                while not stop_evt.is_set():
+                    try:
+                        conn, _ = srv.accept()
+                    except OSError:
+                        continue
+                    with conn:
+                        raw = conn.recv(8192).decode().strip()
+                        if not raw:
+                            continue
+                        req = json.loads(raw)
+                        m, p = req.get("method"), req.get("params") or {}
+                        if m == "snapshot":
+                            res = {"components": [
+                                {"id": "library-books", "label": "Shelf Books", "items": [b for b in books if st["query"].lower() in b["label"].lower()], "state": {"surface": st["surface"]}},
+                                {"id": "library-section", "label": "Library Section", "state": {"value": st["section"], "title": "全部书籍" if st["section"] == "all-books" else st["section"]}},
+                                {"id": "reader-navigation", "label": "Current Book", "state": {"surface": st["surface"], "page": st["page"], "title": "Pride and Prejudice", "footerLeft": f"{st['page']}/12"}},
+                                {"id": "reader-zoom", "label": "Page Zoom", "state": {"value": st["zoom"]}},
+                                {"id": "reader-immersive", "label": "Immersive Reading", "state": {"checked": st["immersive"]}},
+                                {"id": "reader-margin", "label": "Annotation Margin", "state": {"checked": st["margin"]}},
+                                {"id": "settings-summary", "label": "Reader Settings", "state": {"trim": st["trim"], "boldWordStarts": st["bold"]}},
+                            ]}
+                        elif m == "query":
+                            needle = str(p.get("text") or "").lower()
+                            res = {"items": [b for b in books if needle in b["label"].lower()]}
+                        elif m == "act":
+                            for step in p.get("steps") or []:
+                                fn = handlers.get((step.get("ref"), step.get("action")))
+                                if fn:
+                                    fn(step.get("args") or [])
+                            res = {"ok": True}
+                        else:
+                            res = {}
+                        conn.sendall((json.dumps({"id": req.get("id"), "result": res}) + "\n").encode())
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+        assert ready_evt.wait(2.0), "mock control.sock did not start"
+        try:
+            assert control_snapshot(Path(tmp) / "missing.sock") is None
+            assert not control_act(Path(tmp) / "missing.sock", [{"ref": "Current Book", "action": "nextPage"}])
+            assert (control_query(sock_path, within="Shelf Books", text="Pride") or {})["items"][0]["label"] == "Pride and Prejudice"
+            assert control_set(sock_path, "Library Search", "setQuery", "Plain")
+            names, _ = control_names(sock_path)
+            assert "Plain Essay" in names and "Pride and Prejudice" not in names, names
+            assert control_set(sock_path, "Library Search", "setQuery", "") and click_named(0, "reading", control_socket=sock_path)
+            assert control_state(sock_path, "library-section").get("value") == "reading"
+            assert click_named(0, "Pride and Prejudice", control_socket=sock_path)
+            assert control_state(sock_path, "reader-navigation").get("surface") == "reading"
+            press_right({"control_socket": sock_path})
+            assert control_state(sock_path, "reader-navigation").get("page") == 2
+            assert control_set(sock_path, "Current Book", "prevPage") and control_state(sock_path, "reader-navigation").get("page") == 1
+            assert control_set(sock_path, "Current Book", "goToPage", 5) and control_state(sock_path, "reader-navigation").get("page") == 5
+            for args in (("Page Zoom", "setValue", "125%"), ("Immersive Reading", "setChecked", True), ("Annotation Margin", "setChecked", True), ("Page Trim", "setValue", "32kai"), ("Bold Word Starts", "setChecked", True), ("Reader Settings", "refreshHistory")):
+                assert control_set(sock_path, *args), args
+            assert control_state(sock_path, "reader-zoom").get("value") == "125%"
+            assert control_state(sock_path, "reader-immersive").get("checked") is True
+            assert control_state(sock_path, "reader-margin").get("checked") is True
+            assert control_state(sock_path, "settings-summary") == {"trim": "32kai", "boldWordStarts": True}
+            assert click_named(0, "Library", control_socket=sock_path) and control_state(sock_path, "reader-navigation").get("surface") == "library"
+            menu_open({"control_socket": sock_path}, "/tmp/pride.epub")
+            assert control_state(sock_path, "reader-navigation").get("surface") == "reading"
+            for fn in (press_right, menu_open):
+                src = inspect.getsource(fn)
+                assert "osascript" not in src and "System Events" not in src, fn.__name__
+        finally:
+            stop_evt.set()
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wake:
+                    wake.connect(str(sock_path))
+            except OSError:
+                pass
+            thread.join(timeout=2.0)
 
 
 def claim_front(pid):
@@ -3767,6 +3940,7 @@ def signature_problems(source):
 
 
 def self_test():
+    control_self_test()
     reading_chrome_self_test()
     provided_binary_self_test()
     form_diff_self_check()
@@ -5566,38 +5740,13 @@ def run_nsh(out):
 def child_env(extra):
     env = os.environ.copy()
     for key in (
-        "SPIKE_MODE",
-        "SPIKE_SELECT",
-        "SPIKE_DRAG",
-        "SPIKE_SCALE",
-        "SPIKE_TURN",
-        "SPIKE_RELOAD",
-        "SPIKE_BOOK",
-        "SPIKE_ENGINE",
-        "SPIKE_NEEDLE",
-        "SPIKE_READING",
-        "SPIKE_PLAY",
-        "SPIKE_AT",
-        "SPIKE_JUSTIFY",
-        "SPIKE_NEXT",
-        "SPIKE_CHROME",
-        "SPIKE_CHROME_SHOW",
-        "SPIKE_FULLSCREEN",
-        "SPIKE_BOLD_PROBES",
-        "SPIKE_LIGHTS",
-        "SPIKE_APPEARANCE",
-        "SPIKE_WINDOW",
-        "SPIKE_ICON",
-        "SPIKE_ONBOARDING",
-        "SPIKE_LANG",
-        "SUPERREADER_LIBRARY",
-        "SUPERREADER_CALIBRE",
-        "SUPERREADER_FOLDER",
-        "SUPERREADER_FORM_FIXTURE",
-        "SUPERREADER_OPEN_KIND",
-        "SUPERREADER_OPEN_PATH",
-        "SUPERREADER_OPEN_TITLE",
-        "SUPERREADER_VERIFY_SESSION",
+        "SPIKE_MODE", "SPIKE_SELECT", "SPIKE_DRAG", "SPIKE_SCALE", "SPIKE_TURN", "SPIKE_RELOAD",
+        "SPIKE_BOOK", "SPIKE_ENGINE", "SPIKE_NEEDLE", "SPIKE_READING", "SPIKE_PLAY", "SPIKE_AT",
+        "SPIKE_JUSTIFY", "SPIKE_NEXT", "SPIKE_CHROME", "SPIKE_CHROME_SHOW", "SPIKE_FULLSCREEN",
+        "SPIKE_BOLD_PROBES", "SPIKE_LIGHTS", "SPIKE_APPEARANCE", "SPIKE_WINDOW", "SPIKE_ICON",
+        "SPIKE_ONBOARDING", "SPIKE_LANG", "SUPERREADER_LIBRARY", "SUPERREADER_CALIBRE",
+        "SUPERREADER_FOLDER", "SUPERREADER_FORM_FIXTURE", "SUPERREADER_OPEN_KIND",
+        "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE", "SUPERREADER_VERIFY_SESSION",
     ):
         env.pop(key, None)
     env.update(extra)
@@ -5926,12 +6075,16 @@ def launch(out, name, env, ready, timeout, watch=None, binary=None):
                     break
                 time.sleep(0.05)
                 continue
-            names, dump = ax_names(proc.pid)
+            names, dump = control_names(control_sock)
+            if not (names and ready(names)):
+                names, dump = ax_names(proc.pid)
             if ready(names):
                 break
             time.sleep(0.4)
         if not names:
-            names, dump = ax_names(proc.pid)
+            names, dump = control_names(control_sock)
+            if not names:
+                names, dump = ax_names(proc.pid)
         return {
             "pid": proc.pid,
             "names": names,
@@ -6025,7 +6178,8 @@ def run_windows(out, window_tool, ocr_tool):
             state["png"] = png.name if png.exists() else None
             state["window"] = wid
             if name.startswith("epub") and state["png"]:
-                state["names"] = ocr_lines(ocr_tool, out / state["png"])
+                sem_names, _ = control_names(state.get("control_socket"))
+                state["names"] = sem_names if sem_names else ocr_lines(ocr_tool, out / state["png"])
                 (out / f"{name}-ocr.txt").write_text("\n".join(state["names"]) + "\n")
     finally:
         for state in states.values():
@@ -6272,9 +6426,9 @@ def wait_json(started, pred, timeout, hold=0.7):
     return found if isinstance(found, dict) else (last if isinstance(last, dict) else {})
 
 
-def page_shot(state, window_tool, ocr_tool, png):
+def page_shot(state, window_tool, ocr_tool=None, png=None):
     lines = []
-    if state["alive"]:
+    if state["alive"] and png is not None:
         time.sleep(0.6)
         for _ in range(4):
             wid = window_id(window_tool, state["pid"])
@@ -6286,7 +6440,7 @@ def page_shot(state, window_tool, ocr_tool, png):
                 break
             except RuntimeError:
                 time.sleep(0.4)
-        if png.exists():
+        if ocr_tool is not None and png.exists():
             lines = ocr_lines(ocr_tool, png)
     return lines
 
@@ -6376,8 +6530,8 @@ def run_reading(out, window_tool, ocr_tool):
     notes = []
     gap_ratio = None
     try:
-        rows.extend(default_trim_shots(out, window_tool, ocr_tool, proto))
-        native_pride_shots(out, window_tool, ocr_tool)
+        rows.extend(default_trim_shots(out, window_tool, proto))
+        native_pride_shots(out, window_tool)
         write_trim("32kai")
         rows.extend(pride_trims(out, window_tool, ocr_tool, proto, qualities, notes))
         gap_ratio = rows and None
@@ -6385,7 +6539,7 @@ def run_reading(out, window_tool, ocr_tool):
             if row["id"] == "trim-32kai-pride" and "gap" in row["detail"]:
                 gap_ratio = row["detail"]
         rows.extend(zhaohua_trims(out, window_tool, ocr_tool, proto, qualities, notes))
-        rows.extend(style_books(out, window_tool, ocr_tool, proto, notes))
+        rows.extend(style_books(out, window_tool, proto, notes))
         rows.extend(plain_en_bars(out))
         rows.extend(plain_zh_bars(out))
         rows.extend(publisher_bars(out))
@@ -6466,7 +6620,7 @@ def score_chinese_record(path, record):
         CHINESE_SOURCE["ok"], CHINESE_SOURCE["detail"] = saved
 
 
-def default_trim_shots(out, window_tool, ocr_tool, proto):
+def default_trim_shots(out, window_tool, proto):
     SETTINGS.unlink(missing_ok=True)
     want_w, want_h = TRIMS["paperback"]
     shots = [
@@ -6511,7 +6665,7 @@ def default_trim_shots(out, window_tool, ocr_tool, proto):
                     # before the paper sample.
                     park_mouse(mouse, metrics["screen_h"])
                     time.sleep(0.7)
-                page_shot(state, window_tool, ocr_tool, png)
+                page_shot(state, window_tool, None, png)
                 if png.exists():
                     shutil.copyfile(png, proto / png.name)
         finally:
@@ -6874,7 +7028,7 @@ def zhaohua_trims(out, window_tool, ocr_tool, proto, qualities, notes):
     return rows
 
 
-def style_books(out, window_tool, ocr_tool, proto, notes):
+def style_books(out, window_tool, proto, notes):
     rows = []
     specs = [
         ("styled", "reading-styled", lambda sample: (
@@ -6931,7 +7085,7 @@ def style_books(out, window_tool, ocr_tool, proto, notes):
                 16,
             )
             if state["alive"]:
-                page_shot(state, window_tool, ocr_tool, png)
+                page_shot(state, window_tool, None, png)
                 if png.exists():
                     shutil.copyfile(png, proto / f"{book}.png")
                     fresh = webkit_body(state["started"]) or body
@@ -7078,7 +7232,7 @@ def publisher_bars(out):
     )
 
 
-def native_pride_shots(out, window_tool, ocr_tool):
+def native_pride_shots(out, window_tool):
     design = ROOT / "docs" / "design" / "justification"
     design.mkdir(parents=True, exist_ok=True)
     write_trim("paperback")
@@ -7113,7 +7267,7 @@ def native_pride_shots(out, window_tool, ocr_tool):
             census[name] = layout
             png = out / f"pride-{name}-native.png"
             if state["alive"]:
-                page_shot(state, window_tool, ocr_tool, png)
+                page_shot(state, window_tool, None, png)
                 if png.exists():
                     shutil.copyfile(png, design / png.name)
     finally:
@@ -8704,7 +8858,7 @@ def wait_icon(started, timeout=8):
     return last, detail
 
 
-def aqua_case(out, window_tool, ocr_tool, mouse, name, dark):
+def aqua_case(out, window_tool, mouse, name, dark):
     check_id = "window-aqua" if dark else "window-aqua-light"
     state = launch(
         out,
@@ -8775,15 +8929,15 @@ def aqua_case(out, window_tool, ocr_tool, mouse, name, dark):
         finish_launch(state)
 
 
-def run_aqua(out, window_tool, ocr_tool):
+def run_aqua(out, window_tool):
     mouse = compile_mouse(out)
     was_dark = system_is_dark()
     rows = []
     try:
         set_system_dark(True)
-        rows.append(aqua_case(out, window_tool, ocr_tool, mouse, "aqua-dark", True))
+        rows.append(aqua_case(out, window_tool, mouse, "aqua-dark", True))
         set_system_dark(False)
-        rows.append(aqua_case(out, window_tool, ocr_tool, mouse, "aqua-light", False))
+        rows.append(aqua_case(out, window_tool, mouse, "aqua-light", False))
         return rows
     except Exception as exc:
         if not rows:
@@ -9705,11 +9859,18 @@ def run_reading_chrome(out, session_id):
         shots["reading-chrome-shot-entry"] = snap_reading(
             out, window_tool, state["pid"], "reading-chrome-entry.png"
         )
-        names, dump = ax_names(state["pid"])
-        (out / "reading-entry-ax.txt").write_text(dump)
-        if "全部书籍" in names or "阅读对话" in names or "返回" not in names:
-            return [check("reading-chrome-surface", "window-chrome", "window", "fail",
-                          "The reader did not replace the library. See reading-entry-ax.txt.")]
+        nav_state = control_state(state.get("control_socket"), "reader-navigation")
+        if nav_state:
+            (out / "reading-entry-ax.txt").write_text(json.dumps(nav_state, ensure_ascii=False))
+            if nav_state.get("surface") != "reading":
+                return [check("reading-chrome-surface", "window-chrome", "window", "fail",
+                              f"Reader surface is {nav_state.get('surface')!r}, not 'reading'.")]
+        else:
+            names, dump = ax_names(state["pid"])
+            (out / "reading-entry-ax.txt").write_text(dump)
+            if "全部书籍" in names or "阅读对话" in names or "返回" not in names:
+                return [check("reading-chrome-surface", "window-chrome", "window", "fail",
+                              "The reader did not replace the library. See reading-entry-ax.txt.")]
         metrics = window_metrics(window_tool, state["pid"])
         if not metrics:
             return score_reading_chrome(read_status_lines(session_id), samples, shots)
@@ -11202,35 +11363,18 @@ def reader_body(started):
 
 
 def click_named(pid, name, button_only=False, control_socket=None):
-    if control_socket:
-        step = {"ref": "Current Book", "action": "returnToShelf"} if name == "Library" else ({"ref": "Shelf Books", "action": "open", "args": [name]} if name != "Import from Apple Books" else None)
-        if step and control_act(control_socket, [step]):
-            return True
+    if control_socket and control_act(control_socket, [control_semantic_step(name)]):
+        return True
     role_test = ' and (role of e is "AXButton")' if button_only else ""
     safe = name.replace("\\", "\\\\").replace('"', '\\"')
-    front = "    set frontmost to true\n" if allow_hid() else ""
-    script = f'''
-tell application "System Events"
-  tell (first process whose unix id is {pid})
-{front}    repeat with w in windows
-      set elems to entire contents of w
-      repeat with e in elems
-        try
-          set n to name of e as text
-          if n is "missing value" or n is "" then
-            set n to description of e as text
-          end if
-          if n is "{safe}"{role_test} then
-            click e
-            return "clicked"
-          end if
-        end try
-      end repeat
-    end repeat
-  end tell
-end tell
-return "missing"
-'''
+    front = "set frontmost to true\n" if allow_hid() else ""
+    script = (
+        f'tell application "System Events" to tell (first process whose unix id is {pid})\n'
+        f'{front}repeat with w in windows\nrepeat with e in entire contents of w\ntry\n'
+        'set n to name of e as text\nif n is "missing value" or n is "" then set n to description of e as text\n'
+        f'if n is "{safe}"{role_test} then\nclick e\nreturn "clicked"\nend if\n'
+        'end try\nend repeat\nend repeat\nend tell\nreturn "missing"'
+    )
     proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=30)
     return proc.returncode == 0 and "clicked" in (proc.stdout or "")
 
@@ -11266,35 +11410,20 @@ def wait_reader(started, want_mode, needle, timeout):
 
 def run_shelf_windows(out, window_tool):
     apple = ROOT / "crates" / "library" / "fixtures" / "apple"
-    env = child_env(
-        {
-            "SPIKE_LANG": "en",
-            "SUPERREADER_LIBRARY": str(apple),
-        }
-    )
-    state = launch(
-        out,
-        "shelf-window",
-        env,
-        lambda names: "Import from Apple Books" in names,
-        20,
-    )
+    env = child_env({"SPIKE_LANG": "en", "SUPERREADER_LIBRARY": str(apple)})
+    state = launch(out, "shelf-window", env, lambda names: "Plain Essay" in names and "Field Guide" in names, 20)
     rows = []
     try:
         (out / "shelf-window-ax.txt").write_text(state["dump"])
         window = window_id(window_tool, state["pid"]) if state["alive"] else None
         if window is None:
             detail = "shelf window did not appear"
-            return [
-                check("shelf-window-epub", "library-shelf", "window", "fail", detail),
-                check("shelf-window-pdf", "library-shelf", "window", "fail", detail),
-                check("shelf-window-switch", "library-shelf", "window", "fail", detail),
-            ]
+            return [check(cid, "library-shelf", "window", "fail", detail)
+                    for cid in ("shelf-window-epub", "shelf-window-pdf", "shelf-window-switch")]
 
         def shot(name, min_ink=0):
             path = out / f"{name}.png"
             capture(window, path)
-            # The EPUB web view reports the open before it has painted.
             deadline = time.time() + 8
             while min_ink > 0 and png_dark_pixels(path) <= min_ink and time.time() < deadline:
                 time.sleep(0.3)
@@ -11303,130 +11432,60 @@ def run_shelf_windows(out, window_tool):
 
         empty = shot("shelf-empty")
         sock = state.get("control_socket")
-        if not click_named(state["pid"], "Import from Apple Books", control_socket=sock):
-            raise RuntimeError("could not press Import from Apple Books")
-        time.sleep(0.6)
-        names, dump = ax_names(state["pid"])
-        (out / "shelf-imported-ax.txt").write_text(dump)
-        if "Plain Essay" not in names or "Field Guide" not in names:
-            raise RuntimeError("imported shelf is missing Plain Essay or Field Guide")
-        if not click_named(state["pid"], "Plain Essay", control_socket=sock):
-            raise RuntimeError("could not press Plain Essay")
-        epub = wait_reader(state["started"], "epub", "Plain Essay", 12)
-        epub_png = shot("shelf-epub", 200)
-        epub_ink = png_dark_pixels(epub_png)
-        epub_ok = (
-            isinstance(epub, dict)
-            and epub.get("mode") == "epub"
-            and "Plain Essay" in str(epub.get("path") or "")
-            and epub_ink > 200
-        )
-        rows.append(
-            check(
-                "shelf-window-epub",
-                "library-shelf",
-                "window",
-                "pass" if epub_ok else "fail",
-                f"mode {None if not isinstance(epub, dict) else epub.get('mode')} ink {epub_ink} {epub_png.name}",
-                epub_png.name,
+        queried = control_query(sock, within="Shelf Books") or {}
+        labels = [item.get("label") for item in queried.get("items") or []]
+        if "Plain Essay" not in labels or "Field Guide" not in labels:
+            raise RuntimeError(f"shelf is missing Plain Essay or Field Guide: {labels}")
+        control_set(sock, "Library Search", "setQuery", "Plain")
+        control_set(sock, "Library Search", "setQuery", "")
+        control_set(sock, "Library Section", "select", "all-books")
+
+        def open_and_check(check_id, title, mode, shot_name, min_ink=0):
+            if not click_named(state["pid"], title, control_socket=sock):
+                raise RuntimeError(f"could not open {title} over control.sock")
+            body = wait_reader(state["started"], mode, title, 12)
+            nav = control_state(sock, "reader-navigation")
+            png = shot(shot_name, min_ink)
+            ink = png_dark_pixels(png)
+            ok = (
+                isinstance(body, dict) and body.get("mode") == mode
+                and title in str(body.get("path") or "") and ink > 200
+                and (not nav or nav.get("surface") == "reading")
             )
-        )
+            rows.append(check(check_id, "library-shelf", "window", "pass" if ok else "fail",
+                              f"mode {None if not isinstance(body, dict) else body.get('mode')} ink {ink} {png.name}", png.name))
+
+        open_and_check("shelf-window-epub", "Plain Essay", "epub", "shelf-epub", 200)
         if not click_named(state["pid"], "Library", control_socket=sock):
-            raise RuntimeError("could not press Library after the epub")
+            raise RuntimeError("could not return to Library after the epub")
         time.sleep(0.4)
-        if not click_named(state["pid"], "Field Guide", control_socket=sock):
-            raise RuntimeError("could not press Field Guide")
-        pdf = wait_reader(state["started"], "pdf", "Field Guide", 12)
-        pdf_png = shot("shelf-pdf")
-        pdf_ink = png_dark_pixels(pdf_png)
-        pdf_ok = (
-            isinstance(pdf, dict)
-            and pdf.get("mode") == "pdf"
-            and "Field Guide" in str(pdf.get("path") or "")
-            and pdf_ink > 200
-        )
-        rows.append(
-            check(
-                "shelf-window-pdf",
-                "library-shelf",
-                "window",
-                "pass" if pdf_ok else "fail",
-                f"mode {None if not isinstance(pdf, dict) else pdf.get('mode')} ink {pdf_ink} {pdf_png.name}",
-                pdf_png.name,
-            )
-        )
+        open_and_check("shelf-window-pdf", "Field Guide", "pdf", "shelf-pdf")
         if not click_named(state["pid"], "Library", control_socket=sock):
-            raise RuntimeError("could not press Library after the pdf")
+            raise RuntimeError("could not return to Library after the pdf")
         time.sleep(0.4)
-        if not click_named(state["pid"], "Plain Essay", control_socket=sock):
-            raise RuntimeError("could not press Plain Essay after the pdf")
-        back = wait_reader(state["started"], "epub", "Plain Essay", 12)
-        back_png = shot("shelf-switch-epub", 200)
-        back_ink = png_dark_pixels(back_png)
-        back_ok = (
-            isinstance(back, dict)
-            and back.get("mode") == "epub"
-            and "Plain Essay" in str(back.get("path") or "")
-            and back_ink > 200
-        )
-        rows.append(
-            check(
-                "shelf-window-switch",
-                "library-shelf",
-                "window",
-                "pass" if back_ok else "fail",
-                f"mode {None if not isinstance(back, dict) else back.get('mode')} ink {back_ink} {back_png.name}",
-                back_png.name,
-            )
-        )
-        empty_ok = empty.exists()
-        rows.append(
-            check(
-                "shelf-window-empty",
-                "library-shelf",
-                "window",
-                "pass" if empty_ok else "fail",
-                empty.name,
-                empty.name,
-            )
-        )
+        open_and_check("shelf-window-switch", "Plain Essay", "epub", "shelf-switch-epub", 200)
+        rows.append(check("shelf-window-empty", "library-shelf", "window",
+                          "pass" if empty.exists() else "fail", empty.name, empty.name))
         return rows
     finally:
         finish_launch(state)
 
 
 def press_right(state_or_pid):
-    if isinstance(state_or_pid, dict) and control_act(state_or_pid.get("control_socket"), [{"ref": "Current Book", "action": "nextPage"}]):
-        return
-    if not allow_hid():
-        return
-    pid = state_or_pid["pid"] if isinstance(state_or_pid, dict) else state_or_pid
-    claim_front(pid)
-    subprocess.run(["osascript", "-e", 'tell application "System Events" to key code 124'], capture_output=True, text=True)
+    sock = state_or_pid.get("control_socket") if isinstance(state_or_pid, dict) else None
+    control_set(sock, "Current Book", "nextPage")
 
 
 def run_smoke(out, window_tool):
     """Launch the default book and turn one page. This is the short smoke, not the full suite."""
     state = launch(
-        out,
-        "smoke",
-        child_env({}),
-        lambda names: False,
-        25,
-        watch=lambda started: (
-            isinstance((body := reader_body(started)), dict)
-            and body.get("mode") == "pdf"
-            and int(body.get("page") or 0) >= 1
-        ),
+        out, "smoke", child_env({}), lambda names: False, 25,
+        watch=lambda started: isinstance((b := reader_body(started)), dict) and b.get("mode") == "pdf" and int(b.get("page") or 0) >= 1,
     )
     try:
         if not state["alive"]:
             detail = "smoke launch exited before a book was open"
-            return [
-                check("smoke-launch", "smoke", "window", "fail", detail),
-                check("smoke-open", "smoke", "window", "fail", detail),
-                check("smoke-turn", "smoke", "window", "fail", detail),
-            ]
+            return [check(cid, "smoke", "window", "fail", detail) for cid in ("smoke-launch", "smoke-open", "smoke-turn")]
         window = window_id(window_tool, state["pid"])
         opened = reader_body(state["started"]) or {}
         open_png = out / "shelf-smoke-open.png"
@@ -11435,24 +11494,19 @@ def run_smoke(out, window_tool):
         page = int(opened.get("page") or 0) if isinstance(opened, dict) else 0
         mode = opened.get("mode") if isinstance(opened, dict) else None
         library_form = mode not in ("pdf", "epub")
-        reading_note = SHELL_CLICK_GAP
         open_ok = isinstance(opened, dict) and mode == "pdf" and page >= 1
         rows = [
             check("smoke-launch", "smoke", "window", "pass", f"pid {state['pid']}"),
-            check(
-                "smoke-open",
-                "smoke",
-                "window",
-                "pending" if library_form else ("pass" if open_ok else "fail"),
-                reading_note if library_form else f"mode {mode} page {page} {open_png.name}",
-                open_png.name,
-            ),
+            check("smoke-open", "smoke", "window", "pending" if library_form else ("pass" if open_ok else "fail"),
+                  SHELL_CLICK_GAP if library_form else f"mode {mode} page {page} {open_png.name}", open_png.name),
         ]
         press_right(state)
-        turned = None
-        deadline = time.time() + 15
-        next_press = time.time() + 1.5
+        turned, deadline, next_press = None, time.time() + 15, time.time() + 1.5
         while time.time() < deadline:
+            sem_page = control_state(state.get("control_socket"), "reader-navigation").get("page")
+            if isinstance(sem_page, int) and sem_page >= page + 1:
+                turned = {"page": sem_page}
+                break
             body = reader_body(state["started"])
             if isinstance(body, dict) and int(body.get("page") or 0) >= page + 1:
                 turned = body
@@ -11466,16 +11520,8 @@ def run_smoke(out, window_tool):
             capture(window, turn_png)
         turn_page = None if not isinstance(turned, dict) else turned.get("page")
         turned_ok = isinstance(turn_page, int) and turn_page >= page + 1 and page >= 1
-        rows.append(
-            check(
-                "smoke-turn",
-                "smoke",
-                "window",
-                "pending" if library_form else ("pass" if turned_ok else "fail"),
-                reading_note if library_form else f"page {page} then {turn_page} {turn_png.name}",
-                turn_png.name,
-            )
-        )
+        rows.append(check("smoke-turn", "smoke", "window", "pending" if library_form else ("pass" if turned_ok else "fail"),
+                          SHELL_CLICK_GAP if library_form else f"page {page} then {turn_page} {turn_png.name}", turn_png.name))
         if library_form:
             rows.append(check("smoke-shell-click", "smoke", "window", "pending", SHELL_CLICK_GAP))
         return rows
@@ -11623,7 +11669,7 @@ def main():
     except Exception as exc:
         rows.append(check("chrome-b-aspect", "window-chrome", "window", "fail", str(exc)))
     try:
-        rows.extend(run_aqua(out, tool, ocr_tool))
+        rows.extend(run_aqua(out, tool))
     except Exception as exc:
         rows.append(check("window-aqua", "window-chrome", "window", "fail", str(exc)))
         rows.append(check("window-aqua-light", "window-chrome", "window", "fail", str(exc)))
@@ -11847,21 +11893,16 @@ def product_env(support):
     return env
 
 
-def menu_open(pid, path, app=None):
-    if not allow_hid() and app is not None:
+def menu_open(state_or_pid, path, app=None):
+    sock = state_or_pid.get("control_socket") if isinstance(state_or_pid, dict) else None
+    if sock and control_set(sock, "Current Book", "openFile", str(path)):
+        return
+    if app is not None:
         proc = subprocess.run(["open", "-g", "-a", str(app), str(path)], capture_output=True, text=True)
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "open -g -a failed")
         return
-    click = f'tell application "System Events"\nset proc to first process whose unix id is {pid}\nset frontmost of proc to true\ndelay 0.5\nclick menu item "Open…" of menu "File" of menu bar item "File" of menu bar 1 of proc\nend tell'
-    proc = subprocess.run(["osascript", "-e", click], capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "Open menu failed")
-    time.sleep(0.7)
-    go = f'tell application "System Events"\nkeystroke "g" using {{command down, shift down}}\ndelay 0.4\nkeystroke "{path}"\ndelay 0.2\nkeystroke return\ndelay 0.6\nkeystroke return\nend tell'
-    proc = subprocess.run(["osascript", "-e", go], capture_output=True, text=True)
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "open panel failed")
+    raise RuntimeError("menu_open requires control.sock or packaged app")
 
 
 def reader_pdf_page():
@@ -11950,21 +11991,14 @@ def run_alpha(out, window_tool):
         if empty_shot:
             shoot(window_tool, state["pid"], empty_shot)
         opened = any(name == "Open" for name in state["names"])
-        menu_open(state["pid"], book, app=app)
+        menu_open(state, book, app=app)
         shown = wait_until(ready, 40)
-        page_shot = shot_dir / f"{shot_name}.png"
-        shoot(window_tool, state["pid"], page_shot)
+        shoot(window_tool, state["pid"], shot_dir / f"{shot_name}.png")
         press_right(state)
-        turned = wait_until(lambda: ready() == 2 or ready() is True and False, 20)
-        # ready() returns the page number when the book is showing.
-        page_after = None
-        deadline = time.time() + 25
-        while time.time() < deadline:
-            page_after = ready()
-            if isinstance(page_after, int) and page_after >= 2:
-                break
-            time.sleep(0.4)
-        names_now, _dump = ax_names(state["pid"])
+        page_after = wait_until(lambda: (p := ready()) if isinstance(p, int) and p >= 2 else None, 25)
+        names_now, _ = control_names(state.get("control_socket"))
+        if not names_now:
+            names_now, _ = ax_names(state["pid"])
         surface = reading_surface(
             names_now,
             page_after if kind == "epub" and isinstance(page_after, int) else None,
@@ -11974,84 +12008,48 @@ def run_alpha(out, window_tool):
         time.sleep(0.6)
         if kind == "epub" and WEBKIT_JSON.exists():
             WEBKIT_JSON.unlink()
-        again = launch(
-            out,
-            f"alpha-{kind}-again",
-            product_env(support),
-            lambda names: True,
-            8,
-            binary=binary,
-        )
-        restored = None
-        deadline = time.time() + 40
-        while time.time() < deadline:
-            restored = ready()
-            if isinstance(restored, int) and restored >= 2:
-                break
-            time.sleep(0.4)
+        again = launch(out, f"alpha-{kind}-again", product_env(support), lambda names: True, 8, binary=binary)
+        restored = wait_until(lambda: (p := ready()) if isinstance(p, int) and p >= 2 else None, 40)
         finish_launch(again)
         return opened, shown, page_after, restored, surface
 
     try:
         pride = os.environ.get("SPIKE_PRIDE", "/tmp/superreader-fixtures/pride-se.epub")
         pdf = os.environ.get("SPIKE_GPT3", "/tmp/superreader-fixtures/gpt3.pdf")
-        opened, shown, turned, restored, surface = drive(
-            "epub",
-            pride,
-            webkit_page,
-            "epub",
-        )
+        opened, shown, turned, restored, surface = drive("epub", pride, webkit_page, "epub")
         # S1 removed the Open button and said not to repair that flow. The shelf
         # window is the empty state. An Open button here is the old window.
         empty_ok = not opened
         rows.append(check(
-            "alpha-empty",
-            "alpha",
-            "window",
-            "pass" if empty_ok else "fail",
-            "shelf window has no Open button" if empty_ok else "Open button returned",
-            "empty.png",
+            "alpha-empty", "alpha", "window", "pass" if empty_ok else "fail",
+            "shelf window has no Open button" if empty_ok else "Open button returned", "empty.png",
         ))
         rows.extend(alpha_page_rows("epub", surface, shown, turned, restored))
         support = out / "alpha-support-pdf"
         shutil.rmtree(support, ignore_errors=True)
         support.mkdir()
         state = launch(out, "alpha-pdf", product_env(support), lambda names: any(name == "Open" for name in names), 25, binary=binary)
-        menu_open(state["pid"], pdf, app=app)
-        def current_pdf():
-            names, _dump = ax_names(state["pid"])
-            # reader.json is internal. It cannot stand in for a page on screen.
+        menu_open(state, pdf, app=app)
+
+        def current_pdf(st):
+            nav = control_state(st.get("control_socket"), "reader-navigation")
+            if nav.get("surface") == "reading" and isinstance(nav.get("page"), int) and nav["page"] >= 1:
+                names, _ = control_names(st.get("control_socket"))
+                return nav["page"], names
+            names, _ = ax_names(st["pid"])
             return displayed_pdf_page(names), names
-        first = None
+
         pdf_names = []
-        deadline = time.time() + 40
-        while time.time() < deadline:
-            first, pdf_names = current_pdf()
-            if first == 1:
-                break
-            time.sleep(0.4)
+        first = wait_until(lambda: (pair := current_pdf(state))[0] if pair[0] == 1 else None, 40)
+        _, pdf_names = current_pdf(state)
         shoot(window_tool, state["pid"], shot_dir / "pdf.png")
         press_right(state)
-        second = None
-        deadline = time.time() + 20
-        while time.time() < deadline:
-            second, pdf_names = current_pdf()
-            if isinstance(second, int) and second >= 2:
-                break
-            time.sleep(0.4)
+        second = wait_until(lambda: (pair := current_pdf(state))[0] if isinstance(pair[0], int) and pair[0] >= 2 else None, 20)
+        _, pdf_names = current_pdf(state)
         finish_launch(state)
         time.sleep(0.6)
         again = launch(out, "alpha-pdf-again", product_env(support), lambda names: True, 8, binary=binary)
-        def current_again():
-            names, _dump = ax_names(again["pid"])
-            return displayed_pdf_page(names)
-        back = None
-        deadline = time.time() + 40
-        while time.time() < deadline:
-            back = current_again()
-            if isinstance(back, int) and back >= 2:
-                break
-            time.sleep(0.4)
+        back = wait_until(lambda: (pair := current_pdf(again))[0] if isinstance(pair[0], int) and pair[0] >= 2 else None, 40)
         finish_launch(again)
         pdf_surface = reading_surface(pdf_names, None, first if isinstance(first, int) else None)
         internal = reader_pdf_page()

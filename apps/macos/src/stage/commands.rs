@@ -168,6 +168,12 @@ impl State {
                 self.begin_find(book, query, generation);
             }
             "find-stop" => self.stop_find(),
+            "region-mode" => {
+                self.region_capture_mode = args.as_bool().unwrap_or(false);
+                if !self.region_capture_mode {
+                    self.end_region_drag();
+                }
+            }
             "jump" => {
                 let landing = args
                     .get("landing")

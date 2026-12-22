@@ -127,17 +127,69 @@ impl State {
             CGSize::new((x1 - x0).abs(), (y1 - y0).abs()),
         );
         unsafe {
-            CGContext::set_rgb_fill_color(Some(ctx), 0.0, 0.0, 0.0, 0.06);
+            CGContext::set_rgb_fill_color(Some(ctx), 1.0, 0.302, 0.0, 0.08);
             CGContext::fill_rect(Some(ctx), rect);
-            CGContext::set_rgb_stroke_color(Some(ctx), 0.0, 0.0, 0.0, 0.55);
-            CGContext::set_line_width(Some(ctx), 1.0);
+            CGContext::set_rgb_stroke_color(Some(ctx), 1.0, 0.302, 0.0, 0.85);
+            CGContext::set_line_width(Some(ctx), 1.5);
             CGContext::stroke_rect(Some(ctx), rect);
         }
     }
+
+    /// True when the PDF page under `point` has no selectable text layer
+    /// (pure scanned / image-only PDF), cached per `(book_gen, page_index)`.
+    pub(super) fn page_is_scanned_at(&mut self, point: (f64, f64), w: f64, h: f64) -> bool {
+        if self.mode != Mode::Pdfium || !self.fits_card() {
+            return false;
+        }
+        let slot = self
+            .painted_pdf_slots(w, h)
+            .into_iter()
+            .rev()
+            .find(|slot| slot.contains(point.0, point.1));
+        let Some(slot) = slot else {
+            return false;
+        };
+        if let Some((gen, idx, scanned)) = self.scanned_page_cache {
+            if gen == self.book_gen && idx == slot.index {
+                return scanned;
+            }
+        }
+        let scanned = self
+            .pdf
+            .as_ref()
+            .is_some_and(|pdf| pdf.doc.text(slot.index).plain.trim().is_empty());
+        self.scanned_page_cache = Some((self.book_gen, slot.index, scanned));
+        scanned
+    }
+}
+
+/// Pure decision rule for whether a PDF pointer drag should capture a region:
+/// explicit `⌥` drag, toggled toolbar region mode, or auto-fallback on scanned
+/// (image-only) pages with no selectable text layer.
+pub(super) fn should_begin_region_drag(
+    option_held: bool,
+    region_mode: bool,
+    page_is_scanned: bool,
+) -> bool {
+    option_held || region_mode || page_is_scanned
 }
 
 /// `⌥` held in this event.
 pub(super) fn option_held(event: &NSEvent) -> bool {
     let flags: usize = unsafe { msg_send![event, modifierFlags] };
     flags & (1 << 19) != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_begin_region_drag;
+
+    #[test]
+    fn region_drag_activates_on_option_toolbar_toggle_or_scanned_page() {
+        assert!(!should_begin_region_drag(false, false, false));
+        assert!(should_begin_region_drag(true, false, false));
+        assert!(should_begin_region_drag(false, true, false));
+        assert!(should_begin_region_drag(false, false, true));
+        assert!(should_begin_region_drag(true, true, true));
+    }
 }

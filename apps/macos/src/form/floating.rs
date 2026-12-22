@@ -150,6 +150,7 @@ fn tool_help(label: &'static str) -> &'static str {
         "搜索结果" => "显示或隐藏搜索结果",
         "保存笔记" => "保存笔记    ↩",
         "本页笔记" => "展开本页笔记",
+        "框选截图" => "框选截图（按住 ⌥ 或扫描页可直接拖拽）",
         _ => label,
     }
 }
@@ -305,6 +306,37 @@ impl Reader {
         }
         if let Some(c) = use_context::<crate::layout::Controls>().filter(|c| c.has_panel()) {
             let stage = self.stage;
+            if c.pdf_mode.get().is_some() {
+                let on = c.region_capture.get();
+                let stage_region = stage.clone();
+                let mut btn = tool(
+                    "框选截图",
+                    text("框选")
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if on {
+                            rgb(masthead::ORANGE).to_hsla()
+                        } else {
+                            ink()
+                        })
+                        .into_element(),
+                    move || {
+                        let next = !c.region_capture.get_untracked();
+                        c.region_capture.set(next);
+                        stage_region.command("region-mode", serde_json::json!(next));
+                    },
+                )
+                .w(px(TOOL_W + 4.))
+                .h(px(t::SEG_BTN_H))
+                .accessibility_state(AccessibilityState {
+                    selected: on,
+                    ..Default::default()
+                });
+                if on {
+                    btn = btn.bg(rgba(0xff4d001f).to_hsla());
+                }
+                row = row.child(btn);
+            }
             row = row.child(
                 tool(
                     "阅读版式",
@@ -568,11 +600,17 @@ impl Reader {
                 .hover(|s| s.bg(rgb(0x393939).to_hsla())),
             );
         } else {
+            let is_pdf = use_context::<crate::layout::Controls>()
+                .is_some_and(|c| c.pdf_mode.get().is_some());
             pop = pop.child(
-                text("选中书中的文字，即可写笔记。")
-                    .text_size(px(14.))
-                    .text_color(quiet())
-                    .line_height(px(40.)),
+                text(if is_pdf {
+                    "选中文字，或按住 ⌥ 拖拽框选截图（扫描页可直接拖）。"
+                } else {
+                    "选中书中的文字，即可写笔记。"
+                })
+                .text_size(px(14.))
+                .text_color(quiet())
+                .line_height(px(22.)),
             );
         }
         pop.child(actions).into_element()

@@ -318,10 +318,16 @@ define_class!(
                 return;
             }
             {
+                let bounds: NSRect = unsafe { msg_send![self, bounds] };
                 let mut state = self.ivars().state.borrow_mut();
                 state.drag_gen = state.book_gen;
                 state.drag = Some((point, point));
-                state.region_drag = pdf_region::option_held(event);
+                let opt = pdf_region::option_held(event);
+                let mode = state.region_capture_mode;
+                let scanned = !opt
+                    && !mode
+                    && state.page_is_scanned_at(point, bounds.size.width, bounds.size.height);
+                state.region_drag = pdf_region::should_begin_region_drag(opt, mode, scanned);
             }
         }
 

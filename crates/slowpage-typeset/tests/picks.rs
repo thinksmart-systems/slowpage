@@ -74,8 +74,13 @@ fn is_open(ch: char) -> bool {
 fn jlreq_hang_drops_edge_aki_and_hangs_closing_marks() {
     let Some(setter) = fonts() else { return };
     let mut body = String::new();
-    for _ in 0..14 {
-        body.push_str("春夏秋冬春夏秋冬春夏秋冬春夏。「引」");
+    for i in 0..14 {
+        let prefix = "春夏秋冬春夏秋冬春夏秋冬春夏";
+        body.push_str(prefix);
+        for _ in 0..(i % 4) {
+            body.push('春');
+        }
+        body.push_str("。「引」");
     }
     let xhtml =
         format!(r#"<html><body><p style="text-indent: 0">「春</p><p>{body}</p></body></html>"#);
@@ -177,8 +182,13 @@ fn publisher_hyphens_none_beats_the_fallback() {
 fn publisher_hanging_punctuation_none_beats_the_fallback() {
     let Some(setter) = fonts() else { return };
     let mut body = String::new();
-    for _ in 0..14 {
-        body.push_str("春夏秋冬春夏秋冬春夏秋冬春夏。「引」");
+    for i in 0..14 {
+        let prefix = "春夏秋冬春夏秋冬春夏秋冬春夏";
+        body.push_str(prefix);
+        for _ in 0..(i % 4) {
+            body.push('春');
+        }
+        body.push_str("。「引」");
     }
     let xhtml = format!("<html><body><p>{body}</p></body></html>");
     let layout = lay(&setter, &xhtml, "p { hanging-punctuation: none }");

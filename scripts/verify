@@ -2487,8 +2487,9 @@ def run_form_fixture(out, window_tool):
             "人间词话",
         ]
         missing = [title for title in titles if title not in names]
-        buttons = [line.split("\t")[1] for line in state["dump"].splitlines()
-                   if line.startswith("AXButton\t") and line.split("\t")[1] in titles]
+        sem_items = (control_query(state.get("control_socket"), within="Shelf Books") or {}).get("items") or []
+        buttons = [i["label"] for i in sem_items if i.get("label") in titles] or [
+            line.split("\t")[1] for line in state["dump"].splitlines() if line.startswith("AXButton\t") and line.split("\t")[1] in titles]
         order_ok = (buttons[:3] == titles[:3] and len(buttons) == len(set(buttons))
                     and "继续阅读" not in names)
         window = window_id(window_tool, state["pid"]) if state["alive"] else None
@@ -9863,8 +9864,7 @@ def run_reading_chrome(out, session_id):
         if nav_state:
             (out / "reading-entry-ax.txt").write_text(json.dumps(nav_state, ensure_ascii=False))
             if nav_state.get("surface") != "reading":
-                return [check("reading-chrome-surface", "window-chrome", "window", "fail",
-                              f"Reader surface is {nav_state.get('surface')!r}, not 'reading'.")]
+                return [check("reading-chrome-surface", "window-chrome", "window", "fail", f"Reader surface is {nav_state.get('surface')!r}, not 'reading'.")]
         else:
             names, dump = ax_names(state["pid"])
             (out / "reading-entry-ax.txt").write_text(dump)

@@ -11409,8 +11409,10 @@ def wait_reader(started, want_mode, needle, timeout):
 
 
 def run_shelf_windows(out, window_tool):
-    apple = ROOT / "crates" / "library" / "fixtures" / "apple"
-    env = child_env({"SPIKE_LANG": "en", "SUPERREADER_LIBRARY": str(apple)})
+    apple, support = ROOT / "crates" / "library" / "fixtures" / "apple", out / "shelf-support"
+    support.mkdir(parents=True, exist_ok=True)
+    (support / "settings.json").write_text(json.dumps({"sources": ["Apple Books"]}))
+    env = child_env({"SPIKE_LANG": "en", "SUPERREADER_LIBRARY": str(apple), "SUPERREADER_SUPPORT_DIR": str(support)})
     state = launch(out, "shelf-window", env, lambda names: "Plain Essay" in names and "Field Guide" in names, 20)
     rows = []
     try:
@@ -11436,9 +11438,7 @@ def run_shelf_windows(out, window_tool):
         labels = [item.get("label") for item in queried.get("items") or []]
         if "Plain Essay" not in labels or "Field Guide" not in labels:
             raise RuntimeError(f"shelf is missing Plain Essay or Field Guide: {labels}")
-        control_set(sock, "Library Search", "setQuery", "Plain")
-        control_set(sock, "Library Search", "setQuery", "")
-        control_set(sock, "Library Section", "select", "all-books")
+        control_act(sock, [{"ref": "Library Search", "action": "setQuery", "args": ["Plain"]}, {"ref": "Library Search", "action": "setQuery", "args": [""]}, {"ref": "Library Section", "action": "select", "args": ["all-books"]}])
 
         def open_and_check(check_id, title, mode, shot_name, min_ink=0):
             if not click_named(state["pid"], title, control_socket=sock):

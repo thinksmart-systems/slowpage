@@ -160,7 +160,11 @@ impl Typesetter {
         }
 
         let shown = lines.len() as u32;
-        let width_pt = input.measure.ceil();
+        // Reserve a small left safety pad so optical-hung opening brackets
+        // like Songti SC's `《` (whose outline extends slightly left of +0.5em)
+        // never clip against the pixmap's x=0 edge.
+        let left_pad = (input.font_size * 0.12).ceil();
+        let width_pt = (input.measure + left_pad).ceil();
         let height_pt = (shown as f32 * leading).ceil();
         let px_w = (width_pt * scale).ceil().max(1.0) as u32;
         let px_h = (height_pt * scale).ceil().max(1.0) as u32;
@@ -175,7 +179,7 @@ impl Typesetter {
                     &mut pixmap,
                     glyph.font.0 as u8,
                     glyph.glyph_id,
-                    glyph.ink_x() * scale,
+                    (glyph.ink_x() + left_pad) * scale,
                     glyph.baseline_y * scale,
                     glyph.size * scale,
                     glyph.x_scale,
@@ -284,5 +288,27 @@ mod tests {
             raster.rgba.len(),
             (raster.width * raster.height * 4) as usize
         );
+        // Leftmost pixel column must stay pure paper white so `《` is never clipped.
+        for y in 0..raster.height as usize {
+            let idx = (y * raster.width as usize) * 4;
+            assert!(
+                raster.rgba[idx] > 240 && raster.rgba[idx + 1] > 240 && raster.rgba[idx + 2] > 240,
+                "opening bracket clipped at x=0, y={y}"
+            );
+        }
+        // Closing guillemet `》` followed by `的` must not leave a full half-em hole.
+        let all: Vec<&PlacedGlyph> = lines.iter().flat_map(|l| l.iter()).collect();
+        if let Some(pair) = all.windows(2).find(|w| w[0].ch == '》' && w[1].ch == '的') {
+            let step = pair[1].x - pair[0].x;
+            assert!(
+                step <= font_size * 0.72,
+                "expected tight closing guillemet spacing, got step={step} (font_size={font_size})"
+            );
+        }
+        if let Ok(path) = std::env::var("SLOWPAGE_EXCERPT_PREVIEW") {
+            let size = tiny_skia::IntSize::from_wh(raster.width, raster.height).expect("size");
+            let pixmap = tiny_skia::Pixmap::from_vec(raster.rgba, size).expect("pixmap");
+            pixmap.save_png(&path).expect("save preview png");
+        }
     }
 }

@@ -99,7 +99,7 @@ pub(super) fn shape_block(
     if bold_word_starts {
         mark_bold_prefixes(&mut recs);
     }
-    assign_glyphs(faces, &mut recs);
+    assign_glyphs(faces, &mut recs, cjk_book);
     recs
 }
 
@@ -197,7 +197,7 @@ fn flush_space(recs: &mut Vec<Rec>, pending: &mut bool, next_cjk: bool) {
     }
 }
 
-fn assign_glyphs(faces: &Faces, recs: &mut [Rec]) {
+fn assign_glyphs(faces: &Faces, recs: &mut [Rec], cjk_book: bool) {
     let mut i = 0;
     while i < recs.len() {
         if recs[i].space || recs[i].forced {
@@ -233,7 +233,7 @@ fn assign_glyphs(faces: &Faces, recs: &mut [Rec]) {
                 size,
                 weight,
                 small_caps,
-                oldstyle: font != 2 && !prefix,
+                oldstyle: !cjk_book && font != 2 && !prefix,
             },
         );
         // A ligature is one glyph whose cluster is the first source character.

@@ -16,7 +16,7 @@ mod raster;
 pub use excerpt::{ExcerptInput, ExcerptRaster};
 
 mod punctuation;
-use punctuation::{cjk_char, is_ambiguous_quote, is_close, is_open};
+use punctuation::{cjk_char, is_ambiguous_quote, is_close, is_close_bracket, is_open};
 
 pub struct Typesetter {
     faces: Faces,

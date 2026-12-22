@@ -148,6 +148,8 @@ impl Faces {
         }
         if opts.oldstyle {
             features.push(Feature::new(Tag::new(b"onum"), 1, ..));
+        } else if !opts.cjk {
+            features.push(Feature::new(Tag::new(b"lnum"), 1, ..));
         }
         let options = ShapeOptions::new()
             .features(&features)

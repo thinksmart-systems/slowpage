@@ -6,10 +6,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub const SESSION_ENV: &str = "SUPERREADER_VERIFY_SESSION";
+pub const SESSION_ENV: &str = "SLOWPAGE_VERIFY_SESSION";
+pub const LEGACY_SESSION_ENV: &str = "SUPERREADER_VERIFY_SESSION";
 pub const IPC_DIR_ENV: &str = "SLOWPAGE_IPC_DIR";
 pub const LOG_CAP_BYTES: u64 = 262_144;
-pub const DEFAULT_IPC_DIR: &str = "/tmp/superreader-spike";
+pub const DEFAULT_IPC_DIR: &str = "/tmp/slowpage-spike";
 pub const IPC_DUMP_ENV: &str = "SLOWPAGE_IPC_DUMP";
 
 /// True only when a verification/test/fixture session is active and expects
@@ -31,8 +32,14 @@ pub fn ipc_enabled() -> bool {
 fn compute_ipc_enabled() -> bool {
     for key in [
         SESSION_ENV,
+        LEGACY_SESSION_ENV,
         IPC_DIR_ENV,
         IPC_DUMP_ENV,
+        "SLOWPAGE_SUPPORT_DIR",
+        "SLOWPAGE_FORM_FIXTURE",
+        "SLOWPAGE_LIBRARY",
+        "SLOWPAGE_CALIBRE",
+        "SLOWPAGE_FOLDER",
         "SUPERREADER_SUPPORT_DIR",
         "SUPERREADER_FORM_FIXTURE",
         "SUPERREADER_LIBRARY",
@@ -54,7 +61,7 @@ fn compute_ipc_enabled() -> bool {
 /// Root directory for verification IPC JSON/flag files.
 ///
 /// Uses `SLOWPAGE_IPC_DIR` when set and non-blank; otherwise falls back to
-/// `/tmp/superreader-spike` for backwards compatibility.
+/// `/tmp/slowpage-spike`.
 pub fn ipc_dir() -> PathBuf {
     ipc_dir_from(std::env::var(IPC_DIR_ENV).ok().as_deref())
 }
@@ -106,7 +113,10 @@ impl VerifyHooks {
     }
 
     pub fn from_env() -> Self {
-        let raw = std::env::var(SESSION_ENV).ok();
+        let raw = std::env::var(SESSION_ENV)
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| std::env::var(LEGACY_SESSION_ENV).ok());
         let base = ipc_dir();
         Self::open(raw.as_deref(), &base)
     }
@@ -323,6 +333,36 @@ mod tests {
 
         if let Some(value) = previous {
             std::env::set_var(IPC_DIR_ENV, value);
+        }
+    }
+
+    #[test]
+    fn verify_hooks_from_env_prefers_slowpage_and_falls_back_to_legacy() {
+        let prev_new = std::env::var(SESSION_ENV).ok();
+        let prev_old = std::env::var(LEGACY_SESSION_ENV).ok();
+
+        std::env::remove_var(SESSION_ENV);
+        std::env::set_var(LEGACY_SESSION_ENV, "legacy-sess1");
+        assert!(VerifyHooks::from_env()
+            .command("chrome-blur")
+            .unwrap()
+            .to_string_lossy()
+            .contains("verify-legacy-sess1"));
+
+        std::env::set_var(SESSION_ENV, "slowpage-sess2");
+        assert!(VerifyHooks::from_env()
+            .command("chrome-blur")
+            .unwrap()
+            .to_string_lossy()
+            .contains("verify-slowpage-sess2"));
+
+        match prev_new {
+            Some(v) => std::env::set_var(SESSION_ENV, v),
+            None => std::env::remove_var(SESSION_ENV),
+        }
+        match prev_old {
+            Some(v) => std::env::set_var(LEGACY_SESSION_ENV, v),
+            None => std::env::remove_var(LEGACY_SESSION_ENV),
         }
     }
 }

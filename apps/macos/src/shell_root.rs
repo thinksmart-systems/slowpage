@@ -393,11 +393,11 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
             .collect();
         set_if_changed(shell_library, shelf);
     });
-    if std::env::var("SUPERREADER_FORM_FIXTURE").ok().as_deref() == Some("1") {
+    if crate::scopes::form_fixture_enabled() {
         // This composition includes a seeded conversation. Exercise the
         // expanded layout through the same command as the panel button.
         shell_form.set(form::step(form::launch(), form::Command::TogglePanel));
-        if let Some(root) = env_path("SUPERREADER_LIBRARY") {
+        if let Some(root) = env_path_or("SLOWPAGE_LIBRARY", "SUPERREADER_LIBRARY") {
             stream_import(
                 app_owner,
                 catalog.clone(),
@@ -406,7 +406,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                 SourceName::AppleBooks,
             );
         }
-        if let Some(root) = env_path("SUPERREADER_CALIBRE") {
+        if let Some(root) = env_path_or("SLOWPAGE_CALIBRE", "SUPERREADER_CALIBRE") {
             stream_import(
                 app_owner,
                 catalog.clone(),
@@ -415,7 +415,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                 SourceName::Calibre,
             );
         }
-        if let Some(root) = env_path("SUPERREADER_FOLDER") {
+        if let Some(root) = env_path_or("SLOWPAGE_FOLDER", "SUPERREADER_FOLDER") {
             stream_import(
                 app_owner,
                 catalog.clone(),

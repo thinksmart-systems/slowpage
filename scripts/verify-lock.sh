@@ -2,7 +2,7 @@
 # Machine-wide serialize wrapper for scripts/verify (see docs/tooling.md).
 set -eu -o pipefail
 
-LOCK_DIR=/tmp/superreader-verify.lock
+LOCK_DIR=/tmp/slowpage-verify.lock
 LOCK_DIR_MIN_AGE_SEC=60
 VERIFY_CHILD_PID=
 
@@ -135,7 +135,7 @@ if [[ "${SR_VERIFY_LOCK_SELF_TEST:-}" == "1" ]]; then
       set +e
       (
         LOCK_DIR="$parent/lock"
-        if [[ "$LOCK_DIR" == /tmp/superreader-verify.lock ]]; then
+        if [[ "$LOCK_DIR" == /tmp/slowpage-verify.lock ]]; then
           echo "self-test will not touch the shared lock" >&2
           exit 1
         fi

@@ -91,8 +91,8 @@ shot after-dark dark 1
 shot reference-light light sf
 shot reference-dark dark sf
 
-if [[ -f /tmp/superreader-spike/chrome.json ]]; then
-  jq -r '"measured gap \(.icon_gap) pt, vertical delta \(.icon_dy) pt"' /tmp/superreader-spike/chrome.json
+if [[ -f /tmp/slowpage-spike/chrome.json ]]; then
+  jq -r '"measured gap \(.icon_gap) pt, vertical delta \(.icon_dy) pt"' /tmp/slowpage-spike/chrome.json
 fi
 
 cropper="$root/spikes/target/icons-crop"

@@ -13,6 +13,19 @@ pub(super) fn env_path(key: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+pub(super) fn env_path_or(primary: &str, legacy: &str) -> Option<PathBuf> {
+    env_path(primary).or_else(|| env_path(legacy))
+}
+
+pub(super) fn form_fixture_enabled() -> bool {
+    std::env::var("SLOWPAGE_FORM_FIXTURE")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| std::env::var("SUPERREADER_FORM_FIXTURE").ok())
+        .as_deref()
+        == Some("1")
+}
+
 pub(super) fn empty_catalog() -> Catalog {
     spike_library::open(Scope {
         support: settings::support_dir(),
@@ -32,7 +45,7 @@ pub(super) fn root_scope(root: PathBuf) -> Scope {
 }
 
 pub(super) fn apple_scope() -> Scope {
-    if let Some(root) = env_path("SUPERREADER_LIBRARY") {
+    if let Some(root) = env_path_or("SLOWPAGE_LIBRARY", "SUPERREADER_LIBRARY") {
         return root_scope(root);
     }
     Scope {
@@ -44,7 +57,7 @@ pub(super) fn apple_scope() -> Scope {
 }
 
 pub(super) fn calibre_scope() -> Option<Scope> {
-    if let Some(root) = env_path("SUPERREADER_CALIBRE") {
+    if let Some(root) = env_path_or("SLOWPAGE_CALIBRE", "SUPERREADER_CALIBRE") {
         return Some(root_scope(root));
     }
     let root = home_dir().join("Calibre Library");

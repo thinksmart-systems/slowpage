@@ -127,7 +127,7 @@ def turn_and_save(api, pid, support, book, prior):
 
 def relaunch(api, out, env, tool, saved):
     # Reuse the product's persisted store. Only IPC is fresh for this process.
-    ipc = Path(env["SUPERREADER_SUPPORT_DIR"]) / "relaunch-ipc"
+    ipc = Path(env["SLOWPAGE_SUPPORT_DIR"]) / "relaunch-ipc"
     ipc.mkdir()
     env = dict(env, SLOWPAGE_IPC_DIR=str(ipc))
     state = api.launch(out, "home-relaunch", env, lambda names: "继续阅读" in names, 45)
@@ -208,8 +208,8 @@ def run(api, out):
             support.mkdir()
             (support / "settings.json").write_text(json.dumps(saved))
             env = api.child_env({
-                "SUPERREADER_SUPPORT_DIR": str(support),
-                "SUPERREADER_LIBRARY": str(source),
+                "SLOWPAGE_SUPPORT_DIR": str(support),
+                "SLOWPAGE_LIBRARY": str(source),
                 "SLOWPAGE_IPC_DIR": str(support / "ipc"),
                 "SPIKE_WINDOW": {"compact": "578x528", "english": "1440x900", "books": "1440x900"}.get(name, "1200x800"),
             })

@@ -38,8 +38,8 @@ if [ ! -s "$dest/gpt3.pdf" ]; then
   curl -fsSL -o "$dest/gpt3.pdf" "https://arxiv.org/pdf/2005.14165"
 fi
 
-rm -rf "$HOME/Library/Application Support/$bundle_id" /tmp/superreader-spike
-probe="/tmp/superreader-spike/reader.json"
+rm -rf "$HOME/Library/Application Support/$bundle_id" /tmp/slowpage-spike
+probe="/tmp/slowpage-spike/reader.json"
 work="$(mktemp -d)"
 cleanup() {
   killall "$name" >/dev/null 2>&1 || true
@@ -216,8 +216,8 @@ wait_reader() {
   if [ -f "$probe" ]; then
     cat "$probe" >&2
   fi
-  if [ -f /tmp/superreader-spike/opens.log ]; then
-    cat /tmp/superreader-spike/opens.log >&2
+  if [ -f /tmp/slowpage-spike/opens.log ]; then
+    cat /tmp/slowpage-spike/opens.log >&2
   fi
   exit 1
 }

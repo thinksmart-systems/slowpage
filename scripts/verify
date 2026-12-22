@@ -11501,15 +11501,16 @@ def run_smoke(out, window_tool):
                   SHELL_CLICK_GAP if library_form else f"mode {mode} page {page} {open_png.name}", open_png.name),
         ]
         press_right(state)
-        turned, deadline, next_press = None, time.time() + 15, time.time() + 1.5
+        turn_page, deadline, next_press = None, time.time() + 15, time.time() + 1.5
         while time.time() < deadline:
-            sem_page = control_state(state.get("control_socket"), "reader-navigation").get("page")
+            nav = control_state(state.get("control_socket"), "reader-navigation")
+            sem_page = displayed_pdf_page([str(nav.get("footerLeft") or ""), str(nav.get("footerRight") or "")]) if nav.get("surface") == "reading" else None
             if isinstance(sem_page, int) and sem_page >= page + 1:
-                turned = {"page": sem_page}
+                turn_page = sem_page
                 break
             body = reader_body(state["started"])
             if isinstance(body, dict) and int(body.get("page") or 0) >= page + 1:
-                turned = body
+                turn_page = int(body["page"])
                 break
             if time.time() >= next_press:
                 press_right(state)
@@ -11518,7 +11519,6 @@ def run_smoke(out, window_tool):
         turn_png = out / "shelf-smoke-turn.png"
         if window:
             capture(window, turn_png)
-        turn_page = None if not isinstance(turned, dict) else turned.get("page")
         turned_ok = isinstance(turn_page, int) and turn_page >= page + 1 and page >= 1
         rows.append(check("smoke-turn", "smoke", "window", "pending" if library_form else ("pass" if turned_ok else "fail"),
                           SHELL_CLICK_GAP if library_form else f"page {page} then {turn_page} {turn_png.name}", turn_png.name))
@@ -12033,9 +12033,9 @@ def run_alpha(out, window_tool):
 
         def current_pdf(st):
             nav = control_state(st.get("control_socket"), "reader-navigation")
-            if nav.get("surface") == "reading" and isinstance(nav.get("page"), int) and nav["page"] >= 1:
-                names, _ = control_names(st.get("control_socket"))
-                return nav["page"], names
+            rendered = displayed_pdf_page([str(nav.get(k) or "") for k in ("footerLeft", "footerRight")]) if nav.get("surface") == "reading" else None
+            if rendered is not None:
+                return rendered, control_names(st.get("control_socket"))[0]
             names, _ = ax_names(st["pid"])
             return displayed_pdf_page(names), names
 

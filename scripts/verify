@@ -6179,8 +6179,9 @@ def run_windows(out, window_tool, ocr_tool):
             state["png"] = png.name if png.exists() else None
             state["window"] = wid
             if name.startswith("epub") and state["png"]:
-                sem_names, _ = control_names(state.get("control_socket"))
-                state["names"] = sem_names if sem_names else ocr_lines(ocr_tool, out / state["png"])
+                nav = control_state(state.get("control_socket"), "reader-navigation")
+                sem = [str(nav[k]) for k in ("title", "footerLeft", "footerRight") if nav.get("surface") == "reading" and nav.get(k)]
+                state["names"] = sem if page_numbers(sem) else ocr_lines(ocr_tool, out / state["png"])
                 (out / f"{name}-ocr.txt").write_text("\n".join(state["names"]) + "\n")
     finally:
         for state in states.values():
@@ -11419,8 +11420,7 @@ def run_shelf_windows(out, window_tool):
         (out / "shelf-window-ax.txt").write_text(state["dump"])
         window = window_id(window_tool, state["pid"]) if state["alive"] else None
         if window is None:
-            detail = "shelf window did not appear"
-            return [check(cid, "library-shelf", "window", "fail", detail)
+            return [check(cid, "library-shelf", "window", "fail", "shelf window did not appear")
                     for cid in ("shelf-window-epub", "shelf-window-pdf", "shelf-window-switch")]
 
         def shot(name, min_ink=0):

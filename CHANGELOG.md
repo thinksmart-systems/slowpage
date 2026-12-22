@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-22
+
+### Added
+
+- **Scanned PDF auto-region capture & toolbar toggle**: Automatically switch pointer drags on image-only / scanned PDF pages (zero selectable text layer) into region screenshot capture with Slowpage orange marquee feedback; add a visible **「框选」** toggle button (`框选截图`) in the PDF reader toolbar and clear PDF region-capture hints in the notes composer and floating notes panel.
+
 ## [0.1.2] - 2026-12-21
 
 ### Changed

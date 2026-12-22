@@ -366,6 +366,10 @@ pub(super) fn margin_note_input(
         .label("新建笔记，选中原文后按回车保存")
         .placeholder(if note.get().new_note.passage.is_some() {
             "写下你的想法…"
+        } else if use_context::<crate::layout::Controls>()
+            .is_some_and(|c| c.pdf_mode.get().is_some())
+        {
+            "选文字，或 ⌥ 拖拽框选（扫描页可直接拖）"
         } else {
             "先在书中选一段文字"
         })

@@ -68,6 +68,7 @@ pub struct Controls {
     pub fraction: Signal<f32>,
     pub bold: Signal<bool>,
     pub book_total: Signal<Option<u32>>,
+    pub region_capture: Signal<bool>,
 }
 impl Controls {
     pub fn install(bold: Signal<bool>) -> Self {
@@ -84,6 +85,7 @@ impl Controls {
             fraction: signal(0.),
             bold,
             book_total: signal(None),
+            region_capture: signal(false),
         };
         provide_context(c);
         c

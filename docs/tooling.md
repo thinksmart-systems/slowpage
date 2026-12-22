@@ -71,7 +71,7 @@ Do not invoke `scripts/verify` directly; always use **`just verify`** so the loc
 
 | File | Lines | Purpose | Replacement | Keep? |
 |------|------:|---------|-------------|-------|
-| `scripts/verify` | 12074 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
+| `scripts/verify` | 12072 | macOS UI driver: doctor, builds, window/reading/chrome checks, artifact capture | Incremental migration to shell + small Rust helpers (`xtask`); same behavior | **Keep** until migration; do not add new Python |
 | `crates/epub/fixtures/build_books.py` | 376 | Build minimal EPUB fixtures with Literata for epub crate tests | Fixture generator (low churn) or Rust in `xtask` | **Keep** |
 
 Policy: new automation must not be Python. Extend `just`, shell, or Rust (`xtask`) instead.

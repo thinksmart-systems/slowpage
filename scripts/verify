@@ -5666,10 +5666,10 @@ def run_nsh(out):
     calibre = ROOT / "crates" / "library" / "fixtures" / "calibre"
     env = os.environ.copy()
     for key in (
-        "SPIKE_ONBOARDING",
-        "SLOWPAGE_OPEN_KIND",
-        "SLOWPAGE_OPEN_PATH",
-        "SLOWPAGE_OPEN_TITLE",
+        "SPIKE_ONBOARDING", "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE",
+        "SUPERREADER_OPEN_KIND", "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE", "SUPERREADER_CALIBRE",
+        "SUPERREADER_LIBRARY", "SUPERREADER_SUPPORT_DIR", "SUPERREADER_FORM_FIXTURE", "SUPERREADER_FOLDER",
+        "SLOWPAGE_FORM_FIXTURE", "SLOWPAGE_FOLDER",
     ):
         env.pop(key, None)
     env["SPIKE_LANG"] = "en"
@@ -5679,8 +5679,6 @@ def run_nsh(out):
     # makes that chrome show up in this tree and hides nothing about the books,
     # but the headless cases have to see the small fixtures alone.
     env["SLOWPAGE_SUPPORT_DIR"] = str(out / "nsh-support")
-    env.pop("SLOWPAGE_FORM_FIXTURE", None)
-    env.pop("SLOWPAGE_FOLDER", None)
     parsed, err = invoke_nsh(
         "shell.test.tsx",
         env,
@@ -5703,11 +5701,11 @@ def run_nsh(out):
     deny_env = env.copy()
     deny_env["SLOWPAGE_SUPPORT_DIR"] = str(out / "nsh-denied-support")
     for key in (
-        "SPIKE_ONBOARDING",
-        "SLOWPAGE_CALIBRE",
-        "SLOWPAGE_OPEN_KIND",
-        "SLOWPAGE_OPEN_PATH",
-        "SLOWPAGE_OPEN_TITLE",
+        "SPIKE_ONBOARDING", "SLOWPAGE_CALIBRE", "SUPERREADER_CALIBRE",
+        "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE",
+        "SUPERREADER_OPEN_KIND", "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE",
+        "SUPERREADER_LIBRARY", "SUPERREADER_SUPPORT_DIR",
+        "SUPERREADER_FORM_FIXTURE", "SUPERREADER_FOLDER",
     ):
         deny_env.pop(key, None)
     deny_env["SPIKE_LANG"] = "en"

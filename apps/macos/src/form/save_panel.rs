@@ -1,9 +1,6 @@
-//! Native macOS save dialog for note export.
+//! Native save dialog for note export.
 
 use nsh_ui_sdk::AgentChangeSource;
-use objc2::MainThreadMarker;
-use objc2_app_kit::{NSModalResponseOK, NSSavePanel};
-use objc2_foundation::NSString;
 
 /// Returns `true` only when presenting a native modal panel or reading the
 /// shared macOS pasteboard is safe for a foreground human interaction.
@@ -29,19 +26,11 @@ pub(crate) fn choose_save_path(suggested_name: &str) -> Option<std::path::PathBu
     if !interactive_dialog_allowed() {
         tracing::info!(
             suggested_name,
-            "blocked modal NSSavePanel during background launch or agent action"
+            "blocked modal save panel during background launch or agent action"
         );
         return None;
     }
-    let mtm = MainThreadMarker::new()?;
-    let panel = NSSavePanel::savePanel(mtm);
-    panel.setNameFieldStringValue(&NSString::from_str(suggested_name));
-    panel.setCanCreateDirectories(true);
-    if panel.runModal() != NSModalResponseOK {
-        return None;
-    }
-    let url = panel.URL()?;
-    Some(std::path::PathBuf::from(url.path()?.to_string()))
+    crate::platform_sys::choose_save_path_native(suggested_name)
 }
 
 /// File-name-safe stem from a book title.

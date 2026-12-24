@@ -240,8 +240,7 @@ fn trimmed_dir(value: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn default_support_dir() -> PathBuf {
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(home).join("Library/Application Support/app.slowpage.reader")
+    crate::platform_sys::default_support_dir()
 }
 
 #[path = "settings_store.rs"]

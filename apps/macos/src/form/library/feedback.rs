@@ -1,21 +1,13 @@
 //! The same recovery actions stay under the toolbar on Home and Library.
 use super::*;
-use objc2_app_kit::NSWorkspace;
-use objc2_foundation::{NSString, NSURL};
 use spike_library::Notice;
 
 fn open_files_and_folders() {
     if !crate::should_open_native_dialog() {
-        tracing::info!("suppressing System Settings NSWorkspace::openURL during agent action");
+        tracing::info!("suppressing System Settings open during agent action");
         return;
     }
-    let link = NSString::from_str(
-        "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders",
-    );
-    if !NSURL::URLWithString(&link).is_some_and(|url| NSWorkspace::sharedWorkspace().openURL(&url))
-    {
-        tracing::warn!("could not open Files & Folders in System Settings");
-    }
+    crate::platform_sys::open_files_and_folders();
 }
 
 pub(in crate::form) fn import_feedback(

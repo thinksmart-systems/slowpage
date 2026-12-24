@@ -298,6 +298,19 @@ impl Session {
     pub fn is_display_page(&self) -> bool {
         !self.scrolling() && self.layout.is_display_page()
     }
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) fn fit_viewport(
+        &mut self,
+        width: f32,
+        height: f32,
+        prefs: crate::layout::Preferences,
+    ) -> bool {
+        if width < 100.0 || height < 100.0 {
+            return false;
+        }
+        let next = Geometry::fit(width, height, prefs, self.english, self.declared.is_some());
+        self.configure(next)
+    }
     pub fn link_hit_at(&self, point: Point) -> Option<slowpage_typeset::LinkHit> {
         let (lw, _) = self.leaf_size();
         let leaf = self.visible(self.page).into_iter().find(|l| {

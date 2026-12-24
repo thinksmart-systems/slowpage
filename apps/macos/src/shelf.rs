@@ -1,4 +1,4 @@
-use objc2_foundation::{NSDate, NSTimeZone};
+use crate::platform_sys::LocalZone;
 use spike_library::{plate_color, Book, Catalog, OpenKind};
 
 use crate::form::{CoverCard, LibraryCounts, LibraryIn, SelectId, SourceIn};
@@ -437,7 +437,7 @@ pub fn project(catalog: &Catalog, selected: SelectId, history: &[ReadingRecord])
         .duration_since(std::time::UNIX_EPOCH)
         .map(|stamp| stamp.as_millis() as i64)
         .unwrap_or(0);
-    let zone = NSTimeZone::localTimeZone();
+    let zone = LocalZone::local();
     let covers = shown
         .iter()
         .map(|book| card_with(book, lookup(book), now, &zone))
@@ -569,12 +569,7 @@ fn book_path(book: &Book) -> Option<String> {
     Some(book.open_command()?.path().as_path().display().to_string())
 }
 
-fn card_with(
-    book: &Book,
-    record: Option<&ReadingRecord>,
-    now: i64,
-    zone: &NSTimeZone,
-) -> CoverCard {
+fn card_with(book: &Book, record: Option<&ReadingRecord>, now: i64, zone: &LocalZone) -> CoverCard {
     let pdf = book.is_pdf();
     let plate_rgb = book.cover().and_then(read_plate_color);
     CoverCard {
@@ -638,7 +633,7 @@ fn position_line(record: Option<&ReadingRecord>, pdf: bool) -> String {
     }
 }
 
-fn opened_line_with(record: Option<&ReadingRecord>, now: i64, zone: &NSTimeZone) -> String {
+fn opened_line_with(record: Option<&ReadingRecord>, now: i64, zone: &LocalZone) -> String {
     let Some(record) = record else {
         return String::new();
     };
@@ -655,15 +650,12 @@ fn opened_line_with(record: Option<&ReadingRecord>, now: i64, zone: &NSTimeZone)
     local_opened_line(record.opened_at, now, zone)
 }
 
-fn local_opened_line(opened: i64, now: i64, zone: &NSTimeZone) -> String {
+fn local_opened_line(opened: i64, now: i64, zone: &LocalZone) -> String {
     if opened > now || now <= 0 {
         return String::new();
     }
     // Offsets can differ across a daylight-saving boundary.
-    let local_seconds = |ms: i64| {
-        let instant = NSDate::dateWithTimeIntervalSince1970(ms as f64 / 1000.0);
-        ms.div_euclid(1000) + zone.secondsFromGMTForDate(&instant) as i64
-    };
+    let local_seconds = |ms: i64| ms.div_euclid(1000) + zone.seconds_from_gmt(ms);
     let local = local_seconds(opened);
     let opened_day = local.div_euclid(86_400);
     let today = local_seconds(now).div_euclid(86_400);
@@ -923,8 +915,8 @@ mod tests {
 
     #[test]
     fn continue_reading_uses_the_local_calendar_at_midnight() {
-        let east = NSTimeZone::timeZoneForSecondsFromGMT(8 * 3600);
-        let west = NSTimeZone::timeZoneForSecondsFromGMT(-8 * 3600);
+        let east = LocalZone::fixed(8 * 3600);
+        let west = LocalZone::fixed(-8 * 3600);
         let midnight = 1_797_004_800_000;
         let now = midnight + 60_000;
         assert_eq!(local_opened_line(midnight, now, &east), "今天 00:00");

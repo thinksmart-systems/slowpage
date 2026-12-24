@@ -1,22 +1,12 @@
 //! `Cmd+V` of a clipboard image into the margin note being written.
 
 use super::*;
-use objc2_app_kit::NSPasteboard;
-use objc2_foundation::NSString;
 use spike_library::margin::{AssetStore, Face, MarginInk};
 
 /// Image bytes from the general pasteboard, only when no text is on it. Text
 /// paste stays with the focused input.
 fn clipboard_image() -> Option<Vec<u8>> {
-    let board = NSPasteboard::generalPasteboard();
-    let kind = |id: &str| NSString::from_str(id);
-    if board.dataForType(&kind("public.utf8-plain-text")).is_some() {
-        return None;
-    }
-    ["public.png", "public.jpeg"]
-        .into_iter()
-        .find_map(|id| board.dataForType(&kind(id)))
-        .map(|data| data.to_vec())
+    crate::platform_sys::clipboard_image()
 }
 
 /// The active field's body with a Markdown image link added on its own line.

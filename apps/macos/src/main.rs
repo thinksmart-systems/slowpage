@@ -1,4 +1,8 @@
+#[cfg(target_os = "macos")]
 use nsh_platform_macos::{run_app, AppOptions, AppSource, Appearance, Root};
+
+#[cfg(target_os = "linux")]
+use nsh_platform_linux::{run_app, AppOptions, AppSource, Appearance, Root};
 
 fn root() -> Root {
     let mut root = Root::of::<spike_shell::SpikeApp>();
@@ -33,6 +37,7 @@ fn init_tracing() {
         .try_init();
 }
 
+#[cfg(target_os = "macos")]
 fn main() {
     init_tracing();
     spike_shell::mark_process_start();
@@ -53,4 +58,21 @@ fn main() {
     };
     spike_shell::register(&options.components);
     run_app(AppSource::Rust(root()), options);
+}
+
+#[cfg(target_os = "linux")]
+fn main() -> std::process::ExitCode {
+    init_tracing();
+    spike_shell::mark_process_start();
+    let options = AppOptions {
+        title: "Slowpage".into(),
+        app_id: "app.slowpage.reader".into(),
+        size: spike_shell::initial_window_size(),
+        fps: false,
+        appearance: Appearance::Light,
+        ..AppOptions::default()
+    };
+    spike_shell::register(&options.components);
+    let exit = run_app(AppSource::Rust(root()), options);
+    std::process::ExitCode::from(exit.get() as u8)
 }

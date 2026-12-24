@@ -2,6 +2,21 @@
 //! may each contain any number of TOC headings. Count the reading spine once
 //! per settled layout, keeping only cumulative leaf counts for other items.
 use super::*;
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn linux_reader_faces() -> Option<FacePaths> {
+    let (latin, italic, cjk, bold, bold_italic) = crate::platform_sys::linux_reader_faces()?;
+    Some(FacePaths {
+        latin: latin.0,
+        latin_index: latin.1,
+        italic: italic.0,
+        italic_index: italic.1,
+        cjk: cjk.0,
+        cjk_index: cjk.1,
+        bold,
+        bold_italic,
+    })
+}
 use crate::layout::Preferences;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::OnceLock;
@@ -211,6 +226,21 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn linux_reader_faces() -> Option<FacePaths> {
+        let (latin, italic, cjk, bold, bold_italic) = crate::platform_sys::linux_reader_faces()?;
+        Some(FacePaths {
+            latin: latin.0,
+            latin_index: latin.1,
+            italic: italic.0,
+            italic_index: italic.1,
+            cjk: cjk.0,
+            cjk_index: cjk.1,
+            bold,
+            bold_italic,
+        })
+    }
     fn settle(book: &mut Session, p: Preferences) {
         let g = book.geometry(1280., 730., p);
         book.configure(g);

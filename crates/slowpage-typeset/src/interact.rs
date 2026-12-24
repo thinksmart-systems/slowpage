@@ -372,8 +372,13 @@ impl ChapterText {
             .map(|b| b.offset)
             .unwrap_or(total);
         // When the anchor sits in the middle of a block (e.g. multiple notes
-        // in one container), start from the anchor itself if it isn't near the start.
-        let from = if at > block_start.saturating_add(8) {
+        // in one container) or follows an earlier anchor in the same block,
+        // start from the anchor itself.
+        let earlier_anchor = self
+            .anchors
+            .iter()
+            .any(|(name, pos)| *pos >= block_start && *pos < at && name != id);
+        let from = if earlier_anchor || at > block_start.saturating_add(8) {
             at
         } else {
             block_start
@@ -785,6 +790,17 @@ mod tests {
         assert_eq!(
             same_block.footnote_excerpt("fn2").as_deref(),
             Some("Second note.")
+        );
+
+        let short_same_block =
+            chapter_text(r##"<p><span id="fn1">One.</span> <span id="fn2">Two.</span></p>"##);
+        assert_eq!(
+            short_same_block.footnote_excerpt("fn1").as_deref(),
+            Some("One.")
+        );
+        assert_eq!(
+            short_same_block.footnote_excerpt("fn2").as_deref(),
+            Some("Two.")
         );
     }
 }

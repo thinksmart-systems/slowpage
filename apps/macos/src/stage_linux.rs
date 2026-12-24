@@ -263,7 +263,8 @@ impl State {
                         let _ = session.open_href(&saved_href, saved_offset);
                     }
                     if self.reading_caret && saved_caret {
-                        session.restore_caret(saved_offset);
+                        let local = session.local_offset(saved_offset);
+                        session.restore_caret(local);
                     }
                     let page_num = session.page() + 1;
                     let href_now = session.href().to_string();
@@ -568,14 +569,6 @@ impl State {
         let Some(dest) = crate::visit::resolve_link(raw, &shown, &spine) else {
             return;
         };
-        let target_offset = if dest.fragment.is_empty() {
-            0
-        } else {
-            self.typeset
-                .as_ref()
-                .and_then(|s| s.anchor_offset(&dest.href, &dest.fragment))
-                .unwrap_or(0)
-        };
         if crate::web::reader_back().is_none() {
             crate::web::set_reader_back(Some(crate::visit::ReadingPlace {
                 href: shown,
@@ -585,7 +578,12 @@ impl State {
         }
         self.clear_footnote();
         if let Some(session) = self.typeset.as_mut() {
-            let _ = session.open_href(&dest.href, target_offset);
+            let _ = session.open_href(&dest.href, 0);
+            if !dest.fragment.is_empty() {
+                if let Some(sentence) = session.anchor_sentence(&dest.fragment) {
+                    session.show_sentence(sentence);
+                }
+            }
         }
         self.record_typeset_progress();
         self.publish();
@@ -716,13 +714,16 @@ impl State {
                     }
                 })
                 .collect();
+            let (start, end) = self.typeset.as_ref().map_or((mark.start, mark.end), |s| {
+                s.shared_span(mark.start, mark.end)
+            });
             self.passage = Some(spike_library::margin::Passage {
                 book: self.book_path.clone(),
                 gen: self.book_gen,
                 page,
                 spine: href,
-                start: mark.start,
-                end: mark.end,
+                start,
+                end,
                 text: mark.text,
                 quads,
                 text_right,
@@ -877,14 +878,32 @@ impl State {
         } else {
             0
         };
-        let trip_moving = crate::ease::advance(trip_ms).moving();
-        crate::shelf_pass::advance(shelf_ms);
+        let trip_was = crate::ease::current().moving();
+        let shelf_was = crate::shelf_pass::moving();
+        let side_was = crate::ease::sidebar_moving();
+        let chat_was = crate::ease::chat_moving();
+        let menu_was = crate::ease::menu_moving();
+        let was_moving = trip_was || shelf_was || side_was || chat_was || menu_was;
+        let trip_moving = if trip_was {
+            crate::ease::advance(trip_ms).moving()
+        } else {
+            false
+        };
+        if shelf_was {
+            crate::shelf_pass::advance(shelf_ms);
+        }
         let shelf_moving = crate::shelf_pass::moving();
-        crate::ease::advance_sidebar(side_ms);
+        if side_was {
+            crate::ease::advance_sidebar(side_ms);
+        }
         let side_moving = crate::ease::sidebar_moving();
-        crate::ease::advance_chat(chat_ms);
+        if chat_was {
+            crate::ease::advance_chat(chat_ms);
+        }
         let chat_moving = crate::ease::chat_moving();
-        crate::ease::advance_menu(menu_ms);
+        if menu_was {
+            crate::ease::advance_menu(menu_ms);
+        }
         let menu_moving = crate::ease::menu_moving();
         let cover_emit = crate::cover_move::poll();
         let card_emit = crate::card_ease::poll();
@@ -895,7 +914,7 @@ impl State {
             || menu_moving
             || crate::cover_move::moving()
             || crate::card_ease::moving();
-        if any_moving || cover_emit || card_emit {
+        if was_moving || any_moving || cover_emit || card_emit {
             let now_trip = crate::ease::current();
             self.context.emit(
                 "ease",
@@ -910,6 +929,10 @@ impl State {
                     "chat_leg": crate::ease::chat_leg(),
                     "menu": crate::ease::menu_amount(),
                     "menu_leg": crate::ease::menu_leg(),
+                    "cover": crate::cover_move::unit(),
+                    "cover_leg": crate::cover_move::leg(),
+                    "card": crate::card_ease::unit(),
+                    "card_leg": crate::card_ease::leg(),
                 }),
             );
         }
@@ -1041,9 +1064,13 @@ impl State {
                 };
                 if self.mode == Mode::Typeset {
                     let card = self.card_frame();
+                    let mut effective = self.prefs;
+                    if let Some(size) = draft {
+                        effective.size = Some(size);
+                    }
                     if let Some(session) = self.typeset.as_mut() {
                         session.set_draft_size(draft);
-                        let _ = session.fit_viewport(card.w as f32, card.h as f32, self.prefs);
+                        let _ = session.fit_viewport(card.w as f32, card.h as f32, effective);
                     }
                     self.record_typeset_progress();
                 }

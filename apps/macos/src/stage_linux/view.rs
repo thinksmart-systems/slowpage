@@ -206,7 +206,6 @@ impl State {
         if let Some(slide) = &self.slide {
             let elapsed = slide.started.elapsed().as_secs_f64() * 1000.0;
             if elapsed >= SLIDE_MS {
-                self.slide = None;
                 blit_snapshot(cr, &current, 0.0);
             } else {
                 let t = crate::visit::page_turn_ease((elapsed / SLIDE_MS).clamp(0.0, 1.0));
@@ -399,6 +398,15 @@ impl LinuxStage {
                 let mut st = state.borrow_mut();
                 let mut need_draw = st.slide.is_some();
                 let mut need_publish = st.tick_hover();
+                if st
+                    .slide
+                    .as_ref()
+                    .is_some_and(|s| s.started.elapsed().as_secs_f64() * 1000.0 >= SLIDE_MS)
+                {
+                    st.slide = None;
+                    need_publish = true;
+                    need_draw = true;
+                }
                 let _ = st.sync_ease();
                 let queued = crate::launch::take_opens();
                 if let Some(path) = queued.last() {

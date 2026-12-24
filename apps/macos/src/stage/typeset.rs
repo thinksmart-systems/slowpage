@@ -540,13 +540,18 @@ impl State {
                 .iter()
                 .position(|h| crate::visit::spine_key(h) == crate::visit::spine_key(session.href()))
                 .unwrap_or(0);
-            let count = session.page_count().max(1);
-            let cur = session.page().saturating_add(1).min(count);
-            let chap_frac = f64::from(cur) / f64::from(count);
+            let (chap_frac, at_chapter_end) = if session.scrolling() {
+                let p = f64::from(session.progress()).clamp(0.0, 1.0);
+                (p, p >= 0.995)
+            } else {
+                let count = session.page_count().max(1);
+                let cur = session.page().saturating_add(1).min(count);
+                (f64::from(cur) / f64::from(count), cur >= count)
+            };
             let pct = (((idx as f64 + chap_frac) / spine.len() as f64) * 100.0)
                 .round()
                 .clamp(0.0, 100.0) as u8;
-            let at_end = idx + 1 >= spine.len() && cur >= count;
+            let at_end = idx + 1 >= spine.len() && at_chapter_end;
             (pct, at_end)
         };
         let _ = crate::settings::record_book_progress(

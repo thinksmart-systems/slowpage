@@ -378,6 +378,17 @@ impl ChapterText {
         } else {
             block_start
         };
+        // Stop before any subsequent anchor inside the same block so multi-note
+        // containers never bleed into the following note.
+        if let Some(next_anchor) = self
+            .anchors
+            .iter()
+            .filter(|(name, pos)| *pos > from && *pos < block_end && name != id)
+            .map(|(_, pos)| *pos)
+            .min()
+        {
+            block_end = next_anchor;
+        }
         let mut raw = self.slice(from, block_end);
         let cleaned = clean_footnote_text(&raw);
         // If the anchored block was only a standalone note label ("1", "[1]", "注1")
@@ -762,6 +773,18 @@ mod tests {
         assert_eq!(
             short_notes.footnote_excerpt("fn3").as_deref(),
             Some("注3 第三条正文。")
+        );
+
+        let same_block = chapter_text(
+            r##"<p><span id="fn1">First note.</span> <span id="fn2">Second note.</span></p>"##,
+        );
+        assert_eq!(
+            same_block.footnote_excerpt("fn1").as_deref(),
+            Some("First note.")
+        );
+        assert_eq!(
+            same_block.footnote_excerpt("fn2").as_deref(),
+            Some("Second note.")
         );
     }
 }

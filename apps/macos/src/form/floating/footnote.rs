@@ -178,6 +178,7 @@ pub(in crate::form) fn footnote_popover(size: Window, stage: ElementRef) -> AnyE
         .left(px(x))
         .top(px(y))
         .w(px(POPOVER_W))
+        .max_h(px(POPOVER_MAX_H))
         .p(px(14.0))
         .gap(px(10.0))
         .flex_col()
@@ -191,10 +192,12 @@ pub(in crate::form) fn footnote_popover(size: Window, stage: ElementRef) -> AnyE
             }
         })
         .child(
-            text(item.text)
-                .text_size(px(13.5))
-                .line_height(px(21.0))
-                .text_color(ink()),
+            scroll().max_h(px(POPOVER_MAX_H - 72.0)).child(
+                text(item.text)
+                    .text_size(px(13.5))
+                    .line_height(px(21.0))
+                    .text_color(ink()),
+            ),
         )
         .child(
             view()

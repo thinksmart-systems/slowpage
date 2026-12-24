@@ -532,7 +532,8 @@ impl State {
                 .saturating_add(shown.saturating_sub(1))
                 .min(book_total);
             let pct = ((u64::from(last_visible) * 100) / u64::from(book_total)).min(100) as u8;
-            (pct, last_visible >= book_total, book_total <= 5)
+            let short = book_total <= 5 * session.columns().max(1);
+            (pct, last_visible >= book_total, short)
         } else {
             let spine = session.spine();
             if spine.is_empty() {

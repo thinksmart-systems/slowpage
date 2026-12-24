@@ -225,6 +225,8 @@ struct State {
 #[derive(Clone, Debug, PartialEq)]
 struct FootnotePopover {
     book_gen: u64,
+    source_href: String,
+    source_page: u32,
     href: String,
     label: String,
     text: String,

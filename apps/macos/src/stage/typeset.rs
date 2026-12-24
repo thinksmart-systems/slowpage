@@ -43,9 +43,16 @@ impl State {
         if let Some((hit, win_rect)) = link {
             if hit.kind == slowpage_typeset::LinkKind::Footnote {
                 if let Some(text) = self.resolve_footnote_preview(&hit.href) {
+                    let (source_href, source_page) = self
+                        .typeset
+                        .as_ref()
+                        .map(|s| (s.href().to_string(), s.page()))
+                        .unwrap_or_default();
                     self.typeset_hover = None;
                     self.footnote_popover = Some(FootnotePopover {
                         book_gen: self.book_gen,
+                        source_href,
+                        source_page,
                         href: hit.href,
                         label: hit.label,
                         text,
@@ -798,8 +805,15 @@ impl State {
         let Some(text) = self.resolve_footnote_preview(&href) else {
             return false;
         };
+        let (source_href, source_page) = self
+            .typeset
+            .as_ref()
+            .map(|s| (s.href().to_string(), s.page()))
+            .unwrap_or_default();
         self.footnote_popover = Some(FootnotePopover {
             book_gen: self.book_gen,
+            source_href,
+            source_page,
             href,
             label,
             text,
@@ -890,6 +904,7 @@ impl State {
         tag: isize,
         marks: &[crate::visit::ChapterMark],
     ) {
+        self.clear_footnote_popover();
         let Some(session) = self.typeset.as_ref() else {
             return;
         };

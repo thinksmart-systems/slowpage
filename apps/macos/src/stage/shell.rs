@@ -601,7 +601,14 @@ impl State {
         status["footnote"] = self
             .footnote_popover
             .as_ref()
-            .filter(|p| p.book_gen == self.book_gen && self.mode == Mode::Typeset)
+            .filter(|p| {
+                p.book_gen == self.book_gen
+                    && self.mode == Mode::Typeset
+                    && self
+                        .typeset
+                        .as_ref()
+                        .is_some_and(|s| s.href() == p.source_href && s.page() == p.source_page)
+            })
             .map(|p| {
                 json!({
                     "href": p.href,

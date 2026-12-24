@@ -299,9 +299,9 @@ impl Session {
         !self.scrolling() && self.layout.is_display_page()
     }
     pub fn link_hit_at(&self, point: Point) -> Option<slowpage_typeset::LinkHit> {
-        let (lw, lh) = self.leaf_size();
+        let (lw, _) = self.leaf_size();
         let leaf = self.visible(self.page).into_iter().find(|l| {
-            point.x >= l.x && point.x < l.x + lw && point.y >= l.y && point.y < l.y + lh
+            point.x >= l.x && point.x < l.x + lw && point.y >= l.top && point.y < l.bottom
         })?;
         let local = Point {
             x: point.x - leaf.x,

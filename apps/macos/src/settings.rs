@@ -553,7 +553,7 @@ pub fn record_book_progress(
     if book.is_empty() {
         return Ok(());
     }
-    let percent = percent.min(100);
+    let percent = if at_book_end { 100 } else { percent.min(99) };
     let mut settings = read_settings(path);
     let mut rows: Vec<ReadingRecord> = settings
         .history

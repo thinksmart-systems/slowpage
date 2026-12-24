@@ -217,6 +217,9 @@ impl State {
                 self.clear_selection();
                 if let Some(session) = self.typeset.as_mut() {
                     session.clear_selection();
+                    if !self.reading_caret {
+                        session.clear_caret();
+                    }
                 }
                 self.publish();
             }

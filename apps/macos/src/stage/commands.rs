@@ -238,6 +238,24 @@ impl State {
             "region-ask" => {
                 self.commit_pending_region(true);
             }
+            "follow-link" => {
+                self.clear_footnote_popover();
+                if let Some(href) = args.get("href").and_then(|v| v.as_str()) {
+                    if !href.is_empty() {
+                        self.follow_typeset_link(href);
+                    }
+                } else {
+                    self.publish();
+                }
+            }
+            "dismiss-footnote" => {
+                if self.clear_footnote_popover() {
+                    self.publish();
+                }
+            }
+            "return-place" => {
+                self.return_saved_place();
+            }
             "jump" => {
                 let landing = args
                     .get("landing")
@@ -447,15 +465,66 @@ impl State {
     }
 
     pub(super) fn return_saved_place(&mut self) {
-        let Some(back) = crate::web::reader_back() else {
-            return;
-        };
-        if back.href.is_empty() {
-            spike_library::column::arm_nav(spike_library::column::NavIntent::Toc);
-            if self.show_pdf_page(back.page) {
+        match self.mode {
+            Mode::Pdfium | Mode::Hayro => {
+                let pdf_origin_page = self
+                    .pdf
+                    .as_ref()
+                    .and_then(|pdf| pdf.fit.back_origin())
+                    .map(|o| o.page);
+                if self.return_pdf_jump_origin() {
+                    if crate::web::reader_back()
+                        .is_some_and(|b| b.href.is_empty() && Some(b.page) == pdf_origin_page)
+                    {
+                        crate::web::set_reader_back(None);
+                    }
+                    self.publish();
+                    return;
+                }
+                let Some(back) = crate::web::reader_back() else {
+                    return;
+                };
+                if back.href.is_empty() {
+                    spike_library::column::arm_nav(spike_library::column::NavIntent::Toc);
+                    if self.show_pdf_page(back.page) {
+                        crate::web::set_reader_back(None);
+                        self.publish();
+                    }
+                }
+            }
+            Mode::Typeset => {
+                let Some(back) = crate::web::reader_back() else {
+                    return;
+                };
                 crate::web::set_reader_back(None);
+                self.typeset_return_to(&back);
                 self.publish();
             }
+            Mode::WebKit => {
+                let Some(back) = crate::web::reader_back() else {
+                    return;
+                };
+                crate::web::set_reader_back(None);
+                let here = self.visit_place();
+                let spine = self.web.as_ref().map(|web| web.spine()).unwrap_or_default();
+                let step = crate::visit::place_jump(&here, &back, &spine, None);
+                match step.go {
+                    crate::visit::ChapterMove::Reveal { offset } => {
+                        if let Some(web) = &self.web {
+                            web.choose_sentence(offset);
+                        }
+                    }
+                    crate::visit::ChapterMove::Chapter { index, offset } => {
+                        crate::web::arm_jump(&back.href, offset);
+                        if let Some(web) = &self.web {
+                            let _ = web.show_chapter(index);
+                        }
+                    }
+                    _ => {}
+                }
+                self.publish();
+            }
+            _ => {}
         }
     }
 

@@ -2,6 +2,7 @@
 //! reachable from a note, the View menu, and the reading shortcut.
 use super::*;
 pub(crate) mod appearance;
+pub(crate) mod footnote;
 pub(crate) mod selection;
 use crate::tokens as t;
 use spike_library::{
@@ -499,6 +500,15 @@ impl Reader {
         } else if let Some(rect) = use_context::<selection::RegionSignal>().and_then(|s| s.0.get())
         {
             layer = layer.child(selection::region_bar(self, rect));
+        }
+        if !moving {
+            layer = layer.child(footnote::footnote_popover(self.size, self.stage.clone()));
+            layer = layer.child(footnote::return_pill(
+                0.0,
+                self.size.width as f32,
+                self.size,
+                self.stage.clone(),
+            ));
         }
         layer.into_element()
     }

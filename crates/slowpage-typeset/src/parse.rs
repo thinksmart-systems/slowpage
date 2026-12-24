@@ -25,6 +25,7 @@ pub struct Paint {
     pub italic: bool,
     pub weight: u16,
     pub small_caps: bool,
+    pub sup: bool,
     pub hyphens: bool,
     pub hanging: bool,
     pub margin_top: f32,
@@ -45,6 +46,8 @@ pub struct Piece {
     pub paint: Paint,
     /// The enclosing `a` href, when this text is inside one.
     pub link: Option<String>,
+    /// True when the enclosing link is a footnote / endnote reference.
+    pub noteref: bool,
     /// Element ids whose first text is this piece.
     pub anchors: Vec<String>,
     /// UTF-16 index of this text in the body stream WKWebView stores.
@@ -130,6 +133,7 @@ fn fallback_paint(cjk: bool, font_size: Option<f32>) -> Paint {
         italic: false,
         weight: 400,
         small_caps: false,
+        sup: false,
         hyphens: !cjk,
         hanging: true,
         margin_top: 0.0,
@@ -159,6 +163,7 @@ pub(crate) fn excerpt_block(text: &str, cjk: bool, font_size: f32, leading: f32)
             text: text.to_owned(),
             paint,
             link: None,
+            noteref: false,
             anchors: Vec::new(),
             web_at: 0,
             scalar_at: 0,
@@ -386,6 +391,7 @@ struct Frame {
     class: String,
     id: String,
     href: String,
+    noteref: bool,
     /// This frame's id has not yet been attached to a text piece.
     id_pending: bool,
     /// `name` anchors that are not already the id. HTML fragment lookup is
@@ -499,12 +505,9 @@ impl<'a> Parser<'a> {
                     continue;
                 };
                 let paint = frame.paint.clone();
-                let link = self
-                    .stack
-                    .iter()
-                    .rev()
-                    .find(|frame| !frame.href.is_empty())
-                    .map(|frame| frame.href.clone());
+                let link_frame = self.stack.iter().rev().find(|frame| !frame.href.is_empty());
+                let link = link_frame.map(|frame| frame.href.clone());
+                let noteref = link_frame.is_some_and(|frame| frame.noteref);
                 let mut anchors = Vec::new();
                 for frame in self.stack.iter_mut().rev() {
                     if frame.id_pending {
@@ -522,6 +525,7 @@ impl<'a> Parser<'a> {
                     text,
                     paint,
                     link,
+                    noteref,
                     anchors,
                     web_at,
                     scalar_at,
@@ -549,6 +553,7 @@ impl<'a> Parser<'a> {
                 class,
                 id,
                 href: String::new(),
+                noteref: false,
                 id_pending: false,
                 names: Vec::new(),
                 paint: self.fallback.clone(),
@@ -583,6 +588,12 @@ impl<'a> Parser<'a> {
             }
             paint.margin_bottom = paint.size * 0.6;
         }
+        if tag == "sup" {
+            paint.sup = true;
+            if !paint.size_set {
+                paint.size = (paint.size * 0.72).max(9.0);
+            }
+        }
         self.apply(&mut paint, tag, &class, &id, &prev, attrs);
         let inline = is_inline(tag);
         let role = contents_role(tag, &class, attrs, paint.contents);
@@ -599,6 +610,7 @@ impl<'a> Parser<'a> {
         } else {
             String::new()
         };
+        let noteref = !href.is_empty() && is_noteref_anchor(&href, &class, attrs, paint.sup);
         let mut names = Vec::new();
         if let Some(name) = attr(attrs, "name") {
             if !name.is_empty() && name != id {
@@ -610,6 +622,7 @@ impl<'a> Parser<'a> {
             class,
             id: id.clone(),
             href,
+            noteref,
             id_pending: !id.is_empty(),
             names,
             paint,
@@ -677,11 +690,14 @@ impl<'a> Parser<'a> {
 
     /// A whitespace-only block is not typeset, but an id on it belongs to the
     /// next kept text. That is the following position in the chapter.
-    fn keep_chunks(&mut self, paint: Paint, chunks: Vec<Chunk>, heading: bool) {
+    fn keep_chunks(&mut self, paint: Paint, mut chunks: Vec<Chunk>, heading: bool) {
         let keep = chunks.iter().any(|chunk| {
             matches!(chunk, Chunk::Text(piece) if piece.text.chars().any(|c| !c.is_whitespace()))
         });
         if keep {
+            if paint.contents.is_none() && !heading {
+                promote_inline_footnotes(&mut chunks);
+            }
             self.blocks.push(Block {
                 paint,
                 chunks,
@@ -1072,4 +1088,110 @@ fn is_inline(tag: &str) -> bool {
             | "u"
             | "var"
     )
+}
+
+fn is_noteref_anchor(href: &str, class: &str, attrs: &str, sup: bool) -> bool {
+    if let Some(epub_type) = attr(attrs, "epub:type") {
+        if epub_type.split_whitespace().any(|t| t == "noteref") {
+            return true;
+        }
+    }
+    if attr(attrs, "role").is_some_and(|r| r == "doc-noteref") {
+        return true;
+    }
+    let lower = class.to_ascii_lowercase();
+    if lower.contains("noteref")
+        || lower.contains("footnote")
+        || lower.contains("endnote")
+        || lower.contains("note-ref")
+    {
+        return true;
+    }
+    sup && href.contains('#')
+}
+
+fn promote_inline_footnotes(chunks: &mut [Chunk]) {
+    let has_plain = chunks.iter().any(|chunk| {
+        matches!(
+            chunk,
+            Chunk::Text(piece) if piece.link.is_none() && piece.text.chars().any(|c| !c.is_whitespace())
+        )
+    });
+    if !has_plain {
+        return;
+    }
+    let mut i = 0;
+    while i < chunks.len() {
+        let Some(href) = (match &chunks[i] {
+            Chunk::Text(piece) => piece.link.as_deref().filter(|h| h.contains('#')),
+            Chunk::Break => None,
+        })
+        .map(str::to_owned) else {
+            i += 1;
+            continue;
+        };
+        let start = i;
+        let mut combined = String::new();
+        let mut any_noteref = false;
+        while i < chunks.len() {
+            let Chunk::Text(piece) = &chunks[i] else {
+                break;
+            };
+            if piece.link.as_deref() != Some(href.as_str()) {
+                break;
+            }
+            combined.push_str(&piece.text);
+            any_noteref |= piece.noteref;
+            i += 1;
+        }
+        if any_noteref || is_footnote_marker_text(&combined) {
+            for chunk in &mut chunks[start..i] {
+                if let Chunk::Text(piece) = chunk {
+                    piece.noteref = true;
+                    if !piece.paint.sup {
+                        piece.paint.sup = true;
+                        piece.paint.size = (piece.paint.size * 0.72).max(9.0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn is_footnote_marker_text(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 6 {
+        return false;
+    }
+    if matches!(trimmed, "*" | "**" | "†" | "‡" | "※") {
+        return true;
+    }
+    if trimmed.chars().count() == 1 {
+        let ch = trimmed.chars().next().unwrap_or('\0');
+        if ('①'..='⑳').contains(&ch) || ('⑴'..='⒇').contains(&ch) || ('⒈'..='⒛').contains(&ch)
+        {
+            return true;
+        }
+    }
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .or_else(|| trimmed.strip_prefix('(').and_then(|s| s.strip_suffix(')')))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('〔')
+                .and_then(|s| s.strip_suffix('〕'))
+        })
+        .or_else(|| {
+            trimmed
+                .strip_prefix('【')
+                .and_then(|s| s.strip_suffix('】'))
+        })
+        .or_else(|| {
+            trimmed
+                .strip_prefix('（')
+                .and_then(|s| s.strip_suffix('）'))
+        })
+        .unwrap_or(trimmed);
+    !inner.is_empty() && inner.len() <= 3 && inner.bytes().all(|b| b.is_ascii_digit())
 }

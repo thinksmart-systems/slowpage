@@ -176,9 +176,16 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     // It passes the key on. A new-note field still receives Escape.
     let dismiss_library = form::gallery::dismiss_action(search_query, catalog);
     let region_rect = form::floating::selection::install_region_context();
+    let (footnote_state, return_state) = form::floating::footnote::install_link_context();
     let dismiss_tools = {
         let stage = stage.clone();
         move || {
+            if footnote_state.get_untracked().is_some() {
+                footnote_state.set(None);
+                form::floating::footnote::clear_footnote_hover();
+                stage.command("dismiss-footnote", serde_json::Value::Null);
+                return true;
+            }
             if region_rect.get_untracked().is_some() {
                 region_rect.set(None);
                 stage.command("clear-selection", serde_json::Value::Null);
@@ -253,6 +260,12 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
         let stage = stage.clone();
         let margin_note = margin_note.clone();
         move |_| {
+            if visit.get_untracked().surface == visit::Surface::Reading
+                && return_state.get_untracked().is_some()
+            {
+                stage.command("return-place", serde_json::Value::Null);
+                return;
+            }
             apply_leave(
                 &visit,
                 &shell_form,
@@ -755,6 +768,24 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                             event
                                                 .data
                                                 .get("region")
+                                                .unwrap_or(&serde_json::Value::Null),
+                                        ),
+                                    );
+                                    set_if_changed(
+                                        footnote_state,
+                                        form::floating::footnote::parse_footnote(
+                                            event
+                                                .data
+                                                .get("footnote")
+                                                .unwrap_or(&serde_json::Value::Null),
+                                        ),
+                                    );
+                                    set_if_changed(
+                                        return_state,
+                                        form::floating::footnote::parse_return(
+                                            event
+                                                .data
+                                                .get("return_place")
                                                 .unwrap_or(&serde_json::Value::Null),
                                         ),
                                     );

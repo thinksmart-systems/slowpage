@@ -15,6 +15,7 @@ pub(super) struct Rec {
     pub(super) gid: u32,
     pub(super) advance: f32,
     pub(super) x_offset: f32,
+    pub(super) dy: f32,
 }
 
 pub(super) fn shape_block(
@@ -65,6 +66,11 @@ pub(super) fn shape_block(
                     } else {
                         let cjk = cjk_char(ch, cjk_book);
                         flush_space(&mut recs, &mut pending_space, cjk);
+                        let dy = if piece.paint.sup {
+                            -(block.paint.size * 0.34)
+                        } else {
+                            0.0
+                        };
                         recs.push(Rec {
                             ch,
                             node: piece.node,
@@ -86,6 +92,7 @@ pub(super) fn shape_block(
                             gid: 0,
                             advance: piece.paint.size * 0.5,
                             x_offset: 0.0,
+                            dy,
                         });
                     }
                 }
@@ -157,6 +164,7 @@ fn marker(paint: &Paint, forced: bool) -> Rec {
         gid: 0,
         advance: paint.size * 0.25,
         x_offset: 0.0,
+        dy: 0.0,
     }
 }
 
@@ -193,6 +201,7 @@ fn flush_space(recs: &mut Vec<Rec>, pending: &mut bool, next_cjk: bool) {
             gid: 0,
             advance: size * 0.25,
             x_offset: 0.0,
+            dy: 0.0,
         });
     }
 }

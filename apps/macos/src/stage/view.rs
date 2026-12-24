@@ -273,29 +273,72 @@ define_class!(
         fn mouse_moved(&self, event: &NSEvent) {
             let point = point_in(self, event);
             let bounds: NSRect = unsafe { msg_send![self, bounds] };
-            let changed = self.ivars().state.borrow_mut().pdf_pointer_moved(
-                point.0,
-                point.1,
-                bounds.size.width,
-                bounds.size.height,
-            );
-            if changed {
+            let mut state = self.ivars().state.borrow_mut();
+            let (over_link, needs_display, needs_publish, needs_poll) = match state.mode {
+                Mode::Typeset => {
+                    let (over, changed) = state.typeset_pointer_moved(point.0, point.1);
+                    let poll = state.needs_typeset_hover_poll();
+                    (over, false, changed, poll)
+                }
+                Mode::Pdfium | Mode::Hayro => {
+                    let over = state
+                        .pdf_link_target(point.0, point.1, bounds.size.width, bounds.size.height)
+                        .is_some();
+                    let changed = state.pdf_pointer_moved(
+                        point.0,
+                        point.1,
+                        bounds.size.width,
+                        bounds.size.height,
+                    );
+                    (over, changed, false, over)
+                }
+                _ => (false, false, false, false),
+            };
+            if needs_publish {
+                state.publish();
+            }
+            drop(state);
+            if over_link {
+                objc2_app_kit::NSCursor::pointingHandCursor().set();
+            } else {
+                objc2_app_kit::NSCursor::arrowCursor().set();
+            }
+            if needs_poll {
+                schedule_on_common_modes(self, sel!(pollHover), 0.27);
+            }
+            if needs_display {
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
             }
-            // The preview waits out its dwell, then needs one more look.
-            schedule_on_common_modes(self, sel!(pollHover), 0.27);
         }
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
-            if self.ivars().state.borrow_mut().pdf_pointer_left() {
+            objc2_app_kit::NSCursor::arrowCursor().set();
+            let mut state = self.ivars().state.borrow_mut();
+            let pdf_changed = state.pdf_pointer_left();
+            let typeset_changed = state.typeset_pointer_left();
+            let needs_poll = state.needs_typeset_hover_poll();
+            if typeset_changed {
+                state.publish();
+            }
+            drop(state);
+            if needs_poll {
+                schedule_on_common_modes(self, sel!(pollHover), 0.27);
+            }
+            if pdf_changed {
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
             }
         }
 
         #[unsafe(method(pollHover))]
         fn poll_hover(&self) {
-            if self.ivars().state.borrow_mut().refresh_link_preview() {
+            let mut state = self.ivars().state.borrow_mut();
+            if state.mode == Mode::Typeset {
+                if state.refresh_typeset_hover() {
+                    state.publish();
+                }
+            } else if state.refresh_link_preview() {
+                drop(state);
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
             }
         }
@@ -362,12 +405,6 @@ define_class!(
             let bounds: NSRect = unsafe { msg_send![self, bounds] };
             let state = self.ivars().state.clone();
             let mut state = state.borrow_mut();
-            if state.press_return_pill(point.0, point.1, bounds.size.width) {
-                state.drag = None;
-                drop(state);
-                unsafe { msg_send![self, setNeedsDisplay: true] }
-                return;
-            }
             if let Some((start, _)) = state.drag.take() {
                 if state.region_drag && state.fits_card() {
                     state.region_drag = false;

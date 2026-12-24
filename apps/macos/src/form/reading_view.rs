@@ -462,6 +462,13 @@ pub fn reading_margin(
         {
             root = root.child(floating::selection::region_bar(&reader, rect));
         }
+        root = root.child(floating::footnote::footnote_popover(size, stage.clone()));
+        root = root.child(floating::footnote::return_pill(
+            frame.card.x as f32,
+            frame.card.w as f32,
+            size,
+            stage.clone(),
+        ));
     }
     if column_rect.is_some() {
         root = marginalia::attach_drawer(

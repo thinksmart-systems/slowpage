@@ -11,6 +11,7 @@ pub(super) struct AtomGlyph {
     pub(super) offset: u32,
     pub(super) span: u32,
     pub(super) size: f32,
+    pub(super) dy: f32,
 }
 
 #[derive(Clone)]
@@ -638,6 +639,7 @@ fn glyph_of(rec: &Rec, dx: f32) -> AtomGlyph {
         offset: rec.offset,
         span: 1,
         size: rec.size,
+        dy: rec.dy,
     }
 }
 
@@ -771,6 +773,7 @@ fn hyphen_atom(faces: &Faces, paint: &Paint, italic: bool, bold: bool) -> AtomGl
         offset: 0,
         span: 0,
         size: paint.size,
+        dy: 0.0,
     }
 }
 

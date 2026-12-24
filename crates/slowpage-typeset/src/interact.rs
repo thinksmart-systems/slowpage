@@ -380,18 +380,25 @@ impl ChapterText {
         };
         let mut raw = self.slice(from, block_end);
         let cleaned = clean_footnote_text(&raw);
-        // If the anchored block was only a short label ("1", "注1"), append the next block.
-        if cleaned.chars().count() <= 6 {
+        // If the anchored block was only a standalone note label ("1", "[1]", "注1")
+        // and the next block is not the start of a different anchored note, append it.
+        if is_standalone_note_label(&cleaned) {
             if let Some(next_start) = self.block_starts.get(idx + 1).map(|b| b.offset) {
-                block_end = self
-                    .block_starts
-                    .get(idx + 2)
-                    .map(|b| b.offset)
-                    .unwrap_or(total);
-                let extra = self.slice(next_start, block_end);
-                if !extra.trim().is_empty() {
-                    raw.push(' ');
-                    raw.push_str(&extra);
+                let next_is_anchor = self
+                    .anchors
+                    .iter()
+                    .any(|(name, pos)| *pos == next_start && name != id);
+                if !next_is_anchor {
+                    block_end = self
+                        .block_starts
+                        .get(idx + 2)
+                        .map(|b| b.offset)
+                        .unwrap_or(total);
+                    let extra = self.slice(next_start, block_end);
+                    if !extra.trim().is_empty() {
+                        raw.push(' ');
+                        raw.push_str(&extra);
+                    }
                 }
             }
         }
@@ -501,6 +508,32 @@ fn ordered(start: u32, end: u32) -> (u32, u32) {
     } else {
         (start, end)
     }
+}
+
+fn is_standalone_note_label(text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 8 {
+        return false;
+    }
+    let stripped = trimmed
+        .trim_start_matches([
+            '注', '註', 'N', 'n', 'o', 't', 'e', ' ', ':', '：', '#', '[', '(', '〔', '【', '（',
+        ])
+        .trim_end_matches(['.', '、', ':', '：', ']', ')', '〕', '】', '）', ' ']);
+    if stripped.is_empty() {
+        return false;
+    }
+    if matches!(stripped, "*" | "**" | "†" | "‡" | "※") {
+        return true;
+    }
+    if stripped.chars().count() == 1 {
+        let ch = stripped.chars().next().unwrap_or('\0');
+        if ('①'..='⑳').contains(&ch) || ('⑴'..='⒇').contains(&ch) || ('⒈'..='⒛').contains(&ch)
+        {
+            return true;
+        }
+    }
+    stripped.len() <= 3 && stripped.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn clean_footnote_text(raw: &str) -> String {
@@ -717,6 +750,18 @@ mod tests {
         assert_eq!(
             text.footnote_excerpt("fn1").as_deref(),
             Some("这里的“主动”指带着问题去阅读。")
+        );
+
+        let short_notes = chapter_text(
+            r##"<p id="fn1">参见前文。</p><p id="fn2">另一条注释内容。</p><p id="fn3">注3</p><p>第三条正文。</p>"##,
+        );
+        assert_eq!(
+            short_notes.footnote_excerpt("fn1").as_deref(),
+            Some("参见前文。")
+        );
+        assert_eq!(
+            short_notes.footnote_excerpt("fn3").as_deref(),
+            Some("注3 第三条正文。")
         );
     }
 }

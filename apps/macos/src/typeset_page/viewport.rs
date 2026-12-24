@@ -476,7 +476,9 @@ pub(super) fn paint_reading_caret(image: &mut PageRaster, bar: SelectionRect, sx
     let scale = sx.min(sy).max(1.0);
     let stem_w = (bar.width * sx).max(1.8 * scale);
     let half_w = stem_w * 0.5;
-    let cx = (bar.x + bar.width * 0.5) * sx;
+    // Center the 2pt stem 1pt left of the glyph edge so it breathes cleanly
+    // beside CJK/Latin leading strokes while keeping `caret_bar().x` exact.
+    let cx = ((bar.x - 1.0).max(0.0) + bar.width * 0.5) * sx;
     let top_y = bar.y * sy;
     let bot_y = (bar.y + bar.height) * sy;
     let pin_r = (2.15 * scale).max(half_w * 1.35);
@@ -600,11 +602,11 @@ mod tests {
             1.0,
             1.0,
         );
-        // Center of stem (x=11, y=22) should be solid Slowpage orange #FF4D00.
-        let stem_i = ((22 * 32 + 11) * 4) as usize;
+        // Center of stem (x=10, y=22) should be solid Slowpage orange #FF4D00.
+        let stem_i = ((22 * 32 + 10) * 4) as usize;
         assert_eq!(&image.rgba[stem_i..stem_i + 3], &[255, 77, 0]);
-        // Center of pin head just above stem top (x=11, y=11) should also be orange.
-        let pin_i = ((11 * 32 + 11) * 4) as usize;
+        // Center of pin head just above stem top (x=10, y=11) should also be orange.
+        let pin_i = ((11 * 32 + 10) * 4) as usize;
         assert_eq!(&image.rgba[pin_i..pin_i + 3], &[255, 77, 0]);
         // Far away pixel remains white paper.
         let bg_i = ((22 * 32 + 2) * 4) as usize;

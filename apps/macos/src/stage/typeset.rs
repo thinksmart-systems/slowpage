@@ -678,6 +678,20 @@ impl State {
         self.write_typeset_place(page, shared, &href);
     }
 
+    pub(super) fn prune_stale_footnote(&mut self) {
+        let valid = self.footnote_popover.as_ref().is_some_and(|p| {
+            p.book_gen == self.book_gen
+                && self.mode == Mode::Typeset
+                && self
+                    .typeset
+                    .as_ref()
+                    .is_some_and(|s| s.href() == p.source_href && s.page() == p.source_page)
+        });
+        if !valid && self.footnote_popover.is_some() {
+            self.clear_footnote_popover();
+        }
+    }
+
     pub(super) fn clear_footnote_popover(&mut self) -> bool {
         self.typeset_hover = None;
         crate::form::floating::footnote::clear_footnote_hover();
@@ -721,6 +735,7 @@ impl State {
 
     /// Returns `(over_link, needs_publish)`.
     pub(super) fn typeset_pointer_moved(&mut self, x: f64, y: f64) -> (bool, bool) {
+        self.prune_stale_footnote();
         let hit = self.typeset_link_at(x, y);
         let Some((hit, win_rect)) = hit else {
             self.typeset_hover = None;
@@ -775,6 +790,7 @@ impl State {
     }
 
     pub(super) fn refresh_typeset_hover(&mut self) -> bool {
+        self.prune_stale_footnote();
         if let Some(p) = self.footnote_popover.as_mut() {
             if p.pinned || crate::form::floating::footnote::footnote_hovered() {
                 p.leave_at = None;

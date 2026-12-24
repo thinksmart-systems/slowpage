@@ -598,17 +598,10 @@ impl State {
         if let Some(note_id) = self.pending_region_ask_id.take() {
             status["region_ask_note_id"] = json!(note_id);
         }
+        self.prune_stale_footnote();
         status["footnote"] = self
             .footnote_popover
             .as_ref()
-            .filter(|p| {
-                p.book_gen == self.book_gen
-                    && self.mode == Mode::Typeset
-                    && self
-                        .typeset
-                        .as_ref()
-                        .is_some_and(|s| s.href() == p.source_href && s.page() == p.source_page)
-            })
             .map(|p| {
                 json!({
                     "href": p.href,

@@ -260,7 +260,9 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
         let stage = stage.clone();
         let margin_note = margin_note.clone();
         move |_| {
-            if return_state.get_untracked().is_some() {
+            if visit.get_untracked().surface == visit::Surface::Reading
+                && return_state.get_untracked().is_some()
+            {
                 stage.command("return-place", serde_json::Value::Null);
                 return;
             }

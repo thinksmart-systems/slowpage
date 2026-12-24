@@ -2,6 +2,7 @@
 //! reachable from a note, the View menu, and the reading shortcut.
 use super::*;
 pub(crate) mod appearance;
+pub(crate) mod footnote;
 pub(crate) mod selection;
 use crate::tokens as t;
 use spike_library::{

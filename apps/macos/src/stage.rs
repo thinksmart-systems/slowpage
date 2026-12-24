@@ -139,6 +139,8 @@ struct State {
     pdf_caret: Option<(usize, u32)>,
     pending_region: Option<pdf_region::PendingRegion>,
     pending_region_ask_id: Option<i64>,
+    footnote_popover: Option<FootnotePopover>,
+    typeset_hover: Option<TypesetLinkHover>,
     scanned_page_cache: Option<(u64, usize, bool)>,
     pdf_motion: Option<PdfMotion>,
     pdf_drag: f64,
@@ -218,6 +220,23 @@ struct State {
     excerpt_text: String,
     pdf_marks: spike_pdf::PageMarkCache,
     frame_budget: frame_budget::FrameBudgetRecorder,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct FootnotePopover {
+    book_gen: u64,
+    href: String,
+    label: String,
+    text: String,
+    pinned: bool,
+    rect: (f64, f64, f64, f64),
+}
+
+struct TypesetLinkHover {
+    href: String,
+    label: String,
+    rect: (f64, f64, f64, f64),
+    since: Instant,
 }
 
 #[derive(Clone, PartialEq)]
@@ -307,6 +326,8 @@ impl Stage {
             pdf_caret: None,
             pending_region: None,
             pending_region_ask_id: None,
+            footnote_popover: None,
+            typeset_hover: None,
             scanned_page_cache: None,
             pdf_motion: None,
             pdf_drag: 0.0,

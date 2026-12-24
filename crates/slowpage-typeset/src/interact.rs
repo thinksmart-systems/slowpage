@@ -47,11 +47,27 @@ struct NodeSpan {
     chars: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkKind {
+    Link,
+    Footnote,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkHit {
+    pub href: String,
+    pub kind: LinkKind,
+    pub rect: crate::types::SelectionRect,
+    pub label: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinkSpan {
     pub start: u32,
     pub end: u32,
     pub href: String,
+    pub kind: LinkKind,
+    pub in_contents: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -116,14 +132,26 @@ pub fn index_blocks(
             }
             if count > 0 {
                 if let Some(href) = &piece.link {
+                    let kind = if piece.noteref {
+                        LinkKind::Footnote
+                    } else {
+                        LinkKind::Link
+                    };
+                    let in_contents = block.paint.contents.is_some();
                     if let Some(open) = links.last_mut() {
-                        if open.href == *href && open.end == start {
+                        if open.href == *href
+                            && open.kind == kind
+                            && open.in_contents == in_contents
+                            && open.end == start
+                        {
                             open.end = start + count;
                         } else {
                             links.push(LinkSpan {
                                 start,
                                 end: start + count,
                                 href: href.clone(),
+                                kind,
+                                in_contents,
                             });
                         }
                     } else {
@@ -131,6 +159,8 @@ pub fn index_blocks(
                             start,
                             end: start + count,
                             href: href.clone(),
+                            kind,
+                            in_contents,
                         });
                     }
                 }
@@ -280,27 +310,102 @@ impl ChapterText {
     }
 
     pub fn link_at(&self, sentence: u32) -> Option<&str> {
+        self.link_span_at(sentence).map(|link| link.href.as_str())
+    }
+
+    pub fn link_span_at(&self, sentence: u32) -> Option<&LinkSpan> {
         self.links
             .iter()
             .find(|link| sentence >= link.start && sentence < link.end)
-            .map(|link| link.href.as_str())
     }
 
-    pub(crate) fn link_in_line(&self, glyphs: &[PlacedGlyph], x: f32) -> Option<&str> {
-        let link = |g: &PlacedGlyph| self.link_at(self.locate(g.node, g.offset));
+    /// Visual styling role for a rendered glyph (omits TOC navigation rows).
+    pub fn link_style_at(&self, node: u32, offset: u32) -> Option<LinkKind> {
+        let span = self.link_span_at(self.locate(node, offset))?;
+        if span.in_contents {
+            return None;
+        }
+        Some(span.kind)
+    }
+
+    pub(crate) fn link_span_in_line(&self, glyphs: &[PlacedGlyph], x: f32) -> Option<&LinkSpan> {
+        let span_of = |g: &PlacedGlyph| self.link_span_at(self.locate(g.node, g.offset));
         let mut previous = None;
         for glyph in glyphs {
-            if x < glyph.x {
+            let span = span_of(glyph);
+            let pad = if span.is_some_and(|s| s.kind == LinkKind::Footnote) {
+                3.0
+            } else {
+                0.0
+            };
+            if x < glyph.x - pad {
                 // An interior space belongs to a link only when both sides agree.
-                let left = link(previous?)?;
-                return (link(glyph) == Some(left)).then_some(left);
+                let left = span_of(previous?)?;
+                return (span.map(|s| s.start) == Some(left.start)).then_some(left);
             }
-            if x < glyph.x + glyph.advance {
-                return link(glyph);
+            if x < glyph.x + glyph.advance + pad {
+                return span;
             }
             previous = Some(glyph);
         }
         None
+    }
+
+    pub(crate) fn link_in_line(&self, glyphs: &[PlacedGlyph], x: f32) -> Option<&str> {
+        self.link_span_in_line(glyphs, x)
+            .map(|span| span.href.as_str())
+    }
+
+    /// Extract a clean footnote / endnote preview at `#id` for inline popover display.
+    pub fn footnote_excerpt(&self, id: &str) -> Option<String> {
+        let at = self.anchor(id)?;
+        let idx = self
+            .block_starts
+            .iter()
+            .rposition(|b| b.offset <= at)
+            .unwrap_or(0);
+        let total = self.plain.chars().count() as u32;
+        let block_start = self.block_starts.get(idx).map(|b| b.offset).unwrap_or(0);
+        let mut block_end = self
+            .block_starts
+            .get(idx + 1)
+            .map(|b| b.offset)
+            .unwrap_or(total);
+        // When the anchor sits in the middle of a block (e.g. multiple notes
+        // in one container), start from the anchor itself if it isn't near the start.
+        let from = if at > block_start.saturating_add(8) {
+            at
+        } else {
+            block_start
+        };
+        let mut raw = self.slice(from, block_end);
+        let cleaned = clean_footnote_text(&raw);
+        // If the anchored block was only a short label ("1", "注1"), append the next block.
+        if cleaned.chars().count() <= 6 {
+            if let Some(next_start) = self.block_starts.get(idx + 1).map(|b| b.offset) {
+                block_end = self
+                    .block_starts
+                    .get(idx + 2)
+                    .map(|b| b.offset)
+                    .unwrap_or(total);
+                let extra = self.slice(next_start, block_end);
+                if !extra.trim().is_empty() {
+                    raw.push(' ');
+                    raw.push_str(&extra);
+                }
+            }
+        }
+        let text = clean_footnote_text(&raw);
+        if text.is_empty() {
+            return None;
+        }
+        const MAX_CHARS: usize = 360;
+        if text.chars().count() > MAX_CHARS {
+            let truncated: String = text.chars().take(MAX_CHARS).collect();
+            Some(format!("{}…", truncated.trim_end()))
+        } else {
+            Some(text)
+        }
     }
 
     /// The WKWebView body offset for a typesetter sentence.
@@ -396,6 +501,21 @@ fn ordered(start: u32, end: u32) -> (u32, u32) {
     } else {
         (start, end)
     }
+}
+
+fn clean_footnote_text(raw: &str) -> String {
+    let stripped: String = raw
+        .chars()
+        .filter(|&c| !matches!(c, '↩' | '↑' | '⏎' | '⇧' | '⤴' | '\u{FE0E}' | '\u{FE0F}'))
+        .collect();
+    let mut out = String::new();
+    for word in stripped.split_whitespace() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out.trim().to_string()
 }
 
 #[cfg(test)]
@@ -575,5 +695,28 @@ mod tests {
         assert_eq!(emoji.slice(start, end), "B");
         let (start, end) = emoji.from_note_span(1, 2);
         assert_eq!(emoji.slice(start, end), "😀");
+    }
+
+    #[test]
+    fn inline_numeric_links_promote_to_footnotes_and_extract_excerpts() {
+        let xhtml = r##"
+            <p>阅读是一个主动的过程。<a href="#fn1">1</a>你的理解会不断加深。</p>
+            <p>另见<a href="ch2.xhtml#sec">第二章</a>。</p>
+            <aside epub:type="footnote"><p id="fn1">这里的“主动”指带着问题去阅读。↩</p></aside>
+        "##;
+        let text = chapter_text(xhtml);
+        let mark = text.plain().chars().position(|c| c == '1').unwrap() as u32;
+        let span = text.link_span_at(mark).expect("footnote link span");
+        assert_eq!(span.kind, LinkKind::Footnote);
+        assert_eq!(span.href, "#fn1");
+
+        let ch2 = text.plain().chars().position(|c| c == '第').unwrap() as u32;
+        let ch2_span = text.link_span_at(ch2).expect("regular link span");
+        assert_eq!(ch2_span.kind, LinkKind::Link);
+
+        assert_eq!(
+            text.footnote_excerpt("fn1").as_deref(),
+            Some("这里的“主动”指带着问题去阅读。")
+        );
     }
 }

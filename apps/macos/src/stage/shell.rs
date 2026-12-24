@@ -598,6 +598,47 @@ impl State {
         if let Some(note_id) = self.pending_region_ask_id.take() {
             status["region_ask_note_id"] = json!(note_id);
         }
+        status["footnote"] = self
+            .footnote_popover
+            .as_ref()
+            .filter(|p| p.book_gen == self.book_gen && self.mode == Mode::Typeset)
+            .map(|p| {
+                json!({
+                    "href": p.href,
+                    "label": p.label,
+                    "text": p.text,
+                    "pinned": p.pinned,
+                    "x": p.rect.0,
+                    "y": p.rect.1,
+                    "w": p.rect.2,
+                    "h": p.rect.3,
+                })
+            })
+            .unwrap_or(Value::Null);
+        let return_origin = match self.mode {
+            Mode::Pdfium | Mode::Hayro => self
+                .pdf
+                .as_ref()
+                .and_then(|pdf| pdf.fit.back_origin())
+                .map(|o| crate::visit::ReadingPlace {
+                    href: String::new(),
+                    page: o.page,
+                    offset: 0,
+                })
+                .or_else(crate::web::reader_back),
+            Mode::Typeset | Mode::WebKit => crate::web::reader_back(),
+            _ => None,
+        };
+        status["return_place"] = return_origin
+            .map(|place| {
+                let label = if place.page > 0 {
+                    format!("返回 第 {} 页", place.page)
+                } else {
+                    "返回上一处".to_string()
+                };
+                json!({ "label": label })
+            })
+            .unwrap_or(Value::Null);
         status["book_gen"] = json!(self.book_gen);
         status["find"] = self.find_snapshot();
         self.context.emit("status", status);

@@ -90,7 +90,7 @@ pub struct GlyphRun {
     pub glyphs: Vec<PlacedGlyph>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectionRect {
     pub x: f32,
     pub y: f32,

@@ -129,7 +129,7 @@ pub(super) fn place_line(
                             font: FontId(glyph.font as u16),
                             glyph_id: glyph.gid,
                             x: draw_x,
-                            baseline_y: baseline,
+                            baseline_y: baseline + glyph.dy,
                             advance,
                             node: glyph.node,
                             offset: glyph.offset,

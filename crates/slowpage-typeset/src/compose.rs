@@ -310,6 +310,10 @@ impl ChapterLayout {
         self.text.anchor(id)
     }
 
+    pub fn footnote_excerpt(&self, id: &str) -> Option<String> {
+        self.text.footnote_excerpt(id)
+    }
+
     pub fn to_web(&self, sentence: u32) -> u32 {
         self.text.to_web(sentence)
     }
@@ -355,6 +359,39 @@ impl ChapterLayout {
         self.text
             .link_in_line(&line.glyphs, point.x)
             .map(str::to_owned)
+    }
+
+    pub fn link_hit(&self, page: u32, point: Point) -> Option<crate::LinkHit> {
+        let line = self
+            .pages
+            .get(page as usize)?
+            .lines
+            .iter()
+            .find(|l| point.y >= l.top && point.y < l.top + l.height)?;
+        let span = self.text.link_span_in_line(&line.glyphs, point.x)?;
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        for glyph in &line.glyphs {
+            let at = self.text.locate(glyph.node, glyph.offset);
+            if at >= span.start && at < span.end {
+                min_x = min_x.min(glyph.x);
+                max_x = max_x.max(glyph.x + glyph.advance);
+            }
+        }
+        if !min_x.is_finite() || !max_x.is_finite() {
+            return None;
+        }
+        Some(crate::LinkHit {
+            href: span.href.clone(),
+            kind: span.kind,
+            rect: SelectionRect {
+                x: min_x,
+                y: line.top,
+                width: (max_x - min_x).max(8.0),
+                height: line.height,
+            },
+            label: self.text.slice(span.start, span.end).trim().to_string(),
+        })
     }
 
     pub fn sentence_on_page(&self, page: u32) -> u32 {

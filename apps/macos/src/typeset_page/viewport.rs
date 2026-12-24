@@ -298,6 +298,31 @@ impl Session {
     pub fn is_display_page(&self) -> bool {
         !self.scrolling() && self.layout.is_display_page()
     }
+    pub fn link_hit_at(&self, point: Point) -> Option<slowpage_typeset::LinkHit> {
+        let (lw, lh) = self.leaf_size();
+        let leaf = self.visible(self.page).into_iter().find(|l| {
+            point.x >= l.x && point.x < l.x + lw && point.y >= l.y && point.y < l.y + lh
+        })?;
+        let local = Point {
+            x: point.x - leaf.x,
+            y: point.y - leaf.y,
+        };
+        let mut hit = self.layout.link_hit(leaf.index, local)?;
+        hit.rect.x += leaf.x;
+        hit.rect.y += leaf.y;
+        Some(hit)
+    }
+    pub fn footnote_preview(&self, href: &str, fragment: &str) -> Option<String> {
+        if fragment.is_empty() {
+            return None;
+        }
+        let want = spike_epub::normalize_href(href);
+        if spike_epub::normalize_href(&self.href) == want {
+            return self.layout.footnote_excerpt(fragment);
+        }
+        let loaded = open_chapter(&self.epub_path, href, href).ok()?;
+        slowpage_typeset::chapter_text(&loaded.xhtml).footnote_excerpt(fragment)
+    }
     pub fn visible(&self, view: u32) -> Vec<Leaf> {
         self.visible_at(view, self.stream.offset)
     }

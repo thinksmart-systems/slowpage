@@ -36,17 +36,32 @@ impl State {
                 slowpage_typeset::PAPERBACK_HEIGHT,
             ));
         let link = if click {
-            self.typeset.as_ref().and_then(|session| {
-                let point =
-                    crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h)?;
-                session.link_at(point)
-            })
+            self.typeset_link_at(end.0, end.1)
         } else {
             None
         };
-        if let Some(raw) = link {
-            self.follow_typeset_link(&raw);
+        if let Some((hit, win_rect)) = link {
+            if hit.kind == slowpage_typeset::LinkKind::Footnote {
+                if let Some(text) = self.resolve_footnote_preview(&hit.href) {
+                    self.typeset_hover = None;
+                    self.footnote_popover = Some(FootnotePopover {
+                        book_gen: self.book_gen,
+                        href: hit.href,
+                        label: hit.label,
+                        text,
+                        pinned: true,
+                        rect: win_rect,
+                    });
+                    self.publish();
+                    return;
+                }
+            }
+            self.clear_footnote_popover();
+            self.follow_typeset_link(&hit.href);
             return;
+        }
+        if click {
+            self.clear_footnote_popover();
         }
         // Desktop macOS click-to-turn is restricted to the hover arrow rails
         // in `form::quiet::controls`, so clicks on the page never turn by accident.
@@ -270,6 +285,7 @@ impl State {
     }
 
     pub(super) fn typeset_turn(&mut self, delta: i32) {
+        self.clear_footnote_popover();
         if self.is_stream() {
             let Some(h) = self.typeset.as_ref().map(|s| s.page_size().1) else {
                 return;
@@ -305,6 +321,7 @@ impl State {
     }
 
     pub(super) fn begin_typeset_slide(&mut self, delta: i32, token: u64) {
+        self.clear_footnote_popover();
         let Some(session) = self.typeset.as_ref() else {
             return;
         };
@@ -653,7 +670,140 @@ impl State {
         self.write_typeset_place(page, shared, &href);
     }
 
+    pub(super) fn clear_footnote_popover(&mut self) -> bool {
+        self.typeset_hover = None;
+        crate::form::floating::footnote::clear_footnote_hover();
+        self.footnote_popover.take().is_some()
+    }
+
+    pub(super) fn typeset_link_at(
+        &self,
+        x: f64,
+        y: f64,
+    ) -> Option<(slowpage_typeset::LinkHit, (f64, f64, f64, f64))> {
+        let frame = self.typeset_raster_frame()?;
+        let session = self.typeset.as_ref()?;
+        let (page_w, page_h) = session.page_size();
+        if page_w <= 0.0 || page_h <= 0.0 {
+            return None;
+        }
+        let point = crate::typeset_page::layout_point_on(frame, x, y, page_w, page_h)?;
+        let hit = session.link_hit_at(point)?;
+        let sx = frame.w / f64::from(page_w);
+        let sy = frame.h / f64::from(page_h);
+        let win_rect = (
+            frame.x + f64::from(hit.rect.x) * sx,
+            frame.y + f64::from(hit.rect.y) * sy,
+            f64::from(hit.rect.width) * sx,
+            f64::from(hit.rect.height) * sy,
+        );
+        Some((hit, win_rect))
+    }
+
+    pub(super) fn resolve_footnote_preview(&self, raw: &str) -> Option<String> {
+        let session = self.typeset.as_ref()?;
+        let shown = session.href();
+        let spine = session.spine();
+        let dest = crate::visit::resolve_link(raw, shown, spine)?;
+        if dest.fragment.is_empty() {
+            return None;
+        }
+        session.footnote_preview(&dest.href, &dest.fragment)
+    }
+
+    /// Returns `(over_link, needs_publish)`.
+    pub(super) fn typeset_pointer_moved(&mut self, x: f64, y: f64) -> (bool, bool) {
+        let hit = self.typeset_link_at(x, y);
+        let Some((hit, win_rect)) = hit else {
+            self.typeset_hover = None;
+            let pinned = self.footnote_popover.as_ref().is_some_and(|p| p.pinned);
+            if !pinned && !crate::form::floating::footnote::footnote_hovered() {
+                return (false, self.footnote_popover.take().is_some());
+            }
+            return (false, false);
+        };
+        if self
+            .footnote_popover
+            .as_ref()
+            .is_some_and(|p| p.href == hit.href && p.book_gen == self.book_gen)
+        {
+            return (true, false);
+        }
+        let same_hover = self
+            .typeset_hover
+            .as_ref()
+            .is_some_and(|h| h.href == hit.href);
+        if !same_hover {
+            self.typeset_hover = Some(TypesetLinkHover {
+                href: hit.href,
+                label: hit.label,
+                rect: win_rect,
+                since: Instant::now(),
+            });
+        }
+        (true, false)
+    }
+
+    pub(super) fn typeset_pointer_left(&mut self) -> bool {
+        self.typeset_hover = None;
+        let pinned = self.footnote_popover.as_ref().is_some_and(|p| p.pinned);
+        if !pinned && !crate::form::floating::footnote::footnote_hovered() {
+            return self.footnote_popover.take().is_some();
+        }
+        false
+    }
+
+    pub(super) fn refresh_typeset_hover(&mut self) -> bool {
+        let Some(hover) = self.typeset_hover.as_ref() else {
+            return false;
+        };
+        if hover.since.elapsed().as_millis() < 200 {
+            return false;
+        }
+        if self
+            .footnote_popover
+            .as_ref()
+            .is_some_and(|p| p.pinned || (p.href == hover.href && p.book_gen == self.book_gen))
+        {
+            return false;
+        }
+        let href = hover.href.clone();
+        let label = hover.label.clone();
+        let rect = hover.rect;
+        let Some(text) = self.resolve_footnote_preview(&href) else {
+            return false;
+        };
+        self.footnote_popover = Some(FootnotePopover {
+            book_gen: self.book_gen,
+            href,
+            label,
+            text,
+            pinned: false,
+            rect,
+        });
+        true
+    }
+
+    pub(super) fn typeset_return_to(&mut self, back: &crate::visit::ReadingPlace) {
+        self.clear_footnote_popover();
+        let here = self.visit_place();
+        let spine = self
+            .typeset
+            .as_ref()
+            .map(|session| session.spine().to_vec())
+            .unwrap_or_default();
+        let step = crate::visit::place_jump(&here, back, &spine, None);
+        match step.go {
+            crate::visit::ChapterMove::Reveal { offset } => self.typeset_reveal(offset),
+            crate::visit::ChapterMove::Chapter { index, offset } => {
+                self.typeset_chapter(index, offset)
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn typeset_jump(&mut self, href: &str, offset: u32) {
+        self.clear_footnote_popover();
         let here = self.visit_place();
         let dest = crate::visit::ReadingPlace {
             href: href.to_string(),

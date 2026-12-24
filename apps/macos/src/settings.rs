@@ -548,6 +548,7 @@ pub fn record_book_progress(
     book: &str,
     percent: u8,
     at_book_end: bool,
+    short_book: bool,
 ) -> Result<(), String> {
     if book.is_empty() {
         return Ok(());
@@ -565,10 +566,12 @@ pub fn record_book_progress(
         return Ok(());
     };
     let prior_progress = existing.progress.unwrap_or(0);
-    let short_book = existing.total.is_some_and(|t| t <= 5);
+    // Require qualifying progress from a non-end position (`80..100`) so a
+    // rejected jump to 100% cannot qualify on a subsequent save at the end.
+    let qualified = (80..100).contains(&prior_progress) || short_book;
     existing.progress = Some(percent);
     if at_book_end {
-        if !existing.finished && (prior_progress >= 80 || short_book) {
+        if !existing.finished && qualified {
             existing.finished = true;
             existing.read_count = existing.read_count.saturating_add(1);
         }

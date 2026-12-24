@@ -521,7 +521,9 @@ impl State {
         let Some(session) = self.typeset.as_ref() else {
             return;
         };
-        let (percent, at_end) = if let Some((book_page, book_total)) = session.book_pages() {
+        let (percent, at_end, short_book) = if let Some((book_page, book_total)) =
+            session.book_pages()
+        {
             if book_total == 0 {
                 return;
             }
@@ -530,7 +532,7 @@ impl State {
                 .saturating_add(shown.saturating_sub(1))
                 .min(book_total);
             let pct = ((u64::from(last_visible) * 100) / u64::from(book_total)).min(100) as u8;
-            (pct, last_visible >= book_total)
+            (pct, last_visible >= book_total, book_total <= 5)
         } else {
             let spine = session.spine();
             if spine.is_empty() {
@@ -552,13 +554,14 @@ impl State {
                 .round()
                 .clamp(0.0, 100.0) as u8;
             let at_end = idx + 1 >= spine.len() && at_chapter_end;
-            (pct, at_end)
+            (pct, at_end, false)
         };
         let _ = crate::settings::record_book_progress(
             &crate::settings::path(),
             &self.book_path,
             percent,
             at_end,
+            short_book,
         );
     }
 

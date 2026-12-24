@@ -256,6 +256,7 @@ impl State {
                 &path,
                 pct,
                 page >= total,
+                total <= 5,
             );
         }
     }

@@ -50,46 +50,47 @@ fn round_trip_keeps_a_known_trim_and_rejects_unknown() {
     assert_eq!(history[0].read_count, 0);
 
     // Whole-book progress & completed read_count tracking (including jump guard & re-reads).
-    record_book_progress(&file, book.to_str().unwrap(), 42, false).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 42, false, false).unwrap();
     let h = load_history(&file);
     assert_eq!(
         (h[0].progress, h[0].finished, h[0].read_count),
         (Some(42), false, 0)
     );
-    // Jumping straight from 42% to the last page does not falsely count as a completed read.
-    record_book_progress(&file, book.to_str().unwrap(), 100, true).unwrap();
+    // Jumping straight from 42% to the last page (even saved twice) does not falsely count.
+    record_book_progress(&file, book.to_str().unwrap(), 100, true, false).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 100, true, false).unwrap();
     let h = load_history(&file);
     assert_eq!(
         (h[0].progress, h[0].finished, h[0].read_count),
         (Some(100), false, 0)
     );
     // Reading past 80% then reaching the last page increments read_count to 1.
-    record_book_progress(&file, book.to_str().unwrap(), 85, false).unwrap();
-    record_book_progress(&file, book.to_str().unwrap(), 100, true).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 85, false, false).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 100, true, false).unwrap();
     let h = load_history(&file);
     assert_eq!(
         (h[0].progress, h[0].finished, h[0].read_count),
         (Some(100), true, 1)
     );
     // Staying on the last page does not double-count.
-    record_book_progress(&file, book.to_str().unwrap(), 100, true).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 100, true, false).unwrap();
     assert_eq!(load_history(&file)[0].read_count, 1);
     // Starting a re-read clears `finished` while keeping `read_count`, then finishing increments to 2.
-    record_book_progress(&file, book.to_str().unwrap(), 10, false).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 10, false, false).unwrap();
     let h = load_history(&file);
     assert_eq!(
         (h[0].progress, h[0].finished, h[0].read_count),
         (Some(10), false, 1)
     );
-    record_book_progress(&file, book.to_str().unwrap(), 90, false).unwrap();
-    record_book_progress(&file, book.to_str().unwrap(), 100, true).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 90, false, false).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 100, true, false).unwrap();
     let h = load_history(&file);
     assert_eq!(
         (h[0].progress, h[0].finished, h[0].read_count),
         (Some(100), true, 2)
     );
     // Explicit manual mark_book_finished increments read_count regardless of prior progress.
-    record_book_progress(&file, book.to_str().unwrap(), 60, false).unwrap();
+    record_book_progress(&file, book.to_str().unwrap(), 60, false, false).unwrap();
     mark_book_finished(&file, book.to_str().unwrap()).unwrap();
     let h = load_history(&file);
     assert_eq!(

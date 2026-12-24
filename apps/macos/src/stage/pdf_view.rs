@@ -267,6 +267,7 @@ impl State {
     }
 
     pub(super) fn land_pdf_view(&mut self, index: usize, forward: bool) {
+        self.clear_region_selection();
         let same = index == self.current_page();
         if let Some(pdf) = self.pdf.as_mut() {
             pdf.fit.view = Pose {

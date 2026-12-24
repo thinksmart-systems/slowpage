@@ -10,6 +10,7 @@ use spike_library::margin::{AssetStore, NewNote, Notes, PdfRegion, RegionKind, L
 #[derive(Clone, Debug)]
 pub(super) struct PendingRegion {
     pub book_gen: u64,
+    pub page: usize,
     pub start: (f64, f64),
     pub end: (f64, f64),
     pub view_w: f64,
@@ -62,6 +63,7 @@ impl State {
         self.set_region_drag(start, end);
         self.pending_region = Some(PendingRegion {
             book_gen: self.book_gen,
+            page: self.current_page(),
             start,
             end,
             view_w: w,
@@ -82,7 +84,7 @@ impl State {
         let Some(region) = self.pending_region.take() else {
             return false;
         };
-        if region.book_gen != self.book_gen {
+        if region.book_gen != self.book_gen || region.page != self.current_page() {
             self.end_region_drag();
             self.publish();
             return false;
@@ -105,7 +107,7 @@ impl State {
             return false;
         };
         self.end_region_drag();
-        if region.book_gen != self.book_gen {
+        if region.book_gen != self.book_gen || region.page != self.current_page() {
             self.publish();
             return false;
         }

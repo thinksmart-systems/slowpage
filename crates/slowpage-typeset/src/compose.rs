@@ -591,13 +591,13 @@ fn counts_for_sentence(glyph: &PlacedGlyph) -> bool {
 }
 
 fn caret_bar_at(line: &Line, x: f32) -> SelectionRect {
-    // Align optically to the glyph body height rather than full line-box leading.
+    // Align optically to the glyph body height while keeping the 1pt geometric bar contract.
     let height = (line.mark_height * 0.84).max(1.0);
     let center = line.mark_center + line.mark_height * 0.02;
     SelectionRect {
         x,
         y: center - height / 2.0,
-        width: 2.0,
+        width: 1.0,
         height,
     }
 }

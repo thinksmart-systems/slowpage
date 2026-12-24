@@ -589,7 +589,7 @@ impl State {
         status["region"] = self
             .pending_region
             .as_ref()
-            .filter(|r| r.book_gen == self.book_gen)
+            .filter(|r| r.book_gen == self.book_gen && r.page == self.current_page())
             .map(|r| {
                 let (x, y, w, h) = r.rect();
                 json!({ "x": x, "y": y, "w": w, "h": h })

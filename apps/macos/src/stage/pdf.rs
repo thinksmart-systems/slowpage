@@ -37,6 +37,7 @@ impl State {
             self.fitted_width(from),
             crate::material::reduce_motion(),
         );
+        self.clear_region_selection();
         let path = crate::settings::path();
         let mut store = crate::settings::SettingsBook {
             file: &path,

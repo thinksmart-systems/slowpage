@@ -474,11 +474,11 @@ pub(super) fn paint_reading_caret(image: &mut PageRaster, bar: SelectionRect, sx
     }
     const ORANGE: [f32; 3] = [255.0, 77.0, 0.0];
     let scale = sx.min(sy).max(1.0);
-    let stem_w = (bar.width * sx).max(1.8 * scale);
+    let stem_w = (2.0 * scale).max(bar.width * sx);
     let half_w = stem_w * 0.5;
     // Center the 2pt stem 1pt left of the glyph edge so it breathes cleanly
     // beside CJK/Latin leading strokes while keeping `caret_bar().x` exact.
-    let cx = ((bar.x - 1.0).max(0.0) + bar.width * 0.5) * sx;
+    let cx = (bar.x - 1.0).max(0.0) * sx + half_w;
     let top_y = bar.y * sy;
     let bot_y = (bar.y + bar.height) * sy;
     let pin_r = (2.15 * scale).max(half_w * 1.35);

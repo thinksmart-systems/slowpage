@@ -73,6 +73,7 @@ impl State {
                     }
                 } else {
                     session.clear_caret();
+                    session.clear_selection();
                 }
                 None
             } else if let (Some(from), Some(to)) = (
@@ -524,8 +525,9 @@ impl State {
             if book_total == 0 {
                 return;
             }
+            let shown = session.visible(session.page()).len().max(1) as u32;
             let last_visible = book_page
-                .saturating_add(session.columns().saturating_sub(1))
+                .saturating_add(shown.saturating_sub(1))
                 .min(book_total);
             let pct = ((u64::from(last_visible) * 100) / u64::from(book_total)).min(100) as u8;
             (pct, last_visible >= book_total)

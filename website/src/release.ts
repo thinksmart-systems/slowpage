@@ -29,8 +29,8 @@ type GitHubRelease = {
 // scripts/prerender.mjs bakes the same values into the static HTML. The GitHub
 // lookup replaces them once a newer release ships.
 const [release, setRelease] = createSignal<Release>({
-  label: 'v0.1.4',
-  dmgUrl: 'https://github.com/thinksmart-systems/slowpage/releases/download/v0.1.4/Slowpage-0.1.4.dmg',
+  label: 'v0.1.5',
+  dmgUrl: 'https://github.com/thinksmart-systems/slowpage/releases/download/v0.1.5/Slowpage-0.1.5.dmg',
   dmgSize: null,
 })
 let requested = false

@@ -90,6 +90,7 @@ struct State {
     passage: Option<spike_library::margin::Passage>,
     footnote: Option<FootnotePopover>,
     hover: Option<HoverCandidate>,
+    find: Option<view::FindJob>,
     slide: Option<SlideAnim>,
     last_scroll_turn: Option<Instant>,
     drag_start: Option<(f64, f64)>,
@@ -125,6 +126,7 @@ impl State {
             passage: None,
             footnote: None,
             hover: None,
+            find: None,
             slide: None,
             last_scroll_turn: None,
             drag_start: None,
@@ -188,6 +190,7 @@ impl State {
         self.book_gen = self.book_gen.wrapping_add(1);
         self.book_path = path.to_string();
         self.passage = None;
+        self.find = None;
         self.slide = None;
         self.clear_footnote();
         crate::web::set_reader_back(None);
@@ -335,6 +338,15 @@ impl State {
                     Some(img) => img.clone(),
                     None => {
                         let rendered = pdf.doc.raster(pdf.page, px_scale).ok()?;
+                        if pdf.cache.len() >= 6 {
+                            if let Some(&evict) = pdf
+                                .cache
+                                .keys()
+                                .max_by_key(|(p, _)| (*p as isize - pdf.page as isize).abs())
+                            {
+                                pdf.cache.remove(&evict);
+                            }
+                        }
                         pdf.cache.insert(key, rendered.clone());
                         rendered
                     }
@@ -1009,6 +1021,44 @@ impl State {
             }
             "return-place" => {
                 self.return_saved_place();
+            }
+            "reading-layout" | "preview-size" => {
+                use crate::layout::{MAX_SIZE, MIN_SIZE};
+                let draft = if name == "preview-size" {
+                    let Ok(size) = serde_json::from_value::<u8>(args.clone()) else {
+                        return;
+                    };
+                    Some(size.clamp(MIN_SIZE, MAX_SIZE))
+                } else {
+                    let Ok(mut prefs) =
+                        serde_json::from_value::<crate::layout::Preferences>(args.clone())
+                    else {
+                        return;
+                    };
+                    prefs.size = prefs.size.map(|n| n.clamp(MIN_SIZE, MAX_SIZE));
+                    self.prefs = prefs;
+                    None
+                };
+                if self.mode == Mode::Typeset {
+                    let card = self.card_frame();
+                    if let Some(session) = self.typeset.as_mut() {
+                        session.set_draft_size(draft);
+                        let _ = session.fit_viewport(card.w as f32, card.h as f32, self.prefs);
+                    }
+                    self.record_typeset_progress();
+                }
+                self.publish();
+            }
+            "find" => {
+                let book = args.get("book").and_then(|v| v.as_str()).unwrap_or("");
+                let query = args.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                let generation = args.get("generation").and_then(|v| v.as_u64()).unwrap_or(0);
+                self.begin_find(book, query, generation);
+                self.publish();
+            }
+            "find-stop" => {
+                self.find = None;
+                self.publish();
             }
             "bold" => {
                 let on = args.as_bool().unwrap_or(false);

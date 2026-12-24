@@ -138,7 +138,7 @@ impl State {
             "lights_visible": false,
             "content_top": 0.0,
             "book_gen": self.book_gen,
-            "find": Value::Null,
+            "find": self.find_snapshot(),
         });
         status["passage"] = crate::visit::passage_value(self.passage.as_ref());
         status["region"] = Value::Null;
@@ -388,7 +388,7 @@ impl LinuxStage {
         }
         area.add_controller(scroll);
 
-        // Lightweight 16ms timer pumping slide animation, ease transitions, and hover dwell.
+        // Lightweight 16ms timer pumping slide animation, pagination, search, deferred opens, and hover dwell.
         {
             let state = Rc::clone(&state);
             let area_weak = area.downgrade();
@@ -397,13 +397,35 @@ impl LinuxStage {
                     return glib::ControlFlow::Break;
                 };
                 let mut st = state.borrow_mut();
-                let animating = st.slide.is_some();
-                let hover_changed = st.tick_hover();
+                let mut need_draw = st.slide.is_some();
+                let mut need_publish = st.tick_hover();
                 let _ = st.sync_ease();
-                if hover_changed {
+                let queued = crate::launch::take_opens();
+                if let Some(path) = queued.last() {
+                    st.open_book(path, 0);
+                    need_draw = true;
+                }
+                if st.mode == Mode::Typeset {
+                    let card = st.card_frame();
+                    let prefs = st.prefs;
+                    let changed = st.typeset.as_mut().is_some_and(|s| {
+                        matches!(
+                            s.poll_book(card.w as f32, card.h as f32, prefs),
+                            crate::typeset_page::PollBook::Changed
+                        )
+                    });
+                    if changed {
+                        st.record_typeset_progress();
+                        need_publish = true;
+                    }
+                }
+                if st.pump_find() {
+                    need_publish = true;
+                }
+                if need_publish {
                     st.publish();
                 }
-                if animating || hover_changed {
+                if need_draw || need_publish {
                     area.queue_draw();
                 }
                 glib::ControlFlow::Continue
@@ -425,6 +447,206 @@ impl NativeComponent for LinuxStage {
     fn command(&mut self, name: &str, args: &Value) {
         self.state.borrow_mut().command(name, args);
         self.area.queue_draw();
+    }
+}
+
+pub(super) struct FindJob {
+    book: String,
+    query: String,
+    generation: u64,
+    next: usize,
+    total: usize,
+    ready: bool,
+    spine: Vec<(String, String)>,
+    hits: Vec<spike_library::column::Hit>,
+    text_units: usize,
+    empty_units: usize,
+    failed_units: usize,
+}
+
+impl State {
+    pub(super) fn begin_find(&mut self, book: &str, query: &str, generation: u64) {
+        self.find = None;
+        let query = query.trim();
+        if book.is_empty() || query.is_empty() || book != self.book_path {
+            return;
+        }
+        self.find = Some(FindJob {
+            book: book.to_string(),
+            query: query.to_string(),
+            generation,
+            next: 0,
+            total: 0,
+            ready: false,
+            spine: Vec::new(),
+            hits: Vec::new(),
+            text_units: 0,
+            empty_units: 0,
+            failed_units: 0,
+        });
+    }
+
+    pub(super) fn pump_find(&mut self) -> bool {
+        let Some(job) = self.find.as_ref() else {
+            return false;
+        };
+        if job.total > 0 && job.next >= job.total {
+            return false;
+        }
+        match self.mode {
+            Mode::Typeset => {
+                if !self.find.as_ref().is_some_and(|j| j.ready) {
+                    let path = self.book_path.clone();
+                    match spike_epub::pack(&path) {
+                        Ok(packed) => {
+                            let spine: Vec<(String, String)> = packed
+                                .spine
+                                .iter()
+                                .filter_map(|href| {
+                                    let bytes = packed.files.get(href)?;
+                                    Some((
+                                        href.clone(),
+                                        String::from_utf8_lossy(bytes).into_owned(),
+                                    ))
+                                })
+                                .collect();
+                            if let Some(job) = self.find.as_mut() {
+                                job.ready = true;
+                                job.total = spine.len().max(1);
+                                if spine.is_empty() {
+                                    job.empty_units = 1;
+                                    job.next = 1;
+                                }
+                                job.spine = spine;
+                            }
+                        }
+                        Err(_) => {
+                            if let Some(job) = self.find.as_mut() {
+                                job.ready = true;
+                                job.total = 1;
+                                job.next = 1;
+                                job.failed_units = 1;
+                            }
+                            return true;
+                        }
+                    }
+                }
+                let Some((index, query, unit)) = self.find.as_ref().and_then(|j| {
+                    (j.next < j.spine.len())
+                        .then(|| (j.next, j.query.clone(), j.spine[j.next].clone()))
+                }) else {
+                    return false;
+                };
+                let (href, raw) = unit;
+                let chapter = slowpage_typeset::chapter_text(&raw);
+                let plain = chapter.plain().to_string();
+                let mut hits = if plain.trim().is_empty() {
+                    Vec::new()
+                } else {
+                    spike_library::column::hits_in(
+                        &plain,
+                        &query,
+                        index as u32 + 1,
+                        &href,
+                        spike_library::column::IndexKind::Chars,
+                    )
+                };
+                for hit in &mut hits {
+                    hit.start = chapter.to_web(hit.start);
+                    hit.end = chapter.to_web(hit.end);
+                    hit.kind = spike_library::column::IndexKind::Utf16;
+                }
+                if let Some(job) = self.find.as_mut() {
+                    if plain.trim().is_empty() {
+                        job.empty_units = job.empty_units.saturating_add(1);
+                    } else {
+                        job.text_units = job.text_units.saturating_add(1);
+                        job.hits.extend(hits);
+                    }
+                    job.next += 1;
+                }
+                true
+            }
+            Mode::Hayro => {
+                let total = self.pdf.as_ref().map(|p| p.doc.page_count()).unwrap_or(0);
+                if total == 0 {
+                    if let Some(job) = self.find.as_mut() {
+                        job.total = 1;
+                        job.next = 1;
+                        job.failed_units = 1;
+                    }
+                    return true;
+                }
+                if let Some(job) = self.find.as_mut() {
+                    job.total = total;
+                }
+                let Some((index, query)) = self
+                    .find
+                    .as_ref()
+                    .and_then(|j| (j.next < total).then(|| (j.next, j.query.clone())))
+                else {
+                    return false;
+                };
+                let read = self.pdf.as_ref().map(|p| p.doc.search_page(index));
+                if let Some(job) = self.find.as_mut() {
+                    match read {
+                        Some(spike_pdf::PageRead::Text(text)) => {
+                            let hits = spike_library::column::hits_in(
+                                &text.plain,
+                                &query,
+                                index as u32 + 1,
+                                "",
+                                spike_library::column::IndexKind::Chars,
+                            );
+                            if text.plain.trim().is_empty() {
+                                job.empty_units = job.empty_units.saturating_add(1);
+                            } else {
+                                job.text_units = job.text_units.saturating_add(1);
+                                job.hits.extend(hits);
+                            }
+                        }
+                        Some(spike_pdf::PageRead::Empty) => {
+                            job.empty_units = job.empty_units.saturating_add(1);
+                        }
+                        _ => {
+                            job.failed_units = job.failed_units.saturating_add(1);
+                        }
+                    }
+                    job.next += 1;
+                }
+                true
+            }
+            Mode::Empty => false,
+        }
+    }
+
+    pub(super) fn find_snapshot(&self) -> Value {
+        let Some(job) = &self.find else {
+            return Value::Null;
+        };
+        json!({
+            "book": job.book,
+            "query": job.query,
+            "generation": job.generation,
+            "seen": job.next,
+            "total": job.total,
+            "text_units": job.text_units,
+            "empty_units": job.empty_units,
+            "failed_units": job.failed_units,
+            "done": job.total > 0 && job.next >= job.total,
+            "nav": spike_library::column::nav_epoch(),
+            "hits": job.hits.iter().map(|hit| json!({
+                "page": hit.page,
+                "href": hit.href,
+                "start": hit.start,
+                "end": hit.end,
+                "kind": match hit.kind {
+                    spike_library::column::IndexKind::Chars => "chars",
+                    spike_library::column::IndexKind::Utf16 => "utf16",
+                },
+                "snippet": hit.snippet,
+            })).collect::<Vec<_>>(),
+        })
     }
 }
 

@@ -574,6 +574,7 @@ fn the_scope_chip_hugs_its_title() {
         open_path: None,
         pdf: false,
         percent: None,
+        read_count: 0,
         page: None,
         position: String::new(),
         opened: String::new(),

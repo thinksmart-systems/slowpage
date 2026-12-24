@@ -267,6 +267,7 @@ impl State {
     }
 
     pub(super) fn land_pdf_view(&mut self, index: usize, forward: bool) {
+        self.clear_region_selection();
         let same = index == self.current_page();
         if let Some(pdf) = self.pdf.as_mut() {
             pdf.fit.view = Pose {
@@ -385,12 +386,16 @@ impl State {
     }
 
     pub(super) fn fitted_width(&self, index: usize) -> f64 {
+        let shown = self.presented_at(0., 0.);
+        if self.fits_card() && shown.card.w > 1. {
+            return shown.card.w;
+        }
         self.pdf
             .as_ref()
-            .and_then(|pdf| pdf.placement(index, self.presented_at(0., 0.).page, None))
+            .and_then(|pdf| pdf.placement(index, shown.page, None))
             .map_or(0., |p| {
                 if self.pdf_pose().is_some_and(|v| v.mode == Fit::Column) {
-                    self.presented_at(0., 0.).page.w
+                    shown.page.w
                 } else {
                     p.clip.w
                 }
@@ -439,7 +444,9 @@ impl State {
                     h: p.paper.h,
                 });
             }
-            let travel = if pdf.fit.view.mode == Fit::Column {
+            let travel = if self.fits_card() && shown.card.w > 1. {
+                shown.card.w
+            } else if pdf.fit.view.mode == Fit::Column {
                 shown.page.w
             } else {
                 p.clip.w
@@ -498,6 +505,23 @@ impl State {
             }
             bitmap::draw_retained(ctx, image, s.x, s.y, s.w, s.h);
             unsafe { CGContext::restore_g_state(Some(ctx)) };
+        }
+        let (_, incoming, shift) = self.pdf_shift(index);
+        if incoming.is_some() && shift.abs() > 0.5 {
+            let shown = self.presented_at(0., 0.);
+            let forward = self.pdf_neighbor_forward(shift);
+            let sheet = crate::typeset_page::PageFrame {
+                x: shown.card.x,
+                y: shown.page.y,
+                w: shown.card.w,
+                h: shown.page.h,
+            };
+            let seam_x = if forward {
+                sheet.x - shift + sheet.w
+            } else {
+                sheet.x - shift
+            };
+            super::typeset_paint::paint_page_seam(ctx, sheet, seam_x, forward);
         }
     }
 }

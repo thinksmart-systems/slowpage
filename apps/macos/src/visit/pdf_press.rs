@@ -66,7 +66,48 @@ pub enum SlideAt {
     Dropped,
 }
 
-/// The horizontal ease. At 80 ms of the 160 ms turn the page has moved halfway.
+/// Duration of a full-page horizontal slide or finger-release glide in ms.
+/// Paired with the ease-out deceleration curve (`cubic-bezier(0.22, 1, 0.36, 1)`),
+/// ~80% of the travel completes in the first half while the tail settles gently.
+pub const PAGE_SLIDE_MS: u32 = 260;
+
+/// Evaluate `cubic-bezier(0.22, 1.0, 0.36, 1.0)` (natural quintic-like ease-out)
+/// for normalized time `u` in `[0.0, 1.0]`.
+pub fn page_turn_ease(u: f64) -> f64 {
+    let x = u.clamp(0.0, 1.0);
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    // Control points P1=(0.22, 1.0), P2=(0.36, 1.0).
+    let (x1, y1, x2, y2) = (0.22_f64, 1.0_f64, 0.36_f64, 1.0_f64);
+    let sample_x = |t: f64| {
+        let mt = 1.0 - t;
+        3.0 * mt * mt * t * x1 + 3.0 * mt * t * t * x2 + t * t * t
+    };
+    let slope_x = |t: f64| {
+        let mt = 1.0 - t;
+        3.0 * mt * mt * x1 + 6.0 * mt * t * (x2 - x1) + 3.0 * t * t * (1.0 - x2)
+    };
+    let sample_y = |t: f64| {
+        let mt = 1.0 - t;
+        3.0 * mt * mt * t * y1 + 3.0 * mt * t * t * y2 + t * t * t
+    };
+    let mut t = x;
+    for _ in 0..6 {
+        let err = sample_x(t) - x;
+        let dx = slope_x(t);
+        if err.abs() < 1e-7 || dx.abs() < 1e-7 {
+            break;
+        }
+        t = (t - err / dx).clamp(0.0, 1.0);
+    }
+    sample_y(t).clamp(0.0, 1.0)
+}
+
+/// The horizontal ease for a full-page slide starting from rest.
 pub fn slide_shift(elapsed_ms: u32, width: f64) -> f64 {
     glide_shift(0.0, width.max(0.0), elapsed_ms)
 }
@@ -127,7 +168,7 @@ pub fn slide_at(slide: &Slide, elapsed_ms: u32, live_book: u64, width: f64) -> S
     if slide.book != live_book {
         return SlideAt::Dropped;
     }
-    if elapsed_ms >= 160 {
+    if elapsed_ms >= PAGE_SLIDE_MS {
         return SlideAt::Landed {
             page: slide.to,
             queued: slide.queued,
@@ -149,14 +190,13 @@ pub fn finger_shift(travel: f64, width: f64) -> f64 {
     travel.clamp(-width, width)
 }
 
-/// The same cosine the 160 ms slide already uses, from the finger's offset.
+/// Natural ease-out deceleration from the finger's offset (or rest) to `to`.
 pub fn glide_shift(from: f64, to: f64, elapsed_ms: u32) -> f64 {
-    if elapsed_ms >= 160 {
+    if elapsed_ms >= PAGE_SLIDE_MS {
         return to;
     }
-    let u = f64::from(elapsed_ms) / 160.0;
-    let ease = (1.0 - (std::f64::consts::PI * u).cos()) / 2.0;
-    from + (to - from) * ease
+    let u = f64::from(elapsed_ms) / f64::from(PAGE_SLIDE_MS);
+    from + (to - from) * page_turn_ease(u)
 }
 
 fn page_index(page: u32, pages: u32) -> usize {
@@ -542,7 +582,7 @@ pub fn glide_at(glide: &FingerGlide, elapsed_ms: u32, live_book: u64) -> GlideAt
     if glide.book != live_book {
         return GlideAt::Dropped;
     }
-    if elapsed_ms >= 160 {
+    if elapsed_ms >= PAGE_SLIDE_MS {
         return GlideAt::Landed {
             page: glide.write.unwrap_or(glide.page),
             write: glide.write,

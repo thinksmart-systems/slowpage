@@ -50,7 +50,22 @@ impl State {
                 _ => PdfEngine::Pdfium,
             };
             self.mode = Mode::Pdfium;
-            self.load_pdf_at(engine, &book.path, plan.page)
+            self.pdf_caret = None;
+            let loaded = self.load_pdf_at(engine, &book.path, plan.page);
+            if loaded
+                && self.reading_caret
+                && crate::settings::resume_caret(&crate::settings::path(), &book.path)
+            {
+                let off = crate::settings::resume_offset(&crate::settings::path(), &book.path);
+                let idx = plan.page.saturating_sub(1) as usize;
+                if let Some(pdf) = self.pdf.as_mut() {
+                    let pt = pdf.text.entry(idx).or_insert_with(|| pdf.doc.text(idx));
+                    if !pt.glyphs.is_empty() {
+                        self.pdf_caret = Some((idx, off));
+                    }
+                }
+            }
+            loaded
         } else if plan.web {
             let sentence = crate::settings::resume_offset(&crate::settings::path(), &book.path);
             let mut href = crate::settings::resume_href(&crate::settings::path(), &book.path);
@@ -84,6 +99,9 @@ impl State {
                         if offset > 0 {
                             let local = session.local_offset(offset);
                             session.show_sentence(local);
+                            if caret && self.reading_caret {
+                                session.restore_caret(local);
+                            }
                         } else if page > 1 {
                             session.show_page(page.saturating_sub(1));
                             session.hold(session.sentence_near());
@@ -220,6 +238,7 @@ impl State {
             return;
         };
         let path = self.book_path.clone();
+        self.pdf_caret = None;
         self.pdf_saved_page = page;
         self.pdf_saved_offset = offset;
         let _ = crate::settings::record_progress(
@@ -230,6 +249,16 @@ impl State {
             offset,
             "",
         );
+        if let Some(total) = self.page_total.filter(|&t| t > 0) {
+            let pct = ((u64::from(page) * 100) / u64::from(total)).min(100) as u8;
+            let _ = crate::settings::record_book_progress(
+                &crate::settings::path(),
+                &path,
+                pct,
+                page >= total,
+                total <= 5,
+            );
+        }
     }
 
     pub(super) fn settled_page(&self) -> Option<u32> {

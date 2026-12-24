@@ -81,7 +81,7 @@ fn a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands() {
         token: landed_token,
         queued,
         page,
-    } = glide_at(&glide, 160, 1)
+    } = glide_at(&glide, PAGE_SLIDE_MS, 1)
     else {
         panic!("the glide did not land");
     };
@@ -116,7 +116,7 @@ fn a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands() {
     };
     assert_eq!(returning.write, None);
     assert_eq!(returning.to, 0.0);
-    match glide_at(&returning, 160, 1) {
+    match glide_at(&returning, PAGE_SLIDE_MS, 1) {
         GlideAt::Landed { write, .. } => assert_eq!(write, None),
         other => panic!("the return wrote a page: {other:?}"),
     }
@@ -245,7 +245,7 @@ fn a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands() {
         GlideAt::Moving { page, .. } => assert_eq!(page, 3),
         other => panic!("a second finger moved the first page: {other:?}"),
     }
-    match glide_at(&glide, 160, 1) {
+    match glide_at(&glide, PAGE_SLIDE_MS, 1) {
         GlideAt::Landed { write, queued, .. } => assert_eq!((write, queued), (Some(4), -1)),
         other => panic!("the queue did not wait: {other:?}"),
     }
@@ -253,7 +253,7 @@ fn a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands() {
     assert_eq!(pdf_turn(&next, 80, 1), PdfTurn::Moving { page: 4 });
     assert!(landed_progress(5, 0, 5).is_none());
     assert_eq!(store.resume().page, 5);
-    let PdfTurn::Landed { page, queued } = pdf_turn(&next, 160, 1) else {
+    let PdfTurn::Landed { page, queued } = pdf_turn(&next, PAGE_SLIDE_MS, 1) else {
         panic!("the queued page did not land");
     };
     assert_eq!((page, queued), (3, 0));
@@ -262,7 +262,7 @@ fn a_finger_moves_the_pdf_page_and_saves_when_the_glide_lands() {
     crate::settings::record_progress(&file, book, written, Some(75), offset, "").unwrap();
     assert_eq!(store.resume().page, 4);
 
-    assert_eq!(glide_at(&glide, 160, 9), GlideAt::Dropped);
+    assert_eq!(glide_at(&glide, PAGE_SLIDE_MS, 9), GlideAt::Dropped);
     assert_eq!(store.resume().page, 4);
 
     let page_card = crate::form::page_frame(900.0, 800.0, true, false);
@@ -420,7 +420,7 @@ fn a_new_book_drops_the_flying_token_and_saves_its_own_page() {
 
     assert!(swipe.cancel_release());
     book = book.wrapping_add(1);
-    assert_eq!(glide_at(&old_glide, 160, book), GlideAt::Dropped);
+    assert_eq!(glide_at(&old_glide, PAGE_SLIDE_MS, book), GlideAt::Dropped);
     assert!(!swipe.take_commit_post(old));
     assert_eq!(kept.resume().page, 4);
 
@@ -476,7 +476,7 @@ fn a_new_book_drops_the_flying_token_and_saves_its_own_page() {
         token,
         queued,
         page,
-    } = glide_at(&glide, 160, book)
+    } = glide_at(&glide, PAGE_SLIDE_MS, book)
     else {
         panic!("the new book's first glide did not land");
     };
@@ -502,7 +502,7 @@ fn a_new_book_drops_the_flying_token_and_saves_its_own_page() {
     let fourth = swipe.commit_token().unwrap();
     assert_ne!(fourth, third);
     queue_slide(&mut queued_slide, 1);
-    let PdfTurn::Landed { page, queued } = pdf_turn(&queued_slide, 160, book) else {
+    let PdfTurn::Landed { page, queued } = pdf_turn(&queued_slide, PAGE_SLIDE_MS, book) else {
         panic!("the queued page did not land");
     };
     assert_eq!((page, queued), (3, 1));

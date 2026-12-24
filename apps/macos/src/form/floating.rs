@@ -2,6 +2,7 @@
 //! reachable from a note, the View menu, and the reading shortcut.
 use super::*;
 pub(crate) mod appearance;
+pub(crate) mod selection;
 use crate::tokens as t;
 use spike_library::{
     column::{self, Column, Mode},
@@ -488,25 +489,16 @@ impl Reader {
                     );
                 }
                 layer = layer.child(self.writer(right, y, passage.is_some()));
-            } else {
-                let reader = self.clone();
-                layer = layer.child(
-                    tool(
-                        "写笔记",
-                        glyph_box("edit", false, 17., Some("FF4D00")),
-                        move || reader.compose(),
-                    )
-                    .absolute()
-                    .left(px(mark_x))
-                    .top(px((y - 14.).max(TOP)))
-                    .bg(rgb(t::CARD).to_hsla())
-                    .shadow(t::card_shadows()),
-                );
+            } else if let Some(passage) = passage {
+                layer = layer.child(selection::text_bar(self, passage, fit));
             }
         } else if let Some((id, y)) = chosen {
             if let Some(n) = notes.iter().find(|n| n.id == id) {
                 layer = layer.child(self.saved(n, right, y));
             }
+        } else if let Some(rect) = use_context::<selection::RegionSignal>().and_then(|s| s.0.get())
+        {
+            layer = layer.child(selection::region_bar(self, rect));
         }
         layer.into_element()
     }

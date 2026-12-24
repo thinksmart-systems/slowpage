@@ -454,11 +454,22 @@ fn first_visit(
             .gap(px(if small { 16.0 } else { 32.0 }));
         for (book, path) in books {
             let press = open.clone();
-            let detail = if book.position.is_empty() {
-                book.author.clone()
+            let pct_label = book.percent.map(|p| format!("{p}%"));
+            let reads_label = (book.read_count > 0).then(|| format!("已读 {} 遍", book.read_count));
+            let base = if book.position.is_empty() {
+                book.author.as_str()
             } else {
-                book.position.clone()
+                book.position.as_str()
             };
+            let detail = [
+                base,
+                pct_label.as_deref().unwrap_or(""),
+                reads_label.as_deref().unwrap_or(""),
+            ]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("  ·  ");
             let title = gallery::Title::new();
             let mut caption = view()
                 .w_full()

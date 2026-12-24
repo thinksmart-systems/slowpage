@@ -27,6 +27,14 @@ impl State {
             return String::new();
         }
         let mut place = self.visit_place();
+        if place.href.is_empty() {
+            if let Some((_, off)) = self
+                .pdf_caret
+                .filter(|(idx, _)| *idx + 1 == place.page as usize)
+            {
+                place.offset = off;
+            }
+        }
         if let Some(session) = self.typeset.as_ref().filter(|_| self.mode == Mode::Typeset) {
             // Leading markup can put the first printed character after body offset 0.
             // Use the exact history key when both offsets resolve to the same text.
@@ -61,7 +69,10 @@ impl State {
                     return String::new();
                 }
                 let text = self.pdf_plain(place.page.saturating_sub(1) as usize);
-                (excerpt_window(&text, 0), resume::passage(&text, 0, true))
+                (
+                    excerpt_window(&text, place.offset),
+                    resume::passage(&text, place.offset, true),
+                )
             } else {
                 let key = format!("{}|{}", self.book_path, place.href);
                 if self.excerpt_key != key {

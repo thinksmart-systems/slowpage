@@ -175,9 +175,15 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     // Older than the leave binding, so it wins only while a field is focused.
     // It passes the key on. A new-note field still receives Escape.
     let dismiss_library = form::gallery::dismiss_action(search_query, catalog);
+    let region_rect = form::floating::selection::install_region_context();
     let dismiss_tools = {
         let stage = stage.clone();
         move || {
+            if region_rect.get_untracked().is_some() {
+                region_rect.set(None);
+                stage.command("clear-selection", serde_json::Value::Null);
+                return true;
+            }
             if column.get().mode == spike_library::column::Mode::Find {
                 form::floating::close_search(column, margin_note, margin_live, &stage);
                 return true;
@@ -743,6 +749,24 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                         form::absorb_margin(cur, &event.data, &next_live)
                                     });
                                     set_if_changed(margin_note, updated);
+                                    set_if_changed(
+                                        region_rect,
+                                        form::floating::selection::parse_region(
+                                            event
+                                                .data
+                                                .get("region")
+                                                .unwrap_or(&serde_json::Value::Null),
+                                        ),
+                                    );
+                                    if let Some(ask_id) = event.data["region_ask_note_id"].as_i64()
+                                    {
+                                        form::floating::selection::open_region_ask(
+                                            margin_hold,
+                                            margin_note,
+                                            &next_live.book,
+                                            ask_id,
+                                        );
+                                    }
                                     set_str_if_changed(
                                         title,
                                         event.data["title"].as_str().unwrap_or(""),

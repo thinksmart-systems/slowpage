@@ -1,8 +1,29 @@
 //! B2: `⌥`-drag over a PDF page selects a figure/formula region and saves it as
 //! a note anchored by a normalized rectangle, with the crop kept as a thumbnail.
 use super::*;
+use objc2_app_kit::NSPasteboard;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSData, NSString};
 use spike_library::margin::{AssetStore, NewNote, Notes, PdfRegion, RegionKind, LOCAL_AUTHOR};
+
+/// Completed PDF region drag waiting for an action from the contextual toolbar.
+#[derive(Clone, Debug)]
+pub(super) struct PendingRegion {
+    pub book_gen: u64,
+    pub page: usize,
+    pub start: (f64, f64),
+    pub end: (f64, f64),
+    pub view_w: f64,
+    pub view_h: f64,
+}
+
+impl PendingRegion {
+    pub(super) fn rect(&self) -> (f64, f64, f64, f64) {
+        let (x0, y0) = self.start;
+        let (x1, y1) = self.end;
+        (x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs())
+    }
+}
 
 /// Encode a straight RGBA8 crop as PNG.
 fn encode_png(image: &spike_pdf::Rgba) -> Result<Vec<u8>, String> {
@@ -32,6 +53,121 @@ impl State {
             .is_some_and(|pdf| pdf.fit.overlay.region.take().is_some())
     }
 
+    pub(super) fn hold_region_selection(
+        &mut self,
+        start: (f64, f64),
+        end: (f64, f64),
+        w: f64,
+        h: f64,
+    ) {
+        self.set_region_drag(start, end);
+        self.pending_region = Some(PendingRegion {
+            book_gen: self.book_gen,
+            page: self.current_page(),
+            start,
+            end,
+            view_w: w,
+            view_h: h,
+        });
+        self.publish();
+    }
+
+    pub(super) fn clear_region_selection(&mut self) {
+        let had = self.pending_region.take().is_some();
+        let ended = self.end_region_drag();
+        if had || ended {
+            self.publish();
+        }
+    }
+
+    pub(super) fn commit_pending_region(&mut self, ask_alan: bool) -> bool {
+        let Some(region) = self.pending_region.take() else {
+            return false;
+        };
+        if region.book_gen != self.book_gen || region.page != self.current_page() {
+            self.end_region_drag();
+            self.publish();
+            return false;
+        }
+        let saved_id =
+            self.save_region_note(region.start, region.end, region.view_w, region.view_h);
+        if let Some(id) = saved_id {
+            spike_pdf::invalidate_saved_marks();
+            if ask_alan {
+                self.pending_region_ask_id = Some(id);
+            }
+            self.publish();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn copy_pending_region(&mut self) -> bool {
+        let Some(region) = self.pending_region.take() else {
+            return false;
+        };
+        self.end_region_drag();
+        if region.book_gen != self.book_gen || region.page != self.current_page() {
+            self.publish();
+            return false;
+        }
+        let ok = match self.crop_pending_region_png(&region) {
+            Ok(Some(png_bytes)) => {
+                if crate::form::save_panel::interactive_dialog_allowed() {
+                    let board = NSPasteboard::generalPasteboard();
+                    board.clearContents();
+                    let data = NSData::with_bytes(&png_bytes);
+                    let kind = NSString::from_str("public.png");
+                    board.setData_forType(Some(&data), &kind);
+                }
+                true
+            }
+            Ok(None) => false,
+            Err(error) => {
+                tracing::warn!(%error, "could not copy PDF region image");
+                false
+            }
+        };
+        self.publish();
+        ok
+    }
+
+    fn crop_pending_region_png(&self, pending: &PendingRegion) -> Result<Option<Vec<u8>>, String> {
+        let slot = self
+            .painted_pdf_slots(pending.view_w, pending.view_h)
+            .into_iter()
+            .rev()
+            .find(|slot| slot.contains(pending.start.0, pending.start.1));
+        let (Some(slot), Some(pdf)) = (slot, self.pdf.as_ref()) else {
+            return Ok(None);
+        };
+        let page = slot.index as u32 + 1;
+        let Some(region) = PdfRegion::from_viewport_points(
+            page,
+            pending.start,
+            pending.end,
+            (slot.x, slot.y, slot.w, slot.h),
+            RegionKind::Figure,
+        ) else {
+            return Ok(None);
+        };
+        let raster = pdf.doc.raster(slot.index, self.scale)?;
+        let (x, y, cw, ch) = region
+            .to_pixel_rect(raster.width, raster.height)
+            .ok_or("region outside page")?;
+        let crop = spike_pdf::crop_rgba(
+            &raster,
+            spike_pdf::PreviewCrop {
+                x,
+                y,
+                width: cw,
+                height: ch,
+            },
+        )
+        .ok_or("crop failed")?;
+        Ok(Some(encode_png(&crop)?))
+    }
+
     /// Save the dragged rectangle as a region note. Errors are logged, never shown
     /// as partial state: nothing is written unless the crop and the note both succeed.
     pub(super) fn save_region_note(
@@ -40,13 +176,13 @@ impl State {
         end: (f64, f64),
         w: f64,
         h: f64,
-    ) -> bool {
+    ) -> Option<i64> {
         self.end_region_drag();
         match self.try_save_region_note(start, end, w, h) {
             Ok(saved) => saved,
             Err(error) => {
                 tracing::warn!(%error, "could not save PDF region note");
-                false
+                None
             }
         }
     }
@@ -57,9 +193,9 @@ impl State {
         end: (f64, f64),
         w: f64,
         h: f64,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<i64>, String> {
         if self.book_path.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
         let scale = self.scale;
         let slot = self
@@ -68,7 +204,7 @@ impl State {
             .rev()
             .find(|slot| slot.contains(start.0, start.1));
         let (Some(slot), Some(pdf)) = (slot, self.pdf.as_ref()) else {
-            return Ok(false);
+            return Ok(None);
         };
         let page = slot.index as u32 + 1;
         let Some(region) = PdfRegion::from_viewport_points(
@@ -78,7 +214,7 @@ impl State {
             (slot.x, slot.y, slot.w, slot.h),
             RegionKind::Figure,
         ) else {
-            return Ok(false);
+            return Ok(None);
         };
         let raster = pdf.doc.raster(slot.index, scale)?;
         let (x, y, cw, ch) = region
@@ -98,7 +234,7 @@ impl State {
             .store_image(&encode_png(&crop)?)
             .map_err(|e| e.to_string())?;
         let notes = Notes::open(&crate::settings::support_dir().join("annotations.sqlite"))?;
-        notes.insert_region(
+        let id = notes.insert_region(
             &NewNote {
                 book: self.book_path.clone(),
                 page,
@@ -114,7 +250,7 @@ impl State {
             region,
         )?;
         self.publish();
-        Ok(true)
+        Ok(Some(id))
     }
 
     pub(super) fn draw_region_drag(&self, ctx: &CGContext) {

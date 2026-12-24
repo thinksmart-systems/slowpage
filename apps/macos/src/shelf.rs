@@ -584,10 +584,21 @@ fn card_with(
         cover: book.cover().map(|file| file.as_path().to_path_buf()),
         open_path: book_path(book),
         pdf,
-        // EPUB layout counts only the active chapter. Marked fixture rows carry explicit book totals.
-        percent: record
-            .filter(|row| pdf || row.mark.is_some())
-            .and_then(percent),
+        // Prefer stored whole-book progress; fall back to PDF/marked page ratio.
+        percent: record.and_then(|row| row.progress).or_else(|| {
+            record
+                .filter(|row| pdf || row.mark.is_some())
+                .and_then(percent)
+        }),
+        read_count: record
+            .map(|row| {
+                if row.finished {
+                    row.read_count.max(1)
+                } else {
+                    row.read_count
+                }
+            })
+            .unwrap_or(0),
         page: record.map(|row| row.page),
         position: position_line(record, pdf),
         opened: opened_line_with(record, now, zone),

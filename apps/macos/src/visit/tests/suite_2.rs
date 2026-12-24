@@ -651,21 +651,22 @@ fn a_pdf_slide_keeps_the_departing_page_until_it_lands() {
     match slide_at(&slide, 80, 7, 200.0) {
         SlideAt::Moving { page, shift } => {
             assert_eq!(page, 0);
-            assert!((shift - 100.0).abs() < 1e-6);
+            assert!((shift - slide_shift(80, 200.0)).abs() < 1e-6);
+            assert!(shift > 100.0 && shift < 200.0);
         }
         other => panic!("halfway frame moved the page: {other:?}"),
     }
     assert_eq!(
-        slide_at(&slide, 159, 7, 200.0),
+        slide_at(&slide, PAGE_SLIDE_MS - 1, 7, 200.0),
         SlideAt::Moving {
             page: 0,
-            shift: slide_shift(159, 200.0)
+            shift: slide_shift(PAGE_SLIDE_MS - 1, 200.0)
         }
     );
     queue_slide(&mut slide, 1);
     queue_slide(&mut slide, -1);
     assert_eq!(
-        slide_at(&slide, 160, 7, 200.0),
+        slide_at(&slide, PAGE_SLIDE_MS, 7, 200.0),
         SlideAt::Landed {
             page: 1,
             queued: -1
@@ -694,7 +695,7 @@ fn a_pdf_turn_writes_the_landed_page_and_drops_a_changed_book() {
 
     queue_slide(&mut slide, 1);
     queue_slide(&mut slide, -1);
-    let PdfTurn::Landed { page, queued } = pdf_turn(&slide, 160, 3) else {
+    let PdfTurn::Landed { page, queued } = pdf_turn(&slide, PAGE_SLIDE_MS, 3) else {
         panic!("the turn did not land");
     };
     assert_eq!((page, queued), (1, -1));

@@ -48,28 +48,32 @@ impl State {
             self.follow_typeset_link(&raw);
             return;
         }
-        if click {
-            match crate::visit::page_edge(end.0, end.1, frame.x, frame.y, frame.w, frame.h) {
-                crate::visit::PageEdge::Back => {
-                    self.command("page", &json!({"delta": -1, "intent": "edge"}));
-                    return;
-                }
-                crate::visit::PageEdge::Forward => {
-                    self.command("page", &json!({"delta": 1, "intent": "edge"}));
-                    return;
-                }
-                crate::visit::PageEdge::None => {}
-            }
-        }
+        // Desktop macOS click-to-turn is restricted to the hover arrow rails
+        // in `form::quiet::controls`, so clicks on the page never turn by accident.
+        let reading_caret = self.reading_caret;
+        let mut placed_caret: Option<(u32, u32, String)> = None;
         let mark = {
             let Some(session) = self.typeset.as_mut() else {
                 return;
             };
             if click {
-                if let Some(point) =
-                    crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h)
-                {
-                    session.place_caret(point);
+                if reading_caret {
+                    if let Some(point) =
+                        crate::typeset_page::layout_point_on(frame, end.0, end.1, page_w, page_h)
+                    {
+                        session.place_caret(point);
+                        if let Some(local) = session.caret_sentence() {
+                            session.hold(local);
+                            placed_caret = Some((
+                                session.page().saturating_add(1),
+                                session.shared_offset(local),
+                                session.href().to_string(),
+                            ));
+                        }
+                    }
+                } else {
+                    session.clear_caret();
+                    session.clear_selection();
                 }
                 None
             } else if let (Some(from), Some(to)) = (
@@ -84,6 +88,22 @@ impl State {
         };
         if click {
             self.clear_selection();
+            if let Some((page, shared, href)) = placed_caret {
+                if page > 0 && !self.book_path.is_empty() && !href.is_empty() {
+                    self.pdf_saved_page = page;
+                    self.pdf_saved_offset = shared;
+                    self.cached_excerpt = None;
+                    let _ = crate::settings::record_anchor(
+                        &crate::settings::path(),
+                        &self.book_path,
+                        page,
+                        self.page_total,
+                        shared,
+                        &href,
+                    );
+                    crate::web::remember_place(&href, page, shared);
+                }
+            }
         } else if let Some(mark) = mark {
             let rects = mark
                 .rects
@@ -193,7 +213,7 @@ impl State {
         });
         if let Some((slide, elapsed)) = key {
             let width = self
-                .typeset_raster_frame()
+                .typeset_slide_frame()
                 .map(|frame| frame.w)
                 .unwrap_or(0.0);
             if let crate::visit::SlideAt::Moving { page, shift } =
@@ -490,7 +510,60 @@ impl State {
             offset,
             href,
         );
+        self.record_typeset_book_progress();
         crate::web::remember_place(href, page, offset);
+    }
+
+    pub(super) fn record_typeset_book_progress(&self) {
+        if self.book_path.is_empty() {
+            return;
+        }
+        let Some(session) = self.typeset.as_ref() else {
+            return;
+        };
+        let (percent, at_end, short_book) = if let Some((book_page, book_total)) =
+            session.book_pages()
+        {
+            if book_total == 0 {
+                return;
+            }
+            let shown = session.visible(session.page()).len().max(1) as u32;
+            let last_visible = book_page
+                .saturating_add(shown.saturating_sub(1))
+                .min(book_total);
+            let pct = ((u64::from(last_visible) * 100) / u64::from(book_total)).min(100) as u8;
+            let short = book_total <= 5 * session.columns().max(1);
+            (pct, last_visible >= book_total, short)
+        } else {
+            let spine = session.spine();
+            if spine.is_empty() {
+                return;
+            }
+            let idx = spine
+                .iter()
+                .position(|h| crate::visit::spine_key(h) == crate::visit::spine_key(session.href()))
+                .unwrap_or(0);
+            let (chap_frac, at_chapter_end) = if session.scrolling() {
+                let p = f64::from(session.document_scroll_progress()).clamp(0.0, 1.0);
+                (p, p >= 0.995)
+            } else {
+                let count = session.page_count().max(1);
+                let cur = session.page().saturating_add(1).min(count);
+                (f64::from(cur) / f64::from(count), cur >= count)
+            };
+            let pct = (((idx as f64 + chap_frac) / spine.len() as f64) * 100.0)
+                .round()
+                .clamp(0.0, 100.0) as u8;
+            let at_end = idx + 1 >= spine.len() && at_chapter_end;
+            (pct, at_end, false)
+        };
+        let _ = crate::settings::record_book_progress(
+            &crate::settings::path(),
+            &self.book_path,
+            percent,
+            at_end,
+            short_book,
+        );
     }
 
     pub(super) fn typeset_reveal(&mut self, offset: u32) {
@@ -507,7 +580,7 @@ impl State {
         }
         let (from, shift) = self.typeset_pose();
         let width = self
-            .typeset_raster_frame()
+            .typeset_slide_frame()
             .map(|frame| frame.w)
             .unwrap_or(0.0);
         let (target, count) = {

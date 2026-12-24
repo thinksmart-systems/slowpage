@@ -262,6 +262,10 @@ pub fn bold_word_starts(path: &Path) -> bool {
     read_settings(path).bold_word_starts.unwrap_or(false)
 }
 
+pub fn reading_caret(path: &Path) -> bool {
+    read_settings(path).reading_caret.unwrap_or(true)
+}
+
 pub fn store(path: &Path, id: &str) -> Result<(), String> {
     let id = reading::trim(id).id;
     let mut settings = read_settings(path);
@@ -311,6 +315,8 @@ pub struct ReadingRecord {
     /// A caret hit, including character 0. Absent in the file means a page-only row.
     pub caret: bool,
     pub finished: bool,
+    pub progress: Option<u8>,
+    pub read_count: u32,
 }
 
 pub struct StoredList {
@@ -521,6 +527,8 @@ fn write_history(
             opened_label: None,
             caret: caret.unwrap_or(false),
             finished: false,
+            progress: None,
+            read_count: 0,
         });
     }
     settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
@@ -528,6 +536,73 @@ fn write_history(
         path: book.to_string(),
         page: StoredPage::from_raw(page),
     });
+    write_settings(path, &settings)
+}
+
+/// Record whole-book reading progress (`0..=100`) and track completed reads.
+/// Reaching the end of the book increments `read_count` once per completion;
+/// returning earlier in the book (< 95%) re-arms completion for re-reading
+/// while preserving historical `read_count`.
+pub fn record_book_progress(
+    path: &Path,
+    book: &str,
+    percent: u8,
+    at_book_end: bool,
+    short_book: bool,
+) -> Result<(), String> {
+    if book.is_empty() {
+        return Ok(());
+    }
+    let percent = if at_book_end { 100 } else { percent.min(99) };
+    let mut settings = read_settings(path);
+    let mut rows: Vec<ReadingRecord> = settings
+        .history
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(StoredHistoryRow::into_record)
+        .collect();
+    let Some(existing) = rows.iter_mut().find(|row| row.path == book) else {
+        return Ok(());
+    };
+    let prior_progress = existing.progress.unwrap_or(0);
+    // Require qualifying progress from a non-end position (`80..100`) so a
+    // rejected jump to 100% cannot qualify on a subsequent save at the end.
+    let qualified = (80..100).contains(&prior_progress) || short_book;
+    existing.progress = Some(percent);
+    if at_book_end {
+        if !existing.finished && qualified {
+            existing.finished = true;
+            existing.read_count = existing.read_count.saturating_add(1);
+        }
+    } else if existing.finished && percent < 95 {
+        existing.finished = false;
+    }
+    settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
+    write_settings(path, &settings)
+}
+
+/// Explicitly mark a book as completed (+1 read count), e.g., when the reader
+/// finishes the main text and skips trailing appendices/bibliographies.
+pub fn mark_book_finished(path: &Path, book: &str) -> Result<(), String> {
+    if book.is_empty() {
+        return Ok(());
+    }
+    let mut settings = read_settings(path);
+    let mut rows: Vec<ReadingRecord> = settings
+        .history
+        .take()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(StoredHistoryRow::into_record)
+        .collect();
+    let Some(existing) = rows.iter_mut().find(|row| row.path == book) else {
+        return Ok(());
+    };
+    existing.progress = Some(100);
+    existing.finished = true;
+    existing.read_count = existing.read_count.saturating_add(1);
+    settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
     write_settings(path, &settings)
 }
 
@@ -569,6 +644,8 @@ pub fn record_marked(
             opened_label: Some(opened_label.to_string()),
             caret: false,
             finished: false,
+            progress: None,
+            read_count: 0,
         });
     }
     settings.history = Some(rows.iter().map(StoredHistoryRow::from_record).collect());
@@ -587,6 +664,12 @@ pub fn store_bold(path: &Path, on: bool) -> Result<(), String> {
         settings.trim = Some(reading::DEFAULT_TRIM.to_string());
     }
     settings.bold_word_starts = Some(on);
+    write_settings(path, &settings)
+}
+
+pub fn store_reading_caret(path: &Path, on: bool) -> Result<(), String> {
+    let mut settings = read_settings(path);
+    settings.reading_caret = Some(on);
     write_settings(path, &settings)
 }
 

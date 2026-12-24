@@ -210,6 +210,7 @@ pub struct CoverCard {
     pub open_path: Option<String>,
     pub pdf: bool,
     pub percent: Option<u8>,
+    pub read_count: u32,
     pub page: Option<u32>,
     pub position: String,
     pub opened: String,

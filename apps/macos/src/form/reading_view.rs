@@ -432,6 +432,37 @@ pub fn reading_margin(
             1.0,
         );
     }
+    if !live_for_page.moving && live_now.page > 0 {
+        root = root.child(quiet::controls_in(
+            frame.card.x,
+            frame.card.w,
+            size.height,
+            turns.get(),
+            stage.clone(),
+        ));
+        let ink_now = note.get();
+        let passage = ink_now.new_note.passage.as_ref().filter(|p| {
+            p.book == live_now.book && p.page == live_now.page && p.spine == live_now.spine
+        });
+        let reader = floating::Reader {
+            size,
+            stage: stage.clone(),
+            form,
+            hold,
+            note,
+            live,
+            column,
+            writing,
+            book_gen,
+        };
+        if let Some(passage) = passage.filter(|_| ink_now.new_note.fingerprint.is_none()) {
+            root = root.child(floating::selection::text_bar(&reader, passage, settled.fit));
+        } else if let Some(rect) =
+            use_context::<floating::selection::RegionSignal>().and_then(|s| s.0.get())
+        {
+            root = root.child(floating::selection::region_bar(&reader, rect));
+        }
+    }
     if column_rect.is_some() {
         root = marginalia::attach_drawer(
             root,

@@ -54,7 +54,8 @@ fn a_page_link_click_posts_the_character_offset() {
     assert_eq!(v["edgeLink"]["raw"], "#note");
     assert_eq!(v["edgeLink"]["offset"], 7);
     assert_eq!(v["turns"], serde_json::json!([]));
-    assert_eq!(v["edgeText"], "ok");
+    // Desktop macOS click-to-turn is handled by the hover arrow rails, not text clicks.
+    assert_eq!(v["edgeText"], "");
     assert_eq!(v["dragLinks"], 0);
     assert_eq!(v["otherButton"], 0);
     assert_eq!(v["cross"]["measured"], serde_json::json!(false));
@@ -182,9 +183,10 @@ fn a_blocked_page_eases_back_to_the_same_column() {
     assert_eq!(v["space"]["scrollNow"], 400);
     assert_eq!(v["space"]["scroll"], 400);
     assert_eq!(v["space"]["transform"], "none");
-    assert_eq!(v["right"]["scrollNow"], 400);
-    assert_eq!(v["right"]["scroll"], 400);
-    assert_eq!(v["edge"]["at80"], "translate3d(24px,0,0)");
+    // Desktop macOS page clicks no longer trigger edge turns; keyboard turns still work.
+    assert_eq!(v["right"]["scrollNow"], 0);
+    assert_eq!(v["right"]["scroll"], 0);
+    assert_eq!(v["edge"]["at80"], "");
     assert_eq!(v["edge"]["scroll"], 0);
     assert_eq!(v["track"]["answer"], "no");
     assert_eq!(v["track"]["at80"], "translate3d(24px,0,0)");
@@ -275,7 +277,7 @@ fn a_key_during_the_release_still_turns() {
     let turned = serde_json::json!(["ok"]);
     assert_eq!(v["key"]["space"], queued);
     assert_eq!(v["key"]["arrow"], queued);
-    assert_eq!(v["key"]["edge"], queued);
+    assert_eq!(v["key"]["edge"], serde_json::json!([]));
     // 400 is the harness page width. The release seeks one page and the
     // single queued turn seeks the next, so the column is 800.
     assert_eq!(v["key"]["scroll"], 800);

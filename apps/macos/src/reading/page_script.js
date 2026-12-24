@@ -1192,15 +1192,8 @@
       const box = bar.getBoundingClientRect();
       if (event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom) return;
     }
-    const w = window.innerWidth;
-    if (!(w > 0)) return;
-    const band = w * __EDGE__;
-    let delta = 0;
-    if (event.clientX < band) delta = -1;
-    else if (event.clientX > w - band) delta = 1;
-    else return;
-    event.preventDefault();
-    window.spikeTurn(delta);
+    // Desktop macOS click-to-turn is handled solely by the hover arrow rails.
+    void __EDGE__;
   }, true);
   window.addEventListener("keydown", function (event) {
     var delta = 0;

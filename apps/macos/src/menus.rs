@@ -121,6 +121,17 @@ pub(super) fn reading_menu(
                 .on_select(move || on_bold()),
         );
     }
+    let caret_on = controls.reading_caret.get();
+    view_items.push(MenuItem::separator());
+    view_items.push(
+        MenuItem::new("阅读光标")
+            .checked(caret_on)
+            .on_select(move || {
+                let next = !controls.reading_caret.get_untracked();
+                controls.reading_caret.set(next);
+                stage.command("reading-caret", serde_json::json!(next));
+            }),
+    );
     menus.push(MenuItem::submenu("View", view_items));
     menus
 }

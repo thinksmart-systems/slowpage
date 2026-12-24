@@ -67,6 +67,7 @@ pub struct Controls {
     pub span: Signal<(f32, bool)>,
     pub fraction: Signal<f32>,
     pub bold: Signal<bool>,
+    pub reading_caret: Signal<bool>,
     pub book_total: Signal<Option<u32>>,
     pub region_capture: Signal<bool>,
 }
@@ -84,6 +85,7 @@ impl Controls {
             span: signal((0., false)),
             fraction: signal(0.),
             bold,
+            reading_caret: signal(crate::settings::reading_caret(&crate::settings::path())),
             book_total: signal(None),
             region_capture: signal(false),
         };

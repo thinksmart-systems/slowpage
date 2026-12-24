@@ -315,6 +315,7 @@ mod tests {
             open_path: Some(format!("/library/{title}")),
             pdf: false,
             percent: None,
+            read_count: 0,
             page: None,
             position: String::new(),
             opened: String::new(),

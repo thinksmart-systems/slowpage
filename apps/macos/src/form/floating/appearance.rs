@@ -171,7 +171,7 @@ fn panel(c: Controls, stage: ElementRef) -> AnyElement {
         .flex_col()
         .p(px(10.));
     if let Some(mode) = c.pdf_mode.get() {
-        box_view = box_view.w(px(200.));
+        box_view = box_view.w(px(216.));
         for (m, name) in crate::layout::pdf::FITS {
             box_view = box_view.child(choice(name, m == mode, move || c.choose_pdf(m, &stage)));
         }
@@ -230,6 +230,39 @@ fn panel(c: Controls, stage: ElementRef) -> AnyElement {
                 ),
             );
     }
+    box_view = box_view
+        .child(rule())
+        .child(
+            action("阅读光标", move || {
+                let next = !c.reading_caret.get_untracked();
+                c.reading_caret.set(next);
+                stage.command("reading-caret", serde_json::json!(next));
+            })
+            .child(label("阅读光标"))
+            .child(
+                text(move || {
+                    if c.reading_caret.get() {
+                        "已开启"
+                    } else {
+                        "关闭"
+                    }
+                })
+                .text_size(px(12.))
+                .text_color(quiet()),
+            ),
+        )
+        .child(
+            action("标记为已读完", move || {
+                stage.command("mark-finished", serde_json::Value::Null);
+                c.dismiss(&stage);
+            })
+            .child(label("标记为已读完"))
+            .child(
+                text("+1 遍")
+                    .text_size(px(12.))
+                    .text_color(rgb(masthead::ORANGE).to_hsla()),
+            ),
+        );
     view()
         .absolute()
         .inset(px(0.))

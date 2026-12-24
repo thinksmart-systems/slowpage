@@ -120,6 +120,33 @@ pub(super) struct Stream {
     tiles: Vec<Leaf>,
 }
 impl Session {
+    pub fn clear_selection(&mut self) {
+        self.range = None;
+    }
+
+    pub fn clear_caret(&mut self) {
+        self.caret = None;
+    }
+
+    pub fn caret_sentence(&self) -> Option<u32> {
+        self.caret.map(|caret| self.layout.sentence_of(caret))
+    }
+
+    pub fn restore_caret(&mut self, local: u32) {
+        let Some(caret) = self.layout.caret_at_sentence(local) else {
+            self.caret = None;
+            return;
+        };
+        let leaf = self
+            .visible(self.page)
+            .into_iter()
+            .find(|tile| self.layout.caret_bar(tile.index, caret).is_some())
+            .map(|tile| tile.index)
+            .unwrap_or_else(|| self.layout.page_of_sentence(local));
+        self.caret_leaf = leaf;
+        self.caret = Some(caret);
+    }
+
     pub(crate) fn geometry(&self, width: f32, height: f32, prefs: Preferences) -> Geometry {
         Geometry::fit(width, height, prefs, self.english, self.declared.is_some())
     }
@@ -268,6 +295,9 @@ impl Session {
             },
         )
     }
+    pub fn is_display_page(&self) -> bool {
+        !self.scrolling() && self.layout.is_display_page()
+    }
     pub fn visible(&self, view: u32) -> Vec<Leaf> {
         self.visible_at(view, self.stream.offset)
     }
@@ -285,6 +315,25 @@ impl Session {
                     ..*t
                 })
                 .collect();
+        }
+        if self.layout.is_display_page() && view == 0 {
+            let x = ((self.page_size().0 - w) * 0.5).max(0.0);
+            let y = self
+                .layout
+                .line_band(0)
+                .map(|(top, bottom)| {
+                    let mid = (top + bottom) * 0.5;
+                    let optical = h * 0.42;
+                    (optical - mid).clamp(0.0, (h - bottom).max(0.0))
+                })
+                .unwrap_or(0.0);
+            return vec![Leaf {
+                index: 0,
+                x,
+                y,
+                top: 0.0,
+                bottom: h,
+            }];
         }
         tiles(
             self.first_in(view)..self.first_in(view + 1),
@@ -417,6 +466,57 @@ impl Session {
     }
 }
 
+/// Paint Slowpage's editorial reading caret: an anti-aliased `#FF4D00` rounded
+/// vertical stem aligned to the glyph body, topped with a subtle circular pin.
+pub(super) fn paint_reading_caret(image: &mut PageRaster, bar: SelectionRect, sx: f32, sy: f32) {
+    if image.width == 0 || image.height == 0 {
+        return;
+    }
+    const ORANGE: [f32; 3] = [255.0, 77.0, 0.0];
+    let scale = sx.min(sy).max(1.0);
+    let stem_w = (bar.width * sx).max(1.8 * scale);
+    let half_w = stem_w * 0.5;
+    let cx = (bar.x + bar.width * 0.5) * sx;
+    let top_y = bar.y * sy;
+    let bot_y = (bar.y + bar.height) * sy;
+    let pin_r = (2.15 * scale).max(half_w * 1.35);
+    let pin_cy = (top_y - pin_r * 0.35).max(pin_r + 0.5);
+    let stem_top = (top_y + half_w).min(bot_y);
+    let stem_bot = (bot_y - half_w).max(stem_top);
+
+    let x0 = (cx - pin_r - 1.5).floor().max(0.0) as u32;
+    let x1 = (cx + pin_r + 1.5).ceil().min(image.width as f32) as u32;
+    let y0 = (pin_cy - pin_r - 1.5).floor().max(0.0) as u32;
+    let y1 = (bot_y + 1.5).ceil().min(image.height as f32) as u32;
+
+    for py in y0..y1 {
+        let y = py as f32 + 0.5;
+        for px in x0..x1 {
+            let x = px as f32 + 0.5;
+            // Signed distance to rounded vertical stem capsule.
+            let clamped_y = y.clamp(stem_top, stem_bot);
+            let d_stem = ((x - cx).hypot(y - clamped_y)) - half_w;
+            // Signed distance to top bookmark pin circle.
+            let d_pin = (x - cx).hypot(y - pin_cy) - pin_r;
+            let dist = d_stem.min(d_pin);
+            let alpha = (0.5 - dist).clamp(0.0, 1.0);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let i = ((py * image.width + px) * 4) as usize;
+            if i + 4 <= image.rgba.len() {
+                let dst = &mut image.rgba[i..i + 4];
+                for c in 0..3 {
+                    dst[c] = (f32::from(dst[c]) * (1.0 - alpha) + ORANGE[c] * alpha)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+                dst[3] = 255;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,6 +580,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn reading_caret_paints_orange_stem_and_pin_head() {
+        let mut image = PageRaster {
+            width: 32,
+            height: 64,
+            rgba: vec![255; 32 * 64 * 4],
+        };
+        paint_reading_caret(
+            &mut image,
+            SelectionRect {
+                x: 10.0,
+                y: 12.0,
+                width: 2.0,
+                height: 20.0,
+            },
+            1.0,
+            1.0,
+        );
+        // Center of stem (x=11, y=22) should be solid Slowpage orange #FF4D00.
+        let stem_i = ((22 * 32 + 11) * 4) as usize;
+        assert_eq!(&image.rgba[stem_i..stem_i + 3], &[255, 77, 0]);
+        // Center of pin head just above stem top (x=11, y=11) should also be orange.
+        let pin_i = ((11 * 32 + 11) * 4) as usize;
+        assert_eq!(&image.rgba[pin_i..pin_i + 3], &[255, 77, 0]);
+        // Far away pixel remains white paper.
+        let bg_i = ((22 * 32 + 2) * 4) as usize;
+        assert_eq!(&image.rgba[bg_i..bg_i + 3], &[255, 255, 255]);
     }
 
     #[test]

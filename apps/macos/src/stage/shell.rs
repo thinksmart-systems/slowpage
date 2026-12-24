@@ -586,6 +586,18 @@ impl State {
             "content_top": self.chrome.content_top.get(),
         });
         status["passage"] = crate::visit::passage_value(self.published_passage());
+        status["region"] = self
+            .pending_region
+            .as_ref()
+            .filter(|r| r.book_gen == self.book_gen)
+            .map(|r| {
+                let (x, y, w, h) = r.rect();
+                json!({ "x": x, "y": y, "w": w, "h": h })
+            })
+            .unwrap_or(Value::Null);
+        if let Some(note_id) = self.pending_region_ask_id.take() {
+            status["region_ask_note_id"] = json!(note_id);
+        }
         status["book_gen"] = json!(self.book_gen);
         status["find"] = self.find_snapshot();
         self.context.emit("status", status);

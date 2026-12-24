@@ -136,6 +136,17 @@ impl Typesetter {
         prepared.scroll = scroll;
         prepared.paged = !scroll;
         prepared.reader_size = Some(size);
+        let total_chars: usize = prepared
+            .blocks
+            .iter()
+            .flat_map(|b| b.chunks.iter())
+            .filter_map(|c| match c {
+                Chunk::Text(p) => Some(p.text.chars().filter(|ch| !ch.is_whitespace()).count()),
+                Chunk::Break => None,
+            })
+            .sum();
+        let standalone_display =
+            !scroll && prepared.blocks.len() <= 4 && total_chars > 0 && total_chars <= 140;
         for i in 0..prepared.blocks.len() {
             if contents::style(&mut prepared.blocks, i, size) {
                 continue;
@@ -177,13 +188,21 @@ impl Typesetter {
                         1.08
                     };
                 paint.indent = 0.;
-                paint.align = if spread { Align::Center } else { Align::Left };
+                paint.align = if spread || standalone_display {
+                    Align::Center
+                } else {
+                    Align::Left
+                };
                 for piece in &mut block.chunks {
                     if let Chunk::Text(p) = piece {
                         p.paint.size = paint.size;
                         p.paint.weight = 700;
                     }
                 }
+            } else if standalone_display && !block.heading {
+                block.paint.indent = 0.;
+                block.paint.align = Align::Center;
+                block.paint.leading = leading;
             } else if !block.heading && (block.paint.size - size).abs() < 0.5 {
                 block.paint.leading = leading;
                 if scroll {
@@ -265,6 +284,34 @@ impl ChapterLayout {
 
     pub fn opens_chapter(&self, page: u32) -> bool {
         self.heading_bottom(page).is_some()
+    }
+
+    /// True when the entire spine document is a standalone part-divider,
+    /// half-title, or short display page (single leaf, at most 6 short lines,
+    /// occupying under 40% of the page height, and not justified prose).
+    pub fn is_display_page(&self) -> bool {
+        if self.pages.len() != 1 {
+            return false;
+        }
+        let lines = &self.pages[0].lines;
+        if lines.is_empty() || lines.len() > 6 {
+            return false;
+        }
+        let Some((top, bottom)) = self.line_band(0) else {
+            return false;
+        };
+        if bottom - top >= self.height * 0.40 {
+            return false;
+        }
+        let chars: usize = lines
+            .iter()
+            .flat_map(|line| line.glyphs.iter())
+            .filter(|glyph| !glyph.ch.is_whitespace())
+            .count();
+        if chars == 0 || chars > 140 {
+            return false;
+        }
+        self.opens_chapter(0) || lines.iter().all(|line| line.gaps.is_empty())
     }
     /// Vertical strip occupied by this page's lines, excluding the page margins.
     pub fn line_band(&self, page: u32) -> Option<(f32, f32)> {

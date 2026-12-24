@@ -30,13 +30,17 @@ impl State {
                 match s.poll_book(frame.w as f32, frame.h as f32, self.prefs) {
                     PollBook::Idle => {}
                     PollBook::Waiting => schedule_chrome_pump(view, 0.1),
-                    PollBook::Changed => self.publish(),
+                    PollBook::Changed => {
+                        self.record_typeset_book_progress();
+                        self.publish();
+                    }
                 }
             }
         }
         let Some(frame) = self.typeset_raster_frame() else {
             return;
         };
+        let sheet = self.typeset_slide_frame().unwrap_or(frame);
         let fitted = crate::chrome::FittedPage {
             x: frame.x,
             y: frame.y,
@@ -46,7 +50,7 @@ impl State {
         let (kx, ky, kw, kh) = fitted.key();
         self.placed = Some((kx, ky, kw, kh, self.trim_id.clone()));
         let was_turning = self.typeset_motion.is_some() || self.typeset_glide.is_some();
-        let paint = self.pump_typeset_motion(frame.w);
+        let paint = self.pump_typeset_motion(sheet.w);
         // A search jump can land after the last chrome tick. Publish the
         // new folio and anchors even if the pointer stays completely still.
         if was_turning && self.typeset_motion.is_none() && self.typeset_glide.is_none() {
@@ -83,8 +87,8 @@ impl State {
                 let frame = crate::typeset_page::contained_frame(outer, g.span(), g.height);
                 let scale = frame.w / f64::from(g.span());
                 if live::paint(ctx, frame, scale, session, ink) {
-                    if g.columns == 2 {
-                        paint_gutter(ctx, frame, 0.);
+                    if g.columns == 2 && !session.is_display_page() {
+                        paint_gutter(ctx, frame, frame, 0.);
                     }
                     return;
                 }
@@ -92,7 +96,7 @@ impl State {
             if let Some(ink) = session.animated_ink() {
                 let page = session.page();
                 if live::paint(ctx, frame, scale, session, &ink) {
-                    self.paint_viewport(ctx, frame, page, 0., PageInk::Interpolated);
+                    self.paint_viewport(ctx, frame, sheet, page, 0., PageInk::Interpolated);
                     schedule_chrome_pump(view, 0.006);
                     return;
                 }
@@ -106,21 +110,29 @@ impl State {
         };
         let page = session.page();
         match paint {
-            TypesetPaint::Rest => self.paint_viewport(ctx, frame, page, 0., PageInk::Marked),
-            TypesetPaint::Ease(x) => self.paint_viewport(ctx, frame, page, x, PageInk::Clean),
+            TypesetPaint::Rest => self.paint_viewport(ctx, frame, sheet, page, 0., PageInk::Marked),
+            TypesetPaint::Ease(x) => {
+                self.paint_viewport(ctx, frame, sheet, page, x, PageInk::Clean)
+            }
             TypesetPaint::Slide {
                 from,
                 to,
                 shift,
                 forward,
             } => {
-                let step = if forward { frame.w } else { -frame.w };
-                self.paint_viewport(ctx, frame, from as u32, -shift, PageInk::Clean);
-                self.paint_viewport(ctx, frame, to as u32, -shift + step, PageInk::Clean);
+                let step = if forward { sheet.w } else { -sheet.w };
+                self.paint_viewport(ctx, frame, sheet, from as u32, -shift, PageInk::Clean);
+                self.paint_viewport(ctx, frame, sheet, to as u32, -shift + step, PageInk::Clean);
+                let seam_x = if forward {
+                    sheet.x - shift + sheet.w
+                } else {
+                    sheet.x - shift
+                };
+                paint_page_seam(ctx, sheet, seam_x, forward);
             }
         }
         if self.typeset_motion.is_some() || self.typeset_glide.is_some() {
-            schedule_chrome_pump(view, 0.016);
+            schedule_chrome_pump(view, 0.008);
         }
     }
 
@@ -128,6 +140,7 @@ impl State {
         &mut self,
         ctx: &CGContext,
         frame: crate::typeset_page::PageFrame,
+        sheet: crate::typeset_page::PageFrame,
         page: u32,
         shift: f64,
         ink: PageInk,
@@ -137,13 +150,13 @@ impl State {
         };
         let scale = frame.w / f64::from(session.page_size().0);
         let (w, h) = session.leaf_size();
-        if session.columns() == 2 {
-            paint_gutter(ctx, frame, shift);
+        if session.columns() == 2 && !session.is_display_page() {
+            paint_gutter(ctx, frame, sheet, shift);
         }
         let preview = self.typeset_preview(frame);
         for tile in session.visible(page) {
             let x = frame.x + shift + f64::from(tile.x) * scale;
-            if x + f64::from(w) * scale <= frame.x || x >= frame.x + frame.w {
+            if x + f64::from(w) * scale <= sheet.x || x >= sheet.x + sheet.w {
                 continue;
             }
             let Some(session) = self.typeset.as_mut() else {
@@ -153,9 +166,10 @@ impl State {
                 .opening(tile.index)
                 .map(|pos| (pos, session.author.clone(), session.scrolling()));
             let clip = crate::typeset_page::PageFrame {
+                x: sheet.x,
+                w: sheet.w,
                 y: frame.y + f64::from(tile.top) * scale,
                 h: f64::from(tile.bottom - tile.top) * scale,
-                ..frame
             };
             let image = match ink {
                 PageInk::Interpolated => None,
@@ -268,9 +282,14 @@ impl State {
     }
 }
 
-fn paint_gutter(ctx: &CGContext, frame: crate::typeset_page::PageFrame, shift: f64) {
+fn paint_gutter(
+    ctx: &CGContext,
+    frame: crate::typeset_page::PageFrame,
+    sheet: crate::typeset_page::PageFrame,
+    shift: f64,
+) {
     let rule = frame.x + shift + frame.w * 0.5;
-    if rule >= frame.x && rule <= frame.x + frame.w {
+    if rule >= sheet.x && rule <= sheet.x + sheet.w {
         let top = frame.y + 32.;
         let step = (frame.h - 64.).max(0.) / 64.;
         unsafe {
@@ -288,5 +307,59 @@ fn paint_gutter(ctx: &CGContext, frame: crate::typeset_page::PageFrame, shift: f
             }
             CGContext::restore_g_state(Some(ctx));
         }
+    }
+}
+
+/// Subtle Apple Books-style page-edge hairline and soft shadow between the
+/// departing and incoming sheets during a horizontal slide.
+pub(super) fn paint_page_seam(
+    ctx: &CGContext,
+    sheet: crate::typeset_page::PageFrame,
+    seam_x: f64,
+    forward: bool,
+) {
+    if seam_x <= sheet.x + 0.5 || seam_x >= sheet.x + sheet.w - 0.5 {
+        return;
+    }
+    let shadow_w = 14.0_f64;
+    let steps = 14_u32;
+    let dir = if forward { -1.0 } else { 1.0 };
+    unsafe {
+        CGContext::save_g_state(Some(ctx));
+        CGContext::clip_to_rect(
+            Some(ctx),
+            NSRect::new(
+                NSPoint::new(sheet.x, sheet.y),
+                NSSize::new(sheet.w, sheet.h),
+            ),
+        );
+        // Subtle 1pt paper edge hairline.
+        CGContext::set_rgb_fill_color(Some(ctx), 0.0, 0.0, 0.0, 0.06);
+        CGContext::fill_rect(
+            Some(ctx),
+            NSRect::new(
+                NSPoint::new(seam_x.round(), sheet.y),
+                NSSize::new(1.0, sheet.h),
+            ),
+        );
+        // Soft directional drop shadow trailing the upper sheet.
+        for i in 0..steps {
+            let t = f64::from(i) / f64::from(steps);
+            let alpha = 0.045 * (1.0 - t) * (1.0 - t);
+            let sx = if dir < 0.0 {
+                seam_x - f64::from(i + 1) * (shadow_w / f64::from(steps))
+            } else {
+                seam_x + 1.0 + f64::from(i) * (shadow_w / f64::from(steps))
+            };
+            CGContext::set_rgb_fill_color(Some(ctx), 0.0, 0.0, 0.0, alpha);
+            CGContext::fill_rect(
+                Some(ctx),
+                NSRect::new(
+                    NSPoint::new(sx, sheet.y),
+                    NSSize::new(shadow_w / f64::from(steps) + 0.5, sheet.h),
+                ),
+            );
+        }
+        CGContext::restore_g_state(Some(ctx));
     }
 }

@@ -168,11 +168,72 @@ impl State {
                 self.begin_find(book, query, generation);
             }
             "find-stop" => self.stop_find(),
+            "reading-caret" => {
+                let on = args
+                    .as_bool()
+                    .or_else(|| args.get("on").and_then(|v| v.as_bool()))
+                    .unwrap_or(true);
+                self.reading_caret = on;
+                let _ = crate::settings::store_reading_caret(&crate::settings::path(), on);
+                if let Some(session) = self.typeset.as_mut() {
+                    if on {
+                        if crate::settings::resume_caret(&crate::settings::path(), &self.book_path)
+                        {
+                            let local = session.held();
+                            session.restore_caret(local);
+                        }
+                    } else {
+                        session.clear_caret();
+                    }
+                }
+                if matches!(self.mode, Mode::Pdfium | Mode::Hayro) {
+                    if on {
+                        if crate::settings::resume_caret(&crate::settings::path(), &self.book_path)
+                        {
+                            let off = crate::settings::resume_offset(
+                                &crate::settings::path(),
+                                &self.book_path,
+                            );
+                            let idx = self.current_page();
+                            if let Some(pdf) = self.pdf.as_mut() {
+                                let pt = pdf.text.entry(idx).or_insert_with(|| pdf.doc.text(idx));
+                                if !pt.glyphs.is_empty() {
+                                    self.pdf_caret = Some((idx, off));
+                                }
+                            }
+                        }
+                    } else {
+                        self.pdf_caret = None;
+                    }
+                }
+                self.publish();
+            }
+            "mark-finished" => {
+                let _ =
+                    crate::settings::mark_book_finished(&crate::settings::path(), &self.book_path);
+                self.publish();
+            }
+            "clear-selection" => {
+                self.clear_selection();
+                if let Some(session) = self.typeset.as_mut() {
+                    session.clear_selection();
+                }
+                self.publish();
+            }
             "region-mode" => {
                 self.region_capture_mode = args.as_bool().unwrap_or(false);
                 if !self.region_capture_mode {
-                    self.end_region_drag();
+                    self.clear_region_selection();
                 }
+            }
+            "region-save" => {
+                self.commit_pending_region(false);
+            }
+            "region-copy" => {
+                self.copy_pending_region();
+            }
+            "region-ask" => {
+                self.commit_pending_region(true);
             }
             "jump" => {
                 let landing = args

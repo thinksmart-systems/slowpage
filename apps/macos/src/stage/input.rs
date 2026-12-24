@@ -29,7 +29,7 @@ impl State {
         }
         let page = session.page().saturating_add(1);
         let width = self
-            .typeset_raster_frame()
+            .typeset_slide_frame()
             .map(|frame| frame.w)
             .unwrap_or(0.0);
         // The finger recognizer only needs to know whether a turn exists.

@@ -334,6 +334,15 @@ impl ChapterLayout {
         self.text.locate(caret.node, caret.offset)
     }
 
+    pub fn caret_at_sentence(&self, sentence: u32) -> Option<Caret> {
+        let (node, offset) = self.text.caret_at(sentence)?;
+        Some(Caret {
+            node,
+            offset,
+            at_line_end: false,
+        })
+    }
+
     pub fn link_href(&self, page: u32, point: Point) -> Option<String> {
         // Selection snaps to the nearest caret. Links own only their actual
         // line and glyphs, leaving the surrounding paper free for page turns.
@@ -582,11 +591,15 @@ fn counts_for_sentence(glyph: &PlacedGlyph) -> bool {
 }
 
 fn caret_bar_at(line: &Line, x: f32) -> SelectionRect {
+    // Align optically to the glyph body height rather than full line-box
+    // leading, and breathe 1pt left of the glyph's leading stroke.
+    let height = (line.mark_height * 0.84).max(1.0);
+    let center = line.mark_center + line.mark_height * 0.02;
     SelectionRect {
-        x,
-        y: line.mark_center - line.mark_height / 2.,
-        width: 1.0,
-        height: line.mark_height.max(1.0),
+        x: (x - 1.0).max(0.0),
+        y: center - height / 2.0,
+        width: 2.0,
+        height,
     }
 }
 

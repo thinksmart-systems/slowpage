@@ -692,14 +692,6 @@ fn a_resume_walk_ends_when_the_reader_moves() {
             "page-shift-space",
             "keydown {\"key\":\" \",\"shiftKey\":true}".to_string(),
         ),
-        (
-            "page-edge-forward",
-            "click {\"clientX\":390,\"clientY\":20}".to_string(),
-        ),
-        (
-            "page-edge-back",
-            "click {\"clientX\":10,\"clientY\":20}".to_string(),
-        ),
     ] {
         record_progress(&file, book, 10, None, 0, "ch.xhtml").unwrap();
         let mut reader = crate::visit::Reader::default();

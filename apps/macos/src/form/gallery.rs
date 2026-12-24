@@ -350,6 +350,12 @@ fn detail(card: &CoverCard) -> String {
     if !card.position.is_empty() {
         fields.push(card.position.clone());
     }
+    if let Some(p) = card.percent {
+        fields.push(format!("{p}%"));
+    }
+    if card.read_count > 0 {
+        fields.push(format!("已读 {} 遍", card.read_count));
+    }
     fields.join("  ·  ")
 }
 
@@ -568,8 +574,37 @@ pub(super) fn cover_tile(
         }
     }
     let info = detail(card);
-    if !info.is_empty() && (!jackets || card.unavailable.is_some() || !card.position.is_empty()) {
+    if !info.is_empty()
+        && (!jackets
+            || card.unavailable.is_some()
+            || !card.position.is_empty()
+            || card.percent.is_some()
+            || card.read_count > 0)
+    {
         lines = lines.child(caption(info, false, 1));
+    }
+    if card.unavailable.is_none() {
+        if let Some(p) = card.percent.filter(|&p| p > 0) {
+            lines = lines.child(
+                view()
+                    .mt(px(3.))
+                    .w_full()
+                    .h(px(2.))
+                    .rounded(px(1.))
+                    .bg(wash(0.08))
+                    .child(
+                        view()
+                            .w(px(grid.cover_w * f32::from(p.min(100)) / 100.))
+                            .h(px(2.))
+                            .rounded(px(1.))
+                            .bg(if p >= 100 {
+                                wash(0.35)
+                            } else {
+                                rgb(masthead::ORANGE).to_hsla()
+                            }),
+                    ),
+            );
+        }
     }
     if let Some(Unavailable::Cloud(Some(id))) = &card.unavailable {
         if let Some(n) = use_context::<Downloads>().and_then(|d| d.completion(id)) {

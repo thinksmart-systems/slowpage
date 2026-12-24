@@ -320,6 +320,7 @@ define_class!(
             {
                 let bounds: NSRect = unsafe { msg_send![self, bounds] };
                 let mut state = self.ivars().state.borrow_mut();
+                state.clear_region_selection();
                 state.drag_gen = state.book_gen;
                 state.drag = Some((point, point));
                 let opt = pdf_region::option_held(event);
@@ -371,9 +372,14 @@ define_class!(
                 if state.region_drag && state.fits_card() {
                     state.region_drag = false;
                     if crate::visit::click_is_drag(point.0 - start.0, point.1 - start.1) {
-                        state.save_region_note(start, point, bounds.size.width, bounds.size.height);
+                        state.hold_region_selection(
+                            start,
+                            point,
+                            bounds.size.width,
+                            bounds.size.height,
+                        );
                     } else {
-                        state.end_region_drag();
+                        state.clear_region_selection();
                     }
                     drop(state);
                     unsafe { msg_send![self, setNeedsDisplay: true] }
@@ -399,11 +405,9 @@ define_class!(
                 let on_page = click
                     && turns
                     && !crate::visit::wheel_scrolls_shelf(crate::chrome::shell_on());
-                let edge = if on_page {
-                    state.page_edge_at(point.0, point.1, bounds.size.width, bounds.size.height)
-                } else {
-                    crate::visit::PageEdge::None
-                };
+                // Desktop macOS click-to-turn is restricted to the hover arrow rails
+                // in `form::quiet::controls`; page clicks follow links or clear selection.
+                let edge = crate::visit::PageEdge::None;
                 let found = if on_page {
                     state.pdf_link_target(point.0, point.1, bounds.size.width, bounds.size.height)
                 } else {
@@ -432,7 +436,10 @@ define_class!(
                         state.command("page", &json!({"delta": 1, "intent": "edge"}))
                     }
                     crate::visit::PdfPress::Turn(crate::visit::PageEdge::None) => {
-                        state.finish_drag(start, point)
+                        state.finish_drag(start, point);
+                        if click {
+                            state.place_pdf_caret(point, bounds.size.width, bounds.size.height);
+                        }
                     }
                 }
             }

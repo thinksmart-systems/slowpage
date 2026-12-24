@@ -313,7 +313,7 @@ fn an_immersive_ease_refits_once_and_drops_the_flying_page() {
     retarget(false, true);
     assert!(crate::visit::stop_for_ease(&mut swipe));
     assert!(matches!(
-        crate::visit::glide_at(&glide, 160, 1),
+        crate::visit::glide_at(&glide, crate::visit::PAGE_SLIDE_MS, 1),
         crate::visit::GlideAt::Landed { token, .. } if token == flying
     ));
     assert!(!crate::visit::accept_landed(&mut swipe, flying));

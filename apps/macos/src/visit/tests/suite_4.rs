@@ -38,11 +38,17 @@ fn a_page_jump_retargets_on_the_cosine() {
             incoming,
         } => {
             assert_eq!((page, incoming), (0, Some(3)));
-            assert!((shift - 100.0).abs() < 1e-9);
+            assert!((shift - glide_shift(0.0, 200.0, 80)).abs() < 1e-9);
         }
         other => panic!("the halfway jump is still moving: {other:?}"),
     }
-    assert!((glide_shift(0.0, 200.0, 80) - 100.0).abs() < 1e-9);
+    // Natural ease-out: fast initial response (past midpoint by half duration)
+    // and strictly decelerating towards the landing edge.
+    let q1 = page_turn_ease(0.25);
+    let q2 = page_turn_ease(0.50);
+    let q3 = page_turn_ease(0.75);
+    assert!(q1 > 0.35 && q2 > 0.70 && q3 > q2 && q3 < 1.0);
+    assert!((q2 - q1) < q1 && (q3 - q2) < (q2 - q1));
     assert!(!finger_commit_flying(0, Some(3)));
     assert!(finger_commit_flying(4, Some(3)));
     assert_eq!(page_for_the_next_jump(5, 9, Some(8)), 9);
@@ -60,9 +66,12 @@ fn a_page_jump_retargets_on_the_cosine() {
     );
     assert!(choose.contains("spikeHoldLeaf"));
     assert!(!choose.contains("window.spikeReduce={ease}"));
-    assert!(matches!(glide_at(&glide, 159, 1), GlideAt::Moving { .. }));
+    assert!(matches!(
+        glide_at(&glide, PAGE_SLIDE_MS - 1, 1),
+        GlideAt::Moving { .. }
+    ));
     assert_eq!(
-        glide_at(&glide, 160, 1),
+        glide_at(&glide, PAGE_SLIDE_MS, 1),
         GlideAt::Landed {
             page: 3,
             write: Some(3),
@@ -156,7 +165,7 @@ fn a_page_jump_reverses_from_the_current_pose() {
         }
     );
     let home = glide_shift(80.0, 0.0, 80);
-    assert!((home - 40.0).abs() < 1e-9);
+    assert!(home > 0.0 && home < 80.0);
     assert_eq!(
         glide_at(&glide, 80, 1),
         GlideAt::Moving {
@@ -166,7 +175,7 @@ fn a_page_jump_reverses_from_the_current_pose() {
         }
     );
     assert_eq!(
-        glide_at(&glide, 160, 1),
+        glide_at(&glide, PAGE_SLIDE_MS, 1),
         GlideAt::Landed {
             page: 1,
             write: None,
@@ -264,7 +273,7 @@ fn the_last_pdf_contents_page_retires_the_glide_and_is_the_saved_page() {
         token: 7,
     };
     assert_eq!(
-        glide_at(&flying, 160, 1),
+        glide_at(&flying, PAGE_SLIDE_MS, 1),
         GlideAt::Landed {
             page: 4,
             write: Some(4),

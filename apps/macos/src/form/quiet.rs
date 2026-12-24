@@ -17,13 +17,20 @@ fn motion_ms() -> f32 {
     }
 }
 
-fn edge(stage: ElementRef, delta: i32, width: f64, height: f64) -> AnyElement {
+/// Width of the left/right hover arrow click rail on macOS.
+pub(crate) const EDGE_RAIL_W: f32 = 44.0;
+
+fn edge(stage: ElementRef, delta: i32, rail_left: f64, rail_width: f64, height: f64) -> AnyElement {
     let next = delta > 0;
     let mut button = view()
         .absolute()
         .top(px(64.0))
-        .left(px(if next { width as f32 - 34.0 } else { 0.0 }))
-        .w(px(34.0))
+        .left(px(if next {
+            (rail_left + rail_width) as f32 - EDGE_RAIL_W
+        } else {
+            rail_left as f32
+        }))
+        .w(px(EDGE_RAIL_W))
         .h(px((height as f32 - 128.0).max(0.0)))
         .flex()
         .items_center()
@@ -189,15 +196,25 @@ pub(super) fn marker_centers(cards: &[CardIn], height: f64) -> Vec<(i64, f64)> {
 }
 
 pub(super) fn controls(size: Window, turns: Turns, stage: ElementRef) -> AnyElement {
+    controls_in(0.0, size.width, size.height, turns, stage)
+}
+
+pub(super) fn controls_in(
+    left: f64,
+    width: f64,
+    height: f64,
+    turns: Turns,
+    stage: ElementRef,
+) -> AnyElement {
     let mut layer = view()
         .absolute()
         .inset(px(0.0))
         .pointer_events(PointerEvents::BoxNone);
     if turns.back {
-        layer = layer.child(edge(stage.clone(), -1, size.width, size.height))
+        layer = layer.child(edge(stage.clone(), -1, left, width, height))
     }
     if turns.next {
-        layer = layer.child(edge(stage.clone(), 1, size.width, size.height))
+        layer = layer.child(edge(stage.clone(), 1, left, width, height))
     }
     layer.into_element()
 }

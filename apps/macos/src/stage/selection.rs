@@ -84,6 +84,8 @@ impl State {
         self.anchor = None;
         self.anchor_page = None;
         self.note = None;
+        self.pending_region = None;
+        self.end_region_drag();
         self.selection_view = 0.0;
         self.selection_view_h = 0.0;
         self.selection_gen = 0;

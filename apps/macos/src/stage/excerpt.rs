@@ -61,7 +61,15 @@ impl State {
                     return String::new();
                 }
                 let text = self.pdf_plain(place.page.saturating_sub(1) as usize);
-                (excerpt_window(&text, 0), resume::passage(&text, 0, true))
+                let pdf_offset = self
+                    .pdf_caret
+                    .filter(|(idx, _)| *idx + 1 == place.page as usize)
+                    .map(|(_, off)| off)
+                    .unwrap_or(place.offset);
+                (
+                    excerpt_window(&text, pdf_offset),
+                    resume::passage(&text, pdf_offset, true),
+                )
             } else {
                 let key = format!("{}|{}", self.book_path, place.href);
                 if self.excerpt_key != key {

@@ -412,6 +412,7 @@ impl State {
         pdf_origin_of(self.product)
     }
 
+    #[allow(dead_code)]
     pub(super) fn page_edge_at(
         &self,
         x: f64,
@@ -522,6 +523,68 @@ impl State {
                     .collect(),
             )
         });
+    }
+
+    pub(super) fn place_pdf_caret(&mut self, point: (f64, f64), stage_w: f64, stage_h: f64) {
+        if !self.reading_caret || !self.fits_card() || self.mode != Mode::Pdfium {
+            self.pdf_caret = None;
+            return;
+        }
+        let Some(slot) = self.page_under(point.0, point.1, stage_w, stage_h) else {
+            return;
+        };
+        let Some(pt) = spike_pdf::fitted_glyph_point(
+            point.0, point.1, slot.x, slot.y, slot.w, slot.h, slot.pw, slot.ph,
+        ) else {
+            return;
+        };
+        let (px, py) = (pt.x, pt.y);
+        let Some(pdf) = self.pdf.as_mut() else {
+            return;
+        };
+        let page_text = pdf
+            .text
+            .entry(slot.index)
+            .or_insert_with(|| pdf.doc.text(slot.index));
+        if page_text.glyphs.is_empty() {
+            // Scanned PDF without text layer: degrade gracefully without fake caret.
+            self.pdf_caret = None;
+            return;
+        }
+        let best = page_text
+            .glyphs
+            .iter()
+            .filter_map(|g| {
+                let cy = f64::from(g.quad.y + g.quad.h * 0.5);
+                let dy = (cy - f64::from(py)).abs();
+                let line_tol = f64::from(g.quad.h.max(8.0)) * 1.6;
+                if dy > line_tol {
+                    return None;
+                }
+                let cx = f64::from(g.quad.x);
+                let dist = dy * 4.0 + (cx - f64::from(px)).abs();
+                Some((dist, g.index))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((_, glyph_idx)) = best else {
+            return;
+        };
+        self.pdf_caret = Some((slot.index, glyph_idx));
+        let page = slot.index as u32 + 1;
+        if !self.book_path.is_empty() {
+            self.pdf_saved_page = page;
+            self.pdf_saved_offset = glyph_idx;
+            self.cached_excerpt = None;
+            let _ = crate::settings::record_anchor(
+                &crate::settings::path(),
+                &self.book_path,
+                page,
+                self.page_total,
+                glyph_idx,
+                "",
+            );
+        }
+        self.publish();
     }
 
     pub(super) fn page_under(

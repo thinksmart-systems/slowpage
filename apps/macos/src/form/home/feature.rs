@@ -81,13 +81,38 @@ impl Layout {
                 if compact { 20. } else { 23. },
                 true,
             ));
-        if !book.author.is_empty() || !book.position.is_empty() {
-            let byline = [book.author.as_str(), book.position.as_str()]
-                .into_iter()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("   ·   ");
+        let pct_label = book.percent.map(|p| format!("{p}%"));
+        let reads_label = (book.read_count > 0).then(|| format!("已读 {} 遍", book.read_count));
+        let byline = [
+            book.author.as_str(),
+            book.position.as_str(),
+            pct_label.as_deref().unwrap_or(""),
+            reads_label.as_deref().unwrap_or(""),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("   ·   ");
+        if !byline.is_empty() {
             details = details.child(label(byline, if compact { 13. } else { 15. }, false));
+        }
+        if let Some(p) = book.percent.filter(|&p| p > 0) {
+            let bar_w = if compact { 120.0_f32 } else { 156.0_f32 };
+            details = details.child(
+                view()
+                    .mt(px(4.))
+                    .w(px(bar_w))
+                    .h(px(2.))
+                    .rounded(px(1.))
+                    .bg(wash(0.10))
+                    .child(
+                        view()
+                            .w(px(bar_w * f32::from(p.min(100)) / 100.))
+                            .h(px(2.))
+                            .rounded(px(1.))
+                            .bg(rgb(masthead::ORANGE).to_hsla()),
+                    ),
+            );
         }
         let mut source = view().flex().flex_shrink(0.);
         if compact {
@@ -161,11 +186,22 @@ impl Layout {
                 false,
             ));
         }
-        let location = [book.position.clone(), publication(book)]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("   ·   ");
+        let pct_label = book.percent.map(|p| format!("{p}%")).unwrap_or_default();
+        let reads_label = if book.read_count > 0 {
+            format!("已读 {} 遍", book.read_count)
+        } else {
+            String::new()
+        };
+        let location = [
+            book.position.clone(),
+            pct_label,
+            reads_label,
+            publication(book),
+        ]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("   ·   ");
         info = info.child(label(location, 13., false));
         view()
             .flex_1()

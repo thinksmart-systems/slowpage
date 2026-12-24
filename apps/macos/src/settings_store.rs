@@ -33,6 +33,12 @@ pub(crate) struct SettingsFile {
     pub bold_word_starts: Option<bool>,
     #[serde(
         default,
+        rename = "readingCaret",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reading_caret: Option<bool>,
+    #[serde(
+        default,
         rename = "libraryFolder",
         skip_serializing_if = "Option::is_none"
     )]
@@ -247,6 +253,10 @@ pub(crate) struct StoredHistoryRow {
     pub caret: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub finished: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
+    #[serde(default, rename = "readCount", skip_serializing_if = "is_zero_u32")]
+    pub read_count: u32,
     #[serde(flatten)]
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
@@ -274,6 +284,10 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
+}
+
 impl StoredHistoryRow {
     pub(crate) fn from_record(row: &ReadingRecord) -> Self {
         Self {
@@ -287,6 +301,8 @@ impl StoredHistoryRow {
             opened_label: row.opened_label.clone(),
             caret: row.caret,
             finished: row.finished,
+            progress: row.progress,
+            read_count: row.read_count,
             extra: serde_json::Map::new(),
         }
     }
@@ -313,6 +329,8 @@ impl StoredHistoryRow {
             opened_label: self.opened_label.filter(|text| !text.is_empty()),
             caret: self.caret,
             finished: self.finished,
+            progress: self.progress.map(|p| p.min(100)),
+            read_count: self.read_count,
         })
     }
 }

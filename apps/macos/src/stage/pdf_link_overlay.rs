@@ -95,6 +95,7 @@ impl State {
         let Some(pdf) = self.pdf.as_ref() else {
             return;
         };
+        self.draw_pdf_caret(ctx, bounds.size.width, bounds.size.height);
         self.draw_region_drag(ctx);
         let (w, h) = (bounds.size.width, bounds.size.height);
         if let (Some((_, image)), Some((mx, my, ..))) =
@@ -113,6 +114,68 @@ impl State {
             frame(ctx, x, y, pw, ph);
             stroke(ctx, x, y, pw, ph);
             draw_label("上一处", x + 14.0, y + 4.0);
+        }
+    }
+
+    fn draw_pdf_caret(&self, ctx: &CGContext, w: f64, h: f64) {
+        if !self.reading_caret || self.anchor.is_some() {
+            return;
+        }
+        let Some((page_idx, glyph_off)) = self.pdf_caret else {
+            return;
+        };
+        let Some(pdf) = self.pdf.as_ref() else {
+            return;
+        };
+        let Some(page_text) = pdf.text.get(&page_idx) else {
+            return;
+        };
+        let Some(glyph) = page_text
+            .glyphs
+            .iter()
+            .find(|g| g.index >= glyph_off)
+            .or_else(|| page_text.glyphs.last())
+        else {
+            return;
+        };
+        let Some(slot) = self
+            .painted_pdf_slots(w, h)
+            .into_iter()
+            .find(|s| s.index == page_idx)
+        else {
+            return;
+        };
+        if slot.pw <= 0.0 || slot.ph <= 0.0 {
+            return;
+        }
+        let sx = slot.w / f64::from(slot.pw);
+        let sy = slot.h / f64::from(slot.ph);
+        let x = (slot.x + f64::from(glyph.quad.x) * sx - 1.5).max(slot.clip.x);
+        let top = slot.y + f64::from(glyph.quad.y) * sy;
+        let height = (f64::from(glyph.quad.h) * sy).max(8.0);
+        let pin_d = 4.4;
+        unsafe {
+            CGContext::save_g_state(Some(ctx));
+            CGContext::clip_to_rect(
+                Some(ctx),
+                CGRect::new(
+                    CGPoint::new(slot.clip.x, slot.clip.y),
+                    CGSize::new(slot.clip.w, slot.clip.h),
+                ),
+            );
+            CGContext::set_rgb_fill_color(Some(ctx), 1.0, 77.0 / 255.0, 0.0, 1.0);
+            CGContext::fill_rect(
+                Some(ctx),
+                CGRect::new(CGPoint::new(x, top), CGSize::new(2.0, height)),
+            );
+            CGContext::fill_ellipse_in_rect(
+                Some(ctx),
+                CGRect::new(
+                    CGPoint::new(x + 1.0 - pin_d / 2.0, (top - pin_d * 0.65).max(slot.clip.y)),
+                    CGSize::new(pin_d, pin_d),
+                ),
+            );
+            CGContext::restore_g_state(Some(ctx));
         }
     }
 }

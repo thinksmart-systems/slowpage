@@ -24,7 +24,7 @@ use viewport::Geometry;
 
 use slowpage_typeset::{
     load_chapter, BreakTune, Caret, CaretRange, ChapterInput, ChapterLayout, PageRaster, Point,
-    SelectionRect, Typesetter, INK_RGB,
+    SelectionRect, Typesetter,
 };
 
 pub const TYPESET_SWITCH: &str = "SPIKE_TYPESET";
@@ -692,7 +692,7 @@ impl Session {
         if index == self.caret_leaf && preview.is_none() && self.range.is_none() {
             if let Some(caret) = self.caret {
                 if let Some(bar) = self.layout.caret_bar(index, caret) {
-                    ink_rect(&mut image, pixels(bar));
+                    viewport::paint_reading_caret(&mut image, bar, sx, sy);
                 }
             }
         }
@@ -999,11 +999,12 @@ fn tint_rect(image: &mut PageRaster, rect: SelectionRect) {
     });
 }
 
+#[cfg(test)]
 fn ink_rect(image: &mut PageRaster, rect: SelectionRect) {
     paint_rect(image, rect, |px| {
-        px[0] = INK_RGB.0;
-        px[1] = INK_RGB.1;
-        px[2] = INK_RGB.2;
+        px[0] = slowpage_typeset::INK_RGB.0;
+        px[1] = slowpage_typeset::INK_RGB.1;
+        px[2] = slowpage_typeset::INK_RGB.2;
         px[3] = 255;
     });
 }

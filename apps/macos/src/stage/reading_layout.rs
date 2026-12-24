@@ -58,6 +58,33 @@ impl State {
         let (w, h) = self.typeset.as_ref()?.page_size();
         Some(crate::typeset_page::contained_frame(outer, w, h))
     }
+
+    /// Full reading sheet horizontal span (the white paper card) used for
+    /// whole-page slide clipping and stride, so text glides cleanly across
+    /// the white margins instead of clipping at the text column edge.
+    pub(super) fn typeset_slide_frame(&self) -> Option<PageFrame> {
+        let frame = self.typeset_raster_frame()?;
+        if self.fits_card() {
+            let card = self.presented_at(0.0, 0.0).card;
+            if card.w > frame.w && card.h > 1.0 {
+                return Some(PageFrame {
+                    x: card.x,
+                    y: frame.y,
+                    w: card.w,
+                    h: frame.h,
+                });
+            }
+        }
+        if self.stage_w > frame.w {
+            return Some(PageFrame {
+                x: 0.0,
+                y: frame.y,
+                w: self.stage_w,
+                h: frame.h,
+            });
+        }
+        Some(self.layout_box().unwrap_or(frame))
+    }
     pub(super) fn change_layout(&mut self, name: &str, args: &Value) {
         use crate::layout::{MAX_SIZE, MIN_SIZE};
         let draft = if name == "preview-size" {
@@ -138,9 +165,14 @@ impl State {
         let draft = session.draft_size();
         let mut prefs = self.prefs;
         prefs.size = draft.or(prefs.size);
+        let had_caret = session.caret_sentence().is_some();
         let g = session.geometry(frame.w as f32, frame.h as f32, prefs);
         if !session.reconcile(g, animate) {
             return;
+        }
+        if had_caret && self.reading_caret {
+            let held = session.held();
+            session.restore_caret(held);
         }
         self.clear_selection();
         if draft.is_some() {

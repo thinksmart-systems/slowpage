@@ -372,23 +372,25 @@ impl ChapterText {
             .map(|b| b.offset)
             .unwrap_or(total);
         // When the anchor sits in the middle of a block (e.g. multiple notes
-        // in one container) or follows an earlier anchor in the same block,
-        // start from the anchor itself.
-        let earlier_anchor = self
-            .anchors
-            .iter()
-            .any(|(name, pos)| *pos >= block_start && *pos < at && name != id);
+        // in one container) or follows an earlier sibling note anchor in the
+        // same block, start from the anchor itself.
+        let earlier_anchor = self.anchors.iter().any(|(name, pos)| {
+            *pos >= block_start && *pos < at && name != id && self.is_note_boundary(name, id)
+        });
         let from = if earlier_anchor || at > block_start.saturating_add(8) {
             at
         } else {
             block_start
         };
-        // Stop before any subsequent anchor inside the same block so multi-note
-        // containers never bleed into the following note.
+        // Stop before any subsequent sibling note anchor inside the same block
+        // so multi-note containers never bleed into the following note, while
+        // preserving ordinary inline element IDs inside a note.
         if let Some(next_anchor) = self
             .anchors
             .iter()
-            .filter(|(name, pos)| *pos > from && *pos < block_end && name != id)
+            .filter(|(name, pos)| {
+                *pos > from && *pos < block_end && name != id && self.is_note_boundary(name, id)
+            })
             .map(|(_, pos)| *pos)
             .min()
         {
@@ -429,6 +431,30 @@ impl ChapterText {
         } else {
             Some(text)
         }
+    }
+
+    fn is_note_boundary(&self, candidate: &str, current_id: &str) -> bool {
+        let targeted = self.links.iter().any(|link| {
+            link.kind == LinkKind::Footnote
+                && link
+                    .href
+                    .rsplit_once('#')
+                    .is_some_and(|(_, frag)| frag == candidate)
+        });
+        if targeted {
+            return true;
+        }
+        // Sibling note IDs share the same non-digit prefix followed by digits (e.g. fn1 / fn2).
+        fn split_prefix(s: &str) -> Option<&str> {
+            let trimmed = s.trim_end_matches(|c: char| c.is_ascii_digit());
+            (!trimmed.is_empty() && trimmed.len() < s.len()).then_some(trimmed)
+        }
+        if let (Some(a), Some(b)) = (split_prefix(candidate), split_prefix(current_id)) {
+            if a == b {
+                return true;
+            }
+        }
+        false
     }
 
     /// The WKWebView body offset for a typesetter sentence.
@@ -801,6 +827,22 @@ mod tests {
         assert_eq!(
             short_same_block.footnote_excerpt("fn2").as_deref(),
             Some("Two.")
+        );
+
+        let inline_id = chapter_text(
+            r##"<p id="fn1">Read <span id="term">this definition</span> carefully.</p>"##,
+        );
+        assert_eq!(
+            inline_id.footnote_excerpt("fn1").as_deref(),
+            Some("Read this definition carefully.")
+        );
+
+        let multi_piece_link =
+            chapter_text(r##"<p>See <a href="#chapter2">Chapter <em>2</em></a>.</p>"##);
+        let two = multi_piece_link.plain().find('2').unwrap() as u32;
+        assert_eq!(
+            multi_piece_link.link_span_at(two).map(|s| s.kind),
+            Some(LinkKind::Link)
         );
     }
 }

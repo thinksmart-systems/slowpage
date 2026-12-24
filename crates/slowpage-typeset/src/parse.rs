@@ -1120,18 +1120,39 @@ fn promote_inline_footnotes(chunks: &mut [Chunk]) {
     if !has_plain {
         return;
     }
-    for chunk in chunks {
-        let Chunk::Text(piece) = chunk else {
+    let mut i = 0;
+    while i < chunks.len() {
+        let Some(href) = (match &chunks[i] {
+            Chunk::Text(piece) => piece.link.as_deref().filter(|h| h.contains('#')),
+            Chunk::Break => None,
+        })
+        .map(str::to_owned) else {
+            i += 1;
             continue;
         };
-        if piece.link.as_deref().is_none_or(|h| !h.contains('#')) {
-            continue;
+        let start = i;
+        let mut combined = String::new();
+        let mut any_noteref = false;
+        while i < chunks.len() {
+            let Chunk::Text(piece) = &chunks[i] else {
+                break;
+            };
+            if piece.link.as_deref() != Some(href.as_str()) {
+                break;
+            }
+            combined.push_str(&piece.text);
+            any_noteref |= piece.noteref;
+            i += 1;
         }
-        if piece.noteref || is_footnote_marker_text(&piece.text) {
-            piece.noteref = true;
-            if !piece.paint.sup {
-                piece.paint.sup = true;
-                piece.paint.size = (piece.paint.size * 0.72).max(9.0);
+        if any_noteref || is_footnote_marker_text(&combined) {
+            for chunk in &mut chunks[start..i] {
+                if let Chunk::Text(piece) = chunk {
+                    piece.noteref = true;
+                    if !piece.paint.sup {
+                        piece.paint.sup = true;
+                        piece.paint.size = (piece.paint.size * 0.72).max(9.0);
+                    }
+                }
             }
         }
     }

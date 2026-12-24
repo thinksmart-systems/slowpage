@@ -319,9 +319,16 @@ fn import_corner(
     if crate::sources::importing() {
         return corner.into_element();
     }
-    corner = corner.child(button("从 Apple Books 导入", false, move || {
-        peer(Peer::AppleBooks)
-    }));
+    #[cfg(target_os = "macos")]
+    {
+        corner = corner.child(button("从 Apple Books 导入", false, move || {
+            peer(Peer::AppleBooks)
+        }));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (&mut corner, peer);
+    }
     corner.into_element()
 }
 

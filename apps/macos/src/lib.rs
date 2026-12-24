@@ -25,13 +25,18 @@
 pub mod agent_bridge;
 pub mod agent_presence;
 mod alan;
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code, reason = "Core Graphics bitmap adapter")]
 mod bitmap;
 mod bold_word;
 mod books;
 mod breaks;
 mod card_ease;
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code, reason = "AppKit window and toolbar adapter")]
+mod chrome;
+#[cfg(not(target_os = "macos"))]
+#[path = "chrome_linux.rs"]
 mod chrome;
 pub mod control_ipc;
 mod cover_move;
@@ -41,10 +46,16 @@ mod hover_warmup;
 mod icons;
 mod launch;
 mod layout;
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code, reason = "AppKit material host adapter")]
+mod material;
+#[cfg(not(target_os = "macos"))]
+#[path = "material_linux.rs"]
 mod material;
 mod menus;
 mod onboarding;
+mod platform_chrome;
+mod platform_sys;
 mod reading;
 mod scroll_fade;
 mod settings;
@@ -52,13 +63,21 @@ mod shelf;
 mod shelf_pass;
 mod sources;
 use sources::{stream_import, Imports};
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code, reason = "AppKit reader view adapter")]
+mod stage;
+#[cfg(not(target_os = "macos"))]
+#[path = "stage_linux.rs"]
 mod stage;
 mod tokens;
 mod typeset_page;
 mod verify_session;
 mod visit;
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code, reason = "WebKit view and delegate adapter")]
+mod web;
+#[cfg(not(target_os = "macos"))]
+#[path = "web_linux.rs"]
 mod web;
 
 use std::path::{Path, PathBuf};
@@ -200,7 +219,10 @@ pub fn SpikeApp() -> impl IntoElement {
 fn main_window_attributes() -> WindowAttributes {
     let mut attributes = WindowAttributes::default();
     attributes.title_bar = Some(tokens::title_bar());
-    attributes.transparent = Some(true);
+    #[cfg(target_os = "macos")]
+    {
+        attributes.transparent = Some(true);
+    }
     if product_shell() {
         attributes.min_size = Some(Some(crate::tokens::window_min()));
     }

@@ -910,7 +910,7 @@ fn reader_faces() -> Option<FacePaths> {
 
 #[cfg(not(target_os = "macos"))]
 fn reader_faces() -> Option<FacePaths> {
-    None
+    book::linux_reader_faces()
 }
 
 #[cfg(target_os = "macos")]

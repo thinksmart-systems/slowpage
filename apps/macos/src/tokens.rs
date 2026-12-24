@@ -6,8 +6,11 @@ use nsh_core::desktop::{TitleBarOptions, TitleBarStyle};
 use nsh_core::prelude::*;
 use nsh_core::BoxShadow;
 
+#[cfg(target_os = "macos")]
 pub const FONT_STACK: &str =
     "-apple-system, BlinkMacSystemFont, PingFang SC, Helvetica Neue, sans-serif";
+#[cfg(not(target_os = "macos"))]
+pub const FONT_STACK: &str = "Noto Sans CJK SC, Noto Sans, Inter, DejaVu Sans, sans-serif";
 
 pub const INK: u32 = 0x001D_1D1F;
 pub const QUIET: u32 = 0x008E_8E93;
@@ -103,7 +106,7 @@ pub const TRAFFIC_INSET: f64 = 17.;
 pub const TRAFFIC_DIAMETER: f64 = 14.;
 pub const READER_CELL: f32 = SEG_PAD + SEG_BTN_W;
 pub fn leading_edge(fullscreen: bool) -> f64 {
-    if fullscreen {
+    if fullscreen || !crate::platform_chrome::current().has_traffic_lights {
         16.
     } else {
         2. * TRAFFIC_INSET + 2. * 23. + TRAFFIC_DIAMETER
@@ -115,10 +118,12 @@ pub fn title_bar() -> TitleBarOptions {
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
     bar.height = Some(px(CHROME_H));
-    bar.controls_offset = Some(point(
-        px(TRAFFIC_INSET as f32),
-        px(chrome_top(TRAFFIC_DIAMETER as f32)),
-    ));
+    if crate::platform_chrome::current().has_traffic_lights {
+        bar.controls_offset = Some(point(
+            px(TRAFFIC_INSET as f32),
+            px(chrome_top(TRAFFIC_DIAMETER as f32)),
+        ));
+    }
     bar
 }
 

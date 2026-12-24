@@ -1,9 +1,13 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(target_os = "macos")]
 use nsh_platform_macos::objc2::rc::Retained;
+#[cfg(target_os = "macos")]
 use nsh_platform_macos::objc2::AnyThread;
+#[cfg(target_os = "macos")]
 use objc2_app_kit::NSImage;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSData, NSSize};
 
 const LIST: &str = include_str!("../../../assets/icons/list.svg");
@@ -42,22 +46,27 @@ const MAXIMIZE: &str = include_str!("../../../assets/icons/maximize.svg");
 const POINTS: f64 = 18.0;
 const PIXELS: u32 = 54;
 
+#[cfg(target_os = "macos")]
 pub fn contents_image() -> Option<Retained<NSImage>> {
     image(LIST)
 }
 
+#[cfg(target_os = "macos")]
 pub fn bookmark_image() -> Option<Retained<NSImage>> {
     image(BOOKMARK)
 }
 
+#[cfg(target_os = "macos")]
 pub fn search_image() -> Option<Retained<NSImage>> {
     image(SEARCH)
 }
 
+#[cfg(target_os = "macos")]
 pub fn add_bookmark_image() -> Option<Retained<NSImage>> {
     image(BOOKMARK_PLUS)
 }
 
+#[cfg(target_os = "macos")]
 pub fn notes_image() -> Option<Retained<NSImage>> {
     image(NOTE)
 }
@@ -168,6 +177,7 @@ fn toolbar_png_cache() -> &'static Mutex<HashMap<usize, Vec<u8>>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[cfg(target_os = "macos")]
 fn image(svg: &str) -> Option<Retained<NSImage>> {
     let key = svg.as_ptr() as usize;
     let png = if let Some(hit) = toolbar_png_cache()

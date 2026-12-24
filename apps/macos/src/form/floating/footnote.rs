@@ -1,7 +1,5 @@
 //! Inline footnote / link preview popover and unified bottom-center return pill.
 use super::*;
-use objc2_app_kit::NSPasteboard;
-use objc2_foundation::NSString;
 
 const POPOVER_W: f32 = 324.0;
 const POPOVER_MIN_H: f32 = 96.0;
@@ -93,11 +91,7 @@ fn copy_text(content: &str) {
     if !save_panel::interactive_dialog_allowed() || content.is_empty() {
         return;
     }
-    let board = NSPasteboard::generalPasteboard();
-    board.clearContents();
-    let s = NSString::from_str(content);
-    let kind = NSString::from_str("public.utf8-plain-text");
-    board.setString_forType(&s, &kind);
+    crate::platform_sys::copy_plain_text(content);
 }
 
 fn estimate_popover_height(body: &str) -> f32 {
@@ -285,7 +279,7 @@ pub(in crate::form) fn return_pill(
                         .text_color(ink()),
                 )
                 .child(
-                    text("⌘[")
+                    text(crate::platform_chrome::current().back_shortcut)
                         .text_size(px(11.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(quiet()),

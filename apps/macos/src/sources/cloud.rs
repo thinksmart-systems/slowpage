@@ -1,6 +1,8 @@
 //! A cloud row has no reader command until the selected URL becomes local.
 use super::*;
+#[cfg(target_os = "macos")]
 use objc2::AnyThread;
+#[cfg(target_os = "macos")]
 use objc2_foundation::{NSFileManager, NSMetadataItem, NSNumber, NSString, NSURL};
 use spike_library::BookId;
 
@@ -114,6 +116,7 @@ impl Downloads {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn request(path: &std::path::Path) -> bool {
     let Some(path) = path.to_str() else {
         return false;
@@ -124,12 +127,18 @@ fn request(path: &std::path::Path) -> bool {
         .is_ok()
 }
 
+#[cfg(not(target_os = "macos"))]
+fn request(_path: &std::path::Path) -> bool {
+    false
+}
+
 fn percent(value: f64) -> Option<u8> {
     (0.0..=100.0)
         .contains(&value)
         .then_some(value.floor() as u8)
 }
 
+#[cfg(target_os = "macos")]
 fn progress(path: &std::path::Path) -> Option<u8> {
     let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str()?));
     let metadata = NSMetadataItem::initWithURL(NSMetadataItem::alloc(), &url)?;
@@ -137,6 +146,11 @@ fn progress(path: &std::path::Path) -> Option<u8> {
         "NSMetadataUbiquitousItemPercentDownloadedKey",
     ))?;
     percent(raw.downcast_ref::<NSNumber>()?.doubleValue())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn progress(_path: &std::path::Path) -> Option<u8> {
+    None
 }
 
 enum Poll {

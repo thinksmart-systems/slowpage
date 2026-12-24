@@ -1,10 +1,14 @@
 //! Read document-level metadata without rasterizing pages or loading the entire PDF.
+#[cfg(target_os = "macos")]
 use objc2_core_foundation::CFURL;
+#[cfg(target_os = "macos")]
 use objc2_core_graphics::{CGPDFDictionary, CGPDFDocument, CGPDFStream, CGPDFString};
 use spike_library::author_name;
 use std::path::Path;
+#[cfg(target_os = "macos")]
 use std::ptr::{null_mut, NonNull};
 
+#[cfg(target_os = "macos")]
 #[allow(
     unsafe_code,
     reason = "Core Graphics returns borrowed PDF dictionaries and streams"
@@ -40,6 +44,11 @@ pub(super) fn pdf_author(path: &Path) -> Option<String> {
         }
         xmp_author(std::str::from_utf8(packet.as_bytes_unchecked()).ok()?)
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(super) fn pdf_author(_path: &Path) -> Option<String> {
+    None
 }
 
 fn xmp_author(packet: &str) -> Option<String> {

@@ -1,7 +1,5 @@
 //! Contextual floating toolbar anchored near a text selection or PDF region.
 use super::*;
-use objc2_app_kit::NSPasteboard;
-use objc2_foundation::NSString;
 use spike_library::margin::{self, CardKey, CardKind, NewNote, Notes, Passage, LOCAL_AUTHOR};
 
 const BAR_H: f32 = 36.0;
@@ -95,11 +93,7 @@ fn copy_plain_text(text: &str) {
     if !save_panel::interactive_dialog_allowed() || text.is_empty() {
         return;
     }
-    let board = NSPasteboard::generalPasteboard();
-    board.clearContents();
-    let content = NSString::from_str(text);
-    let kind = NSString::from_str("public.utf8-plain-text");
-    board.setString_forType(&content, &kind);
+    crate::platform_sys::copy_plain_text(text);
 }
 
 fn save_highlight(passage: &Passage) -> bool {

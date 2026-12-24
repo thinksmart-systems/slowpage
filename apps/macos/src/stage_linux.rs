@@ -581,8 +581,7 @@ impl State {
             let _ = session.open_href(&dest.href, 0);
             if !dest.fragment.is_empty() {
                 if let Some(sentence) = session.anchor_sentence(&dest.fragment) {
-                    let target_page = session.page_of_sentence(sentence);
-                    session.show_page(target_page);
+                    session.show_sentence(sentence);
                 }
             }
         }

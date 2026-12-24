@@ -411,6 +411,13 @@ impl Session {
         self.held = self.sentence_near();
         true
     }
+    pub fn document_scroll_progress(&self) -> f32 {
+        if self.stream.end <= 0.0 {
+            1.0
+        } else {
+            (self.stream.offset / self.stream.end).clamp(0.0, 1.0)
+        }
+    }
     pub(super) fn scroll_target(&self, ratio: f32) -> f32 {
         let (start, end) = self.scroll_range();
         if ratio >= 1. {

@@ -544,7 +544,7 @@ impl State {
                 .position(|h| crate::visit::spine_key(h) == crate::visit::spine_key(session.href()))
                 .unwrap_or(0);
             let (chap_frac, at_chapter_end) = if session.scrolling() {
-                let p = f64::from(session.progress()).clamp(0.0, 1.0);
+                let p = f64::from(session.document_scroll_progress()).clamp(0.0, 1.0);
                 (p, p >= 0.995)
             } else {
                 let count = session.page_count().max(1);

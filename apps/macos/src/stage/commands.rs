@@ -467,7 +467,17 @@ impl State {
     pub(super) fn return_saved_place(&mut self) {
         match self.mode {
             Mode::Pdfium | Mode::Hayro => {
+                let pdf_origin_page = self
+                    .pdf
+                    .as_ref()
+                    .and_then(|pdf| pdf.fit.back_origin())
+                    .map(|o| o.page);
                 if self.return_pdf_jump_origin() {
+                    if crate::web::reader_back()
+                        .is_some_and(|b| b.href.is_empty() && Some(b.page) == pdf_origin_page)
+                    {
+                        crate::web::set_reader_back(None);
+                    }
                     self.publish();
                     return;
                 }

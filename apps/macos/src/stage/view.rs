@@ -304,7 +304,7 @@ define_class!(
                 objc2_app_kit::NSCursor::arrowCursor().set();
             }
             if needs_poll {
-                schedule_on_common_modes(self, sel!(pollHover), 0.24);
+                schedule_on_common_modes(self, sel!(pollHover), 0.27);
             }
             if needs_display {
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
@@ -323,7 +323,7 @@ define_class!(
             }
             drop(state);
             if needs_poll {
-                schedule_on_common_modes(self, sel!(pollHover), 0.24);
+                schedule_on_common_modes(self, sel!(pollHover), 0.27);
             }
             if pdf_changed {
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };

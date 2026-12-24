@@ -274,10 +274,11 @@ define_class!(
             let point = point_in(self, event);
             let bounds: NSRect = unsafe { msg_send![self, bounds] };
             let mut state = self.ivars().state.borrow_mut();
-            let (over_link, needs_display, needs_publish) = match state.mode {
+            let (over_link, needs_display, needs_publish, needs_poll) = match state.mode {
                 Mode::Typeset => {
                     let (over, changed) = state.typeset_pointer_moved(point.0, point.1);
-                    (over, false, changed)
+                    let poll = state.needs_typeset_hover_poll();
+                    (over, false, changed, poll)
                 }
                 Mode::Pdfium | Mode::Hayro => {
                     let over = state
@@ -289,9 +290,9 @@ define_class!(
                         bounds.size.width,
                         bounds.size.height,
                     );
-                    (over, changed, false)
+                    (over, changed, false, over)
                 }
-                _ => (false, false, false),
+                _ => (false, false, false, false),
             };
             if needs_publish {
                 state.publish();
@@ -299,9 +300,11 @@ define_class!(
             drop(state);
             if over_link {
                 objc2_app_kit::NSCursor::pointingHandCursor().set();
-                schedule_on_common_modes(self, sel!(pollHover), 0.23);
             } else {
                 objc2_app_kit::NSCursor::arrowCursor().set();
+            }
+            if needs_poll {
+                schedule_on_common_modes(self, sel!(pollHover), 0.24);
             }
             if needs_display {
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
@@ -314,10 +317,14 @@ define_class!(
             let mut state = self.ivars().state.borrow_mut();
             let pdf_changed = state.pdf_pointer_left();
             let typeset_changed = state.typeset_pointer_left();
+            let needs_poll = state.needs_typeset_hover_poll();
             if typeset_changed {
                 state.publish();
             }
             drop(state);
+            if needs_poll {
+                schedule_on_common_modes(self, sel!(pollHover), 0.24);
+            }
             if pdf_changed {
                 let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
             }

@@ -501,6 +501,15 @@ impl Reader {
         {
             layer = layer.child(selection::region_bar(self, rect));
         }
+        if !moving {
+            layer = layer.child(footnote::footnote_popover(self.size, self.stage.clone()));
+            layer = layer.child(footnote::return_pill(
+                0.0,
+                self.size.width as f32,
+                self.size,
+                self.stage.clone(),
+            ));
+        }
         layer.into_element()
     }
 

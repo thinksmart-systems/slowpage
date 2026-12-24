@@ -230,6 +230,7 @@ struct FootnotePopover {
     text: String,
     pinned: bool,
     rect: (f64, f64, f64, f64),
+    leave_at: Option<Instant>,
 }
 
 struct TypesetLinkHover {

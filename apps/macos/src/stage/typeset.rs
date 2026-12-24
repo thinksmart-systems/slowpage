@@ -51,6 +51,7 @@ impl State {
                         text,
                         pinned: true,
                         rect: win_rect,
+                        leave_at: None,
                     });
                     self.publish();
                     return;
@@ -716,17 +717,21 @@ impl State {
         let hit = self.typeset_link_at(x, y);
         let Some((hit, win_rect)) = hit else {
             self.typeset_hover = None;
-            let pinned = self.footnote_popover.as_ref().is_some_and(|p| p.pinned);
-            if !pinned && !crate::form::floating::footnote::footnote_hovered() {
-                return (false, self.footnote_popover.take().is_some());
+            if let Some(p) = self.footnote_popover.as_mut() {
+                if !p.pinned && !crate::form::floating::footnote::footnote_hovered() {
+                    p.leave_at.get_or_insert_with(Instant::now);
+                } else {
+                    p.leave_at = None;
+                }
             }
             return (false, false);
         };
-        if self
+        if let Some(p) = self
             .footnote_popover
-            .as_ref()
-            .is_some_and(|p| p.href == hit.href && p.book_gen == self.book_gen)
+            .as_mut()
+            .filter(|p| p.href == hit.href && p.book_gen == self.book_gen)
         {
+            p.leave_at = None;
             return (true, false);
         }
         let same_hover = self
@@ -746,14 +751,34 @@ impl State {
 
     pub(super) fn typeset_pointer_left(&mut self) -> bool {
         self.typeset_hover = None;
-        let pinned = self.footnote_popover.as_ref().is_some_and(|p| p.pinned);
-        if !pinned && !crate::form::floating::footnote::footnote_hovered() {
-            return self.footnote_popover.take().is_some();
+        if let Some(p) = self.footnote_popover.as_mut() {
+            if !p.pinned && !crate::form::floating::footnote::footnote_hovered() {
+                p.leave_at.get_or_insert_with(Instant::now);
+            }
         }
         false
     }
 
+    pub(super) fn needs_typeset_hover_poll(&self) -> bool {
+        self.typeset_hover.is_some()
+            || self
+                .footnote_popover
+                .as_ref()
+                .is_some_and(|p| !p.pinned && p.leave_at.is_some())
+    }
+
     pub(super) fn refresh_typeset_hover(&mut self) -> bool {
+        if let Some(p) = self.footnote_popover.as_mut() {
+            if p.pinned || crate::form::floating::footnote::footnote_hovered() {
+                p.leave_at = None;
+            } else if p
+                .leave_at
+                .is_some_and(|left| left.elapsed().as_millis() >= 220)
+            {
+                self.footnote_popover = None;
+                return true;
+            }
+        }
         let Some(hover) = self.typeset_hover.as_ref() else {
             return false;
         };
@@ -780,6 +805,7 @@ impl State {
             text,
             pinned: false,
             rect,
+            leave_at: None,
         });
         true
     }

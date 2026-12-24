@@ -6,11 +6,11 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 version="$("$root/scripts/app-version.sh" version)"
 build="$("$root/scripts/app-version.sh" build)"
-if [ "$version" != "0.1.4" ]; then
+if [ "$version" != "0.1.5" ]; then
   echo "candidate version is $version" >&2
   exit 1
 fi
-if [ "$build" != "12" ]; then
+if [ "$build" != "13" ]; then
   echo "candidate build is $build" >&2
   exit 1
 fi

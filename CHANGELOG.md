@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-24
+
+### Added
+
+- **Whole-page slide & natural ease-out page turns (EPUB & PDF)**: Slide the full reading card with subtle page-edge seams using a 260 ms `cubic-bezier(0.22, 1.0, 0.36, 1.0)` curve.
+- **Contextual selection & PDF region floating toolbar**: Anchor actions (`高亮`, `笔记`, `复制`, `搜索`, `问 Alan` for text; `存笔记`, `复制截图`, `问 Alan` for PDF regions) directly near the active selection in both Immersive and PageAndPanel modes.
+- **Persistent Reading Caret (EPUB & text-layer PDF)**: Refined Slowpage orange pin-caret that persists across reopens, syncs with Home's Resume excerpt, and can be toggled in EPUB `Aa`, PDF `版式`, or the `View` menu.
+- **Reading progress `%` & completed read count (`已读 N 遍`)**: Display reading progress percentages, `2pt` progress bars, and completion counts across Home and Library views, with automatic completion on sequential reading and a manual `+1 遍` control.
+- **Centered standalone display / part-divider pages**: Automatically center short standalone title/part-divider pages horizontally across spreads and vertically at the 42% optical center while hiding the center gutter hairline.
+- **Distinct link & footnote styling, inline footnote popover, and unified bottom-center return pill**: Render superscript footnotes in warm terracotta with a soft pill tint and ordinary body links with subtle dotted underlines; show pointer cursor on hover; hover or click footnotes to read/copy in-place without accidental jumps; and display a unified `← 返回 第 N 页 · ⌘[` pill at the bottom center of the reading area across EPUB and PDF.
+
+### Changed
+
+- **Narrowed macOS click-to-turn hotspots**: Removed wide 25% body click-to-turn zones on desktop macOS in favor of 44 pt edge hover arrow rails.
+
 ## [0.1.4] - 2026-12-22
 
 ### Fixed

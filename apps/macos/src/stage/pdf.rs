@@ -53,16 +53,23 @@ impl State {
             &crate::visit::ChapterMove::Page { page },
             &mut store,
         );
-        if wrote && count > 0 {
-            let total = count as u32;
-            let pct = ((u64::from(page) * 100) / u64::from(total)).min(100) as u8;
-            let _ = crate::settings::record_book_progress(
-                &path,
-                &self.book_path,
-                pct,
-                page >= total,
-                total <= 5,
-            );
+        if wrote && !self.book_path.is_empty() {
+            let total = self
+                .pdf
+                .as_ref()
+                .map(|pdf| pdf.doc.page_count() as u32)
+                .filter(|&t| t > 0)
+                .or_else(|| self.page_total.filter(|&t| t > 0));
+            if let Some(total) = total {
+                let pct = ((u64::from(page) * 100) / u64::from(total)).min(100) as u8;
+                let _ = crate::settings::record_book_progress(
+                    &path,
+                    &self.book_path,
+                    pct,
+                    page >= total,
+                    total <= 5,
+                );
+            }
         }
         match jump {
             crate::visit::PageJump::Rest => {

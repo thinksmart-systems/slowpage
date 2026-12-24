@@ -219,7 +219,10 @@ pub fn SpikeApp() -> impl IntoElement {
 fn main_window_attributes() -> WindowAttributes {
     let mut attributes = WindowAttributes::default();
     attributes.title_bar = Some(tokens::title_bar());
-    attributes.transparent = Some(true);
+    #[cfg(target_os = "macos")]
+    {
+        attributes.transparent = Some(true);
+    }
     if product_shell() {
         attributes.min_size = Some(Some(crate::tokens::window_min()));
     }

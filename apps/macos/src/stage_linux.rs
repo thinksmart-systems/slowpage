@@ -46,10 +46,22 @@ struct HoverCandidate {
     since: Instant,
 }
 
+#[derive(Clone)]
+pub(super) struct PageTile {
+    pub(super) rgba: Vec<u8>,
+    pub(super) w: u32,
+    pub(super) h: u32,
+    pub(super) dst: crate::typeset_page::PageFrame,
+}
+
+#[derive(Clone)]
+pub(super) struct FrameSnapshot {
+    pub(super) tiles: Vec<PageTile>,
+    pub(super) gutter: Option<(f64, f64, f64)>,
+}
+
 struct SlideAnim {
-    from_rgba: Vec<u8>,
-    from_w: u32,
-    from_h: u32,
+    from: FrameSnapshot,
     forward: bool,
     started: Instant,
 }
@@ -275,23 +287,50 @@ impl State {
         self.publish();
     }
 
-    fn capture_current_rgba(&mut self) -> Option<(Vec<u8>, u32, u32)> {
-        let scale = self.scale_factor.max(1) as u32;
+    fn capture_current_frame(&mut self) -> Option<FrameSnapshot> {
+        let scale_u32 = self.scale_factor.max(1) as u32;
+        let backing = f64::from(scale_u32);
+        let card = self.card_frame();
         match self.mode {
             Mode::Typeset => {
+                let frame = self.typeset_frame().unwrap_or(card);
                 let session = self.typeset.as_mut()?;
+                let spread_w = f64::from(session.page_size().0).max(1.0);
+                let scale = frame.w / spread_w;
+                let (lw, lh) = session.leaf_size();
+                let px_w = (f64::from(lw) * scale * backing).round().max(1.0) as u32;
+                let px_h = (f64::from(lh) * scale * backing).round().max(1.0) as u32;
+                session.set_pixels((px_w, px_h));
                 let page = session.page();
-                let raster = session.image(page)?;
-                Some((raster.rgba, raster.width, raster.height))
+                let visible = session.visible(page);
+                let gutter = (session.columns() == 2 && !session.is_display_page())
+                    .then(|| (frame.x + frame.w * 0.5, frame.y, frame.h));
+                let mut tiles = Vec::with_capacity(visible.len());
+                for tile in visible {
+                    if let Some(raster) = session.marked_leaf(tile.index, None) {
+                        tiles.push(PageTile {
+                            rgba: raster.rgba,
+                            w: raster.width,
+                            h: raster.height,
+                            dst: crate::typeset_page::PageFrame {
+                                x: frame.x + f64::from(tile.x) * scale,
+                                y: frame.y + f64::from(tile.y) * scale,
+                                w: f64::from(lw) * scale,
+                                h: f64::from(lh) * scale,
+                            },
+                        });
+                    }
+                }
+                (!tiles.is_empty()).then_some(FrameSnapshot { tiles, gutter })
             }
             Mode::Hayro => {
                 let pdf = self.pdf.as_mut()?;
-                let px_scale = if scale >= 2 {
+                let px_scale = if scale_u32 >= 2 {
                     PixelScale::Zoom2x
                 } else {
                     PixelScale::Retina1x
                 };
-                let key = (pdf.page, scale);
+                let key = (pdf.page, scale_u32);
                 let img = match pdf.cache.get(&key) {
                     Some(img) => img.clone(),
                     None => {
@@ -300,22 +339,30 @@ impl State {
                         rendered
                     }
                 };
-                Some((img.bytes, img.width, img.height))
+                let dst =
+                    crate::typeset_page::contained_frame(card, img.width as f32, img.height as f32);
+                Some(FrameSnapshot {
+                    tiles: vec![PageTile {
+                        rgba: img.bytes,
+                        w: img.width,
+                        h: img.height,
+                        dst,
+                    }],
+                    gutter: None,
+                })
             }
             Mode::Empty => None,
         }
     }
 
-    fn start_slide(&mut self, prev: Option<(Vec<u8>, u32, u32)>, forward: bool) {
+    fn start_slide(&mut self, prev: Option<FrameSnapshot>, forward: bool) {
         if crate::material::reduce_motion() {
             self.slide = None;
             return;
         }
-        if let Some((from_rgba, from_w, from_h)) = prev {
+        if let Some(from) = prev {
             self.slide = Some(SlideAnim {
-                from_rgba,
-                from_w,
-                from_h,
+                from,
                 forward,
                 started: Instant::now(),
             });
@@ -328,7 +375,7 @@ impl State {
         }
         self.clear_footnote();
         self.passage = None;
-        let prev = self.capture_current_rgba();
+        let prev = self.capture_current_frame();
         let mut moved = false;
         match self.mode {
             Mode::Typeset => {

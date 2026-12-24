@@ -136,7 +136,7 @@ impl State {
             "stage_h": self.stage_h,
             "bar_w": crate::tokens::leading_edge(false),
             "lights_visible": false,
-            "content_top": crate::chrome::TOP,
+            "content_top": 0.0,
             "book_gen": self.book_gen,
             "find": Value::Null,
         });
@@ -195,13 +195,8 @@ impl State {
         cr.rectangle(card.x, card.y, card.w, card.h);
         let _ = cr.fill();
 
-        let Some((cur_rgba, cur_w, cur_h)) = self.capture_current_rgba() else {
+        let Some(current) = self.capture_current_frame() else {
             return;
-        };
-        let dst = match self.mode {
-            Mode::Typeset => self.typeset_frame().unwrap_or(card),
-            Mode::Hayro => crate::typeset_page::contained_frame(card, cur_w as f32, cur_h as f32),
-            Mode::Empty => card,
         };
 
         let _ = cr.save();
@@ -212,18 +207,14 @@ impl State {
             let elapsed = slide.started.elapsed().as_secs_f64() * 1000.0;
             if elapsed >= SLIDE_MS {
                 self.slide = None;
-                blit_rgba(cr, &cur_rgba, cur_w, cur_h, dst);
+                blit_snapshot(cr, &current, 0.0);
             } else {
                 let t = crate::visit::page_turn_ease((elapsed / SLIDE_MS).clamp(0.0, 1.0));
                 let dir = if slide.forward { -1.0 } else { 1.0 };
                 let out_dx = dir * t * card.w;
                 let in_dx = out_dx - dir * card.w;
-                let mut from_dst = dst;
-                from_dst.x += out_dx;
-                let mut to_dst = dst;
-                to_dst.x += in_dx;
-                blit_rgba(cr, &slide.from_rgba, slide.from_w, slide.from_h, from_dst);
-                blit_rgba(cr, &cur_rgba, cur_w, cur_h, to_dst);
+                blit_snapshot(cr, &slide.from, out_dx);
+                blit_snapshot(cr, &current, in_dx);
                 let seam_x = if slide.forward {
                     card.x + card.w + out_dx
                 } else {
@@ -234,9 +225,22 @@ impl State {
                 let _ = cr.fill();
             }
         } else {
-            blit_rgba(cr, &cur_rgba, cur_w, cur_h, dst);
+            blit_snapshot(cr, &current, 0.0);
         }
         let _ = cr.restore();
+    }
+}
+
+fn blit_snapshot(cr: &cairo::Context, snap: &FrameSnapshot, dx: f64) {
+    if let Some((gx, gy, gh)) = snap.gutter {
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
+        cr.rectangle((gx + dx).round() - 0.5, gy, 1.0, gh);
+        let _ = cr.fill();
+    }
+    for tile in &snap.tiles {
+        let mut dst = tile.dst;
+        dst.x += dx;
+        blit_rgba(cr, &tile.rgba, tile.w, tile.h, dst);
     }
 }
 

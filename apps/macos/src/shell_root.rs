@@ -26,59 +26,67 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let shell_form = signal(form::launch());
     form::home::install(arrival, imports.dismissed, shell_form);
     let column = signal(spike_library::column::Column::default());
-    let needs_folder = computed(move || shelf_on && catalog.with(|c| c.needs_folder()));
-    let immersive_menu = computed(move || matches!(shell_form.get(), form::Form::Immersive));
-    effect({
-        let stage = stage.clone();
-        let imports = imports.clone();
-        move || {
-            let current = trim_id.get();
-            let bold = bold_on.get();
-            let needs_folder = needs_folder.get();
-            let immersive = immersive_menu.get();
-            let stage_trim = stage.clone();
-            let stage_bold = stage.clone();
-            let imports_slot = imports.clone();
-            let stage_immersive = stage.clone();
-            set_application_menu(menus::reading_menu(
-                controls,
-                stage.clone(),
-                &current,
-                bold,
-                needs_folder,
-                move || apply_chosen(app_owner, &catalog, &imports_slot),
-                move |id: String| {
-                    stage_trim.command("trim", json!(id));
-                },
-                move || {
-                    let next = !bold_on.get();
-                    bold_on.set(next);
-                    let cleared = spike_library::column::invalidate_find_text(&column.get());
-                    column.set(cleared.clone());
-                    let query = if cleared.mode == spike_library::column::Mode::Find {
-                        cleared.find.query.clone()
-                    } else {
-                        String::new()
-                    };
-                    stage_bold.command(
-                        "bold",
-                        json!({
-                            "on": next,
-                            "book": cleared.book,
-                            "query": query,
-                            "generation": cleared.find.generation,
-                        }),
-                    );
-                },
-                move || choose_book(arrival_menu),
-                immersive,
-                move || {
-                    let reading = visit.get().surface == visit::Surface::Reading;
-                    form::apply_immersive(&shell_form, reading, false, &stage_immersive);
-                },
-            ));
-        }
-    });
+    #[cfg(target_os = "macos")]
+    {
+        let needs_folder = computed(move || shelf_on && catalog.with(|c| c.needs_folder()));
+        let immersive_menu = computed(move || matches!(shell_form.get(), form::Form::Immersive));
+        effect({
+            let stage = stage.clone();
+            let imports = imports.clone();
+            move || {
+                let current = trim_id.get();
+                let bold = bold_on.get();
+                let needs_folder = needs_folder.get();
+                let immersive = immersive_menu.get();
+                let stage_trim = stage.clone();
+                let stage_bold = stage.clone();
+                let imports_slot = imports.clone();
+                let stage_immersive = stage.clone();
+                set_application_menu(menus::reading_menu(
+                    controls,
+                    stage.clone(),
+                    &current,
+                    bold,
+                    needs_folder,
+                    move || apply_chosen(app_owner, &catalog, &imports_slot),
+                    move |id: String| {
+                        stage_trim.command("trim", json!(id));
+                    },
+                    move || {
+                        let next = !bold_on.get();
+                        bold_on.set(next);
+                        let cleared = spike_library::column::invalidate_find_text(&column.get());
+                        column.set(cleared.clone());
+                        let query = if cleared.mode == spike_library::column::Mode::Find {
+                            cleared.find.query.clone()
+                        } else {
+                            String::new()
+                        };
+                        stage_bold.command(
+                            "bold",
+                            json!({
+                                "on": next,
+                                "book": cleared.book,
+                                "query": query,
+                                "generation": cleared.find.generation,
+                            }),
+                        );
+                    },
+                    move || choose_book(arrival_menu),
+                    immersive,
+                    move || {
+                        let reading = visit.get().surface == visit::Surface::Reading;
+                        form::apply_immersive(&shell_form, reading, false, &stage_immersive);
+                    },
+                ));
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = shelf_on;
+        on_key("mod+o", move |_| choose_book(arrival_menu));
+    }
     let variant = signal(String::new());
     let left = signal(String::new());
     let right = signal(String::new());

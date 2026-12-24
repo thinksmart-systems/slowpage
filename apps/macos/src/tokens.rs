@@ -118,10 +118,12 @@ pub fn title_bar() -> TitleBarOptions {
     let mut bar = TitleBarOptions::default();
     bar.style = TitleBarStyle::Hidden;
     bar.height = Some(px(CHROME_H));
-    bar.controls_offset = Some(point(
-        px(TRAFFIC_INSET as f32),
-        px(chrome_top(TRAFFIC_DIAMETER as f32)),
-    ));
+    if crate::platform_chrome::current().has_traffic_lights {
+        bar.controls_offset = Some(point(
+            px(TRAFFIC_INSET as f32),
+            px(chrome_top(TRAFFIC_DIAMETER as f32)),
+        ));
+    }
     bar
 }
 

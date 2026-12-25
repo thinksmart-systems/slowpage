@@ -171,23 +171,24 @@ impl Typesetter {
                 prepared.starts.insert(i);
                 let paint = &mut block.paint;
                 paint.size = size * if scroll { 2. } else { 1.6 };
-                paint.leading = paint.size * 1.35;
+                paint.leading = paint.size * 1.22;
                 paint.margin_top = if spread {
-                    size * 0.4
+                    size * 1.1
                 } else if scroll {
-                    size * 2.08
+                    size * 2.4
                 } else {
-                    size * 1.45
+                    size * 1.85
                 };
                 paint.margin_bottom = paint.size
                     * if scroll {
-                        1.6
+                        0.95
                     } else if spread {
-                        1.35
+                        0.8
                     } else {
-                        1.08
+                        0.85
                     };
                 paint.indent = 0.;
+                paint.hyphens = false;
                 paint.align = if spread || standalone_display {
                     Align::Center
                 } else {

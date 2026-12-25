@@ -72,6 +72,19 @@ fn prune_old_copies(support: &Path) {
     }
 }
 
+fn stream_copy(src: &Path, dest: &Path) -> std::io::Result<u64> {
+    let mut reader = std::fs::File::open(src)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut writer = opts.open(dest)?;
+    std::io::copy(&mut reader, &mut writer)
+}
+
 pub(crate) fn snapshot(src: &Path, support: &Path) -> Result<Snapshot, Notice> {
     if !src.is_file() {
         return Err(Notice::CopyFailed);
@@ -93,7 +106,7 @@ pub(crate) fn snapshot(src: &Path, support: &Path) -> Result<Snapshot, Notice> {
             .map(|name| name.to_owned())
             .unwrap_or_default(),
     );
-    if std::fs::copy(src, &dest).is_err() {
+    if stream_copy(src, &dest).is_err() {
         return Err(Notice::CopyFailed);
     }
     for suffix in ["-wal", "-shm"] {
@@ -103,9 +116,9 @@ pub(crate) fn snapshot(src: &Path, support: &Path) -> Result<Snapshot, Notice> {
             PathBuf::from(path)
         };
         if sidecar.is_file()
-            && std::fs::copy(
+            && stream_copy(
                 &sidecar,
-                dir.join(
+                &dir.join(
                     sidecar
                         .file_name()
                         .map(|name| name.to_owned())

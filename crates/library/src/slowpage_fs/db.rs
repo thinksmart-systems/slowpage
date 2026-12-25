@@ -329,12 +329,21 @@ fn make_private_temp_dir() -> Result<TempDirGuard, String> {
     Err("could not allocate unique RO snapshot temp dir".to_string())
 }
 
-fn set_owner_rw_mode(path: &Path) {
+fn stream_copy_owner_only(src: &Path, dest: &Path) -> std::io::Result<u64> {
+    // Stream bytes via read()+write() instead of `std::fs::copy` because on
+    // macOS APFS `std::fs::copy` invokes `fclonefileat()` (`file-clone`), which
+    // fails with EPERM under Seatbelt `:ro` mounts that deny `file-clone` on
+    // the source directory.
+    let mut reader = File::open(src)?;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
+    let mut writer = opts.open(dest)?;
+    std::io::copy(&mut reader, &mut writer)
 }
 
 fn open_private_wal_snapshot(
@@ -343,15 +352,18 @@ fn open_private_wal_snapshot(
 ) -> Result<(Connection, TempDirGuard), String> {
     let guard = make_private_temp_dir()?;
     let dest = guard.0.join("annotations.sqlite");
-    std::fs::copy(annotations_path, &dest)
+    stream_copy_owner_only(annotations_path, &dest)
         .map_err(|err| format!("copy annotations.sqlite to RO snapshot: {err}"))?;
-    set_owner_rw_mode(&dest);
 
     if wal_path.is_file() {
         let dest_wal = guard.0.join("annotations.sqlite-wal");
-        std::fs::copy(wal_path, &dest_wal)
-            .map_err(|err| format!("copy annotations.sqlite-wal to RO snapshot: {err}"))?;
-        set_owner_rw_mode(&dest_wal);
+        match stream_copy_owner_only(wal_path, &dest_wal) {
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(format!("copy annotations.sqlite-wal to RO snapshot: {err}"));
+            }
+        }
     }
 
     // Open RW on the private temp copy so SQLite cleanly replays `-wal` and

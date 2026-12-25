@@ -74,13 +74,13 @@ fn is_open(ch: char) -> bool {
 fn jlreq_hang_drops_edge_aki_and_hangs_closing_marks() {
     let Some(setter) = fonts() else { return };
     let mut body = String::new();
-    for i in 0..14 {
+    for i in 0..18 {
         let prefix = "春夏秋冬春夏秋冬春夏秋冬春夏";
         body.push_str(prefix);
-        for _ in 0..(i % 4) {
+        for _ in 0..(i % 6) {
             body.push('春');
         }
-        body.push_str("。「引」");
+        body.push_str("。春「引」");
     }
     let xhtml =
         format!(r#"<html><body><p style="text-indent: 0">「春</p><p>{body}</p></body></html>"#);
@@ -182,13 +182,13 @@ fn publisher_hyphens_none_beats_the_fallback() {
 fn publisher_hanging_punctuation_none_beats_the_fallback() {
     let Some(setter) = fonts() else { return };
     let mut body = String::new();
-    for i in 0..14 {
+    for i in 0..18 {
         let prefix = "春夏秋冬春夏秋冬春夏秋冬春夏";
         body.push_str(prefix);
-        for _ in 0..(i % 4) {
+        for _ in 0..(i % 6) {
             body.push('春');
         }
-        body.push_str("。「引」");
+        body.push_str("。春「引」");
     }
     let xhtml = format!("<html><body><p>{body}</p></body></html>");
     let layout = lay(&setter, &xhtml, "p { hanging-punctuation: none }");
@@ -957,7 +957,15 @@ fn highlight_and_caret_center_on_the_printed_line_at_both_scales() {
     let edge = rects[1].x + rects[1].width;
     assert!((edge - last.x - last.size * 0.5 * last.x_scale).abs() < 0.2);
     let bar = layout.caret_bar(0, start).unwrap();
-    assert_eq!((bar.y, bar.height), (rects[0].y, rects[0].height));
+    let expected_height = (rects[0].height * 0.84).max(1.0);
+    let expected_center = rects[0].y + rects[0].height * 0.52;
+    let expected_y = expected_center - expected_height / 2.0;
+    assert!(
+        (bar.y - expected_y).abs() < 1e-4 && (bar.height - expected_height).abs() < 1e-4,
+        "bar=({}, {}) expected=({expected_y}, {expected_height})",
+        bar.y,
+        bar.height
+    );
     for scale in [1, 2] {
         let image = setter
             .raster_at(

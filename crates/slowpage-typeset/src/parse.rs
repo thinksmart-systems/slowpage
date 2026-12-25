@@ -735,7 +735,10 @@ fn attr(attrs: &str, name: &str) -> Option<String> {
     let bytes = attrs.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+        let prev_i = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/' || bytes[i] == b'>')
+        {
             i += 1;
         }
         if i >= bytes.len() {
@@ -783,6 +786,9 @@ fn attr(attrs: &str, name: &str) -> Option<String> {
         };
         if !key.is_empty() && key.eq_ignore_ascii_case(name) {
             return Some(val.to_string());
+        }
+        if i == prev_i {
+            i += 1;
         }
     }
     None
@@ -1076,5 +1082,16 @@ mod tests {
             "sup size={}",
             sup_piece.paint.size
         );
+    }
+
+    #[test]
+    fn attr_and_parse_terminate_on_unquoted_gt_and_nested_quotes() {
+        // Regression test for LibFuzzer timeout on malformed nested quotes
+        // producing an unquoted `>` inside attribute text.
+        assert_eq!(attr("class=\"a\" > id=\"ok\"", "id").as_deref(), Some("ok"));
+        assert_eq!(attr(">>> === />", "id"), None);
+        let malformed = "<html><body><blockquote class=\"epi<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><p>First line<br/>Second line</p></blockquote><p>After</p></body></html>";
+        let parsed = parse_chapter(malformed, "", false, None);
+        assert!(parsed.web_units >= parsed.web_scalars);
     }
 }

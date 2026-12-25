@@ -10,6 +10,7 @@
 
 pub mod blocks;
 pub mod citations;
+mod db;
 pub mod extract;
 pub mod server;
 pub mod socket;

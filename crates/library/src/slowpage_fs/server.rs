@@ -9,12 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, OptionalExtension};
 
 use super::blocks::{
     build_block_index_view, build_block_view, decode_query_segment, is_safe_block_id,
     search_scoped_blocks, SearchScope, SearchScopeView, TextBlock,
 };
+use super::db::DbHandle;
 use super::views::{
     query_all_annotation_summaries, query_all_bookmarks, query_annotation_note,
     query_book_annotation_summaries, query_book_bookmarks, query_replies_for_note,
@@ -176,7 +177,7 @@ fn unix_now_secs() -> i64 {
 }
 
 struct SlowpageState {
-    conn: Connection,
+    db: DbHandle,
     settings_path: Option<PathBuf>,
     books: BTreeMap<String, BookEntry>,
     blocks: BTreeMap<String, BTreeMap<String, TextBlock>>,
@@ -187,19 +188,14 @@ struct SlowpageState {
 }
 
 impl SlowpageState {
-    fn open(annotations_path: &Path, settings_path: Option<PathBuf>) -> Result<Self, String> {
-        if let Some(parent) = annotations_path.parent() {
-            if !parent.as_os_str().is_empty() {
-                std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-            }
-        }
-        let conn = Connection::open(annotations_path).map_err(|err| err.to_string())?;
-        let _ = conn.execute_batch(
-            "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;",
-        );
-        ensure_schema(&conn)?;
+    fn open(
+        annotations_path: &Path,
+        settings_path: Option<PathBuf>,
+        force_read_only: bool,
+    ) -> Result<Self, String> {
+        let db = DbHandle::open(annotations_path, force_read_only)?;
         Ok(Self {
-            conn,
+            db,
             settings_path,
             books: BTreeMap::new(),
             blocks: BTreeMap::new(),
@@ -208,6 +204,17 @@ impl SlowpageState {
             version: 1,
             exclusive_reply_locks: BTreeSet::new(),
         })
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.db.is_read_only()
+    }
+
+    fn refresh_if_read_only(&mut self) -> Result<(), ErrorCode> {
+        if self.db.refresh_if_read_only().map_err(|_| ErrorCode::Io)? {
+            self.bump_version();
+        }
+        Ok(())
     }
 
     fn bump_version(&mut self) {
@@ -221,7 +228,8 @@ impl SlowpageState {
     fn note_exists_for_book(&self, book_id: &str, aid: i64) -> Result<bool, ErrorCode> {
         let book = self.book(book_id)?;
         let count: i64 = self
-            .conn
+            .db
+            .conn()
             .query_row(
                 "SELECT COUNT(*) FROM notes WHERE id = ?1 AND book = ?2",
                 params![aid, book.notes_key],
@@ -234,7 +242,8 @@ impl SlowpageState {
     fn annotation_ids_for_book(&self, book_id: &str) -> Result<Vec<i64>, ErrorCode> {
         let book = self.book(book_id)?;
         let mut stmt = self
-            .conn
+            .db
+            .conn()
             .prepare("SELECT id FROM notes WHERE book = ?1 ORDER BY id")
             .map_err(|_| ErrorCode::Io)?;
         let rows = stmt
@@ -253,9 +262,13 @@ impl SlowpageState {
         aid: i64,
         reply: &ValidatedReply,
     ) -> Result<i64, ErrorCode> {
+        if self.db.is_read_only() {
+            return Err(ErrorCode::NoAccess);
+        }
         let notes_key = self.book(book_id)?.notes_key.clone();
         let tx = self
-            .conn
+            .db
+            .conn()
             .unchecked_transaction()
             .map_err(|_| ErrorCode::Io)?;
         let found: i64 = tx
@@ -400,7 +413,7 @@ impl SlowpageState {
             NodePath::Root => Ok(b"annotations\nbooks\ncurrent\nlibrary\nsearch".to_vec()),
             NodePath::AnnotationsRootDir => Ok(b"index.json".to_vec()),
             NodePath::AnnotationsRootIndex => {
-                let summaries = query_all_annotation_summaries(&self.conn, &self.books)?;
+                let summaries = query_all_annotation_summaries(self.db.conn(), &self.books)?;
                 serde_json::to_vec(&summaries).map_err(|_| ErrorCode::Io)
             }
             NodePath::LibraryDir => Ok(b"books.json\nreading-state.json".to_vec()),
@@ -418,7 +431,7 @@ impl SlowpageState {
             }
             NodePath::BookBookmarks(id) => {
                 let book = self.book(id)?;
-                let marks = query_book_bookmarks(&self.conn, id, &book.notes_key)?;
+                let marks = query_book_bookmarks(self.db.conn(), id, &book.notes_key)?;
                 serde_json::to_vec(&marks).map_err(|_| ErrorCode::Io)
             }
             NodePath::BlocksDir(id) => {
@@ -489,7 +502,7 @@ impl SlowpageState {
             }
             NodePath::LibraryReadingState => {
                 let (place, history) = read_settings_reading_fields(self.settings_path.as_deref());
-                let bookmarks = query_all_bookmarks(&self.conn, &self.books)?;
+                let bookmarks = query_all_bookmarks(self.db.conn(), &self.books)?;
                 serde_json::to_vec(&ReadingStateView {
                     place,
                     history,
@@ -533,113 +546,24 @@ impl SlowpageState {
             }
             NodePath::AnnotationsIndex(id) => {
                 let book = self.book(id)?;
-                let summaries = query_book_annotation_summaries(&self.conn, id, &book.notes_key)?;
+                let summaries =
+                    query_book_annotation_summaries(self.db.conn(), id, &book.notes_key)?;
                 serde_json::to_vec(&summaries).map_err(|_| ErrorCode::Io)
             }
             NodePath::AnnotationNote(id, aid) => {
                 let book = self.book(id)?;
-                let note = query_annotation_note(&self.conn, id, &book.notes_key, *aid)?;
+                let note = query_annotation_note(self.db.conn(), id, &book.notes_key, *aid)?;
                 serde_json::to_vec(&note).map_err(|_| ErrorCode::Io)
             }
             NodePath::AnnotationReplies(id, aid) => {
                 if !self.note_exists_for_book(id, *aid)? {
                     return Err(ErrorCode::NotFound);
                 }
-                let replies = query_replies_for_note(&self.conn, *aid)?;
+                let replies = query_replies_for_note(self.db.conn(), *aid)?;
                 serde_json::to_vec(&replies).map_err(|_| ErrorCode::Io)
             }
         }
     }
-}
-
-fn ensure_schema(conn: &Connection) -> Result<(), String> {
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|err| err.to_string())?;
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS notes (
-            id INTEGER PRIMARY KEY,
-            book TEXT NOT NULL,
-            page INTEGER NOT NULL,
-            spine TEXT NOT NULL,
-            start_at INTEGER NOT NULL,
-            end_at INTEGER NOT NULL,
-            passage TEXT NOT NULL,
-            body TEXT NOT NULL,
-            author TEXT NOT NULL,
-            quads TEXT NOT NULL,
-            text_right REAL NOT NULL,
-            order_chapter INTEGER,
-            order_block INTEGER,
-            unresolved INTEGER NOT NULL DEFAULT 0,
-            region_json TEXT,
-            updated_at INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS replies (
-            id INTEGER PRIMARY KEY,
-            note_id INTEGER NOT NULL,
-            body TEXT NOT NULL,
-            author TEXT NOT NULL DEFAULT '',
-            alan_rollout_id TEXT
-        );
-        CREATE TABLE IF NOT EXISTS bookmarks (
-            id INTEGER PRIMARY KEY,
-            book TEXT NOT NULL,
-            page INTEGER NOT NULL,
-            href TEXT NOT NULL,
-            offset INTEGER NOT NULL,
-            label TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS alan_turn_commits (
-            request_id TEXT PRIMARY KEY,
-            book_id TEXT NOT NULL,
-            note_id INTEGER,
-            reply_body TEXT NOT NULL,
-            citations_json TEXT NOT NULL DEFAULT '[]',
-            alan_rollout_id TEXT
-        );
-        CREATE INDEX IF NOT EXISTS notes_book_page ON notes(book, page);
-        CREATE INDEX IF NOT EXISTS replies_note_id ON replies(note_id);
-        CREATE INDEX IF NOT EXISTS bookmarks_book ON bookmarks(book);",
-    )
-    .map_err(|err| err.to_string())?;
-    add_column_if_missing(&tx, "notes", "spine", "TEXT NOT NULL DEFAULT ''")?;
-    add_column_if_missing(&tx, "notes", "order_chapter", "INTEGER")?;
-    add_column_if_missing(&tx, "notes", "order_block", "INTEGER")?;
-    add_column_if_missing(&tx, "notes", "unresolved", "INTEGER NOT NULL DEFAULT 0")?;
-    add_column_if_missing(&tx, "notes", "region_json", "TEXT")?;
-    add_column_if_missing(&tx, "notes", "updated_at", "INTEGER")?;
-    add_column_if_missing(&tx, "replies", "author", "TEXT NOT NULL DEFAULT ''")?;
-    add_column_if_missing(&tx, "replies", "alan_rollout_id", "TEXT")?;
-    tx.commit().map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-fn add_column_if_missing(
-    tx: &rusqlite::Transaction<'_>,
-    table: &str,
-    column: &str,
-    definition: &str,
-) -> Result<(), String> {
-    let pragma = format!("PRAGMA table_info({table})");
-    let has_column = {
-        let mut stmt = tx.prepare(&pragma).map_err(|err| err.to_string())?;
-        let names = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .map_err(|err| err.to_string())?;
-        let mut found = false;
-        for name in names {
-            if name.map_err(|err| err.to_string())? == column {
-                found = true;
-            }
-        }
-        found
-    };
-    if !has_column {
-        let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {definition}");
-        tx.execute(&alter, []).map_err(|err| err.to_string())?;
-    }
-    Ok(())
 }
 
 /// Shared `/mnt/slowpage` `aP` FileServer handle.
@@ -656,6 +580,8 @@ pub struct SlowpageFs {
 impl SlowpageFs {
     /// Opens or initializes `annotations.sqlite` (applying additive reply
     /// provenance columns in place if missing) and creates a new FileServer.
+    /// Automatically falls back to live read-only WAL snapshotting if the
+    /// directory is read-only.
     pub fn open(annotations_path: &Path) -> Result<Self, String> {
         let settings_path = (annotations_path != Path::new(":memory:"))
             .then(|| {
@@ -664,7 +590,25 @@ impl SlowpageFs {
                     .map(|dir| dir.join("settings.json"))
             })
             .flatten();
-        let state = SlowpageState::open(annotations_path, settings_path)?;
+        let state = SlowpageState::open(annotations_path, settings_path, false)?;
+        Ok(Self {
+            state: Arc::new(Mutex::new(state)),
+            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
+        })
+    }
+
+    /// Opens `annotations.sqlite` strictly read-only without ever writing to
+    /// its parent directory, refreshing automatically when the DB or `-wal`
+    /// sidecar changes on disk.
+    pub fn open_read_only(annotations_path: &Path) -> Result<Self, String> {
+        let settings_path = (annotations_path != Path::new(":memory:"))
+            .then(|| {
+                annotations_path
+                    .parent()
+                    .map(|dir| dir.join("settings.json"))
+            })
+            .flatten();
+        let state = SlowpageState::open(annotations_path, settings_path, true)?;
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
             toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
@@ -675,11 +619,31 @@ impl SlowpageFs {
     pub fn open_in_support_dir(support_dir: &Path) -> Result<Self, String> {
         let annotations_path = support_dir.join("annotations.sqlite");
         let settings_path = Some(support_dir.join("settings.json"));
-        let state = SlowpageState::open(&annotations_path, settings_path)?;
+        let state = SlowpageState::open(&annotations_path, settings_path, false)?;
         Ok(Self {
             state: Arc::new(Mutex::new(state)),
             toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
         })
+    }
+
+    /// Opens `annotations.sqlite` and sibling `settings.json` inside `support_dir`
+    /// in strict read-only mode (zero writes to `support_dir`).
+    pub fn open_read_only_in_support_dir(support_dir: &Path) -> Result<Self, String> {
+        let annotations_path = support_dir.join("annotations.sqlite");
+        let settings_path = Some(support_dir.join("settings.json"));
+        let state = SlowpageState::open(&annotations_path, settings_path, true)?;
+        Ok(Self {
+            state: Arc::new(Mutex::new(state)),
+            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
+        })
+    }
+
+    /// Returns whether this FileServer is currently serving in read-only mode.
+    pub fn is_read_only(&self) -> bool {
+        self.state
+            .lock()
+            .map(|state| state.is_read_only())
+            .unwrap_or(true)
     }
 
     /// Replaces the exposed catalog entries under `/library/books.json` and `/books/`.
@@ -730,8 +694,9 @@ impl SlowpageFs {
                 state.settings_path.clone()
             };
             let (place, history) = read_settings_reading_fields(settings_path.as_deref());
-            let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
-            let bookmarks = query_all_bookmarks(&state.conn, &state.books)?;
+            let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+            state.refresh_if_read_only()?;
+            let bookmarks = query_all_bookmarks(state.db.conn(), &state.books)?;
             let bytes = serde_json::to_vec(&ReadingStateView {
                 place,
                 history,
@@ -740,7 +705,8 @@ impl SlowpageFs {
             .map_err(|_| ErrorCode::Io)?;
             return Ok((bytes, state.version));
         }
-        let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        state.refresh_if_read_only()?;
         let bytes = state.render_bytes(node)?;
         Ok((bytes, state.version))
     }
@@ -801,9 +767,11 @@ impl SlowpageFs {
         if key.is_empty() {
             return Err(ErrorCode::BadRequest);
         }
-        let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        state.refresh_if_read_only()?;
         let row = state
-            .conn
+            .db
+            .conn()
             .query_row(
                 "SELECT request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id
                  FROM alan_turn_commits WHERE request_id = ?1",
@@ -848,8 +816,12 @@ impl SlowpageFs {
         let citations_json =
             serde_json::to_string(&turn.verified_citations).map_err(|_| ErrorCode::BadRequest)?;
         let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        if state.is_read_only() {
+            return Err(ErrorCode::NoAccess);
+        }
         let tx = state
-            .conn
+            .db
+            .conn()
             .unchecked_transaction()
             .map_err(|_| ErrorCode::Io)?;
         tx.execute(
@@ -944,7 +916,8 @@ impl SlowpageSession {
         if newfid == fid && self.fids.get(&fid).is_some_and(|f| f.mode.is_some()) {
             return Err(ErrorCode::BadRequest);
         }
-        let state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
+        let mut state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
+        state.refresh_if_read_only()?;
         let mut target = current;
         for segment in names {
             target = state.walk_step(&target, segment)?;
@@ -956,12 +929,13 @@ impl SlowpageSession {
     }
 
     fn open(&mut self, fid: Fid, mode: OpenMode) -> Result<Response, ErrorCode> {
+        let fs_read_only = self.fs.is_read_only();
         let node = {
             let entry = self.fids.get(&fid).ok_or(ErrorCode::NotFound)?;
             if entry.mode.is_some() {
                 return Err(ErrorCode::BadRequest);
             }
-            if !entry.node.writable() && mode != OpenMode::Read {
+            if (!entry.node.writable() || fs_read_only) && mode != OpenMode::Read {
                 return Err(ErrorCode::NoAccess);
             }
             entry.node.clone()
@@ -1053,7 +1027,7 @@ impl SlowpageSession {
             qid: entry.node.qid(version),
             length: bytes.len() as u64,
             executable: false,
-            writable: entry.node.writable(),
+            writable: entry.node.writable() && !self.fs.is_read_only(),
         };
         Ok(Response::Stat { stat })
     }

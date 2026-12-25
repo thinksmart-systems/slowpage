@@ -103,7 +103,7 @@ module slowpage_fs {
             }),
             exclusiveHolder' = if (exclusive and not(isRoViolation)) f else exclusiveHolder,
             committedReplies' = committedReplies,
-            roWriteViolation' = roWriteViolation or isRoViolation,
+            roWriteViolation' = (roWriteViolation or isRoViolation),
             invalidCommitViolation' = invalidCommitViolation,
         }
     }
@@ -148,7 +148,7 @@ module slowpage_fs {
             exclusiveHolder' = if (exclusiveHolder == f) 0 else exclusiveHolder,
             committedReplies' = if (willCommit) committedReplies + 1 else committedReplies,
             roWriteViolation' = roWriteViolation,
-            invalidCommitViolation' = invalidCommitViolation or badCommit,
+            invalidCommitViolation' = (invalidCommitViolation or badCommit),
         }
     }
 

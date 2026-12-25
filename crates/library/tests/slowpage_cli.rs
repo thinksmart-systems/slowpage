@@ -309,3 +309,129 @@ fn cli_fs_serve_stdio_exposes_real_sqlite_notes_and_reading_state_over_ap_wire()
     let status = child.wait().expect("wait fs-serve");
     assert!(status.success(), "fs-serve exited with {status}");
 }
+
+#[cfg(unix)]
+#[test]
+fn cli_fs_serve_stdio_works_on_0555_read_only_grant_dir_with_live_wal() {
+    use std::io::{BufReader, Write};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    use spike_library::margin::{NewNote, Notes};
+    use spike_library::slowpage_fs::wire::{
+        decode_tagged_response_frame, read_frame_line, write_tagged_request_frame, ErrorCode, Fid,
+        OpenMode, Request, Response,
+    };
+
+    struct PermRestore(std::path::PathBuf);
+    impl Drop for PermRestore {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let tmp = TempDir::new().expect("tempdir");
+    let support = tmp.path().join("support");
+    std::fs::create_dir_all(&support).expect("mkdir support");
+    let _restore = PermRestore(support.clone());
+
+    let db_path = support.join("annotations.sqlite");
+    let writer = Notes::open(&db_path).expect("open Notes writer");
+    let note_id = writer
+        .insert(&NewNote {
+            book: "/books/ro-wal.epub".into(),
+            page: 7,
+            spine: "ch1.xhtml".into(),
+            start: 0,
+            end: 10,
+            passage: "Read-only WAL quote".into(),
+            body: "Note in RO dir".into(),
+            author: "Morris".into(),
+            quads: vec![],
+            text_right: 300.0,
+        })
+        .expect("insert note");
+    std::fs::write(
+        support.join("settings.json"),
+        r#"{"place":{"path":"/books/ro-wal.epub","page":7}}"#,
+    )
+    .expect("write settings");
+
+    // Lock support dir to 0o555 (simulating Alan Seatbelt `:ro` `--grant-dir`).
+    std::fs::set_permissions(&support, std::fs::Permissions::from_mode(0o555)).expect("chmod 0555");
+
+    let grant_json = serde_json::json!([{
+        "path": support.to_string_lossy(),
+        "access": "ro"
+    }])
+    .to_string();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_slowpage"))
+        .args(["fs-serve", "--stdio"])
+        .env("ALAN_FILESERVER_DATA_DIR", &support)
+        .env("ALAN_FILESERVER_GRANT_DIRS_JSON", &grant_json)
+        .env_remove("SLOWPAGE_SUPPORT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn slowpage fs-serve --stdio on 0555 RO dir");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let stdout = child.stdout.take().expect("stdout");
+    let mut reader = BufReader::new(stdout);
+
+    let mut rpc = |tag: u64, req: Request| -> Result<Response, ErrorCode> {
+        write_tagged_request_frame(&mut stdin, tag, &req).expect("write frame");
+        stdin.flush().expect("flush");
+        let line = read_frame_line(&mut reader)
+            .expect("read frame")
+            .expect("frame present");
+        let (resp_tag, res) = decode_tagged_response_frame(&line).expect("decode frame");
+        assert_eq!(resp_tag, tag);
+        res
+    };
+
+    assert!(rpc(
+        1,
+        Request::Walk {
+            fid: Fid::ROOT,
+            newfid: Fid(10),
+            names: vec!["annotations".into(), "index.json".into()],
+        }
+    )
+    .is_ok());
+    assert!(rpc(
+        2,
+        Request::Open {
+            fid: Fid(10),
+            mode: OpenMode::Read,
+        }
+    )
+    .is_ok());
+    let Response::Read { data } = rpc(
+        3,
+        Request::Read {
+            fid: Fid(10),
+            offset: 0,
+            count: 65536,
+        },
+    )
+    .expect("read annotations/index.json") else {
+        panic!("expected Read");
+    };
+    let notes_json: Value = serde_json::from_slice(&data).expect("json");
+    let arr = notes_json.as_array().expect("array");
+    assert_eq!(arr.len(), 1);
+    assert_eq!(arr[0]["id"], note_id);
+    assert_eq!(arr[0]["body"], "Note in RO dir");
+
+    drop(stdin);
+    let output = child.wait_with_output().expect("wait");
+    assert!(
+        output.status.success(),
+        "fs-serve --stdio failed on 0555 dir: stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    drop(writer);
+}

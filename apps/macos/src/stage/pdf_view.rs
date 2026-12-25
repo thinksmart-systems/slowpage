@@ -366,7 +366,7 @@ impl State {
             return false;
         }
         let index = self.current_page();
-        let frame = self.presented_at(0., 0.).page;
+        let frame = crate::form::reading_content_rect(self.presented_at(0., 0.).page);
         let Some(pdf) = self.pdf.as_mut() else {
             return false;
         };
@@ -386,16 +386,20 @@ impl State {
     }
 
     pub(super) fn fitted_width(&self, index: usize) -> f64 {
-        let shown = self.presented_at(0., 0.);
-        if self.fits_card() && shown.card.w > 1. {
-            return shown.card.w;
+        if self.fits_card() {
+            let sheet_w = self.reading_sheet_frame().w;
+            if sheet_w > 1. {
+                return sheet_w;
+            }
         }
+        let shown = self.presented_at(0., 0.);
+        let content = crate::form::reading_content_rect(shown.page);
         self.pdf
             .as_ref()
-            .and_then(|pdf| pdf.placement(index, shown.page, None))
+            .and_then(|pdf| pdf.placement(index, content, None))
             .map_or(0., |p| {
                 if self.pdf_pose().is_some_and(|v| v.mode == Fit::Column) {
-                    shown.page.w
+                    content.w
                 } else {
                     p.clip.w
                 }
@@ -407,30 +411,33 @@ impl State {
             return vec![];
         };
         let shown = self.presented_at(w, h);
+        let content = crate::form::reading_content_rect(shown.page);
+        let sheet = self.reading_sheet_frame();
         let (from, incoming, shift) = self.pdf_shift(self.current_page());
         let forward = self.pdf_neighbor_forward(shift);
-        let mut slots = Vec::with_capacity(2);
-        let mut step = 0.;
         let right = if incoming == Some(from) {
             forward
         } else {
             !forward
         };
-        for (index, direction) in [(Some(from), None), (incoming, Some(right))] {
-            let Some(i) = index else { continue };
-            let Some(p) = pdf.placement(i, shown.page, direction) else {
-                continue;
+        let mut slots = Vec::with_capacity(2);
+        let push_slot = |slots: &mut Vec<FittedLinkPage>,
+                         i: usize,
+                         direction: Option<bool>,
+                         delta: f64,
+                         bound_x: f64,
+                         bound_w: f64| {
+            let Some(p) = pdf.placement(i, content, direction) else {
+                return;
             };
             let (pw, ph) = pdf.sizes[i];
-            let delta = step - shift;
-            let card = shown.card;
-            let x = (p.clip.x + delta).max(card.x);
-            let y = p.clip.y.max(card.y);
+            let x = (p.clip.x + delta).max(bound_x);
+            let y = p.clip.y.max(sheet.y);
             let clip = Rect {
                 x,
                 y,
-                w: (p.clip.x + delta + p.clip.w).min(card.x + card.w) - x,
-                h: (p.clip.y + p.clip.h).min(card.y + card.h) - y,
+                w: (p.clip.x + delta + p.clip.w).min(bound_x + bound_w) - x,
+                h: (p.clip.y + p.clip.h).min(sheet.y + sheet.h) - y,
             };
             if clip.w > 0. && clip.h > 0. {
                 slots.push(FittedLinkPage {
@@ -444,23 +451,115 @@ impl State {
                     h: p.paper.h,
                 });
             }
-            let travel = if self.fits_card() && shown.card.w > 1. {
-                shown.card.w
-            } else if pdf.fit.view.mode == Fit::Column {
-                shown.page.w
+        };
+        if let Some(next) = incoming.filter(|_| shift.abs() > 0.01) {
+            let layer = sheet_paint::layered_slide(sheet, shift, forward);
+            let (lower, upper) = if layer.upper_is_from {
+                ((next, Some(right)), (from, None))
             } else {
-                p.clip.w
+                ((from, None), (next, Some(right)))
             };
-            step = if forward { travel } else { -travel };
+            push_slot(
+                &mut slots,
+                lower.0,
+                lower.1,
+                layer.lower_shift,
+                sheet.x,
+                sheet.w,
+            );
+            let upper_w = (layer.edge_x - sheet.x).clamp(0.0, sheet.w);
+            if upper_w > 0.25 {
+                push_slot(
+                    &mut slots,
+                    upper.0,
+                    upper.1,
+                    layer.upper_shift,
+                    sheet.x,
+                    upper_w,
+                );
+            }
+        } else {
+            push_slot(&mut slots, from, None, 0.0, sheet.x, sheet.w);
         }
         slots
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pdf_sheet(
+        &mut self,
+        ctx: &CGContext,
+        index: usize,
+        direction: Option<bool>,
+        content: Rect,
+        sheet: crate::typeset_page::PageFrame,
+        clip_bounds: crate::typeset_page::PageFrame,
+        shift: f64,
+    ) {
+        self.ensure_pdf_marks(index);
+        let decoration = self.page_decoration();
+        let premul = matches!(self.mode, Mode::Hayro);
+        let Some(pdf) = self.pdf.as_mut() else { return };
+        let total = pdf.doc.page_count() as u32;
+        let pose = pdf.fit.pose(index, direction);
+        let is_zoomed = pose.mode != Fit::Page;
+        let split_col = pose.split().then_some(pose.right);
+        let Some(p) = pdf.placement(index, content, direction) else {
+            return;
+        };
+        let Some(image) = pdf.painted(index, decoration, premul) else {
+            return;
+        };
+        let paint_x = (p.clip.x + shift).max(clip_bounds.x);
+        let paint_r = (p.clip.x + shift + p.clip.w).min(clip_bounds.x + clip_bounds.w);
+        let paint_y = if is_zoomed {
+            clip_bounds.y
+        } else {
+            p.clip.y.max(clip_bounds.y)
+        };
+        let paint_b = if is_zoomed {
+            clip_bounds.y + clip_bounds.h
+        } else {
+            (p.clip.y + p.clip.h).min(clip_bounds.y + clip_bounds.h)
+        };
+        if paint_r > paint_x && paint_b > paint_y {
+            unsafe {
+                CGContext::save_g_state(Some(ctx));
+                CGContext::clip_to_rect(
+                    Some(ctx),
+                    CGRect::new(
+                        CGPoint::new(paint_x, paint_y),
+                        CGSize::new(paint_r - paint_x, paint_b - paint_y),
+                    ),
+                );
+                CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
+            }
+            bitmap::draw_retained(
+                ctx,
+                image,
+                p.paper.x + shift,
+                p.paper.y,
+                p.paper.w,
+                p.paper.h,
+            );
+            unsafe { CGContext::restore_g_state(Some(ctx)) };
+        }
+        if is_zoomed {
+            let top_fade = ((content.y - p.paper.y) / 28.0).clamp(0.0, 1.0);
+            let bottom_fade =
+                (((p.paper.y + p.paper.h) - (content.y + content.h)) / 28.0).clamp(0.0, 1.0);
+            sheet_paint::paint_scroll_feather(ctx, clip_bounds, top_fade, bottom_fade);
+        }
+        let folio = sheet_paint::format_pdf_folio(index as u32 + 1, total, split_col);
+        sheet_paint::paint_pdf_folio(ctx, sheet, shift, &folio);
+    }
+
     pub(super) fn draw_card_pdf(&mut self, ctx: &CGContext) {
         let index = self.current_page();
-        let (from, incoming, _) = self.pdf_shift(index);
+        let (from, incoming, shift) = self.pdf_shift(index);
         let before = self.pdf_pose();
-        let frame = self.presented_at(0., 0.).page;
+        let shown = self.presented_at(0., 0.);
+        let content = crate::form::reading_content_rect(shown.page);
+        let sheet = self.reading_sheet_frame();
         let Some(pdf) = self.pdf.as_mut() else { return };
         pdf.fit
             .painted
@@ -479,49 +578,81 @@ impl State {
             };
             if let (Some((x, y)), Some(&(w, h))) = (pdf.fit.hit.take(), pdf.sizes.get(index)) {
                 let mut v = pdf.fit.pose(index, None);
-                v.reveal(x, y, frame, w.into(), h.into());
+                v.reveal(x, y, content, w.into(), h.into());
                 pdf.fit.view = v;
             }
         }
         if self.pdf_pose() != before {
             self.publish();
         }
-        for s in self.painted_pdf_slots(0., 0.) {
-            self.ensure_pdf_marks(s.index);
-            let decoration = self.page_decoration();
-            let Some(pdf) = self.pdf.as_mut() else { return };
-            let Some(image) = pdf.painted(s.index, decoration, matches!(self.mode, Mode::Hayro))
-            else {
-                continue;
+        if let Some(next) = incoming.filter(|_| shift.abs() > 0.5) {
+            let forward = self.pdf_neighbor_forward(shift);
+            let right = if next == from { forward } else { !forward };
+            let layer = sheet_paint::layered_slide(sheet, shift, forward);
+            let (lower, upper) = if layer.upper_is_from {
+                ((next, Some(right)), (from, None))
+            } else {
+                ((from, None), (next, Some(right)))
             };
-            let r = s.clip;
-            unsafe {
+            let upper_clip = crate::typeset_page::PageFrame {
+                x: sheet.x,
+                y: sheet.y,
+                w: (layer.edge_x - sheet.x).clamp(0.0, sheet.w),
+                h: sheet.h,
+            };
+            CGContext::save_g_state(Some(ctx));
+            CGContext::clip_to_rect(
+                Some(ctx),
+                CGRect::new(
+                    CGPoint::new(sheet.x, sheet.y),
+                    CGSize::new(sheet.w, sheet.h),
+                ),
+            );
+            sheet_paint::fill_paper(ctx, sheet);
+            self.draw_pdf_sheet(
+                ctx,
+                lower.0,
+                lower.1,
+                content,
+                sheet,
+                sheet,
+                layer.lower_shift,
+            );
+            sheet_paint::paint_lower_veil(ctx, sheet, layer.edge_x, layer.veil_alpha);
+            if upper_clip.w > 0.25 {
                 CGContext::save_g_state(Some(ctx));
                 CGContext::clip_to_rect(
                     Some(ctx),
-                    CGRect::new(CGPoint::new(r.x, r.y), CGSize::new(r.w, r.h)),
+                    CGRect::new(
+                        CGPoint::new(upper_clip.x, upper_clip.y),
+                        CGSize::new(upper_clip.w, upper_clip.h),
+                    ),
                 );
-                CGContext::set_alpha(Some(ctx), crate::shelf_pass::body_alpha());
+                sheet_paint::fill_paper(ctx, upper_clip);
+                self.draw_pdf_sheet(
+                    ctx,
+                    upper.0,
+                    upper.1,
+                    content,
+                    sheet,
+                    upper_clip,
+                    layer.upper_shift,
+                );
+                CGContext::restore_g_state(Some(ctx));
             }
-            bitmap::draw_retained(ctx, image, s.x, s.y, s.w, s.h);
-            unsafe { CGContext::restore_g_state(Some(ctx)) };
-        }
-        let (_, incoming, shift) = self.pdf_shift(index);
-        if incoming.is_some() && shift.abs() > 0.5 {
-            let shown = self.presented_at(0., 0.);
-            let forward = self.pdf_neighbor_forward(shift);
-            let sheet = crate::typeset_page::PageFrame {
-                x: shown.card.x,
-                y: shown.page.y,
-                w: shown.card.w,
-                h: shown.page.h,
-            };
-            let seam_x = if forward {
-                sheet.x - shift + sheet.w
-            } else {
-                sheet.x - shift
-            };
-            super::typeset_paint::paint_page_seam(ctx, sheet, seam_x, forward);
+            sheet_paint::paint_edge_shadow(ctx, sheet, layer.edge_x, layer.edge_fade);
+            CGContext::restore_g_state(Some(ctx));
+        } else {
+            CGContext::save_g_state(Some(ctx));
+            CGContext::clip_to_rect(
+                Some(ctx),
+                CGRect::new(
+                    CGPoint::new(sheet.x, sheet.y),
+                    CGSize::new(sheet.w, sheet.h),
+                ),
+            );
+            self.draw_pdf_sheet(ctx, from, None, content, sheet, sheet, 0.0);
+            CGContext::restore_g_state(Some(ctx));
         }
     }
 }

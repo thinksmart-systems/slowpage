@@ -227,6 +227,7 @@ pub struct Flick {
     speed: f64,
     travel: f64,
     vertical: bool,
+    release_velocity: f64,
 }
 impl Flick {
     pub fn track(
@@ -238,6 +239,7 @@ impl Flick {
         use crate::visit::Finger;
         let now = std::time::Instant::now();
         if tick.finger == Finger::Down && !tick.momentum {
+            self.release_velocity = 0.0;
             if self.last.is_none() && tick.dx.abs() + tick.dy.abs() > 0. {
                 self.vertical = tick.dy.abs() >= tick.dx.abs();
             }
@@ -256,10 +258,20 @@ impl Flick {
             let fresh = self
                 .last
                 .is_some_and(|t| now.duration_since(t).as_millis() < 95);
+            let velocity = if fresh && self.speed.is_finite() {
+                self.speed * 1000.0
+            } else {
+                0.0
+            };
             swipe.threshold = Some(self.threshold(width, fresh));
             *self = Self::default();
+            self.release_velocity = velocity;
         }
         tick
+    }
+    /// Release horizontal velocity in points per second captured on finger lift.
+    pub fn take_release_velocity(&mut self) -> f64 {
+        std::mem::take(&mut self.release_velocity)
     }
     fn threshold(&self, width: f64, fresh: bool) -> f64 {
         if fresh && self.speed.abs() > 0.42 && self.speed * self.travel > 0. {
@@ -281,6 +293,33 @@ fn short_swipes_need_recent_velocity_in_the_same_direction() {
     assert_eq!(f.threshold(1000., false), 140.);
     f.speed = -0.75;
     assert_eq!(f.threshold(1000., true), 140.);
+}
+
+#[test]
+fn flick_captures_release_velocity_in_points_per_second() {
+    use crate::visit::{Finger, Swipe, WheelTick};
+    let mut flick = Flick::default();
+    let mut swipe = Swipe::default();
+    let down = WheelTick {
+        finger: Finger::Down,
+        momentum: false,
+        dx: 24.0,
+        dy: 0.0,
+    };
+    let _ = flick.track(down, 1000.0, &mut swipe);
+    let up = WheelTick {
+        finger: Finger::Up,
+        momentum: false,
+        dx: 0.0,
+        dy: 0.0,
+    };
+    let _ = flick.track(up, 1000.0, &mut swipe);
+    let v = flick.take_release_velocity();
+    assert!(
+        v > 100.0,
+        "expected positive pt/s release velocity, got {v}"
+    );
+    assert_eq!(flick.take_release_velocity(), 0.0);
 }
 
 /// AppKit already applies the user's scrolling preference. It reports

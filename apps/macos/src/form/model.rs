@@ -475,6 +475,24 @@ pub fn visible_page_span(page_x: f64, page_w: f64, frame: &ReadingFrame) -> (f64
     (page_x, (right - page_x).max(0.0))
 }
 
+/// Vertical safe-area insets inside a full-bleed reading sheet card.
+/// The running head (`48pt`) and folio (`54pt`) float over the unified stage,
+/// so typography fits inside this safe area while the paper sheet bleeds `0..H`.
+pub const READING_SAFE_TOP: f64 = crate::tokens::CHROME_H as f64;
+pub const READING_SAFE_BOTTOM: f64 = 54.0;
+
+/// Safe typographic reading rectangle inside a full-bleed sheet card.
+pub fn reading_content_rect(card: Rect) -> Rect {
+    let top = card.y + READING_SAFE_TOP;
+    let bottom = (card.y + card.h - READING_SAFE_BOTTOM).max(top + 1.0);
+    Rect {
+        x: card.x,
+        y: top,
+        w: card.w.max(1.0),
+        h: (bottom - top).max(1.0),
+    }
+}
+
 /// The card meets every window edge. The margin is not on screen.
 pub fn immersive_frame(width: f64, height: f64) -> ReadingFrame {
     ReadingFrame {
@@ -941,5 +959,33 @@ pub(crate) fn empty_library() -> LibraryIn {
         lists: Vec::new(),
         chat: Vec::new(),
         notice: None,
+    }
+}
+
+#[cfg(test)]
+mod content_rect_tests {
+    use super::*;
+
+    #[test]
+    fn reading_content_rect_matches_legacy_safe_bands_in_both_forms() {
+        let w = 1308.0;
+        let h = 840.0;
+        // Immersive full-bleed sheet (0..H) preserves exact H - 102 typographic height at y = 48.
+        let immersive = reading_content_rect(immersive_frame(w, h).card);
+        assert_eq!(immersive.x, 0.0);
+        assert_eq!(immersive.y, READING_SAFE_TOP);
+        assert_eq!(immersive.w, w);
+        assert_eq!(immersive.h, h - READING_SAFE_TOP - READING_SAFE_BOTTOM);
+
+        // Page-and-Panel inset card preserves exact H - 114 typographic height at y = 54.
+        let panel_card = reading_frame(w, h, 0.0, 0.0, true).card;
+        let panel = reading_content_rect(panel_card);
+        assert_eq!(panel.x, panel_card.x);
+        assert_eq!(panel.y, panel_card.y + READING_SAFE_TOP);
+        assert_eq!(panel.w, panel_card.w);
+        assert_eq!(
+            panel.h,
+            panel_card.h - READING_SAFE_TOP - READING_SAFE_BOTTOM
+        );
     }
 }

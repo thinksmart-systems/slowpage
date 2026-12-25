@@ -37,7 +37,27 @@ impl State {
         let prior = u32::from(session.neighbor(-1).is_some());
         let next = u32::from(session.neighbor(1).is_some());
         let tick = crate::layout::page_wheel(phase, momentum, dx, dy);
+        // Catch a returning glide or cross-chapter bounce mid-flight so the
+        // finger resumes 1:1 from the exact live shift without jumping.
+        if tick.finger == crate::visit::Finger::Down
+            && !tick.momentum
+            && !self.typeset_swipe.live_gesture()
+            && tick.dx.abs() > tick.dy.abs()
+        {
+            let returning_glide = self
+                .typeset_glide
+                .as_ref()
+                .is_some_and(|g| g.glide.write.is_none());
+            let returning_cross = self.typeset_cross.as_ref().is_some_and(|c| !c.commit);
+            if returning_glide || returning_cross {
+                let (_, live_shift) = self.typeset_pose();
+                self.typeset_glide = None;
+                self.typeset_cross = None;
+                self.typeset_swipe.resume_from(live_shift);
+            }
+        }
         let tick = self.flick.track(tick, width, &mut self.typeset_swipe);
+        let release_velocity = self.flick.take_release_velocity();
         let effect = crate::visit::offer_while_reading(
             &mut self.typeset_swipe,
             tick,
@@ -49,19 +69,71 @@ impl State {
         let (_, held) = self.typeset_pose();
         let committing = self.typeset_glide.as_ref().is_some_and(|glide| {
             crate::visit::finger_commit_flying(glide.glide.token, glide.glide.write)
-        });
+        }) || self.typeset_cross.as_ref().is_some_and(|c| c.commit);
         let key_slide = self
             .typeset_motion
             .as_ref()
             .is_some_and(|motion| !motion.ease);
+        let at_cross_edge = |delta: i32| {
+            self.typeset
+                .as_ref()
+                .is_some_and(|s| s.neighbor(delta).is_some())
+        };
         if let crate::visit::WheelMove::Commit(delta) = effect {
-            if !committing && !key_slide && session.neighbor(delta).is_some() {
+            if !committing && !key_slide && at_cross_edge(delta) {
                 spike_library::column::arm_nav(spike_library::column::NavIntent::Trackpad);
-                if self.turn_chapter_edge(delta) {
+                self.cut_footer_for_turn();
+                if crate::material::reduce_motion() || width <= 1.0 {
+                    if self.turn_chapter_edge(delta) {
+                        return;
+                    }
+                    self.typeset_swipe.retire(token);
+                    self.typeset_drag = 0.0;
                     return;
                 }
-                self.typeset_swipe.retire(token);
+                self.abandon_typeset_jump();
                 self.typeset_drag = 0.0;
+                self.typeset_motion = None;
+                self.typeset_glide = None;
+                self.typeset_land = None;
+                if token != 0 {
+                    self.typeset_swipe.note_answer(token, "glide");
+                }
+                self.typeset_cross = Some(CrossChapterSlide {
+                    book: self.book_gen,
+                    delta: if delta > 0 { 1 } else { -1 },
+                    from: held,
+                    to: if delta > 0 { width } else { -width },
+                    velocity: release_velocity,
+                    started: Instant::now(),
+                    commit: true,
+                    token,
+                });
+                return;
+            }
+        }
+        if matches!(
+            effect,
+            crate::visit::WheelMove::Cancel | crate::visit::WheelMove::Ease(_)
+        ) && !committing
+            && !key_slide
+            && held != 0.0
+            && crate::visit::finger_neighbor(page, pages, held).is_none()
+        {
+            let delta = if held > 0.0 { 1 } else { -1 };
+            if at_cross_edge(delta) {
+                self.typeset_drag = 0.0;
+                self.typeset_glide = None;
+                self.typeset_cross = Some(CrossChapterSlide {
+                    book: self.book_gen,
+                    delta,
+                    from: held,
+                    to: 0.0,
+                    velocity: release_velocity,
+                    started: Instant::now(),
+                    commit: false,
+                    token: 0,
+                });
                 return;
             }
         }
@@ -76,20 +148,26 @@ impl State {
             committing,
             key_slide,
         );
-        self.apply_typeset_wheel(decision);
+        self.apply_typeset_wheel(decision, release_velocity);
     }
 
-    pub(super) fn apply_typeset_wheel(&mut self, decision: crate::visit::TypesetWheel) {
+    pub(super) fn apply_typeset_wheel(
+        &mut self,
+        decision: crate::visit::TypesetWheel,
+        release_velocity: f64,
+    ) {
         if !matches!(
             decision,
             crate::visit::TypesetWheel::Pass | crate::visit::TypesetWheel::Refuse
         ) {
             spike_library::column::arm_nav(spike_library::column::NavIntent::Trackpad);
+            self.cut_footer_for_turn();
         }
         match decision {
             crate::visit::TypesetWheel::Pass => {}
             crate::visit::TypesetWheel::Follow { shift } => {
                 self.typeset_drag = shift;
+                self.typeset_cross = None;
                 self.abandon_typeset_jump();
                 if self
                     .typeset_motion
@@ -103,13 +181,23 @@ impl State {
                 self.abandon_typeset_jump();
                 self.typeset_drag = 0.0;
                 self.typeset_motion = None;
+                self.typeset_cross = None;
                 self.typeset_land = None;
+                if crate::material::reduce_motion() {
+                    if let Some(target) = glide.write {
+                        if crate::visit::accept_landed(&mut self.typeset_swipe, glide.token) {
+                            self.commit_typeset_page(target as u32);
+                        }
+                    }
+                    return;
+                }
                 if glide.token != 0 {
                     self.typeset_swipe.note_answer(glide.token, "glide");
                 }
                 self.typeset_glide = Some(TypesetGlide {
                     glide,
                     started: Instant::now(),
+                    velocity: release_velocity,
                 });
             }
             crate::visit::TypesetWheel::Busy { queued } => {
@@ -163,7 +251,21 @@ impl State {
         let (page, pages) = turns.range(index, pages as usize);
         let width = self.fitted_width(index);
         let tick = crate::layout::page_wheel(phase, momentum, dx, dy);
+        if tick.finger == crate::visit::Finger::Down
+            && !tick.momentum
+            && !self.pdf_swipe.live_gesture()
+            && tick.dx.abs() > tick.dy.abs()
+            && self
+                .pdf_glide
+                .as_ref()
+                .is_some_and(|g| g.glide.write.is_none())
+        {
+            let (_, _, live_shift) = self.pdf_shift(index);
+            self.pdf_glide = None;
+            self.pdf_swipe.resume_from(live_shift);
+        }
         let tick = self.flick.track(tick, width, &mut self.pdf_swipe);
+        let release_velocity = self.flick.take_release_velocity();
         if self.pan_pdf(tick.dx, tick.dy) {
             return;
         }
@@ -190,12 +292,17 @@ impl State {
             committing,
             self.pdf_motion.is_some(),
         );
-        self.apply_pdf_wheel(turns.physical(decision));
+        self.apply_pdf_wheel(turns.physical(decision), release_velocity);
     }
 
-    pub(super) fn apply_pdf_wheel(&mut self, decision: crate::visit::PdfWheel) {
+    pub(super) fn apply_pdf_wheel(
+        &mut self,
+        decision: crate::visit::PdfWheel,
+        release_velocity: f64,
+    ) {
         if !matches!(decision, crate::visit::PdfWheel::Pass) {
             spike_library::column::arm_nav(spike_library::column::NavIntent::PdfGlide);
+            self.cut_footer_for_turn();
         }
         match decision {
             crate::visit::PdfWheel::Pass => {}
@@ -207,9 +314,25 @@ impl State {
                 self.abandon_pdf_jump();
                 self.pdf_drag = 0.0;
                 self.pdf_motion = None;
+                if crate::material::reduce_motion() {
+                    if let Some(target) = glide.write {
+                        if crate::visit::accept_landed(&mut self.pdf_swipe, glide.token) {
+                            self.land_pdf_view(target, glide.to > 0.0);
+                            if let Some(pdf) = self.pdf.as_ref() {
+                                let sizes = pdf.sizes.clone();
+                                self.offset =
+                                    pdf::page_offset(&sizes, target as u32 + 1, self.scale);
+                            }
+                            self.note_page();
+                            self.publish();
+                        }
+                    }
+                    return;
+                }
                 self.pdf_glide = Some(PdfGlide {
                     glide,
                     started: Instant::now(),
+                    velocity: release_velocity,
                 });
             }
             crate::visit::PdfWheel::Busy { queued } => {

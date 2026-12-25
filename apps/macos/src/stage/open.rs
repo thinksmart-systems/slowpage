@@ -24,6 +24,8 @@ impl State {
         self.book_gen = self.book_gen.wrapping_add(1);
         crate::web::set_reader_back(None);
         self.clear_footnote_popover();
+        self.folio_hide_left = false;
+        self.folio_hide_right = false;
         self.pdf_motion = None;
         self.drop_typeset_gesture();
         self.typeset_fragment.clear();

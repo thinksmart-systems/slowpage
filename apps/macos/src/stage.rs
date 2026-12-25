@@ -13,6 +13,7 @@ mod pdf_region;
 mod pdf_view;
 mod reading_layout;
 mod selection;
+mod sheet_paint;
 mod shell;
 mod typeset;
 mod typeset_paint;
@@ -30,8 +31,8 @@ use pdf::locate;
 use selection::{anchor_end, anchor_start};
 use shell::publish_shell_if_resized;
 use view::{
-    current_context, schedule_chrome_pump, schedule_on_common_modes, schedule_shell_pump, Ivars,
-    StageView,
+    current_context, request_animation_frame, schedule_chrome_pump, schedule_on_common_modes,
+    schedule_shell_pump, Ivars, StageView,
 };
 
 use std::cell::RefCell;
@@ -72,6 +73,19 @@ struct TypesetMotion {
 struct TypesetGlide {
     glide: crate::visit::FingerGlide,
     started: Instant,
+    velocity: f64,
+}
+
+#[derive(Clone, Copy)]
+struct CrossChapterSlide {
+    book: u64,
+    delta: i32,
+    from: f64,
+    to: f64,
+    velocity: f64,
+    started: Instant,
+    commit: bool,
+    token: u64,
 }
 
 enum TypesetPaint {
@@ -80,6 +94,11 @@ enum TypesetPaint {
     Slide {
         from: usize,
         to: usize,
+        shift: f64,
+        forward: bool,
+    },
+    CrossChapter {
+        delta: i32,
         shift: f64,
         forward: bool,
     },
@@ -96,6 +115,7 @@ struct PdfMotion {
 struct PdfGlide {
     glide: crate::visit::FingerGlide,
     started: Instant,
+    velocity: f64,
 }
 
 struct PdfView {
@@ -165,6 +185,7 @@ struct State {
     typeset_motion: Option<TypesetMotion>,
     typeset_drag: f64,
     typeset_glide: Option<TypesetGlide>,
+    typeset_cross: Option<CrossChapterSlide>,
     typeset_swipe: crate::visit::Swipe,
     typeset_card: (f64, f64),
     typeset_fragment: String,
@@ -172,6 +193,8 @@ struct State {
     /// The sentence a jump shows when its glide lands. Empty while a finger
     /// or a key owns the glide.
     typeset_land: Option<u32>,
+    folio_hide_left: bool,
+    folio_hide_right: bool,
     web_pages: usize,
     trim_id: String,
     prefs: crate::layout::Preferences,
@@ -355,11 +378,14 @@ impl Stage {
             typeset_motion: None,
             typeset_drag: 0.0,
             typeset_glide: None,
+            typeset_cross: None,
             typeset_swipe: crate::visit::Swipe::default(),
             typeset_card: (0.0, 0.0),
             typeset_fragment: String::new(),
             last_live_reflow: None,
             typeset_land: None,
+            folio_hide_left: false,
+            folio_hide_right: false,
             web_pages: 1,
             trim_id: crate::settings::load(&crate::settings::path()),
             prefs: crate::layout::Preferences::load(&crate::settings::path()),
@@ -410,6 +436,7 @@ impl Stage {
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {
             preview_scheduled: Default::default(),
             tracking: Default::default(),
+            display_link: RefCell::new(None),
             state: state.clone(),
         });
         let view: Retained<StageView> = unsafe {

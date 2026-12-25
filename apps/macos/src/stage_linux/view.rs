@@ -115,7 +115,7 @@ impl State {
             "anchor": Value::Null,
             "title_opacity": 1.0,
             "chrome_shared": false,
-            "footer_opacity": 1.0,
+            "footer_opacity": if self.slide.is_some() { 0.0 } else if self.footer_hovered || crate::form::quiet::footer_pinned() { 1.0 } else { 0.0 },
             "bars_row": true,
             "trim": self.trim_id,
             "page": shown_page,
@@ -182,17 +182,16 @@ impl State {
                 let _ = session.fit_viewport(card.w as f32, card.h as f32, self.prefs);
             }
         }
-        // Clean paper backdrop matching macOS.
-        cr.set_source_rgb(0.985, 0.982, 0.976);
+        // Clean Books-white paper backdrop matching macOS.
+        cr.set_source_rgb(1.0, 1.0, 1.0);
         let _ = cr.paint();
 
         if self.mode == Mode::Empty {
             return;
         }
-        let card = self.card_frame();
-        // White page card with subtle border.
+        let sheet = self.sheet_frame();
         cr.set_source_rgb(1.0, 1.0, 1.0);
-        cr.rectangle(card.x, card.y, card.w, card.h);
+        cr.rectangle(sheet.x, sheet.y, sheet.w, sheet.h);
         let _ = cr.fill();
 
         let Some(current) = self.capture_current_frame() else {
@@ -200,46 +199,179 @@ impl State {
         };
 
         let _ = cr.save();
-        cr.rectangle(card.x, card.y, card.w, card.h);
+        cr.rectangle(sheet.x, sheet.y, sheet.w, sheet.h);
         cr.clip();
 
         if let Some(slide) = &self.slide {
             let elapsed = slide.started.elapsed().as_secs_f64() * 1000.0;
             if elapsed >= SLIDE_MS {
-                blit_snapshot(cr, &current, 0.0);
+                blit_snapshot(
+                    cr,
+                    &current,
+                    sheet,
+                    0.0,
+                    self.folio_hide_left,
+                    self.folio_hide_right,
+                );
             } else {
                 let t = crate::visit::page_turn_ease((elapsed / SLIDE_MS).clamp(0.0, 1.0));
-                let dir = if slide.forward { -1.0 } else { 1.0 };
-                let out_dx = dir * t * card.w;
-                let in_dx = out_dx - dir * card.w;
-                blit_snapshot(cr, &slide.from, out_dx);
-                blit_snapshot(cr, &current, in_dx);
-                let seam_x = if slide.forward {
-                    card.x + card.w + out_dx
+                const PARALLAX_PT: f64 = 18.0;
+                const VEIL_MAX: f64 = 0.035;
+                const SHADOW_W: f64 = 24.0;
+                let (lower, upper, lower_dx, upper_dx, edge_x, veil_alpha) = if slide.forward {
+                    let s = t * sheet.w;
+                    (
+                        &current,
+                        &slide.from,
+                        (1.0 - t) * PARALLAX_PT,
+                        -s,
+                        sheet.x + sheet.w - s,
+                        VEIL_MAX * (1.0 - t),
+                    )
                 } else {
-                    card.x + out_dx
+                    let s = t * sheet.w;
+                    (
+                        &slide.from,
+                        &current,
+                        t * PARALLAX_PT,
+                        s - sheet.w,
+                        sheet.x + s,
+                        VEIL_MAX * t,
+                    )
                 };
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.10);
-                cr.rectangle(seam_x - 0.5, card.y, 1.0, card.h);
-                let _ = cr.fill();
+                let dist = (edge_x - sheet.x).min(sheet.x + sheet.w - edge_x).max(0.0);
+                let edge_fade = (dist / 18.0).clamp(0.0, 1.0);
+
+                // 1. Lower sheet + subtle ambient occlusion veil.
+                blit_snapshot(cr, lower, sheet, lower_dx, false, false);
+                if veil_alpha > 0.0005 && edge_x < sheet.x + sheet.w {
+                    cr.set_source_rgba(0.0, 0.0, 0.0, veil_alpha);
+                    cr.rectangle(
+                        edge_x,
+                        sheet.y,
+                        (sheet.x + sheet.w - edge_x).max(0.0),
+                        sheet.h,
+                    );
+                    let _ = cr.fill();
+                }
+
+                // 2. Upper sheet with opaque #FFFFFF paper.
+                let upper_w = (edge_x - sheet.x).clamp(0.0, sheet.w);
+                if upper_w > 0.25 {
+                    let _ = cr.save();
+                    cr.rectangle(sheet.x, sheet.y, upper_w, sheet.h);
+                    cr.clip();
+                    cr.set_source_rgb(1.0, 1.0, 1.0);
+                    cr.rectangle(sheet.x, sheet.y, upper_w, sheet.h);
+                    let _ = cr.fill();
+                    blit_snapshot(cr, upper, sheet, upper_dx, false, false);
+                    let _ = cr.restore();
+                }
+
+                // 3. Full-height Cairo linear-gradient right-edge shadow + 0.5pt hairline.
+                if edge_fade > 0.001 && edge_x > sheet.x + 0.25 && edge_x < sheet.x + sheet.w - 0.25
+                {
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.055 * edge_fade);
+                    cr.rectangle(edge_x - 0.5, sheet.y, 0.5, sheet.h);
+                    let _ = cr.fill();
+                    let grad =
+                        cairo::LinearGradient::new(edge_x, sheet.y, edge_x + SHADOW_W, sheet.y);
+                    grad.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.075 * edge_fade);
+                    grad.add_color_stop_rgba(0.20, 0.0, 0.0, 0.0, 0.042 * edge_fade);
+                    grad.add_color_stop_rgba(0.50, 0.0, 0.0, 0.0, 0.015 * edge_fade);
+                    grad.add_color_stop_rgba(0.80, 0.0, 0.0, 0.0, 0.003 * edge_fade);
+                    grad.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
+                    let _ = cr.set_source(&grad);
+                    cr.rectangle(
+                        edge_x,
+                        sheet.y,
+                        SHADOW_W.min((sheet.x + sheet.w - edge_x).max(0.0)),
+                        sheet.h,
+                    );
+                    let _ = cr.fill();
+                }
             }
         } else {
-            blit_snapshot(cr, &current, 0.0);
+            blit_snapshot(
+                cr,
+                &current,
+                sheet,
+                0.0,
+                self.folio_hide_left,
+                self.folio_hide_right,
+            );
         }
         let _ = cr.restore();
     }
 }
 
-fn blit_snapshot(cr: &cairo::Context, snap: &FrameSnapshot, dx: f64) {
+fn blit_snapshot(
+    cr: &cairo::Context,
+    snap: &FrameSnapshot,
+    sheet: crate::typeset_page::PageFrame,
+    dx: f64,
+    hide_left: bool,
+    hide_right: bool,
+) {
     if let Some((gx, gy, gh)) = snap.gutter {
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.055);
-        cr.rectangle((gx + dx).round() - 0.5, gy, 1.0, gh);
-        let _ = cr.fill();
+        let top = gy + 32.0;
+        let h = (gh - 64.0).max(0.0);
+        if h >= 16.0 {
+            let fade = (48.0 / h).min(0.25);
+            let grad = cairo::LinearGradient::new(0.0, top, 0.0, top + h);
+            grad.add_color_stop_rgba(0.0, 0.10, 0.10, 0.10, 0.0);
+            grad.add_color_stop_rgba(fade, 0.10, 0.10, 0.10, 0.14);
+            grad.add_color_stop_rgba(1.0 - fade, 0.10, 0.10, 0.10, 0.14);
+            grad.add_color_stop_rgba(1.0, 0.10, 0.10, 0.10, 0.0);
+            let _ = cr.set_source(&grad);
+            cr.rectangle((gx + dx).round() - 0.5, top, 1.0, h);
+            let _ = cr.fill();
+        }
     }
     for tile in &snap.tiles {
         let mut dst = tile.dst;
         dst.x += dx;
         blit_rgba(cr, &tile.rgba, tile.w, tile.h, dst);
+    }
+    let baseline = sheet.y + sheet.h - crate::form::READING_SAFE_BOTTOM * 0.5 + 4.0;
+    if !snap.folio_center.is_empty() {
+        cr.select_font_face(
+            "monospace",
+            cairo::FontSlant::Normal,
+            cairo::FontWeight::Normal,
+        );
+        cr.set_font_size(11.5);
+        cr.set_source_rgba(110.0 / 255.0, 110.0 / 255.0, 115.0 / 255.0, 1.0);
+        if let Ok(ext) = cr.text_extents(&snap.folio_center) {
+            cr.move_to(sheet.x + dx + (sheet.w - ext.width()) * 0.5, baseline);
+            let _ = cr.show_text(&snap.folio_center);
+        }
+    } else {
+        let (left_x, right_x) = snap.folio_bounds;
+        if !hide_left && !snap.folio_left.is_empty() {
+            cr.select_font_face(
+                "monospace",
+                cairo::FontSlant::Normal,
+                cairo::FontWeight::Normal,
+            );
+            cr.set_font_size(12.0);
+            cr.set_source_rgba(110.0 / 255.0, 110.0 / 255.0, 115.0 / 255.0, 1.0);
+            cr.move_to(left_x + dx, baseline);
+            let _ = cr.show_text(&snap.folio_left);
+        }
+        if !hide_right && !snap.folio_right.is_empty() && right_x - left_x >= 190.0 {
+            cr.select_font_face(
+                "sans-serif",
+                cairo::FontSlant::Normal,
+                cairo::FontWeight::Normal,
+            );
+            cr.set_font_size(12.0);
+            cr.set_source_rgba(142.0 / 255.0, 142.0 / 255.0, 147.0 / 255.0, 1.0);
+            if let Ok(ext) = cr.text_extents(&snap.folio_right) {
+                cr.move_to(right_x + dx - ext.width(), baseline);
+                let _ = cr.show_text(&snap.folio_right);
+            }
+        }
     }
 }
 
@@ -342,7 +474,15 @@ impl LinuxStage {
             let state = Rc::clone(&state);
             let area_ref = area.clone();
             motion.connect_motion(move |_, x, y| {
-                let over = state.borrow_mut().pointer_moved(x, y);
+                let mut st = state.borrow_mut();
+                let near_bottom = y >= (st.stage_h - 60.0).max(0.0);
+                let hover_changed = st.footer_hovered != near_bottom;
+                st.footer_hovered = near_bottom;
+                let over = st.pointer_moved(x, y);
+                if hover_changed {
+                    st.publish();
+                }
+                drop(st);
                 let cursor = gdk::Cursor::from_name(if over { "pointer" } else { "default" }, None);
                 area_ref.set_cursor(cursor.as_ref());
             });
@@ -353,11 +493,16 @@ impl LinuxStage {
             motion.connect_leave(move |_| {
                 area_ref.set_cursor(gdk::Cursor::from_name("default", None).as_ref());
                 let mut st = state.borrow_mut();
+                let hover_changed = st.footer_hovered;
+                st.footer_hovered = false;
                 st.hover = None;
                 if let Some(p) = st.footnote.as_mut() {
                     if !p.pinned && !crate::form::floating::footnote::footnote_hovered() {
                         p.leave_at.get_or_insert_with(Instant::now);
                     }
+                }
+                if hover_changed {
+                    st.publish();
                 }
             });
         }

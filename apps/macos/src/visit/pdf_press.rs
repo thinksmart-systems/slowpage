@@ -199,6 +199,44 @@ pub fn glide_shift(from: f64, to: f64, elapsed_ms: u32) -> f64 {
     from + (to - from) * page_turn_ease(u)
 }
 
+/// Hard upper bound for a critically damped spring handoff (ms).
+pub const SPRING_MAX_MS: u32 = 340;
+/// Natural angular frequency (rad/s) for a critically damped ($\zeta = 1.0$)
+/// page-turn spring (`response ≈ 0.256s`).
+pub const SPRING_OMEGA: f64 = 24.5;
+
+/// Critically damped spring ($\zeta = 1.0$) moving from `from` to `to` while
+/// preserving initial finger release `velocity` (pt/s) without overshooting `to`.
+/// Returns `(shift, settled)`.
+pub fn spring_glide(from: f64, to: f64, velocity: f64, elapsed_ms: u32) -> (f64, bool) {
+    if !from.is_finite() || !to.is_finite() {
+        return (to, true);
+    }
+    let x0 = from - to;
+    if x0.abs() < 0.5 || elapsed_ms >= SPRING_MAX_MS {
+        return (to, true);
+    }
+    let t = f64::from(elapsed_ms) / 1000.0;
+    let v0 = if velocity.is_finite() { velocity } else { 0.0 };
+    let max_v = SPRING_OMEGA * x0.abs();
+    let v0 = if x0 < 0.0 {
+        v0.clamp(-max_v * 0.35, max_v)
+    } else {
+        v0.clamp(-max_v, max_v * 0.35)
+    };
+    let c2 = v0 + SPRING_OMEGA * x0;
+    let decay = (-SPRING_OMEGA * t).exp();
+    let x = (x0 + c2 * t) * decay;
+    let v = (c2 - SPRING_OMEGA * (x0 + c2 * t)) * decay;
+    if x.abs() < 0.5 && v.abs() < 4.0 {
+        (to, true)
+    } else {
+        let lo = from.min(to);
+        let hi = from.max(to);
+        ((to + x).clamp(lo, hi), false)
+    }
+}
+
 fn page_index(page: u32, pages: u32) -> usize {
     if pages == 0 {
         return 0;
@@ -594,6 +632,69 @@ pub fn glide_at(glide: &FingerGlide, elapsed_ms: u32, live_book: u64) -> GlideAt
         page: glide.page,
         shift: glide_shift(glide.from, glide.to, elapsed_ms),
         incoming: glide.incoming,
+    }
+}
+
+/// Evaluate a finger-release glide with critically damped spring velocity
+/// handoff when `velocity` (pt/s) is non-zero; falls back to `glide_at` when
+/// released from rest.
+pub fn glide_at_with_velocity(
+    glide: &FingerGlide,
+    velocity: f64,
+    elapsed_ms: u32,
+    live_book: u64,
+) -> GlideAt {
+    if glide.book != live_book {
+        return GlideAt::Dropped;
+    }
+    if !velocity.is_finite() || velocity.abs() < 1.0 {
+        return glide_at(glide, elapsed_ms, live_book);
+    }
+    let (shift, settled) = spring_glide(glide.from, glide.to, velocity, elapsed_ms);
+    if settled {
+        GlideAt::Landed {
+            page: glide.write.unwrap_or(glide.page),
+            write: glide.write,
+            queued: glide.queued,
+            token: glide.token,
+        }
+    } else {
+        GlideAt::Moving {
+            page: glide.page,
+            shift,
+            incoming: glide.incoming,
+        }
+    }
+}
+
+#[cfg(test)]
+mod spring_tests {
+    use super::*;
+
+    #[test]
+    fn critically_damped_spring_preserves_velocity_without_overshoot() {
+        let (p0, done0) = spring_glide(120.0, 1200.0, 2400.0, 0);
+        assert!(!done0);
+        assert!((p0 - 120.0).abs() < 1e-6);
+
+        let (p_fast, _) = spring_glide(120.0, 1200.0, 2400.0, 40);
+        let (p_slow, _) = spring_glide(120.0, 1200.0, 200.0, 40);
+        assert!(
+            p_fast > p_slow,
+            "higher release velocity should advance further"
+        );
+
+        let mut prev = 120.0;
+        for ms in (8..=SPRING_MAX_MS).step_by(8) {
+            let (pos, _) = spring_glide(120.0, 1200.0, 9000.0, ms);
+            assert!(
+                pos >= prev - 1e-6 && pos <= 1200.0 + 1e-6,
+                "overshoot at {ms}ms: {pos}"
+            );
+            prev = pos;
+        }
+        let (end, done_end) = spring_glide(120.0, 1200.0, 2400.0, SPRING_MAX_MS);
+        assert!(done_end && (end - 1200.0).abs() < 1e-6);
     }
 }
 

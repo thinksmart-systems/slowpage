@@ -195,7 +195,10 @@ impl State {
         let land = self.typeset_land.take();
         self.typeset_drag = 0.0;
         self.typeset_glide = None;
+        self.typeset_cross = None;
         self.typeset_motion = None;
+        self.folio_hide_left = false;
+        self.folio_hide_right = false;
         let _ = self.typeset_swipe.cancel_release();
         if let Some(sentence) = land {
             self.apply_typeset_sentence(sentence);
@@ -203,6 +206,24 @@ impl State {
     }
 
     pub(super) fn typeset_pose(&self) -> (usize, f64) {
+        if let Some(cross) = &self.typeset_cross {
+            let page = self
+                .typeset
+                .as_ref()
+                .map(|session| session.page())
+                .unwrap_or(0) as usize;
+            let elapsed = cross
+                .started
+                .elapsed()
+                .as_millis()
+                .min(u128::from(u32::MAX)) as u32;
+            let shift = if cross.velocity.abs() >= 1.0 {
+                crate::visit::spring_glide(cross.from, cross.to, cross.velocity, elapsed).0
+            } else {
+                crate::visit::glide_shift(cross.from, cross.to, elapsed)
+            };
+            return (page, shift);
+        }
         if let Some(glide) = &self.typeset_glide {
             let elapsed = glide
                 .started
@@ -210,7 +231,12 @@ impl State {
                 .as_millis()
                 .min(u128::from(u32::MAX)) as u32;
             if let crate::visit::GlideAt::Moving { page, shift, .. } =
-                crate::visit::glide_at(&glide.glide, elapsed, self.book_gen)
+                crate::visit::glide_at_with_velocity(
+                    &glide.glide,
+                    glide.velocity,
+                    elapsed,
+                    self.book_gen,
+                )
             {
                 return (page, shift);
             }
@@ -257,6 +283,7 @@ impl State {
         let (old_w, old_h) = self.typeset_card;
         let active = self.typeset_drag != 0.0
             || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some()
             || self.typeset_motion.is_some();
         if old_w > 1.0 && active && !crate::visit::card_keeps_finger(old_w, old_h, width, height) {
             self.drop_typeset_gesture();
@@ -315,10 +342,18 @@ impl State {
                 return;
             }
         }
+        if self
+            .typeset_cross
+            .as_ref()
+            .is_some_and(|cross| cross.commit)
+        {
+            return;
+        }
         self.abandon_typeset_jump();
         let _ = self.typeset_swipe.abandon();
         self.typeset_drag = 0.0;
         self.typeset_glide = None;
+        self.typeset_cross = None;
         if let Some(motion) = self.typeset_motion.as_mut() {
             if !motion.ease {
                 crate::visit::queue_slide(&mut motion.slide, delta);
@@ -330,16 +365,33 @@ impl State {
 
     pub(super) fn begin_typeset_slide(&mut self, delta: i32, token: u64) {
         self.clear_footnote_popover();
-        let Some(session) = self.typeset.as_ref() else {
-            return;
+        self.cut_footer_for_turn();
+        let (page, count, has_neighbor) = {
+            let Some(session) = self.typeset.as_ref() else {
+                return;
+            };
+            (
+                session.page(),
+                session.page_count(),
+                session.neighbor(delta).is_some(),
+            )
         };
-        let page = session.page();
-        let count = session.page_count();
+        let width = self
+            .typeset_slide_frame()
+            .map(|frame| frame.w)
+            .unwrap_or(0.0);
         self.typeset_drag = 0.0;
         self.typeset_glide = None;
+        self.typeset_cross = None;
         if let Some(slide) =
             crate::visit::begin_slide(self.book_gen, count as usize, page as usize, delta)
         {
+            if crate::material::reduce_motion() {
+                if crate::visit::accept_landed(&mut self.typeset_swipe, token) {
+                    self.commit_typeset_page(slide.to as u32);
+                }
+                return;
+            }
             self.typeset_motion = Some(TypesetMotion {
                 slide,
                 started: Instant::now(),
@@ -350,8 +402,27 @@ impl State {
                 self.typeset_swipe.note_answer(token, "glide");
             }
         } else if delta != 0 && count > 0 {
-            if self.turn_chapter_edge(delta) {
-                return;
+            if has_neighbor {
+                if crate::material::reduce_motion() || width <= 1.0 {
+                    if self.turn_chapter_edge(delta) {
+                        return;
+                    }
+                } else {
+                    if token != 0 {
+                        self.typeset_swipe.note_answer(token, "glide");
+                    }
+                    self.typeset_cross = Some(CrossChapterSlide {
+                        book: self.book_gen,
+                        delta: if delta > 0 { 1 } else { -1 },
+                        from: 0.0,
+                        to: if delta > 0 { width } else { -width },
+                        velocity: 0.0,
+                        started: Instant::now(),
+                        commit: true,
+                        token,
+                    });
+                    return;
+                }
             }
             if token != 0 {
                 self.typeset_swipe.note_answer(token, "no");
@@ -372,13 +443,52 @@ impl State {
     }
 
     pub(super) fn pump_typeset_motion(&mut self, width: f64) -> TypesetPaint {
-        if let Some(glide) = self.typeset_glide.clone() {
+        if let Some(cross) = self.typeset_cross {
+            if cross.book != self.book_gen {
+                self.typeset_cross = None;
+            } else {
+                let elapsed = cross
+                    .started
+                    .elapsed()
+                    .as_millis()
+                    .min(u128::from(u32::MAX)) as u32;
+                let (shift, settled) = if cross.velocity.abs() >= 1.0 {
+                    crate::visit::spring_glide(cross.from, cross.to, cross.velocity, elapsed)
+                } else if elapsed >= crate::visit::PAGE_SLIDE_MS {
+                    (cross.to, true)
+                } else {
+                    (
+                        crate::visit::glide_shift(cross.from, cross.to, elapsed),
+                        false,
+                    )
+                };
+                if !settled {
+                    return TypesetPaint::CrossChapter {
+                        delta: cross.delta,
+                        shift,
+                        forward: cross.delta > 0,
+                    };
+                }
+                self.typeset_cross = None;
+                if cross.commit && crate::visit::accept_landed(&mut self.typeset_swipe, cross.token)
+                {
+                    let _ = self.turn_chapter_edge(cross.delta);
+                }
+                return TypesetPaint::Rest;
+            }
+        }
+        if let Some(glide) = self.typeset_glide {
             let elapsed = glide
                 .started
                 .elapsed()
                 .as_millis()
                 .min(u128::from(u32::MAX)) as u32;
-            match crate::visit::glide_at(&glide.glide, elapsed, self.book_gen) {
+            match crate::visit::glide_at_with_velocity(
+                &glide.glide,
+                glide.velocity,
+                elapsed,
+                self.book_gen,
+            ) {
                 crate::visit::GlideAt::Moving {
                     page,
                     shift,
@@ -427,17 +537,28 @@ impl State {
             }
         }
         if self.typeset_drag != 0.0 {
-            let (page, pages) = self
+            let (page, pages, cross_delta) = self
                 .typeset
                 .as_ref()
-                .map(|session| (session.page(), session.page_count()))
-                .unwrap_or((0, 0));
+                .map(|session| {
+                    let delta = if self.typeset_drag > 0.0 { 1 } else { -1 };
+                    let cross = session.neighbor(delta).map(|_| delta);
+                    (session.page(), session.page_count(), cross)
+                })
+                .unwrap_or((0, 0, None));
             if let Some(to) =
                 crate::visit::finger_neighbor(page.saturating_add(1), pages, self.typeset_drag)
             {
                 return TypesetPaint::Slide {
                     from: page as usize,
                     to,
+                    shift: self.typeset_drag,
+                    forward: self.typeset_drag > 0.0,
+                };
+            }
+            if let Some(delta) = cross_delta {
+                return TypesetPaint::CrossChapter {
+                    delta,
                     shift: self.typeset_drag,
                     forward: self.typeset_drag > 0.0,
                 };
@@ -628,6 +749,7 @@ impl State {
         self.typeset_drag = 0.0;
         self.typeset_motion = None;
         self.typeset_glide = None;
+        self.typeset_cross = None;
         let _ = self.typeset_swipe.cancel_release();
         match jump {
             crate::visit::PageJump::Glide(glide) => {
@@ -636,6 +758,7 @@ impl State {
                 self.typeset_glide = Some(TypesetGlide {
                     glide,
                     started: Instant::now(),
+                    velocity: 0.0,
                 });
                 self.paint_typeset_hits();
             }
@@ -942,7 +1065,10 @@ impl State {
     }
 
     pub(super) fn typeset_measures(&self) -> Value {
-        if self.typeset_motion.is_some() || self.typeset_drag != 0.0 || self.typeset_glide.is_some()
+        if self.typeset_motion.is_some()
+            || self.typeset_drag != 0.0
+            || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some()
         {
             return Value::Array(Vec::new());
         }

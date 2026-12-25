@@ -1,13 +1,42 @@
 use super::*;
 
 impl State {
+    pub(super) fn is_page_turning(&self) -> bool {
+        self.typeset_drag != 0.0
+            || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some()
+            || self.typeset_motion.is_some()
+            || self.pdf_drag != 0.0
+            || self.pdf_glide.is_some()
+            || self.pdf_motion.is_some()
+    }
+
+    pub(super) fn needs_vsync(&self) -> bool {
+        self.typeset_motion.is_some()
+            || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some()
+            || self.pdf_motion.is_some()
+            || self.pdf_glide.is_some()
+            || self.typeset.as_ref().is_some_and(|s| s.composing())
+    }
+
+    pub(super) fn cut_footer_for_turn(&mut self) {
+        self.folio_hide_left = false;
+        self.folio_hide_right = false;
+        self.chrome.turning.set(true);
+        if self.chrome.footer_alpha.get() > 0.001 {
+            self.chrome.cut_footer();
+            self.publish();
+        }
+    }
+
     pub(super) fn fits_card(&self) -> bool {
         self.product || crate::chrome::shell_on()
     }
 
     pub(super) fn fit_box(&self) -> (f64, f64, f64, f64) {
         if self.fits_card() {
-            let page = self.presented_at(0.0, 0.0).page;
+            let page = crate::form::reading_content_rect(self.presented_at(0.0, 0.0).page);
             (page.w, page.h, page.x, page.y)
         } else {
             crate::chrome::content_box(self.stage_w, self.stage_h)
@@ -562,7 +591,13 @@ impl State {
             "anchor": anchor,
             "title_opacity": title_opacity,
             "chrome_shared": entered.chrome_shared,
-            "footer_opacity": 1.0,
+            "footer_opacity": if !shell {
+                1.0_f32
+            } else if self.is_page_turning() {
+                0.0_f32
+            } else {
+                self.chrome.footer_alpha.get() as f32
+            },
             "bars_row": bars_row,
             "trim": self.trim_id,
             "page": shown_page,

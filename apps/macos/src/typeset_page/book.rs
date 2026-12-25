@@ -165,16 +165,24 @@ impl Session {
     // None means no reliable book total is available. A zero total
     // means pagination is pending and the controls must not accept a jump.
     pub(crate) fn book_pages(&self) -> Option<(u32, u32)> {
+        self.book_pages_for(self.first())
+    }
+
+    pub(super) fn book_pages_for(&self, first_leaf: u32) -> Option<(u32, u32)> {
+        self.book_pages_for_href(&self.href, first_leaf)
+    }
+
+    pub(super) fn book_pages_for_href(&self, href: &str, first_leaf: u32) -> Option<(u32, u32)> {
         if self.scrolling() {
             return None;
         }
-        let i = self.spine.iter().position(|item| item == &self.href)?;
+        let i = self.spine.iter().position(|item| item == href)?;
         if self.spine.len() == 1 {
-            return Some((self.first() + 1, self.leaves()));
+            return Some((first_leaf + 1, self.leaves()));
         }
         if let Some(b) = self.ready() {
             let prior = if i == 0 { 0 } else { b.ends[i - 1] };
-            return Some((prior + self.first() + 1, *b.ends.last()?));
+            return Some((prior + first_leaf + 1, *b.ends.last()?));
         }
         if self.index().is_some_and(|b| b.pending.is_none()) {
             return None;

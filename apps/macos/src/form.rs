@@ -104,11 +104,12 @@ pub(crate) use model::library_rect;
 pub use model::{
     apply_immersive, book_stays_for_escape, chrome_off, clear_find_escape, commit_sidebar,
     hold_find_escape, immersive_frame, immersive_on, launch, library_row_leaves_the_book,
-    margin_claims_wheel, margin_shown, place, publish_margin, reading_frame, reading_sidebar_width,
-    selected_title, show_reading, show_reading_margin, show_shelf, step, take_find_escape,
-    visible_page_span, BookList, CardBox, CardFace, ChatLine, Command, CoverCard, Form,
-    LibraryCounts, LibraryIn, Peer, PlaceIn, Placement, Presence, ReadingFrame, Rect, SelectId,
-    SideRow, SourceIn, StageCommand, Window, FIELD_HEX, MARGIN_W,
+    margin_claims_wheel, margin_shown, place, publish_margin, reading_content_rect, reading_frame,
+    reading_sidebar_width, selected_title, show_reading, show_reading_margin, show_shelf, step,
+    take_find_escape, visible_page_span, BookList, CardBox, CardFace, ChatLine, Command, CoverCard,
+    Form, LibraryCounts, LibraryIn, Peer, PlaceIn, Placement, Presence, ReadingFrame, Rect,
+    SelectId, SideRow, SourceIn, StageCommand, Window, FIELD_HEX, MARGIN_W, READING_SAFE_BOTTOM,
+    READING_SAFE_TOP,
 };
 #[cfg(test)]
 pub(crate) use model::{

@@ -109,6 +109,12 @@ pub struct Runtime {
     sent_lights: Cell<f64>,
     title_opacity: Cell<f64>,
     chrome_shared: Cell<bool>,
+    pub footer_alpha: Cell<f64>,
+    pub turning: Cell<bool>,
+    footer_fade: Cell<crate::reading::ChromeFade>,
+    footer_tick: Cell<Option<Instant>>,
+    footer_cut: Cell<bool>,
+    sent_footer: Cell<f64>,
 }
 
 impl Default for Runtime {
@@ -168,6 +174,12 @@ impl Default for Runtime {
             sent_lights: Cell::new(f64::NAN),
             title_opacity: Cell::new(1.0),
             chrome_shared: Cell::new(false),
+            footer_alpha: Cell::new(0.0),
+            turning: Cell::new(false),
+            footer_fade: Cell::new(crate::reading::ChromeFade::hidden()),
+            footer_tick: Cell::new(None),
+            footer_cut: Cell::new(false),
+            sent_footer: Cell::new(f64::NAN),
         }
     }
 }
@@ -190,6 +202,22 @@ impl Runtime {
             return false;
         }
         self.sent_lights.set(alpha);
+        true
+    }
+
+    pub fn cut_footer(&self) {
+        self.footer_cut.set(true);
+        self.footer_fade.set(crate::reading::ChromeFade::hidden());
+        self.footer_alpha.set(0.0);
+        self.sent_footer.set(f64::NAN);
+    }
+
+    pub fn footer_changed(&self, alpha: f64) -> bool {
+        let prev = self.sent_footer.get();
+        if prev.is_finite() && (prev - alpha).abs() < 0.001 {
+            return false;
+        }
+        self.sent_footer.set(alpha);
         true
     }
 
@@ -328,6 +356,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
             }
         }
         rt.full.set(true);
+        sync_bottom_chrome(window, rt);
         crate::material::sync_hud_plates(window, rt.lights.get());
         write_json(window, rt, true);
         return;
@@ -429,6 +458,7 @@ pub fn sync(window: &NSWindow, rt: &Runtime, page: PageBox) {
         rt.bar_w.set(measured.width);
         *rt.traffic.borrow_mut() = Some(measured);
     }
+    sync_bottom_chrome(window, rt);
     crate::material::sync_hud_plates(window, rt.lights.get());
     write_json(window, rt, false);
 }
@@ -1134,4 +1164,6 @@ fn apply_frame(window: &NSWindow, screen: &NSScreen, frame: &Frame, animate: boo
 }
 
 mod fade;
-use fade::{hover_target, near_top, reading_chrome_alpha, sync_contents_background};
+use fade::{
+    hover_target, near_top, reading_chrome_alpha, sync_bottom_chrome, sync_contents_background,
+};

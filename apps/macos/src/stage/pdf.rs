@@ -88,6 +88,7 @@ impl State {
                 self.pdf_glide = Some(PdfGlide {
                     glide,
                     started: Instant::now(),
+                    velocity: 0.0,
                 });
             }
         }
@@ -195,7 +196,12 @@ impl State {
                 .elapsed()
                 .as_millis()
                 .min(u128::from(u32::MAX)) as u32;
-            return match crate::visit::glide_at(&glide.glide, elapsed, self.book_gen) {
+            return match crate::visit::glide_at_with_velocity(
+                &glide.glide,
+                glide.velocity,
+                elapsed,
+                self.book_gen,
+            ) {
                 crate::visit::GlideAt::Moving {
                     page,
                     shift,
@@ -269,7 +275,12 @@ impl State {
             .elapsed()
             .as_millis()
             .min(u128::from(u32::MAX)) as u32;
-        match crate::visit::glide_at(&glide.glide, elapsed, self.book_gen) {
+        match crate::visit::glide_at_with_velocity(
+            &glide.glide,
+            glide.velocity,
+            elapsed,
+            self.book_gen,
+        ) {
             crate::visit::GlideAt::Dropped => false,
             crate::visit::GlideAt::Moving { .. } => {
                 self.pdf_glide = Some(glide);
@@ -307,6 +318,7 @@ impl State {
 
     pub(super) fn begin_pdf_slide(&mut self, delta: i64, token: u64) -> bool {
         self.ensure_forward_size();
+        self.cut_footer_for_turn();
         let Some(pdf) = self.pdf.as_ref() else {
             return false;
         };
@@ -319,6 +331,18 @@ impl State {
         };
         self.pdf_drag = 0.0;
         self.pdf_glide = None;
+        if crate::material::reduce_motion() {
+            if crate::visit::accept_landed(&mut self.pdf_swipe, token) {
+                self.land_pdf_view(slide.to, slide.forward);
+                if let Some(pdf) = self.pdf.as_ref() {
+                    let sizes = pdf.sizes.clone();
+                    self.offset = page_offset(&sizes, slide.to as u32 + 1, self.scale);
+                }
+                self.note_page();
+                self.publish();
+            }
+            return false;
+        }
         self.pdf_motion = Some(PdfMotion {
             slide,
             started: Instant::now(),
@@ -451,12 +475,13 @@ impl State {
         if self.fits_card() {
             let index = self.current_page().min(pdf.sizes.len() - 1);
             let shown = self.presented_at(stage_w, stage_h);
+            let content = crate::form::reading_content_rect(shown.page);
             let frame = crate::form::ReadingFrame {
-                card: shown.page,
+                card: content,
                 margin: shown.margin,
                 covers: shown.covers,
             };
-            let Some(p) = pdf.placement(index, shown.page, None) else {
+            let Some(p) = pdf.placement(index, content, None) else {
                 return crate::visit::PageEdge::None;
             };
             let (x0, width) = crate::form::visible_page_span(p.clip.x, p.clip.w, &frame);

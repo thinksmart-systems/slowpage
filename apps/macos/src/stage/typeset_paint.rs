@@ -16,9 +16,8 @@ impl State {
         {
             schedule_chrome_pump(view, 0.016);
         }
-        if let Some(frame) = self.typeset_raster_frame() {
-            self.note_typeset_card(frame.w, frame.h);
-        }
+        let card_sheet = self.reading_sheet_frame();
+        self.note_typeset_card(card_sheet.w, card_sheet.h);
         let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
         if window.is_some_and(|w| w.inLiveResize()) {
             self.reflow_typeset_live(Instant::now());
@@ -49,11 +48,17 @@ impl State {
         };
         let (kx, ky, kw, kh) = fitted.key();
         self.placed = Some((kx, ky, kw, kh, self.trim_id.clone()));
-        let was_turning = self.typeset_motion.is_some() || self.typeset_glide.is_some();
+        let was_turning = self.typeset_motion.is_some()
+            || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some();
         let paint = self.pump_typeset_motion(sheet.w);
         // A search jump can land after the last chrome tick. Publish the
         // new folio and anchors even if the pointer stays completely still.
-        if was_turning && self.typeset_motion.is_none() && self.typeset_glide.is_none() {
+        if was_turning
+            && self.typeset_motion.is_none()
+            && self.typeset_glide.is_none()
+            && self.typeset_cross.is_none()
+        {
             self.publish();
         }
         let Some(ctx) = current_context() else {
@@ -82,13 +87,14 @@ impl State {
         ));
         let pending = session.composing();
         if matches!(paint, TypesetPaint::Rest) {
+            session.warm_boundary_neighbors();
             if let Some((g, ink)) = session.preview_ink() {
                 // A different script can change the measure and column count.
                 let frame = crate::typeset_page::contained_frame(outer, g.span(), g.height);
                 let scale = frame.w / f64::from(g.span());
                 if live::paint(ctx, frame, scale, session, ink) {
                     if g.columns == 2 && !session.is_display_page() {
-                        paint_gutter(ctx, frame, frame, 0.);
+                        sheet_paint::paint_spread_gutter(ctx, frame, sheet, 0.);
                     }
                     return;
                 }
@@ -96,23 +102,35 @@ impl State {
             if let Some(ink) = session.animated_ink() {
                 let page = session.page();
                 if live::paint(ctx, frame, scale, session, &ink) {
-                    self.paint_viewport(ctx, frame, sheet, page, 0., PageInk::Interpolated);
-                    schedule_chrome_pump(view, 0.006);
+                    self.paint_viewport(ctx, frame, sheet, page, 0., PageInk::Interpolated, false);
+                    request_animation_frame(view);
                     return;
                 }
             }
         }
         if pending {
-            schedule_chrome_pump(view, 0.008);
+            request_animation_frame(view);
         }
         let Some(session) = self.typeset.as_ref() else {
             return;
         };
         let page = session.page();
         match paint {
-            TypesetPaint::Rest => self.paint_viewport(ctx, frame, sheet, page, 0., PageInk::Marked),
+            TypesetPaint::Rest => {
+                self.paint_viewport(ctx, frame, sheet, page, 0., PageInk::Marked, false);
+            }
             TypesetPaint::Ease(x) => {
-                self.paint_viewport(ctx, frame, sheet, page, x, PageInk::Clean)
+                CGContext::save_g_state(Some(ctx));
+                CGContext::clip_to_rect(
+                    Some(ctx),
+                    NSRect::new(
+                        NSPoint::new(sheet.x, sheet.y),
+                        NSSize::new(sheet.w, sheet.h),
+                    ),
+                );
+                sheet_paint::fill_paper(ctx, sheet);
+                self.paint_viewport(ctx, frame, sheet, page, x, PageInk::Clean, true);
+                CGContext::restore_g_state(Some(ctx));
             }
             TypesetPaint::Slide {
                 from,
@@ -120,22 +138,289 @@ impl State {
                 shift,
                 forward,
             } => {
-                let step = if forward { sheet.w } else { -sheet.w };
-                self.paint_viewport(ctx, frame, sheet, from as u32, -shift, PageInk::Clean);
-                self.paint_viewport(ctx, frame, sheet, to as u32, -shift + step, PageInk::Clean);
-                let seam_x = if forward {
-                    sheet.x - shift + sheet.w
-                } else {
-                    sheet.x - shift
-                };
-                paint_page_seam(ctx, sheet, seam_x, forward);
+                self.paint_layered_typeset_slide(
+                    ctx,
+                    frame,
+                    sheet,
+                    from as u32,
+                    to as u32,
+                    shift,
+                    forward,
+                );
+            }
+            TypesetPaint::CrossChapter {
+                delta,
+                shift,
+                forward,
+            } => {
+                self.paint_cross_chapter_slide(ctx, frame, sheet, page, delta, shift, forward);
             }
         }
-        if self.typeset_motion.is_some() || self.typeset_glide.is_some() {
-            schedule_chrome_pump(view, 0.008);
+        if self.typeset_motion.is_some()
+            || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some()
+        {
+            request_animation_frame(view);
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn paint_layered_typeset_slide(
+        &mut self,
+        ctx: &CGContext,
+        frame: crate::typeset_page::PageFrame,
+        sheet: crate::typeset_page::PageFrame,
+        from: u32,
+        to: u32,
+        shift: f64,
+        forward: bool,
+    ) {
+        let layer = sheet_paint::layered_slide(sheet, shift, forward);
+        let (lower_page, upper_page) = if layer.upper_is_from {
+            (to, from)
+        } else {
+            (from, to)
+        };
+        let upper_clip = crate::typeset_page::PageFrame {
+            x: sheet.x,
+            y: sheet.y,
+            w: (layer.edge_x - sheet.x).clamp(0.0, sheet.w),
+            h: sheet.h,
+        };
+        CGContext::save_g_state(Some(ctx));
+        CGContext::clip_to_rect(
+            Some(ctx),
+            NSRect::new(
+                NSPoint::new(sheet.x, sheet.y),
+                NSSize::new(sheet.w, sheet.h),
+            ),
+        );
+        // 1. Lower sheet anchored with subtle depth parallax + ambient occlusion veil.
+        sheet_paint::fill_paper(ctx, sheet);
+        self.paint_viewport(
+            ctx,
+            frame,
+            sheet,
+            lower_page,
+            layer.lower_shift,
+            PageInk::Clean,
+            true,
+        );
+        sheet_paint::paint_lower_veil(ctx, sheet, layer.edge_x, layer.veil_alpha);
+
+        // 2. Upper sheet with opaque paper gliding 1:1 with finger/spring.
+        if upper_clip.w > 0.25 {
+            CGContext::save_g_state(Some(ctx));
+            CGContext::clip_to_rect(
+                Some(ctx),
+                NSRect::new(
+                    NSPoint::new(upper_clip.x, upper_clip.y),
+                    NSSize::new(upper_clip.w, upper_clip.h),
+                ),
+            );
+            sheet_paint::fill_paper(ctx, upper_clip);
+            self.paint_viewport(
+                ctx,
+                frame,
+                sheet,
+                upper_page,
+                layer.upper_shift,
+                PageInk::Clean,
+                true,
+            );
+            CGContext::restore_g_state(Some(ctx));
+        }
+
+        // 3. Full-height soft CGGradient shadow & 0.5pt hairline cast by upper sheet.
+        sheet_paint::paint_edge_shadow(ctx, sheet, layer.edge_x, layer.edge_fade);
+        CGContext::restore_g_state(Some(ctx));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_cross_chapter_slide(
+        &mut self,
+        ctx: &CGContext,
+        frame: crate::typeset_page::PageFrame,
+        sheet: crate::typeset_page::PageFrame,
+        page: u32,
+        delta: i32,
+        shift: f64,
+        forward: bool,
+    ) {
+        let outer = self.layout_box().unwrap_or(frame);
+        let author = self.typeset.as_ref().and_then(|s| s.author.clone());
+        let neighbor = self
+            .typeset
+            .as_mut()
+            .and_then(|s| s.neighbor_boundary_paint(delta));
+        let layer = sheet_paint::layered_slide(sheet, shift, forward);
+        let upper_clip = crate::typeset_page::PageFrame {
+            x: sheet.x,
+            y: sheet.y,
+            w: (layer.edge_x - sheet.x).clamp(0.0, sheet.w),
+            h: sheet.h,
+        };
+        CGContext::save_g_state(Some(ctx));
+        CGContext::clip_to_rect(
+            Some(ctx),
+            NSRect::new(
+                NSPoint::new(sheet.x, sheet.y),
+                NSSize::new(sheet.w, sheet.h),
+            ),
+        );
+        // 1. Lower sheet (neighbor chapter if moving forward, current chapter if moving backward).
+        sheet_paint::fill_paper(ctx, sheet);
+        if layer.upper_is_from {
+            if let Some(nb) = neighbor.as_ref() {
+                self.paint_neighbor_sheet(
+                    ctx,
+                    outer,
+                    sheet,
+                    nb,
+                    author.as_deref(),
+                    layer.lower_shift,
+                );
+            }
+        } else {
+            self.paint_viewport(
+                ctx,
+                frame,
+                sheet,
+                page,
+                layer.lower_shift,
+                PageInk::Clean,
+                true,
+            );
+        }
+        sheet_paint::paint_lower_veil(ctx, sheet, layer.edge_x, layer.veil_alpha);
+
+        // 2. Upper sheet with opaque paper gliding 1:1 with finger/spring.
+        if upper_clip.w > 0.25 {
+            CGContext::save_g_state(Some(ctx));
+            CGContext::clip_to_rect(
+                Some(ctx),
+                NSRect::new(
+                    NSPoint::new(upper_clip.x, upper_clip.y),
+                    NSSize::new(upper_clip.w, upper_clip.h),
+                ),
+            );
+            sheet_paint::fill_paper(ctx, upper_clip);
+            if layer.upper_is_from {
+                self.paint_viewport(
+                    ctx,
+                    frame,
+                    sheet,
+                    page,
+                    layer.upper_shift,
+                    PageInk::Clean,
+                    true,
+                );
+            } else if let Some(nb) = neighbor.as_ref() {
+                self.paint_neighbor_sheet(
+                    ctx,
+                    outer,
+                    sheet,
+                    nb,
+                    author.as_deref(),
+                    layer.upper_shift,
+                );
+            }
+            CGContext::restore_g_state(Some(ctx));
+        }
+
+        // 3. Full-height soft CGGradient shadow & 0.5pt hairline cast by upper sheet.
+        sheet_paint::paint_edge_shadow(ctx, sheet, layer.edge_x, layer.edge_fade);
+        CGContext::restore_g_state(Some(ctx));
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn paint_neighbor_sheet(
+        &self,
+        ctx: &CGContext,
+        outer: crate::typeset_page::PageFrame,
+        sheet: crate::typeset_page::PageFrame,
+        nb: &crate::typeset_page::NeighborPaint,
+        author: Option<&str>,
+        shift: f64,
+    ) {
+        let nb_frame = crate::typeset_page::contained_frame(outer, nb.page_w, nb.page_h);
+        let scale = nb_frame.w / f64::from(nb.page_w.max(1.0));
+        if nb.columns == 2 && !nb.is_display_page {
+            sheet_paint::paint_spread_gutter(ctx, nb_frame, sheet, shift);
+        }
+        for tile in &nb.tiles {
+            let x = nb_frame.x + shift + f64::from(tile.leaf.x) * scale;
+            if x + f64::from(nb.leaf_w) * scale <= sheet.x || x >= sheet.x + sheet.w {
+                continue;
+            }
+            let clip_top = (nb_frame.y + f64::from(tile.leaf.top) * scale).max(sheet.y);
+            let clip_bottom =
+                (nb_frame.y + f64::from(tile.leaf.bottom) * scale).min(sheet.y + sheet.h);
+            let clip = crate::typeset_page::PageFrame {
+                x: sheet.x,
+                w: sheet.w,
+                y: clip_top,
+                h: (clip_bottom - clip_top).max(0.0),
+            };
+            self.blit_typeset(
+                ctx,
+                tile.image.clone(),
+                x,
+                nb_frame.y + f64::from(tile.leaf.y) * scale,
+                f64::from(nb.leaf_w) * scale,
+                f64::from(nb.leaf_h) * scale,
+                Some(clip),
+            );
+            if let Some((top, _)) = tile.opening {
+                if let Some(name) = author.filter(|s| !s.trim().is_empty()) {
+                    let y = nb_frame.y + f64::from(tile.leaf.y + top) * scale;
+                    let width = f64::from(nb.leaf_w) * scale;
+                    let left = x + width * 0.045;
+                    let measure = width * 0.91;
+                    unsafe {
+                        use objc2_app_kit::{
+                            NSColor, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
+                            NSStringDrawing,
+                        };
+                        use objc2_foundation::NSDictionary;
+                        CGContext::save_g_state(Some(ctx));
+                        CGContext::clip_to_rect(
+                            Some(ctx),
+                            NSRect::new(NSPoint::new(clip.x, clip.y), NSSize::new(clip.w, clip.h)),
+                        );
+                        let font = NSFont::systemFontOfSize_weight(11., 0.23);
+                        let ink = NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.24, 0., 1.);
+                        let attrs = NSDictionary::from_slices(
+                            &[NSFontAttributeName, NSForegroundColorAttributeName],
+                            &[font.as_ref() as &AnyObject, ink.as_ref() as &AnyObject],
+                        );
+                        NSString::from_str(&name.to_uppercase()).drawInRect_withAttributes(
+                            NSRect::new(NSPoint::new(left, y - 37.), NSSize::new(measure, 17.)),
+                            Some(&attrs),
+                        );
+                        CGContext::restore_g_state(Some(ctx));
+                    }
+                }
+            }
+        }
+        if self.fits_card() {
+            let (left_x, right_x) =
+                sheet_paint::epub_folio_bounds(sheet, nb_frame, nb.leaf_w, scale);
+            sheet_paint::paint_epub_folio(
+                ctx,
+                sheet,
+                left_x,
+                right_x,
+                shift,
+                &nb.folio.0,
+                &nb.folio.1,
+                false,
+                false,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn paint_viewport(
         &mut self,
         ctx: &CGContext,
@@ -144,17 +429,27 @@ impl State {
         page: u32,
         shift: f64,
         ink: PageInk,
+        sliding: bool,
     ) {
         let Some(session) = self.typeset.as_ref() else {
             return;
         };
         let scale = frame.w / f64::from(session.page_size().0);
         let (w, h) = session.leaf_size();
+        let scrolling = session.scrolling();
         if session.columns() == 2 && !session.is_display_page() {
-            paint_gutter(ctx, frame, sheet, shift);
+            sheet_paint::paint_spread_gutter(ctx, frame, sheet, shift);
         }
         let preview = self.typeset_preview(frame);
-        for tile in session.visible(page) {
+        let tiles = if scrolling {
+            let top_bleed = ((frame.y - sheet.y) / scale.max(0.01)).max(0.0) as f32;
+            let bottom_bleed = (((sheet.y + sheet.h) - (frame.y + frame.h)).clamp(0.0, 20.0)
+                / scale.max(0.01)) as f32;
+            session.visible_scroll_bleed(top_bleed, bottom_bleed)
+        } else {
+            session.visible(page)
+        };
+        for tile in tiles {
             let x = frame.x + shift + f64::from(tile.x) * scale;
             if x + f64::from(w) * scale <= sheet.x || x >= sheet.x + sheet.w {
                 continue;
@@ -165,11 +460,13 @@ impl State {
             let opening = session
                 .opening(tile.index)
                 .map(|pos| (pos, session.author.clone(), session.scrolling()));
+            let clip_top = (frame.y + f64::from(tile.top) * scale).max(sheet.y);
+            let clip_bottom = (frame.y + f64::from(tile.bottom) * scale).min(sheet.y + sheet.h);
             let clip = crate::typeset_page::PageFrame {
                 x: sheet.x,
                 w: sheet.w,
-                y: frame.y + f64::from(tile.top) * scale,
-                h: f64::from(tile.bottom - tile.top) * scale,
+                y: clip_top,
+                h: (clip_bottom - clip_top).max(0.0),
             };
             let image = match ink {
                 PageInk::Interpolated => None,
@@ -235,6 +532,35 @@ impl State {
                 }
             }
         }
+        if scrolling {
+            if let Some(session) = self.typeset.as_ref() {
+                let (top_fade, bottom_fade) = session.scroll_bleed_strength();
+                sheet_paint::paint_scroll_feather(
+                    ctx,
+                    sheet,
+                    f64::from(top_fade),
+                    f64::from(bottom_fade),
+                );
+            }
+        } else if self.fits_card() {
+            if let Some(session) = self.typeset.as_ref().filter(|s| s.declared().is_none()) {
+                let (left_folio, right_folio) = session.footer_for(page);
+                let (left_x, right_x) = sheet_paint::epub_folio_bounds(sheet, frame, w, scale);
+                let hide_left = !sliding && self.folio_hide_left;
+                let hide_right = !sliding && self.folio_hide_right;
+                sheet_paint::paint_epub_folio(
+                    ctx,
+                    sheet,
+                    left_x,
+                    right_x,
+                    shift,
+                    &left_folio,
+                    &right_folio,
+                    hide_left,
+                    hide_right,
+                );
+            }
+        }
     }
 
     fn blit_typeset(
@@ -279,87 +605,5 @@ impl State {
             );
             CGContext::restore_g_state(Some(ctx));
         }
-    }
-}
-
-fn paint_gutter(
-    ctx: &CGContext,
-    frame: crate::typeset_page::PageFrame,
-    sheet: crate::typeset_page::PageFrame,
-    shift: f64,
-) {
-    let rule = frame.x + shift + frame.w * 0.5;
-    if rule >= sheet.x && rule <= sheet.x + sheet.w {
-        let top = frame.y + 32.;
-        let step = (frame.h - 64.).max(0.) / 64.;
-        unsafe {
-            CGContext::save_g_state(Some(ctx));
-            for i in 0..64 {
-                let fade = (f64::from(i.min(63 - i)) + 0.5).min(8.) / 8.;
-                CGContext::set_rgb_fill_color(Some(ctx), 0.10, 0.10, 0.10, 0.15 * fade);
-                CGContext::fill_rect(
-                    Some(ctx),
-                    NSRect::new(
-                        NSPoint::new(rule.round(), top + step * f64::from(i)),
-                        NSSize::new(1., step),
-                    ),
-                );
-            }
-            CGContext::restore_g_state(Some(ctx));
-        }
-    }
-}
-
-/// Subtle Apple Books-style page-edge hairline and soft shadow between the
-/// departing and incoming sheets during a horizontal slide.
-pub(super) fn paint_page_seam(
-    ctx: &CGContext,
-    sheet: crate::typeset_page::PageFrame,
-    seam_x: f64,
-    forward: bool,
-) {
-    if seam_x <= sheet.x + 0.5 || seam_x >= sheet.x + sheet.w - 0.5 {
-        return;
-    }
-    let shadow_w = 14.0_f64;
-    let steps = 14_u32;
-    let dir = if forward { -1.0 } else { 1.0 };
-    unsafe {
-        CGContext::save_g_state(Some(ctx));
-        CGContext::clip_to_rect(
-            Some(ctx),
-            NSRect::new(
-                NSPoint::new(sheet.x, sheet.y),
-                NSSize::new(sheet.w, sheet.h),
-            ),
-        );
-        // Subtle 1pt paper edge hairline.
-        CGContext::set_rgb_fill_color(Some(ctx), 0.0, 0.0, 0.0, 0.06);
-        CGContext::fill_rect(
-            Some(ctx),
-            NSRect::new(
-                NSPoint::new(seam_x.round(), sheet.y),
-                NSSize::new(1.0, sheet.h),
-            ),
-        );
-        // Soft directional drop shadow trailing the upper sheet.
-        for i in 0..steps {
-            let t = f64::from(i) / f64::from(steps);
-            let alpha = 0.045 * (1.0 - t) * (1.0 - t);
-            let sx = if dir < 0.0 {
-                seam_x - f64::from(i + 1) * (shadow_w / f64::from(steps))
-            } else {
-                seam_x + 1.0 + f64::from(i) * (shadow_w / f64::from(steps))
-            };
-            CGContext::set_rgb_fill_color(Some(ctx), 0.0, 0.0, 0.0, alpha);
-            CGContext::fill_rect(
-                Some(ctx),
-                NSRect::new(
-                    NSPoint::new(sx, sheet.y),
-                    NSSize::new(shadow_w / f64::from(steps) + 0.5, sheet.h),
-                ),
-            );
-        }
-        CGContext::restore_g_state(Some(ctx));
     }
 }

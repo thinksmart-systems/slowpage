@@ -46,7 +46,7 @@ impl State {
         let Some(session) = self.typeset.as_mut() else {
             return false;
         };
-        match session.open_neighbor(delta) {
+        match session.commit_prepared_neighbor(delta) {
             Ok(false) => return false,
             Err(error) => {
                 eprintln!("Cannot turn to the adjacent chapter: {error}");

@@ -3,6 +3,7 @@ use super::*;
 pub(super) struct Ivars {
     pub(super) preview_scheduled: std::cell::Cell<bool>,
     pub(super) tracking: std::cell::Cell<bool>,
+    pub(super) display_link: RefCell<Option<Retained<AnyObject>>>,
     pub(super) state: Rc<RefCell<State>>,
 }
 
@@ -23,6 +24,28 @@ define_class!(
         #[unsafe(method(pumpChrome))]
         fn pump_chrome(&self) {
             let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+        }
+
+        #[unsafe(method(vsyncTick:))]
+        fn vsync_tick(&self, _link: Option<&AnyObject>) {
+            let needs = self.ivars().state.borrow().needs_vsync();
+            if needs {
+                let _: () = unsafe { msg_send![self, setNeedsDisplay: true] };
+            } else {
+                let link = self.ivars().display_link.borrow().clone();
+                if let Some(link) = link {
+                    let _: () = unsafe { msg_send![&*link, setPaused: true] };
+                }
+            }
+        }
+
+        #[unsafe(method(viewWillMoveToWindow:))]
+        fn view_will_move_to_window(&self, new_window: Option<&NSWindow>) {
+            let link = self.ivars().display_link.borrow_mut().take();
+            if let Some(link) = link {
+                let _: () = unsafe { msg_send![&*link, invalidate] };
+            }
+            let _: () = unsafe { msg_send![super(self), viewWillMoveToWindow: new_window] };
         }
 
         #[unsafe(method(showContents:))]
@@ -58,7 +81,7 @@ define_class!(
                         state.open_requested(self, &path);
                     }
                 }
-                let (chrome, page, before, open) = {
+                let (chrome, page, before, open, turning) = {
                     let state = self.ivars().state.borrow();
                     (
                         state.chrome.clone(),
@@ -73,18 +96,21 @@ define_class!(
                             state.pdf.is_some(),
                             state.mode == Mode::Typeset,
                         ),
+                        state.is_page_turning(),
                     )
                 };
+                chrome.turning.set(turning);
                 chrome.reading.set(crate::reading::reader_shown(
                     open,
                     crate::visit::on_library(),
                 ));
                 crate::chrome::sync(&window, &chrome, page);
-                if crate::chrome::shell_on()
-                    && chrome.reading.get()
-                    && chrome.lights_changed(chrome.lights.get())
-                {
-                    self.ivars().state.borrow_mut().publish();
+                if crate::chrome::shell_on() && chrome.reading.get() {
+                    let lights_dirty = chrome.lights_changed(chrome.lights.get());
+                    let footer_dirty = chrome.footer_changed(chrome.footer_alpha.get());
+                    if lights_dirty || footer_dirty {
+                        self.ivars().state.borrow_mut().publish();
+                    }
                 }
                 if open {
                     let target = unsafe { &*(std::ptr::from_ref(self).cast::<AnyObject>()) };
@@ -353,7 +379,9 @@ define_class!(
                 .placed
                 .as_ref()
                 .map(|item| (item.0, item.1, item.2, item.3));
-            if crate::chrome::should_drag_margin(point.0, point.1, placed) {
+            let bounds: NSRect = unsafe { msg_send![self, bounds] };
+            let in_bottom_band = point.1 >= bounds.size.height - crate::form::READING_SAFE_BOTTOM;
+            if !in_bottom_band && crate::chrome::should_drag_margin(point.0, point.1, placed) {
                 let window: Option<Retained<NSWindow>> = unsafe { msg_send![self, window] };
                 if let Some(window) = window {
                     let _: () = unsafe { msg_send![&*window, performWindowDragWithEvent: event] };
@@ -361,7 +389,6 @@ define_class!(
                 return;
             }
             {
-                let bounds: NSRect = unsafe { msg_send![self, bounds] };
                 let mut state = self.ivars().state.borrow_mut();
                 state.clear_region_selection();
                 state.drag_gen = state.book_gen;
@@ -653,7 +680,7 @@ impl State {
             self.draw_card_pdf(&ctx);
             self.draw_link_overlay(&ctx, bounds);
             if pump {
-                schedule_chrome_pump(view, 0.016);
+                request_animation_frame(view);
             }
             return;
         }
@@ -794,6 +821,65 @@ pub(super) fn schedule_shell_pump(view: &StageView, delay: f64) {
 
 pub(super) fn schedule_chrome_pump(view: &StageView, delay: f64) {
     schedule_on_common_modes(view, sel!(pumpChrome), delay);
+}
+
+/// Drive high-frequency page slide/spring frames synced to the display's native
+/// VSync via `NSView.displayLinkWithTarget:selector:` (macOS 14+) when the app
+/// is active and the window is unoccluded. Automatically falls back to a 120Hz
+/// common-modes timer when unfocused, occluded (e.g. inactive-window trackpad
+/// scrolling or background verification where macOS throttles `CADisplayLink`
+/// to ~1–2 Hz), or on older macOS versions.
+pub(super) fn request_animation_frame(view: &StageView) {
+    let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
+    let responds: bool = unsafe {
+        msg_send![
+            view,
+            respondsToSelector: sel!(displayLinkWithTarget:selector:)
+        ]
+    };
+    let active_visible = MainThreadMarker::new()
+        .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isActive())
+        && window.as_ref().is_some_and(|w| {
+            w.occlusionState()
+                .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+        });
+    if !active_visible || !responds {
+        let link = view.ivars().display_link.borrow().clone();
+        if let Some(link) = link {
+            let _: () = unsafe { msg_send![&*link, setPaused: true] };
+        }
+        schedule_chrome_pump(view, 1.0 / 120.0);
+        return;
+    }
+    let existing = view.ivars().display_link.borrow().clone();
+    let link = if let Some(link) = existing {
+        Some(link)
+    } else {
+        let created: Option<Retained<AnyObject>> = unsafe {
+            msg_send![
+                view,
+                displayLinkWithTarget: view,
+                selector: sel!(vsyncTick:)
+            ]
+        };
+        if let Some(ref link) = created {
+            let run_loop = objc2_foundation::NSRunLoop::mainRunLoop();
+            let _: () = unsafe {
+                msg_send![
+                    &**link,
+                    addToRunLoop: &*run_loop,
+                    forMode: NSRunLoopCommonModes
+                ]
+            };
+            *view.ivars().display_link.borrow_mut() = Some(link.clone());
+        }
+        created
+    };
+    if let Some(link) = link {
+        let _: () = unsafe { msg_send![&*link, setPaused: false] };
+    } else {
+        schedule_chrome_pump(view, 1.0 / 120.0);
+    }
 }
 
 pub(super) fn current_context() -> Option<Retained<CGContext>> {

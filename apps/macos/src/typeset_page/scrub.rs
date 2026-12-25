@@ -20,7 +20,7 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    fn compose(
+    pub(super) fn compose(
         loaded: LoadedChapter,
         setter: &Typesetter,
         sections: &[spike_epub::Section],

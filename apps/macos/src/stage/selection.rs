@@ -263,7 +263,8 @@ impl State {
                     page,
                     self.typeset_motion.is_some()
                         || self.typeset_drag != 0.0
-                        || self.typeset_glide.is_some(),
+                        || self.typeset_glide.is_some()
+                        || self.typeset_cross.is_some(),
                     f64::from(width),
                     f64::from(height),
                 )

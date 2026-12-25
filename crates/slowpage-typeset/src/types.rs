@@ -153,10 +153,10 @@ pub struct ChapterInput<'a> {
     pub bold_word_starts: bool,
 }
 
-/// Switches for a measurement run. Every default is the shipping breaker.
-/// None of these fields is on in the phase 1 gate. `--font-expand` and
-/// `--letter-space` stay available for experiments, and the gate refuses
-/// to pass while either is on.
+/// Switches for a layout run. `BreakTune::default()` keeps pure Knuth-Plass
+/// with no horizontal scaling. `BreakTune::editorial()` enables subtle ±2%
+/// hz-program font expansion (within `gate::MAX_FONT_EXPAND`) while keeping
+/// `letter_space` strictly at zero.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BreakTune {
     /// Word-space shrink is one third of the space. Stretch stays the space.
@@ -173,6 +173,19 @@ pub struct BreakTune {
     /// stays at the TeX default. A run of more than two hyphenated lines is
     /// rejected.
     pub tolerance: bool,
+}
+
+impl BreakTune {
+    /// Shipping editorial tuning: subtle ±2% hz-program font expansion for
+    /// justified Latin prose with zero letter-spacing.
+    pub const fn editorial() -> Self {
+        Self {
+            tex_shrink: false,
+            font_expand: crate::gate::MAX_FONT_EXPAND,
+            letter_space: 0.0,
+            tolerance: false,
+        }
+    }
 }
 
 impl Default for BreakTune {

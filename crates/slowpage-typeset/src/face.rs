@@ -12,6 +12,7 @@ use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 pub const BOLD_FACE: u8 = 3;
 pub const BOLD_ITALIC_FACE: u8 = 4;
+pub const CJK_BOLD_FACE: u8 = 5;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct GlyphKey {
@@ -37,6 +38,7 @@ pub struct Faces {
     bold: Option<OwnedFace>,
     bold_italic: Option<OwnedFace>,
     cjk: OwnedFace,
+    cjk_bold: Option<OwnedFace>,
     glyph_cache: Mutex<HashMap<GlyphKey, Option<GlyphMask>>>,
 }
 
@@ -51,6 +53,7 @@ pub struct ShapedGlyph {
     pub gid: u32,
     pub advance: f32,
     pub x_offset: f32,
+    pub y_offset: f32,
     pub char_index: usize,
 }
 
@@ -80,6 +83,7 @@ impl Faces {
             bold: None,
             bold_italic: None,
             cjk: load_face(cjk, cjk_index)?,
+            cjk_bold: None,
             glyph_cache: Mutex::new(HashMap::new()),
         })
     }
@@ -94,6 +98,11 @@ impl Faces {
         Ok(())
     }
 
+    pub fn load_cjk_bold(&mut self, path: &str, index: u32) -> Result<(), String> {
+        self.cjk_bold = Some(load_face(path, index)?);
+        Ok(())
+    }
+
     pub fn has_bold(&self) -> bool {
         self.bold.is_some()
     }
@@ -102,22 +111,82 @@ impl Faces {
         self.bold_italic.is_some()
     }
 
+    pub fn has_cjk_bold(&self) -> bool {
+        self.cjk_bold.is_some()
+    }
+
+    /// Resolve the best loaded face slot for the requested script and style.
+    pub fn face_for(&self, cjk: bool, italic: bool, bold: bool) -> u8 {
+        if cjk {
+            if bold && self.cjk_bold.is_some() {
+                CJK_BOLD_FACE
+            } else {
+                2
+            }
+        } else if bold && italic {
+            if self.bold_italic.is_some() {
+                BOLD_ITALIC_FACE
+            } else if self.bold.is_some() {
+                BOLD_FACE
+            } else {
+                1
+            }
+        } else if bold {
+            if self.bold.is_some() {
+                BOLD_FACE
+            } else {
+                0
+            }
+        } else if italic {
+            1
+        } else {
+            0
+        }
+    }
+
+    /// Vertical metrics `(ascent, descent)` in points (both positive) from the
+    /// loaded font's `hhea`/`OS/2` tables at `size`.
+    pub fn metrics(&self, cjk: bool, size: f32) -> (f32, f32) {
+        let owned = if cjk { &self.cjk } else { &self.latin };
+        if let Ok(font) = FontRef::from_index(owned.bytes, owned.index) {
+            let m = font.metrics(Size::new(size), LocationRef::default());
+            if m.ascent.is_finite() && m.descent.is_finite() && m.ascent > 0.0 {
+                return (m.ascent, m.descent.abs());
+            }
+        }
+        (size * 0.85, size * 0.25)
+    }
+
+    fn owned_face(&self, face: u8) -> &OwnedFace {
+        match face {
+            1 => &self.italic,
+            2 => &self.cjk,
+            BOLD_FACE => self.bold.as_ref().unwrap_or(&self.latin),
+            BOLD_ITALIC_FACE => self
+                .bold_italic
+                .as_ref()
+                .or(self.bold.as_ref())
+                .unwrap_or(&self.italic),
+            CJK_BOLD_FACE => self.cjk_bold.as_ref().unwrap_or(&self.cjk),
+            _ => &self.latin,
+        }
+    }
+
     pub fn shape(&self, text: &str, opts: &ShapeOpts) -> Vec<ShapedGlyph> {
         if text.is_empty() {
             return Vec::new();
         }
-        let face = if opts.cjk {
+        let face = if opts.cjk && opts.bold {
+            self.cjk_bold.as_ref().unwrap_or(&self.cjk)
+        } else if opts.cjk {
             &self.cjk
         } else if opts.bold && opts.italic {
-            match &self.bold_italic {
-                Some(face) => face,
-                None => return fallback_glyphs(text, opts.size),
-            }
+            self.bold_italic
+                .as_ref()
+                .or(self.bold.as_ref())
+                .unwrap_or(&self.italic)
         } else if opts.bold {
-            match &self.bold {
-                Some(face) => face,
-                None => return fallback_glyphs(text, opts.size),
-            }
+            self.bold.as_ref().unwrap_or(&self.latin)
         } else if opts.italic {
             &self.italic
         } else {
@@ -196,6 +265,7 @@ impl Faces {
                 gid: info.glyph_id,
                 advance: pos.x_advance as f32 / 64.0,
                 x_offset: pos.x_offset as f32 / 64.0,
+                y_offset: pos.y_offset as f32 / 64.0,
                 char_index,
             });
         }
@@ -227,19 +297,7 @@ impl Faces {
         } else {
             1.0
         };
-        let owned = match face {
-            1 => &self.italic,
-            2 => &self.cjk,
-            BOLD_FACE => match &self.bold {
-                Some(face) => face,
-                None => return,
-            },
-            BOLD_ITALIC_FACE => match &self.bold_italic {
-                Some(face) => face,
-                None => return,
-            },
-            _ => &self.latin,
-        };
+        let owned = self.owned_face(face);
         let Ok(font) = FontRef::from_index(owned.bytes, owned.index) else {
             return;
         };
@@ -291,19 +349,7 @@ impl Faces {
         } else {
             1.0
         };
-        let owned = match face {
-            1 => &self.italic,
-            2 => &self.cjk,
-            BOLD_FACE => match &self.bold {
-                Some(face) => face,
-                None => return,
-            },
-            BOLD_ITALIC_FACE => match &self.bold_italic {
-                Some(face) => face,
-                None => return,
-            },
-            _ => &self.latin,
-        };
+        let owned = self.owned_face(face);
         let (mut ox, mut sub_x) = quantize_subpixel(x);
         let (mut oy, mut sub_y) = quantize_subpixel(baseline);
         if sub_x >= 4 {
@@ -464,6 +510,7 @@ fn fallback_glyphs(text: &str, size: f32) -> Vec<ShapedGlyph> {
             gid: 0,
             advance: size * 0.5,
             x_offset: 0.0,
+            y_offset: 0.0,
             char_index,
         })
         .collect()

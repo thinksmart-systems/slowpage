@@ -148,11 +148,32 @@ fn tex_hyphen_defaults_break_hyphenation_at_two_and_six() {
 #[test]
 fn cjk_latin_quarter_em_on_of_zhaohua_and_mid_line() {
     let Some(setter) = fonts() else { return };
-    let xhtml = "<html><body><p>Read of 朝花夕拾 today</p></body></html>";
-    let layout = lay(&setter, xhtml, "");
-    let all = glyphs(&layout);
-    let text: String = all.iter().map(|glyph| glyph.ch).collect();
-    assert!(text.contains('朝'), "{text}");
+    // Adjacent Latin and CJK without an explicit space receives exact 0.25em autospace.
+    let tight = lay(
+        &setter,
+        "<html><body><p>Read of朝花夕拾today</p></body></html>",
+        "",
+    );
+    let tight_glyphs = glyphs(&tight);
+    let f_g = tight_glyphs.iter().find(|g| g.ch == 'f').unwrap();
+    let zhao_g = tight_glyphs.iter().find(|g| g.ch == '朝').unwrap();
+    let auto_gap = zhao_g.x - (f_g.x + f_g.advance);
+    let em = zhao_g.size;
+    assert!(
+        (auto_gap - em * 0.25).abs() < 1.5,
+        "autospace {auto_gap} vs 0.25em ({})",
+        em * 0.25
+    );
+    assert!(!zhao_g.line_start, "朝 should sit mid-line");
+
+    // When the source already places an explicit space between Latin and CJK,
+    // do not double-space by stacking another 0.25em on top of the word space.
+    let spaced = lay(
+        &setter,
+        "<html><body><p>Read of 朝花夕拾 today</p></body></html>",
+        "",
+    );
+    let all = glyphs(&spaced);
     let gap = |left: char, right: char| -> f32 {
         let left_g = all.iter().find(|glyph| glyph.ch == left).unwrap();
         let right_g = all.iter().find(|glyph| glyph.ch == right).unwrap();
@@ -160,11 +181,9 @@ fn cjk_latin_quarter_em_on_of_zhaohua_and_mid_line() {
     };
     let latin = gap('d', 'o');
     let mixed = gap('f', '朝');
-    let em = all.iter().find(|glyph| glyph.ch == '朝').unwrap().size;
-    let extra = mixed - latin;
     assert!(
-        (extra - em * 0.25).abs() < 1.5,
-        "extra {extra} em {em} latin {latin} mixed {mixed}"
+        (mixed - latin).abs() < 1.5,
+        "explicit space must not double-gap: latin {latin} mixed {mixed}"
     );
     let zhao = all.iter().find(|glyph| glyph.ch == '朝').unwrap();
     assert!(!zhao.line_start, "朝 should sit mid-line");
@@ -957,7 +976,10 @@ fn highlight_and_caret_center_on_the_printed_line_at_both_scales() {
     let edge = rects[1].x + rects[1].width;
     assert!((edge - last.x - last.size * 0.5 * last.x_scale).abs() < 0.2);
     let bar = layout.caret_bar(0, start).unwrap();
-    assert_eq!((bar.y, bar.height), (rects[0].y, rects[0].height));
+    // Optical caret height aligns to glyph body (84% of selection mark height,
+    // shifted +2% downward) and stays strictly inside the highlight band.
+    assert!((bar.height - rects[0].height * 0.84).abs() < 0.05);
+    assert!(bar.y >= rects[0].y && bar.y + bar.height <= rects[0].y + rects[0].height);
     for scale in [1, 2] {
         let image = setter
             .raster_at(

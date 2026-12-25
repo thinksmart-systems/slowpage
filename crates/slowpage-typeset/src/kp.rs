@@ -79,6 +79,9 @@ pub struct BreakOpts {
     /// many lines more, or fewer, than the lowest-demerit set, and falls back
     /// to it when no such node reached the end.
     pub looseness: i32,
+    /// Extra demerits added when a multi-line paragraph ends on a very short
+    /// runt line (< 22% of the line measure). 0 disables runt avoidance.
+    pub final_short_line_penalty: f64,
 }
 
 impl Default for BreakOpts {
@@ -95,6 +98,7 @@ impl BreakOpts {
             double_hyphen_penalty: 10_000.0,
             adjacent_loose_tight_penalty: 10_000.0,
             looseness: 0,
+            final_short_line_penalty: 0.0,
         }
     }
 }
@@ -245,6 +249,14 @@ fn break_lines_with(
                 let fitness = fitness_class(ratio);
                 if a.index != PARAGRAPH_START && (fitness as i32 - a.fitness as i32).abs() > 1 {
                     demerits += opts.adjacent_loose_tight_penalty;
+                }
+                if b + 1 == items.len()
+                    && a.line >= 1
+                    && opts.final_short_line_penalty > 0.0
+                    && metrics.actual > 0.0
+                    && metrics.actual < ideal * 0.22
+                {
+                    demerits += opts.final_short_line_penalty;
                 }
                 debug_assert!(demerits.is_finite(), "kp demerits must be finite");
                 let node = Node::after(&nodes, a_id, b, fitness, demerits, false);
@@ -632,20 +644,29 @@ pub(crate) fn line_content_start(items: &[Item], start_break: isize, end_break: 
         .min(end_break + 1)
 }
 
-/// O(N) greedy line breaker using prefix sums of box+glue widths.
+/// O(N) greedy line breaker using prefix sums of box+glue widths and
+/// shrinkable punctuation glue (JLREQ/CLREQ yakumono compression).
 pub fn greedy_breaks(items: &[Item], lengths: &[f64]) -> Vec<usize> {
     let mut out = vec![0usize];
     if items.len() < 2 {
         return out;
     }
     let mut prefix = Vec::with_capacity(items.len() + 1);
+    let mut prefix_shrink = Vec::with_capacity(items.len() + 1);
     prefix.push(0.0_f64);
+    prefix_shrink.push(0.0_f64);
     for item in items {
         let add = match item.kind {
             Kind::Box | Kind::Glue => item.width,
             Kind::Penalty => 0.0,
         };
+        let add_shrink = if item.kind == Kind::Glue {
+            item.shrink.max(0.0)
+        } else {
+            0.0
+        };
         prefix.push(prefix.last().copied().unwrap_or(0.0) + add);
+        prefix_shrink.push(prefix_shrink.last().copied().unwrap_or(0.0) + add_shrink);
     }
     let mut from = 0usize;
     let mut line = 0usize;
@@ -667,10 +688,16 @@ pub fn greedy_breaks(items: &[Item], lengths: &[f64]) -> Vec<usize> {
             } else {
                 0.0
             };
+            let shrink = if start < b {
+                prefix_shrink[b] - prefix_shrink[start]
+            } else {
+                0.0
+            };
             if items[b].kind == Kind::Penalty {
                 width += items[b].width;
             }
-            if width <= ideal + 0.51 {
+            let fits = width <= ideal + 0.51 || (shrink > 0.0 && width - shrink <= ideal + 0.1);
+            if fits {
                 best = Some(b);
             } else if best.is_some() {
                 break;

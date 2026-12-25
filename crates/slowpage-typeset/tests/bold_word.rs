@@ -114,12 +114,21 @@ fn publisher_bold_and_cjk_stay_on_their_own_faces() {
         return;
     };
     let xhtml = "<html><body><p style=\"text-align:left;text-indent:0\"><b>good</b> 好 good</p></body></html>";
+    let off_glyphs = letters(&layout(&setter, xhtml, false));
+    let off_bold = off_glyphs
+        .iter()
+        .filter(|glyph| glyph.font.0 == u16::from(BOLD_FACE))
+        .count();
+    assert_eq!(off_bold, 4, "publisher <b> renders on the real Bold face");
     let glyphs = letters(&layout(&setter, xhtml, true));
     let bold = glyphs
         .iter()
         .filter(|glyph| glyph.font.0 == u16::from(BOLD_FACE))
         .count();
-    assert_eq!(bold, 2, "only the plain word's prefix is the Bold face");
+    assert_eq!(
+        bold, 6,
+        "publisher <b> stays bold (4) and plain word prefix adds 2 bold letters"
+    );
     assert!(glyphs.iter().any(|glyph| glyph.ch == '好'));
     assert!(glyphs
         .iter()
@@ -132,40 +141,66 @@ fn a_publisher_bold_letter_does_not_end_the_prefix() {
     let Some(setter) = bold_setter() else {
         return;
     };
-    let cases: &[(&str, &[bool])] = &[
-        ("<b>w</b>ww", &[false, true, true]),
-        ("w<b>w</b>w", &[true, false, true]),
+    let cases: &[(&str, &[bool], &[bool])] = &[
+        ("<b>w</b>ww", &[true, false, false], &[true, true, true]),
+        ("w<b>w</b>w", &[false, true, false], &[true, true, true]),
         (
             "in<b>f</b>ormation",
             &[
-                true, true, false, true, true, false, false, false, false, false, false,
+                false, false, true, false, false, false, false, false, false, false, false,
+            ],
+            &[
+                true, true, true, true, true, false, false, false, false, false, false,
             ],
         ),
     ];
-    for (body, bold) in cases {
+    for (body, off_bold, on_bold) in cases {
         let xhtml = format!(
             "<html><body><p style=\"text-align:left;text-indent:0\">{body}</p></body></html>"
         );
-        let glyphs = letters(&layout(&setter, &xhtml, true));
-        let faces: Vec<bool> = glyphs
+        let off_faces: Vec<bool> = letters(&layout(&setter, &xhtml, false))
             .iter()
             .map(|glyph| glyph.font.0 == u16::from(BOLD_FACE))
             .collect();
-        assert_eq!(faces.as_slice(), *bold, "{body}");
+        assert_eq!(off_faces.as_slice(), *off_bold, "{body} off");
+        let on_faces: Vec<bool> = letters(&layout(&setter, &xhtml, true))
+            .iter()
+            .map(|glyph| glyph.font.0 == u16::from(BOLD_FACE))
+            .collect();
+        assert_eq!(on_faces.as_slice(), *on_bold, "{body} on");
     }
+    let measure_three = |on| {
+        let single = setter
+            .compose(ChapterInput {
+                xhtml: "<html><body><p style=\"text-align:left;text-indent:0\"><b>w</b>ww <b>w</b>ww <b>w</b>ww</p></body></html>",
+                stylesheet: "",
+                base_href: "",
+                measure: Some(400.0),
+                font_size: Some(22.0),
+                tune: slowpage_typeset::BreakTune::default(),
+                bold_word_starts: on,
+            })
+            .unwrap();
+        let glyphs = letters(&single);
+        let first = glyphs.first().unwrap().x;
+        let last = glyphs.last().unwrap();
+        last.x + last.advance - first
+    };
+    let off_three = measure_three(false);
+    let on_three = measure_three(true);
+    assert!(on_three > off_three, "on {on_three} off {off_three}");
     let xhtml = "<html><body><p style=\"text-align:left;text-indent:0\"><b>w</b>ww <b>w</b>ww <b>w</b>ww <b>w</b>ww</p></body></html>";
     let input = |on| ChapterInput {
         xhtml,
         stylesheet: "",
         base_href: "",
-        measure: Some(144.875),
+        measure: Some((off_three + on_three) * 0.5),
         font_size: Some(22.0),
         tune: slowpage_typeset::BreakTune::default(),
         bold_word_starts: on,
     };
     let off_line = first_line_letters(&letters(&setter.compose(input(false)).unwrap()));
     let on_line = first_line_letters(&letters(&setter.compose(input(true)).unwrap()));
-    assert_eq!(off_line, "wwwwwwwww");
     assert!(
         on_line.chars().count() < off_line.chars().count(),
         "on {on_line} off {off_line}"

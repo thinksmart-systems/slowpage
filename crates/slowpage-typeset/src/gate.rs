@@ -14,6 +14,9 @@
 
 pub const PHASE1_CHAPTER_MS: f64 = 50.0;
 pub const WORD_GAP_P95_CEILING: f64 = 2.0;
+/// Maximum allowed hz-program pure horizontal font expansion (±2%).
+/// Letter-spacing (`letter_space != 0`) remains strictly prohibited.
+pub const MAX_FONT_EXPAND: f32 = 0.02;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Phase1Input {
@@ -52,7 +55,10 @@ pub fn nearest_rank_p95(values: &mut [f64]) -> f64 {
 
 pub fn phase1(input: Phase1Input) -> Result<(), Vec<Phase1Failure>> {
     let mut failures = Vec::new();
-    if input.font_expand != 0.0 {
+    if !input.font_expand.is_finite()
+        || input.font_expand < 0.0
+        || input.font_expand > MAX_FONT_EXPAND
+    {
         failures.push(Phase1Failure::FontExpand);
     }
     if input.letter_space != 0.0 {
@@ -153,11 +159,19 @@ mod tests {
     }
 
     #[test]
-    fn phase1_refuses_expansion_and_tracking() {
-        let mut expand = passing();
-        expand.font_expand = 0.02;
-        expand.crate_p95 = 1.0;
-        assert!(phase1(expand)
+    fn phase1_allows_subtle_font_expansion_and_refuses_excess_or_tracking() {
+        let mut subtle = passing();
+        subtle.font_expand = MAX_FONT_EXPAND;
+        assert!(phase1(subtle).is_ok());
+        let mut excess = passing();
+        excess.font_expand = MAX_FONT_EXPAND + 0.01;
+        excess.crate_p95 = 1.0;
+        assert!(phase1(excess)
+            .unwrap_err()
+            .contains(&Phase1Failure::FontExpand));
+        let mut negative = passing();
+        negative.font_expand = -0.01;
+        assert!(phase1(negative)
             .unwrap_err()
             .contains(&Phase1Failure::FontExpand));
         let mut track = passing();

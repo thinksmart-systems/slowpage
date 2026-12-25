@@ -136,9 +136,13 @@ mod tests {
         use crate::{ChapterInput, Point, Typesetter};
         let dir =
             std::env::var("SPIKE_FIXTURES").unwrap_or_else(|_| crate::book::fixture_dir().into());
-        if !std::path::Path::new(&dir)
-            .join("NotoSerifCJKsc-Regular.otf")
-            .is_file()
+        if ![
+            "EBGaramond-Regular.ttf",
+            "EBGaramond-Italic.ttf",
+            "NotoSerifCJKsc-Regular.otf",
+        ]
+        .into_iter()
+        .all(|name| std::path::Path::new(&dir).join(name).is_file())
         {
             return;
         }

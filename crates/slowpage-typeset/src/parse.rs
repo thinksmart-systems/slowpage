@@ -1,6 +1,12 @@
 //! A small CSS and XHTML reader for the chapter subset this crate lays out.
 //! Combinators it does not understand are skipped, so a rule cannot match every paragraph by accident.
 
+mod css;
+mod entities;
+
+use css::{apply_decl, harvest_style, matching_decls, parse_css, parse_decls, Anc, Rule};
+use entities::decode_entities;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Align {
     Justify,
@@ -26,17 +32,20 @@ pub struct Paint {
     pub weight: u16,
     pub small_caps: bool,
     pub sup: bool,
+    pub sub: bool,
     pub hyphens: bool,
     pub hanging: bool,
     pub margin_top: f32,
     pub margin_bottom: f32,
+    pub margin_left: f32,
+    pub margin_right: f32,
     pub(crate) contents: Option<Contents>,
-    size_set: bool,
-    leading_set: bool,
-    indent_set: bool,
-    align_set: bool,
-    hyphens_set: bool,
-    hanging_set: bool,
+    pub(super) size_set: bool,
+    pub(super) leading_set: bool,
+    pub(super) indent_set: bool,
+    pub(super) align_set: bool,
+    pub(super) hyphens_set: bool,
+    pub(super) hanging_set: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -86,10 +95,9 @@ pub fn parse_chapter(
     cjk_book: bool,
     font_size: Option<f32>,
 ) -> Parsed {
-    let rules = parse_css(stylesheet);
+    let mut rules = parse_css(stylesheet);
     let mut style_buf = String::new();
     harvest_style(xhtml, &mut style_buf);
-    let mut rules = rules;
     rules.extend(parse_css(&style_buf));
     let fallback = fallback_paint(cjk_book, font_size);
     let mut parser = Parser {
@@ -118,26 +126,98 @@ pub fn parse_chapter(
     }
 }
 
+/// Classify a chapter as CJK when Han/Kana/Hangul characters account for at
+/// least 10% of body prose letters (ignoring tags, `<head>`, `<style>`, and
+/// `<script>`), so an English chapter with an occasional Chinese quotation
+/// keeps Latin hyphenation and sizing.
 pub fn cjk_book(xhtml: &str) -> bool {
-    xhtml.chars().any(is_han_script)
+    let lower = xhtml.to_ascii_lowercase();
+    let body = lower
+        .find("<body")
+        .and_then(|start| {
+            xhtml[start..]
+                .find('>')
+                .map(|end| &xhtml[start + end + 1..])
+        })
+        .unwrap_or(xhtml);
+    let mut cjk = 0usize;
+    let mut letters = 0usize;
+    let mut in_tag = false;
+    let mut skip_tag: Option<&'static str> = None;
+    let bytes = body.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(close) = skip_tag {
+            if let Some(rel) = body[i..].to_ascii_lowercase().find(close) {
+                i += rel + close.len();
+                skip_tag = None;
+                in_tag = false;
+                continue;
+            }
+            break;
+        }
+        if bytes[i] == b'<' {
+            let tail = &bytes[i..];
+            if starts_with_open_tag(tail, b"<style") {
+                skip_tag = Some("</style>");
+            } else if starts_with_open_tag(tail, b"<script") {
+                skip_tag = Some("</script>");
+            } else if starts_with_open_tag(tail, b"<head") {
+                skip_tag = Some("</head>");
+            }
+            in_tag = true;
+            i += 1;
+            continue;
+        }
+        if in_tag {
+            if bytes[i] == b'>' {
+                in_tag = false;
+            }
+            i += 1;
+            continue;
+        }
+        let Some(ch) = body[i..].chars().next() else {
+            break;
+        };
+        i += ch.len_utf8();
+        if is_han_script(ch) {
+            cjk += 1;
+            letters += 1;
+        } else if ch.is_alphabetic() {
+            letters += 1;
+        }
+    }
+    cjk > 0 && cjk * 10 >= letters
+}
+
+fn starts_with_open_tag(tail: &[u8], tag: &[u8]) -> bool {
+    tail.get(..tag.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(tag))
+        && tail
+            .get(tag.len())
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
 }
 
 fn fallback_paint(cjk: bool, font_size: Option<f32>) -> Paint {
     let size = font_size.unwrap_or(if cjk { 20.0 } else { 22.0 });
     let mult = if cjk { 1.70 } else { 1.48 };
+    let indent_em = if cjk { 2.0 } else { 1.4 };
     Paint {
         size,
         leading: size * mult,
-        indent: size * 2.0,
+        indent: size * indent_em,
         align: Align::Justify,
         italic: false,
         weight: 400,
         small_caps: false,
         sup: false,
+        sub: false,
         hyphens: !cjk,
         hanging: true,
         margin_top: 0.0,
         margin_bottom: 0.0,
+        margin_left: 0.0,
+        margin_right: 0.0,
         contents: None,
         size_set: false,
         leading_set: false,
@@ -172,217 +252,13 @@ pub(crate) fn excerpt_block(text: &str, cjk: bool, font_size: f32, leading: f32)
 }
 
 fn is_han_script(ch: char) -> bool {
-    matches!(ch,
+    matches!(
+        ch,
         '\u{3040}'..='\u{30FF}'
             | '\u{3400}'..='\u{9FFF}'
             | '\u{AC00}'..='\u{D7AF}'
             | '\u{F900}'..='\u{FAFF}'
     )
-}
-
-struct Rule {
-    selectors: Vec<Selector>,
-    decls: Vec<(String, String)>,
-}
-
-struct Selector {
-    parts: Vec<Simple>,
-}
-
-struct Simple {
-    comb: Comb,
-    tag: Option<String>,
-    classes: Vec<String>,
-    id: Option<String>,
-}
-
-#[derive(Clone, Copy)]
-enum Comb {
-    Start,
-    Descendant,
-    Child,
-    Adjacent,
-}
-
-fn parse_css(css: &str) -> Vec<Rule> {
-    let mut rules = Vec::new();
-    let bytes = css.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
-            }
-            i = (i + 2).min(bytes.len());
-            continue;
-        }
-        if i < bytes.len() && bytes[i] == b'@' {
-            while i < bytes.len() && bytes[i] != b';' && bytes[i] != b'{' {
-                i += 1;
-            }
-            if i < bytes.len() && bytes[i] == b'{' {
-                let mut depth = 1;
-                i += 1;
-                while i < bytes.len() && depth > 0 {
-                    if bytes[i] == b'{' {
-                        depth += 1;
-                    } else if bytes[i] == b'}' {
-                        depth -= 1;
-                    }
-                    i += 1;
-                }
-            } else if i < bytes.len() {
-                i += 1;
-            }
-            continue;
-        }
-        let start = i;
-        while i < bytes.len() && bytes[i] != b'{' {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let selector_text = css[start..i].trim();
-        i += 1;
-        let body_start = i;
-        while i < bytes.len() && bytes[i] != b'}' {
-            i += 1;
-        }
-        let body = if i <= css.len() {
-            &css[body_start..i]
-        } else {
-            ""
-        };
-        if i < bytes.len() {
-            i += 1;
-        }
-        let decls = parse_decls(body);
-        if decls.is_empty() {
-            continue;
-        }
-        let mut selectors = Vec::new();
-        for part in split_selectors(selector_text) {
-            if let Some(sel) = parse_selector(part.trim()) {
-                selectors.push(sel);
-            }
-        }
-        if !selectors.is_empty() {
-            rules.push(Rule { selectors, decls });
-        }
-    }
-    rules
-}
-
-fn split_selectors(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut depth = 0;
-    for (i, ch) in text.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
-                out.push(&text[start..i]);
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    out.push(&text[start..]);
-    out
-}
-
-fn parse_selector(text: &str) -> Option<Selector> {
-    if text.is_empty() || text.contains('[') || text.contains(':') || text.contains('~') {
-        return None;
-    }
-    let mut parts = Vec::new();
-    let mut rest = text.trim();
-    let mut comb = Comb::Start;
-    while !rest.is_empty() {
-        rest = rest.trim_start();
-        if rest.is_empty() {
-            break;
-        }
-        if !parts.is_empty() {
-            if let Some(stripped) = rest.strip_prefix('>') {
-                comb = Comb::Child;
-                rest = stripped.trim_start();
-            } else if let Some(stripped) = rest.strip_prefix('+') {
-                comb = Comb::Adjacent;
-                rest = stripped.trim_start();
-            } else {
-                comb = Comb::Descendant;
-            }
-        }
-        let end = rest.find([' ', '>', '+']).unwrap_or(rest.len());
-        let token = &rest[..end];
-        if token.is_empty() {
-            return None;
-        }
-        let mut tag = None;
-        let mut classes = Vec::new();
-        let mut id = None;
-        let mut buf = String::new();
-        let mut mode = 't';
-        for ch in token.chars().chain(std::iter::once('\0')) {
-            if ch == '.' || ch == '#' || ch == '\0' {
-                if !buf.is_empty() {
-                    match mode {
-                        't' => tag = Some(buf.to_ascii_lowercase()),
-                        'c' => classes.push(buf.clone()),
-                        'i' => id = Some(buf.clone()),
-                        _ => {}
-                    }
-                    buf.clear();
-                }
-                mode = match ch {
-                    '.' => 'c',
-                    '#' => 'i',
-                    _ => mode,
-                };
-            } else {
-                buf.push(ch);
-            }
-        }
-        parts.push(Simple {
-            comb,
-            tag,
-            classes,
-            id,
-        });
-        rest = &rest[end..];
-        comb = Comb::Descendant;
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(Selector { parts })
-    }
-}
-
-fn parse_decls(body: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for piece in body.split(';') {
-        let Some((name, value)) = piece.split_once(':') else {
-            continue;
-        };
-        let name = name.trim().to_ascii_lowercase();
-        let value = value.trim().trim_matches('"').to_string();
-        if name.is_empty() || value.is_empty() {
-            continue;
-        }
-        if name.starts_with('-') || name == "adobe-hyphenate" {
-            continue;
-        }
-        out.push((name, value));
-    }
-    out
 }
 
 #[derive(Clone)]
@@ -574,22 +450,73 @@ impl<'a> Parser<'a> {
             .as_ref()
             .map(|p| p.prev_tag.clone())
             .unwrap_or_default();
-        // Unstyled headings should not inherit a paragraph indent.
-        // Resolve publisher declarations afterwards so they always win.
+        // Resolve sensible semantic defaults before applying publisher CSS so
+        // publisher declarations always win.
         if is_heading(tag) {
+            let (scale, lead, top_em, bot_em) = match tag {
+                "h1" => (1.65, 1.20, 1.10, 0.45),
+                "h2" => (1.38, 1.24, 1.00, 0.40),
+                "h3" => (1.20, 1.28, 0.90, 0.35),
+                "h4" => (1.08, 1.32, 0.80, 0.30),
+                "h5" => (1.00, 1.35, 0.70, 0.25),
+                _ => (0.95, 1.35, 0.70, 0.25),
+            };
             if !paint.indent_set {
                 paint.indent = 0.;
             }
+            if !paint.align_set {
+                paint.align = Align::Left;
+            }
             if !paint.size_set {
-                paint.size *= if tag == "h1" { 1.5 } else { 1.25 };
+                paint.size *= scale;
             }
             if !paint.leading_set {
-                paint.leading = paint.size * 1.35;
+                paint.leading = paint.size * lead;
             }
-            paint.margin_bottom = paint.size * 0.6;
-        }
-        if tag == "sup" {
+            if !paint.hyphens_set {
+                paint.hyphens = false;
+            }
+            paint.weight = 700;
+            paint.margin_top = paint.size * top_em;
+            paint.margin_bottom = paint.size * bot_em;
+        } else if tag == "blockquote" {
+            if !paint.indent_set {
+                paint.indent = 0.;
+            }
+            paint.margin_top = paint.size * 0.75;
+            paint.margin_bottom = paint.size * 0.75;
+            paint.margin_left += paint.size * 1.5;
+            paint.margin_right += paint.size * 1.5;
+        } else if matches!(tag, "ul" | "ol") && paint.contents.is_none() {
+            paint.margin_top = paint.size * 0.5;
+            paint.margin_bottom = paint.size * 0.5;
+            paint.margin_left += paint.size * 1.5;
+        } else if tag == "li" && paint.contents.is_none() {
+            if !paint.indent_set {
+                paint.indent = 0.;
+            }
+            paint.margin_bottom = paint.size * 0.25;
+        } else if tag == "pre" {
+            if !paint.indent_set {
+                paint.indent = 0.;
+            }
+            if !paint.align_set {
+                paint.align = Align::Left;
+            }
+            if !paint.hyphens_set {
+                paint.hyphens = false;
+            }
+            paint.margin_top = paint.size * 0.75;
+            paint.margin_bottom = paint.size * 0.75;
+        } else if tag == "sup" {
             paint.sup = true;
+            paint.sub = false;
+            if !paint.size_set {
+                paint.size = (paint.size * 0.72).max(9.0);
+            }
+        } else if tag == "sub" {
+            paint.sub = true;
+            paint.sup = false;
             if !paint.size_set {
                 paint.size = (paint.size * 0.72).max(9.0);
             }
@@ -599,6 +526,10 @@ impl<'a> Parser<'a> {
         let role = contents_role(tag, &class, attrs, paint.contents);
         if let Some(role) = role {
             paint.contents = Some(role);
+            // Reset structural list indents inside explicit TOC navigation so
+            // `compose::contents` owns its rail grid exclusively.
+            paint.margin_left = 0.0;
+            paint.margin_right = 0.0;
         }
         let container = inline || (!is_block(tag) && role.is_none());
         // A nested list starts after its parent's label, even without a <p>.
@@ -718,14 +649,7 @@ impl<'a> Parser<'a> {
 
     fn apply(&self, paint: &mut Paint, tag: &str, class: &str, id: &str, prev: &str, attrs: &str) {
         let chain = ancestor_chain(&self.stack, tag, class, id, prev);
-        let mut decls = Vec::new();
-        for rule in self.rules {
-            for sel in &rule.selectors {
-                if selector_matches(sel, &chain) {
-                    decls.extend(rule.decls.iter().cloned());
-                }
-            }
-        }
+        let mut decls = matching_decls(self.rules, &chain);
         if let Some(style) = attr(attrs, "style") {
             decls.extend(parse_decls(&style));
         }
@@ -742,13 +666,6 @@ impl<'a> Parser<'a> {
             paint.weight = 700;
         }
     }
-}
-
-struct Anc {
-    tag: String,
-    class: String,
-    id: String,
-    prev: String,
 }
 
 fn ancestor_chain(stack: &[Frame], tag: &str, class: &str, id: &str, prev: &str) -> Vec<Anc> {
@@ -770,170 +687,6 @@ fn ancestor_chain(stack: &[Frame], tag: &str, class: &str, id: &str, prev: &str)
     chain
 }
 
-fn selector_matches(sel: &Selector, chain: &[Anc]) -> bool {
-    if chain.is_empty() || sel.parts.is_empty() {
-        return false;
-    }
-    let mut index = chain.len() - 1;
-    let mut part_i = sel.parts.len() - 1;
-    if !simple_matches(&sel.parts[part_i], &chain[index]) {
-        return false;
-    }
-    while part_i > 0 {
-        let relation = sel.parts[part_i].comb;
-        part_i -= 1;
-        let part = &sel.parts[part_i];
-        match relation {
-            Comb::Child => {
-                if index == 0 || !simple_matches(part, &chain[index - 1]) {
-                    return false;
-                }
-                index -= 1;
-            }
-            Comb::Adjacent => {
-                if part.tag.as_deref() != Some(chain[index].prev.as_str()) {
-                    return false;
-                }
-            }
-            Comb::Descendant => {
-                let mut found = false;
-                while index > 0 {
-                    index -= 1;
-                    if simple_matches(part, &chain[index]) {
-                        found = true;
-                        break;
-                    }
-                }
-                if !found {
-                    return false;
-                }
-            }
-            Comb::Start => return false,
-        }
-    }
-    true
-}
-
-fn simple_matches(part: &Simple, anc: &Anc) -> bool {
-    if let Some(tag) = &part.tag {
-        if tag != &anc.tag {
-            return false;
-        }
-    }
-    if let Some(id) = &part.id {
-        if id != &anc.id {
-            return false;
-        }
-    }
-    for class in &part.classes {
-        if !anc.class.split_whitespace().any(|item| item == class) {
-            return false;
-        }
-    }
-    true
-}
-
-fn apply_decl(paint: &mut Paint, name: &str, value: &str) {
-    let value = value.split('!').next().unwrap_or(value).trim();
-    match name {
-        "font-size" => {
-            if let Some(size) = length_px(value, paint.size, paint.size) {
-                paint.leading = paint.leading / paint.size * size;
-                if !paint.indent_set {
-                    paint.indent = paint.indent / paint.size * size;
-                }
-                paint.size = size;
-                paint.size_set = true;
-            }
-        }
-        "line-height" => {
-            if value == "normal" {
-                return;
-            }
-            if let Ok(num) = value.parse::<f32>() {
-                paint.leading = paint.size * num;
-                paint.leading_set = true;
-            } else if let Some(px) = length_px(value, paint.size, paint.size) {
-                paint.leading = px;
-                paint.leading_set = true;
-            }
-        }
-        "text-indent" => {
-            if let Some(px) = length_px(value, paint.size, paint.size) {
-                paint.indent = px.max(0.0);
-                paint.indent_set = true;
-            }
-        }
-        "text-align" => {
-            paint.align = match value {
-                "left" | "start" => Align::Left,
-                "center" => Align::Center,
-                "right" | "end" => Align::Right,
-                "justify" => Align::Justify,
-                _ => paint.align,
-            };
-            paint.align_set = true;
-        }
-        "font-style" => paint.italic = value == "italic" || value == "oblique",
-        "font-weight" => {
-            paint.weight = if value == "bold" || value.parse::<u16>().unwrap_or(0) >= 600 {
-                700
-            } else {
-                400
-            };
-        }
-        "font-variant" | "font-variant-caps" => {
-            paint.small_caps = value.contains("small-caps");
-        }
-        "hyphens" => {
-            paint.hyphens = value != "none" && value != "manual";
-            paint.hyphens_set = true;
-        }
-        "hanging-punctuation" => {
-            paint.hanging = value != "none" && !value.is_empty();
-            paint.hanging_set = true;
-        }
-        "margin-top" => {
-            if let Some(px) = length_px(value, paint.size, paint.size) {
-                paint.margin_top = px;
-            }
-        }
-        "margin-bottom" => {
-            if let Some(px) = length_px(value, paint.size, paint.size) {
-                paint.margin_bottom = px;
-            }
-        }
-        "margin" => {
-            let parts: Vec<&str> = value.split_whitespace().collect();
-            if let Some(first) = parts.first() {
-                if let Some(px) = length_px(first, paint.size, paint.size) {
-                    paint.margin_top = px;
-                    paint.margin_bottom = px;
-                }
-            }
-        }
-        "display" => {}
-        _ => {}
-    }
-}
-
-fn length_px(value: &str, em: f32, parent: f32) -> Option<f32> {
-    let value = value.trim();
-    if value == "0" {
-        return Some(0.0);
-    }
-    if let Some(num) = value.strip_suffix("px") {
-        return num.trim().parse().ok();
-    }
-    if let Some(num) = value.strip_suffix("em") {
-        return num.trim().parse::<f32>().ok().map(|n| n * em);
-    }
-    if let Some(num) = value.strip_suffix('%') {
-        return num.trim().parse::<f32>().ok().map(|n| n / 100.0 * parent);
-    }
-    None
-}
-
 fn attr(attrs: &str, name: &str) -> Option<String> {
     let lower = attrs.to_ascii_lowercase();
     let needle = format!("{name}=");
@@ -950,58 +703,8 @@ fn attr(attrs: &str, name: &str) -> Option<String> {
     }
 }
 
-fn harvest_style(xhtml: &str, out: &mut String) {
-    let lower = xhtml.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(rel) = lower[from..].find("<style") {
-        let start = from + rel;
-        let Some(open) = xhtml[start..].find('>') else {
-            break;
-        };
-        let body = start + open + 1;
-        let Some(close) = lower[body..].find("</style>") else {
-            break;
-        };
-        out.push_str(&xhtml[body..body + close]);
-        out.push('\n');
-        from = body + close + 8;
-    }
-}
-
 fn utf16_units(text: &str) -> u32 {
     text.encode_utf16().count() as u32
-}
-
-fn decode_entities(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(pos) = rest.find('&') {
-        out.push_str(&rest[..pos]);
-        rest = &rest[pos + 1..];
-        let Some(end) = rest.find(';') else {
-            out.push('&');
-            break;
-        };
-        let name = &rest[..end];
-        rest = &rest[end + 1..];
-        if let Some(ch) = match name {
-            "amp" => Some('&'),
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            "nbsp" => Some('\u{00A0}'),
-            _ if name.starts_with("#x") => {
-                char::from_u32(u32::from_str_radix(&name[2..], 16).unwrap_or(0))
-            }
-            _ if name.starts_with('#') => name[1..].parse::<u32>().ok().and_then(char::from_u32),
-            _ => None,
-        } {
-            out.push(ch);
-        }
-    }
-    out.push_str(rest);
-    out
 }
 
 // Match explicitly marked navigation only. An ordinary list (including
@@ -1194,4 +897,51 @@ fn is_footnote_marker_text(text: &str) -> bool {
         })
         .unwrap_or(trimmed);
     !inner.is_empty() && inner.len() <= 3 && inner.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cjk_book_ignores_single_quoted_hanzi_in_english_prose() {
+        let english_with_quote = "<html><head><title>中文标题</title></head><body><p>It is a truth universally acknowledged that Confucius (孔子) taught restraint and clarity throughout long chapters of English prose.</p></body></html>";
+        assert!(!cjk_book(english_with_quote));
+        let chinese_with_latin = "<html><body><p>《如何阅读一本书》介绍了 Slowpage 与 Knuth-Plass 算法在中文书页里的排版细节。</p></body></html>";
+        assert!(cjk_book(chinese_with_latin));
+    }
+
+    #[test]
+    fn cjk_book_handles_header_tag_and_plain_text_after_style() {
+        let epub3_header = "<html><body><header><h1>第一章 朝花夕拾</h1></header><p>这是中文正文内容。</p></body></html>";
+        assert!(cjk_book(epub3_header));
+        let text_after_style =
+            "<html><body><style>p { color: black; }</style>这是一段紧跟在样式后面的中文正文</body></html>";
+        assert!(cjk_book(text_after_style));
+    }
+
+    #[test]
+    fn headings_follow_proximity_hierarchy_and_css_specificity() {
+        let html = "<html><body><h1>Part</h1><h2>Chapter</h2><h3>Section</h3><p class=\"lead\" id=\"first\">Intro</p><blockquote>Quote</blockquote></body></html>";
+        let css = "#first { text-indent: 0; } .lead { text-indent: 3em; } p { text-indent: 1em; margin: 10px 20px 30px 40px; }";
+        let parsed = parse_chapter(html, css, false, Some(20.0));
+        let h1 = &parsed.blocks[0].paint;
+        let h2 = &parsed.blocks[1].paint;
+        let h3 = &parsed.blocks[2].paint;
+        assert!(h1.size > h2.size && h2.size > h3.size);
+        assert!(h1.margin_top > h1.margin_bottom);
+        assert!(h2.margin_top > h2.margin_bottom);
+        assert_eq!(h1.weight, 700);
+        assert!(!h2.hyphens);
+        let p = &parsed.blocks[3].paint;
+        // #first overrides .lead and p despite appearing earlier in stylesheet.
+        assert_eq!(p.indent, 0.0);
+        assert_eq!(
+            (p.margin_top, p.margin_right, p.margin_bottom, p.margin_left),
+            (10.0, 20.0, 30.0, 40.0)
+        );
+        let bq = &parsed.blocks[4].paint;
+        assert_eq!(bq.indent, 0.0);
+        assert!(bq.margin_left > 0.0 && bq.margin_right > 0.0);
+    }
 }

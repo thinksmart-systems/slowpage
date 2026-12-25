@@ -493,6 +493,35 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let agent_presence = agent_presence::install();
     let _live_bridge = agent_bridge::use_live_agent_bridge();
     let _control_socket = control_ipc::start_control_ipc(agent_registry);
+    if let Some(ap_handle) = alan::start_live_ap_listener(&settings::support_dir()) {
+        let _ = stored(ap_handle);
+    }
+    effect({
+        let catalog = catalog.clone();
+        move || {
+            let entries = spike_library::slowpage_fs::BookEntry::from_catalog(&catalog.get());
+            alan::sync_live_books(entries);
+        }
+    });
+    effect({
+        let margin_live = margin_live.clone();
+        let title = title.clone();
+        move || {
+            let live = margin_live.get();
+            if live.book.is_empty() || live.page == 0 {
+                alan::sync_live_page(None);
+            } else {
+                alan::sync_live_page(Some(spike_library::slowpage_fs::CurrentPage {
+                    book_id: alan::resolve_book_id_for_path(&live.book),
+                    title: title.get(),
+                    spine: live.spine,
+                    page: live.page,
+                    total_pages: 0,
+                    selection_passage: None,
+                }));
+            }
+        }
+    });
     let drop_visit = visit.clone();
     let drop_notice = notice.clone();
     let drop_title = title.clone();

@@ -63,7 +63,9 @@ lint:
     cargo clippy --locked --manifest-path {{typeset_manifest}} --all-targets -- -D warnings
 
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path {{manifest}} -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path {{manifest}} --workspace --no-deps
+
+fast-check: fmt-check source-size arch test-governance bold-word-starts-ip python-size ui-design ast-check
 
 bold-word-starts-ip:
     scripts/lint-bold-word-starts.sh
@@ -97,6 +99,9 @@ formal-check:
     quint typecheck formal/settings_persistence.qnt
     quint test --backend=typescript formal/settings_persistence.qnt
     quint run --backend=typescript formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+    quint typecheck formal/slowpage_fs.qnt
+    quint test --backend=typescript formal/slowpage_fs.qnt
+    quint run --backend=typescript formal/slowpage_fs.qnt --invariant=inv --max-samples=1000 --max-steps=50
 
 fuzz-check:
     cargo check --locked --manifest-path fuzz/Cargo.toml

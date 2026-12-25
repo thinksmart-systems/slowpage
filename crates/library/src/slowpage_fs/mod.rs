@@ -13,6 +13,7 @@ pub mod citations;
 pub mod extract;
 pub mod server;
 pub mod socket;
+mod views;
 pub mod wire;
 
 #[cfg(test)]

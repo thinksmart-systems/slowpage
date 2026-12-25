@@ -6,9 +6,10 @@
 //! global Alan credentials while isolating Slowpage's `memfs` and `rollouts`
 //! under `<support>/alan-state/` and mounting `/mnt/slowpage`.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[cfg(test)]
@@ -16,13 +17,227 @@ use alan_app_sdk::AppEvent;
 use alan_app_sdk::{AlanRuntime, AlanRuntimeConfig, MountAccess};
 use serde_json::Value;
 use spike_library::slowpage_fs::{
-    BookEntry, CommittedTurn, CurrentPage, ReadSourceLedger, SlowpageFs, VerifiedCitation,
+    BookEntry, CommittedTurn, CurrentPage, ReadSourceLedger, SearchScope, SlowpageApListener,
+    SlowpageApServerHandle, SlowpageFs, VerifiedCitation, DEFAULT_AP_SOCKET_NAME,
 };
 
 use super::ap_bridge::SlowpageApFileServer;
 use super::stream_state::{
     new_request_id, recover_or_run_turn, TurnPhase, TurnRecovery, TurnStreamState,
 };
+
+#[derive(Default)]
+struct LiveFsRegistry {
+    books: Vec<BookEntry>,
+    current_page: Option<CurrentPage>,
+    live_fs: Option<SlowpageFs>,
+}
+
+fn live_registry() -> &'static RwLock<LiveFsRegistry> {
+    static REGISTRY: OnceLock<RwLock<LiveFsRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| RwLock::new(LiveFsRegistry::default()))
+}
+
+/// Updates the shared catalog snapshot used by both the persistent
+/// `slowpage.ap.sock` listener and in-app Alan turns.
+pub(crate) fn sync_live_books(books: Vec<BookEntry>) {
+    let live_fs = if let Ok(mut guard) = live_registry().write() {
+        guard.books = books.clone();
+        guard.live_fs.clone()
+    } else {
+        None
+    };
+    if let Some(fs) = live_fs {
+        let _ = fs.set_books(books);
+    }
+}
+
+/// Updates the active reading page snapshot exposed at `/mnt/slowpage/current/page`.
+pub(crate) fn sync_live_page(page: Option<CurrentPage>) {
+    let live_fs = if let Ok(mut guard) = live_registry().write() {
+        guard.current_page = page.clone();
+        guard.live_fs.clone()
+    } else {
+        None
+    };
+    if let Some(fs) = live_fs {
+        let _ = fs.set_current_page(page);
+    }
+}
+
+/// Resolves a catalog `book_id` from a local open path (or falls back to the path).
+pub(crate) fn resolve_book_id_for_path(open_path: &str) -> String {
+    if open_path.is_empty() {
+        return String::new();
+    }
+    if let Ok(guard) = live_registry().read() {
+        if let Some(entry) = guard
+            .books
+            .iter()
+            .find(|b| b.notes_key == open_path || b.id == open_path)
+        {
+            return entry.id.clone();
+        }
+    }
+    open_path.to_string()
+}
+
+/// Resolves a local `open_path` (`notes_key`) for a catalog `book_id`.
+pub(crate) fn resolve_book_open_path(book_id: &str) -> Option<String> {
+    if book_id.is_empty() {
+        return None;
+    }
+    if let Ok(guard) = live_registry().read() {
+        if let Some(entry) = guard
+            .books
+            .iter()
+            .find(|b| b.id == book_id || b.notes_key == book_id)
+        {
+            return Some(entry.notes_key.clone());
+        }
+    }
+    Path::new(book_id).exists().then(|| book_id.to_string())
+}
+
+/// Starts Slowpage's persistent `slowpage.ap.sock` listener at
+/// `<support_dir>/run/slowpage.ap.sock` unless explicitly disabled via `SLOWPAGE_AP_IPC=0`.
+pub(crate) fn start_live_ap_listener(support_dir: &Path) -> Option<SlowpageApServerHandle> {
+    if let Ok(raw) = std::env::var("SLOWPAGE_AP_IPC") {
+        if matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        ) {
+            return None;
+        }
+    }
+    let fs = match SlowpageFs::open_in_support_dir(support_dir) {
+        Ok(fs) => fs,
+        Err(err) => {
+            tracing::warn!(%err, "failed to open SlowpageFs for slowpage.ap.sock");
+            return None;
+        }
+    };
+    let _ = fs.set_search_scope(SearchScope::AllLibrary);
+    if let Ok(mut guard) = live_registry().write() {
+        let _ = fs.set_books(guard.books.clone());
+        let _ = fs.set_current_page(guard.current_page.clone());
+        guard.live_fs = Some(fs.clone());
+    }
+    let sock_path = support_dir.join("run").join(DEFAULT_AP_SOCKET_NAME);
+    match SlowpageApListener::bind(&sock_path, fs).and_then(SlowpageApListener::spawn) {
+        Ok(handle) => {
+            tracing::info!(path = %handle.socket_path().display(), "slowpage.ap.sock listening");
+            Some(handle)
+        }
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                path = %sock_path.display(),
+                "slowpage.ap.sock listener disabled"
+            );
+            None
+        }
+    }
+}
+
+/// Extracts the prompt text after an explicit `@alan` prefix (case-insensitive).
+pub(crate) fn extract_alan_mention_prompt(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    let rest = trimmed
+        .strip_prefix("@alan")
+        .or_else(|| trimmed.strip_prefix("@Alan"))
+        .or_else(|| trimmed.strip_prefix("@ALAN"))
+        .or_else(|| {
+            trimmed
+                .get(..5)
+                .filter(|head| head.eq_ignore_ascii_case("@alan"))
+                .map(|_| &trimmed[5..])
+        })?;
+    if !rest.is_empty()
+        && !rest.starts_with(char::is_whitespace)
+        && !rest.starts_with([':', '：', ',', '，'])
+    {
+        return None;
+    }
+    let prompt = rest
+        .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '：' | ',' | '，'));
+    (!prompt.is_empty()).then(|| prompt.to_string())
+}
+
+/// Spawns a background `@alan` marginalia turn for `(book_key, note_id)` and
+/// notifies `stage` (`notes-changed`) once Alan's grounded reply is persisted.
+pub(crate) fn spawn_margin_alan_ask(
+    book_key: String,
+    note_id: i64,
+    prompt: String,
+    current_page: Option<CurrentPage>,
+    stage: Option<nsh_core::prelude::ElementRef>,
+) {
+    let support_dir = crate::settings::support_dir();
+    let mut books = live_registry()
+        .read()
+        .map(|g| g.books.clone())
+        .unwrap_or_default();
+    let book_id = if let Some(entry) = books
+        .iter()
+        .find(|b| b.notes_key == book_key || b.id == book_key)
+    {
+        entry.id.clone()
+    } else {
+        let kind = if book_key.to_ascii_lowercase().ends_with(".pdf") {
+            Some("pdf".to_string())
+        } else {
+            Some("epub".to_string())
+        };
+        let fallback_id = format!("open-{}", note_id.unsigned_abs());
+        books.push(BookEntry {
+            id: fallback_id.clone(),
+            notes_key: book_key.clone(),
+            title: Path::new(&book_key)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Book")
+                .to_string(),
+            author: None,
+            source: "local".to_string(),
+            kind,
+            ready: Path::new(&book_key).exists(),
+            unavailable: None,
+        });
+        fallback_id
+    };
+    let current_page = current_page.or_else(|| {
+        live_registry()
+            .read()
+            .ok()
+            .and_then(|g| g.current_page.clone())
+    });
+    let request = MarginAskRequest {
+        request_id: Some(new_request_id("margin")),
+        support_dir,
+        books,
+        current_page,
+        book_id,
+        note_id,
+        prompt,
+    };
+    let _ = std::thread::Builder::new()
+        .name("slowpage-margin-alan".to_string())
+        .spawn(move || match ask_margin_note(&request, |_| {}) {
+            Ok(_) => {
+                if let Some(stage_ref) = stage {
+                    stage_ref.command("notes-changed", serde_json::Value::Null);
+                }
+            }
+            Err(()) => {
+                tracing::warn!(
+                    note_id = request.note_id,
+                    book_id = %request.book_id,
+                    "margin @alan request failed"
+                );
+            }
+        });
+}
 
 const MAX_ANSWER_BYTES: usize = 32_768;
 const SLOWPAGE_APP_ID: &str = "slowpage";
@@ -106,13 +321,21 @@ fn default_alan_memory_root() -> Option<PathBuf> {
                 .join("Application Support")
                 .join("Alan")
                 .join("System Store")
-                .join("memory_stores"),
+                .join("services")
+                .join("memory")
+                .join("stores"),
         )
     }
     #[cfg(not(target_os = "macos"))]
     {
         if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
-            return Some(PathBuf::from(xdg).join("alan").join("memory_stores"));
+            return Some(
+                PathBuf::from(xdg)
+                    .join("alan")
+                    .join("services")
+                    .join("memory")
+                    .join("stores"),
+            );
         }
         let home = std::env::var_os("HOME")?;
         Some(
@@ -120,7 +343,9 @@ fn default_alan_memory_root() -> Option<PathBuf> {
                 .join(".local")
                 .join("share")
                 .join("alan")
-                .join("memory_stores"),
+                .join("services")
+                .join("memory")
+                .join("stores"),
         )
     }
 }
@@ -207,8 +432,9 @@ impl TempDefinitionDir {
             .unwrap_or(0);
         let dir =
             std::env::temp_dir().join(format!("slowpage-alan-def-{}-{nonce}", std::process::id()));
-        fs::create_dir_all(&dir).map_err(|_| ())?;
-        fs::write(dir.join("AGENT.md"), instructions).map_err(|_| ())?;
+        let persona_dir = dir.join("persona");
+        fs::create_dir_all(&persona_dir).map_err(|_| ())?;
+        fs::write(persona_dir.join("ROLE.md"), instructions).map_err(|_| ())?;
         Ok(Self(dir))
     }
 
@@ -230,6 +456,32 @@ pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<S
     ask_grounded_with_request_id(&request_id, "", system, text, schema).map(|res| res.reply_body)
 }
 
+fn populate_grounded_fs(
+    fs_handle: &SlowpageFs,
+    books: &[BookEntry],
+    book_id: &str,
+    current_page: Option<CurrentPage>,
+) {
+    let _ = fs_handle.set_books(books.to_vec());
+    let resolved_id = if !book_id.is_empty() {
+        books
+            .iter()
+            .find(|b| b.id == book_id || b.notes_key == book_id || b.title == book_id)
+            .map(|b| b.id.clone())
+    } else {
+        None
+    };
+    if let Some(ref target_id) = resolved_id {
+        let mut allowed = BTreeSet::new();
+        allowed.insert(target_id.clone());
+        let _ = fs_handle.set_search_scope(SearchScope::Books { book_ids: allowed });
+        super::pdf_blocks::populate_book_blocks(fs_handle, books, target_id);
+    } else {
+        let _ = fs_handle.set_search_scope(SearchScope::AllLibrary);
+    }
+    let _ = fs_handle.set_current_page(current_page);
+}
+
 /// Executes one ephemeral read-only `alan host serve` turn with client `request_id`
 /// idempotent SQLite recovery and 4-channel streaming separation.
 pub(super) fn ask_grounded_with_request_id(
@@ -240,7 +492,12 @@ pub(super) fn ask_grounded_with_request_id(
     schema: Option<Value>,
 ) -> Result<GroundedAskResult, ()> {
     let support = crate::settings::support_dir();
-    let fs_handle = SlowpageFs::open(&support.join("annotations.sqlite")).map_err(|_| ())?;
+    let fs_handle = SlowpageFs::open_in_support_dir(&support).map_err(|_| ())?;
+    let (books, current_page) = live_registry()
+        .read()
+        .map(|g| (g.books.clone(), g.current_page.clone()))
+        .unwrap_or_default();
+    populate_grounded_fs(&fs_handle, &books, book_id, current_page);
     let server = Arc::new(SlowpageApFileServer::new(fs_handle));
 
     let recovery = recover_or_run_turn(&server, request_id, book_id, None, || {
@@ -343,13 +600,13 @@ pub(crate) fn ask_margin_note(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| new_request_id("margin"));
     let instructions = "你是 Slowpage 的页边批注伙伴 @alan。通过只读文件 `/mnt/slowpage/current/page` 和 `/mnt/slowpage/books/<id>/annotations/<aid>/note.json` 了解当前阅读上下文和划词笔记。回答应简明、直接针对原文段落，不要虚构未提供的页码或引文。";
-    let fs_handle =
-        SlowpageFs::open(&request.support_dir.join("annotations.sqlite")).map_err(|_| ())?;
-    fs_handle.set_books(request.books.clone()).map_err(|_| ())?;
-    super::pdf_blocks::populate_book_blocks(&fs_handle, &request.books, &request.book_id);
-    fs_handle
-        .set_current_page(request.current_page.clone())
-        .map_err(|_| ())?;
+    let fs_handle = SlowpageFs::open_in_support_dir(&request.support_dir).map_err(|_| ())?;
+    populate_grounded_fs(
+        &fs_handle,
+        &request.books,
+        &request.book_id,
+        request.current_page.clone(),
+    );
     let server = Arc::new(SlowpageApFileServer::new(fs_handle));
 
     // Idempotent recovery: if this request_id was already committed in SQLite,
@@ -856,5 +1113,66 @@ mod tests {
         fs::create_dir_all(bundled.parent().expect("bin dir")).expect("mkdir Resources/bin");
         fs::write(&bundled, b"#!/bin/sh\n").expect("write bundled alan");
         assert_eq!(bundled_alan_path_from(&exe), Some(bundled));
+    }
+
+    #[test]
+    fn definition_dir_writes_persona_role_md_and_memory_root_uses_services_memory_stores() {
+        let def = TempDefinitionDir::create("You are Alan.").expect("create def dir");
+        assert!(def.path().join("persona").join("ROLE.md").is_file());
+        assert!(!def.path().join("AGENT.md").exists());
+        assert_eq!(
+            fs::read_to_string(def.path().join("persona").join("ROLE.md")).expect("read"),
+            "You are Alan."
+        );
+        if let Some(root) = default_alan_memory_root() {
+            let text = root.to_string_lossy();
+            assert!(
+                text.ends_with("services/memory/stores"),
+                "unexpected memory root: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn extract_alan_mention_prompt_and_populate_grounded_fs_work() {
+        assert_eq!(
+            extract_alan_mention_prompt("@alan explain inversion"),
+            Some("explain inversion".to_string())
+        );
+        assert_eq!(
+            extract_alan_mention_prompt("  @ALAN：这段话为什么重要？ "),
+            Some("这段话为什么重要？".to_string())
+        );
+        assert_eq!(extract_alan_mention_prompt("@alan   "), None);
+        assert_eq!(extract_alan_mention_prompt("plain note"), None);
+        assert_eq!(extract_alan_mention_prompt("@alanna hi"), None);
+
+        let dir = TempDir::new().expect("tempdir");
+        let fs_handle = SlowpageFs::open_in_support_dir(dir.path()).expect("open");
+        let books = vec![BookEntry {
+            id: "calibre:7".into(),
+            notes_key: "/books/test.epub".into(),
+            title: "Test Book".into(),
+            author: Some("Author".into()),
+            source: "calibre".into(),
+            kind: Some("epub".into()),
+            ready: false,
+            unavailable: None,
+        }];
+        let page = Some(CurrentPage {
+            book_id: "calibre:7".into(),
+            title: "Test Book".into(),
+            spine: "ch1.xhtml".into(),
+            page: 3,
+            total_pages: 100,
+            selection_passage: None,
+        });
+        populate_grounded_fs(&fs_handle, &books, "calibre:7", page);
+        assert_eq!(
+            fs_handle.search_scope().expect("scope"),
+            SearchScope::Books {
+                book_ids: BTreeSet::from(["calibre:7".to_string()])
+            }
+        );
     }
 }

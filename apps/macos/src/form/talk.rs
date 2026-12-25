@@ -54,7 +54,7 @@ pub(super) fn clear() {
     }
 }
 
-fn send(talk: Talk, book: &str) {
+fn send(talk: Talk, book_id: &str, book_title: &str) {
     let question = talk.draft.get().trim().to_owned();
     if question.is_empty() || talk.busy.get() {
         return;
@@ -71,8 +71,9 @@ fn send(talk: Talk, book: &str) {
         text: question.clone(),
     });
     let messages=transcript.iter().skip(transcript.len().saturating_sub(12)).map(|m|serde_json::json!({"speaker":m.kind,"text":m.text.chars().take(2400).collect::<String>()})).collect::<Vec<_>>();
-    let payload = serde_json::json!({"book":book,"conversation":messages}).to_string();
-    let book_owned = book.to_owned();
+    let payload = serde_json::json!({"book_id":book_id,"book":book_title,"conversation":messages})
+        .to_string();
+    let book_owned = book_id.to_owned();
     batch(|| {
         talk.busy.set(true);
         talk.failed.set(false);
@@ -175,13 +176,48 @@ fn introduction(subject: Option<&CoverCard>) -> AnyElement {
         .into_element()
 }
 
-pub(super) fn thread(library: &LibraryIn) -> AnyElement {
+pub(super) fn thread(
+    library: &LibraryIn,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
+) -> AnyElement {
     let Some(talk) = use_context::<Talk>() else {
         return view().into_element();
     };
     let prior = library.chat.clone();
     let subject = library.continue_reading.first().cloned();
     let stocked = !library.covers.is_empty();
+    let books_for_jump: Vec<(String, String)> = library
+        .covers
+        .iter()
+        .chain(library.continue_reading.iter())
+        .filter_map(|card| {
+            let path = card.open_path.clone()?;
+            let id = crate::alan::resolve_book_id_for_path(&path);
+            Some((id, path))
+        })
+        .collect();
+    let on_jump = move |target: VerifiedCitation| {
+        talk.active_jump.set(Some(target.clone()));
+        let resolved_path = crate::alan::resolve_book_open_path(&target.book_id).or_else(|| {
+            books_for_jump
+                .iter()
+                .find(|(id, path)| id == &target.book_id || path == &target.book_id)
+                .map(|(_, path)| path.clone())
+        });
+        if let Some(path) = resolved_path {
+            if target.anchor.page > 0 {
+                let _ = crate::settings::record_progress(
+                    &crate::settings::path(),
+                    &path,
+                    target.anchor.page,
+                    None,
+                    target.anchor.start_offset,
+                    &target.anchor.chapter,
+                );
+            }
+            on_open(path, CoverFrom::Shelf);
+        }
+    };
     dynamic(move || {
         let mut column = view()
             .w_full()
@@ -211,7 +247,7 @@ pub(super) fn thread(library: &LibraryIn) -> AnyElement {
         }
         if !talk.reset.get() {
             for row in &prior {
-                column = column.child(chat_line(row, None, None, talk.active_jump));
+                column = column.child(chat_line(row, None, None, on_jump.clone()));
             }
         }
         let ledgers = talk.ledgers.get();
@@ -221,8 +257,19 @@ pub(super) fn thread(library: &LibraryIn) -> AnyElement {
                 row,
                 ledgers.get(&idx),
                 reasoning_map.get(&idx).map(String::as_str),
-                talk.active_jump,
+                on_jump.clone(),
             ));
+        }
+        if let Some(jumped) = talk.active_jump.get() {
+            let notice = format!(
+                "已定位引文 [{}] · {} p.{}",
+                jumped.source_key, jumped.anchor.chapter, jumped.anchor.page
+            );
+            column = column.child(
+                text(notice)
+                    .text_size(px(12.0))
+                    .text_color(rgb(crate::tokens::CITE).to_hsla()),
+            );
         }
         if talk.busy.get() {
             let status = talk
@@ -250,12 +297,14 @@ pub(super) fn thread(library: &LibraryIn) -> AnyElement {
     .into_element()
 }
 
-pub(super) fn composer(book: &str) -> AnyElement {
+pub(super) fn composer(book_id: &str, book_title: &str) -> AnyElement {
     let Some(talk) = use_context::<Talk>() else {
         return view().into_element();
     };
-    let submit = book.to_owned();
-    let press = submit.clone();
+    let submit_id = book_id.to_owned();
+    let submit_title = book_title.to_owned();
+    let press_id = submit_id.clone();
+    let press_title = submit_title.clone();
     let enabled = computed(move || !talk.busy.get() && !talk.draft.with(|d| d.trim().is_empty()));
     let submit_btn = dynamic(move || {
         let enabled = enabled.get();
@@ -274,14 +323,15 @@ pub(super) fn composer(book: &str) -> AnyElement {
             .role(AccessibilityRole::Button)
             .label("发送");
         if enabled {
-            let book = press.clone();
+            let id = press_id.clone();
+            let title = press_title.clone();
             button = button
                 .focusable(true)
                 .focus_visible(masthead::focus_ring)
                 .hover(|s| s.bg(rgb(0xd84000).to_hsla()))
                 .active(|s| s.opacity(0.7))
                 .tooltip(hint("发送  ↩"))
-                .on_press(move || send(talk, &book));
+                .on_press(move || send(talk, &id, &title));
         } else {
             button = button
                 .disabled(true)
@@ -302,8 +352,8 @@ pub(super) fn composer(book: &str) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(crate::tokens::COMPOSER_ROW_GAP));
-    if !book.is_empty() {
-        tools = tools.child(scope_chip(book));
+    if !book_title.is_empty() {
+        tools = tools.child(scope_chip(book_title));
     }
     let tools = tools
         .child(view().flex_1().min_w(px(0.0)))
@@ -339,7 +389,7 @@ pub(super) fn composer(book: &str) -> AnyElement {
                 .submit_behavior(SubmitBehavior::Submit)
                 .on_submit(move |text: &str| {
                     talk.draft.set(text.to_owned());
-                    send(talk, &submit);
+                    send(talk, &submit_id, &submit_title);
                 }),
         )
         .child(tools)
@@ -351,11 +401,13 @@ pub(super) fn pane(
     form: Signal<Form>,
     library: &LibraryIn,
     stage: Option<ElementRef>,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
-    let chip = library
-        .continue_reading
-        .first()
-        .map(|card| card.title.clone())
+    let subject = library.continue_reading.first();
+    let chip_title = subject.map(|card| card.title.clone()).unwrap_or_default();
+    let subject_book_id = subject
+        .and_then(|card| card.open_path.as_deref())
+        .map(crate::alan::resolve_book_id_for_path)
         .unwrap_or_default();
     let mut pane = view().w(px(CHAT_W as f32)).h_full().flex().flex_col();
     if let Some(rect) = rect {
@@ -367,8 +419,8 @@ pub(super) fn pane(
             .h(px(rect.h as f32));
     }
     pane.child(chat_head(form, stage))
-        .child(thread(library))
-        .child(composer(&chip))
+        .child(thread(library, on_open))
+        .child(composer(&subject_book_id, &chip_title))
         .into_element()
 }
 
@@ -473,7 +525,7 @@ fn chat_line(
     line: &ChatLine,
     ledger: Option<&ReadSourceLedger>,
     reasoning: Option<&str>,
-    active_jump: Signal<Option<VerifiedCitation>>,
+    on_jump: impl Fn(VerifiedCitation) + Clone + 'static,
 ) -> AnyElement {
     match line.kind.as_str() {
         "time" => view()
@@ -560,7 +612,7 @@ fn chat_line(
                 let (segments, verified) = parse_reply_citations(&line.text, ledger);
                 if !verified.is_empty() {
                     return body_block
-                        .child(cited_assistant_line(&segments, &verified, active_jump))
+                        .child(cited_assistant_line(&segments, &verified, on_jump))
                         .into_element();
                 }
             }
@@ -583,7 +635,7 @@ fn chat_line(
 fn cited_assistant_line(
     segments: &[CitationSegment],
     verified: &[VerifiedCitation],
-    active_jump: Signal<Option<VerifiedCitation>>,
+    on_jump: impl Fn(VerifiedCitation) + Clone + 'static,
 ) -> AnyElement {
     let body_text: String = segments
         .iter()
@@ -600,6 +652,7 @@ fn cited_assistant_line(
         .gap(px(crate::tokens::CHIP_GAP));
     for citation in verified {
         let target = citation.clone();
+        let jump = on_jump.clone();
         let label = format!("[{}] p.{}", citation.source_key, citation.anchor.page);
         let tip = format!(
             "{} · {} (p.{})",
@@ -617,7 +670,7 @@ fn cited_assistant_line(
                 .role(AccessibilityRole::Button)
                 .label(tip.clone())
                 .tooltip(hint(tip))
-                .on_press(move || active_jump.set(Some(target.clone())))
+                .on_press(move || jump(target.clone()))
                 .child(line!(
                     label,
                     crate::tokens::CHIP_SIZE,

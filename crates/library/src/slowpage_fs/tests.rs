@@ -157,7 +157,7 @@ fn read_only_views_expose_catalog_current_page_and_migrated_notes() {
     let mut session = fs.new_session();
 
     let root_listing = String::from_utf8(read_all(&mut session, &[], Fid(1))).expect("utf8");
-    assert_eq!(root_listing, "books\ncurrent\nlibrary\nsearch");
+    assert_eq!(root_listing, "annotations\nbooks\ncurrent\nlibrary\nsearch");
 
     let books_json: Value =
         serde_json::from_slice(&read_all(&mut session, &["library", "books.json"], Fid(2)))
@@ -1059,4 +1059,92 @@ fn book_toc_is_readable_and_structurally_read_only() {
     session
         .dispatch(Request::Clunk { fid: Fid(55) })
         .expect("clunk");
+}
+
+#[test]
+fn annotations_index_reading_state_bookmarks_and_socket_permissions_work() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (dir, db_path, fs, first_id, second_id) = seed_store();
+    // Write a settings.json and bookmarks into the same support directory.
+    std::fs::write(
+        dir.path().join("settings.json"),
+        r#"{"place":{"path":"/books/poor-charlie.epub","page":14},"history":[{"path":"/books/poor-charlie.epub","page":14,"total":420}]}"#,
+    )
+    .expect("write settings.json");
+    let marks = crate::column::Marks::open(&db_path).expect("open marks");
+    marks
+        .insert(
+            "/books/poor-charlie.epub",
+            14,
+            "chapter-01.xhtml",
+            120,
+            "Inversion principle",
+        )
+        .expect("insert bookmark");
+    drop(marks);
+
+    let mut session = fs.new_session();
+
+    // 1. /annotations/index.json lists all notes across books with rich metadata & reply counts.
+    let all_notes: Value = serde_json::from_slice(&read_all(
+        &mut session,
+        &["annotations", "index.json"],
+        Fid(70),
+    ))
+    .expect("all annotations json");
+    let arr = all_notes.as_array().expect("annotations array");
+    assert_eq!(arr.len(), 2);
+    let n1 = arr
+        .iter()
+        .find(|n| n["id"] == first_id)
+        .expect("first note present");
+    assert_eq!(n1["book_id"], "calibre:42");
+    assert_eq!(n1["reply_count"], 1);
+    assert_eq!(n1["unresolved"], false);
+    assert!(arr
+        .iter()
+        .any(|n| n["id"] == second_id && n["book_id"] == "apple:book-9"));
+
+    // 2. /library/reading-state.json exposes settings.json place/history + bookmarks.
+    let state: Value = serde_json::from_slice(&read_all(
+        &mut session,
+        &["library", "reading-state.json"],
+        Fid(71),
+    ))
+    .expect("reading-state json");
+    assert_eq!(state["place"]["page"], 14);
+    assert_eq!(state["history"].as_array().map(Vec::len), Some(1));
+    assert_eq!(state["bookmarks"].as_array().map(Vec::len), Some(1));
+    assert_eq!(state["bookmarks"][0]["book_id"], "calibre:42");
+    assert_eq!(state["bookmarks"][0]["label"], "Inversion principle");
+
+    // 3. /books/<id>/bookmarks.json lists bookmarks for that book and rejects writes.
+    let bm: Value = serde_json::from_slice(&read_all(
+        &mut session,
+        &["books", "calibre:42", "bookmarks.json"],
+        Fid(72),
+    ))
+    .expect("book bookmarks json");
+    assert_eq!(bm.as_array().map(Vec::len), Some(1));
+    assert_eq!(bm[0]["page"], 14);
+
+    // 4. Hardened SlowpageApListener creates 0700 parent dir and 0600 socket.
+    let sock_dir = dir.path().join("run");
+    let sock_path = sock_dir.join(DEFAULT_AP_SOCKET_NAME);
+    let listener = SlowpageApListener::bind(&sock_path, fs).expect("bind hardened listener");
+    let dir_mode = std::fs::metadata(&sock_dir)
+        .expect("dir meta")
+        .permissions()
+        .mode()
+        & 0o777;
+    let sock_mode = std::fs::symlink_metadata(&sock_path)
+        .expect("sock meta")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(dir_mode, 0o700, "socket parent dir must be 0700");
+    assert_eq!(sock_mode, 0o600, "socket must be 0600");
+    let handle = listener.spawn().expect("spawn");
+    handle.shutdown();
 }

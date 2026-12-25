@@ -716,4 +716,88 @@ mod tests {
         );
         assert_eq!(rewritten["pdfFit"], serde_json::json!("future-fit"));
     }
+
+    #[test]
+    fn quint_settings_persistence_trace_conformance() {
+        // Bridges `formal/settings_persistence.qnt` invariants to `settings_store.rs`:
+        // 1. `uniqueTempPaths`: sequential/concurrent sibling temp paths never collide.
+        // 2. `noTornSettingsFile` & `targetOnlyFromSyncedCommit`: concurrent atomic writers
+        //    always leave valid JSON on disk with zero torn reads and zero leftover temp files.
+        // 3. Unknown future fields survive unrelated mutations, and corrupt JSON falls back
+        //    cleanly without overwriting the raw file on disk.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+
+        // Trace step 1: `uniqueTempPaths` — successive sibling temp paths must be distinct.
+        let t1 = temp_sibling_path(&path);
+        let t2 = temp_sibling_path(&path);
+        assert_ne!(t1, t2);
+        assert_ne!(t1, path);
+        assert_ne!(t2, path);
+
+        // Trace step 2: Seed disk with persisted fields + an unknown future field.
+        std::fs::write(
+            &path,
+            r#"{"trim":"paperback","boldWordStarts":true,"futureFlag":{"v":42}}"#,
+        )
+        .unwrap();
+        let mut settings = read_settings(&path);
+        assert_eq!(settings.trim.as_deref(), Some("paperback"));
+        assert_eq!(settings.bold_word_starts, Some(true));
+
+        // Trace step 3: Merge-save an unrelated key (`pdfFit`) -> preserves `trim`,
+        // `boldWordStarts`, AND `futureFlag`.
+        settings.pdf_fit = Some(StoredPdfFit::Known(crate::layout::pdf::Fit::Width));
+        write_settings(&path, &settings).unwrap();
+
+        let disk_raw = std::fs::read_to_string(&path).unwrap();
+        let disk_json: serde_json::Value = serde_json::from_str(&disk_raw).unwrap();
+        assert_eq!(disk_json["trim"], serde_json::json!("paperback"));
+        assert_eq!(disk_json["boldWordStarts"], serde_json::json!(true));
+        assert_eq!(disk_json["pdfFit"], serde_json::json!("width"));
+        assert_eq!(disk_json["futureFlag"], serde_json::json!({"v": 42}));
+
+        // Trace step 4: Concurrent writers (modeling `WRITERS = Set(1, 2)` in Quint) must never
+        // tear `settings.json` or leak orphan sibling temp files on clean completion.
+        let p1 = path.clone();
+        let p2 = path.clone();
+        let s1 = settings.clone();
+        let mut s2 = settings.clone();
+        s2.trim = Some("trade".into());
+        let h1 = std::thread::spawn(move || {
+            for _ in 0..8 {
+                write_settings(&p1, &s1).unwrap();
+            }
+        });
+        let h2 = std::thread::spawn(move || {
+            for _ in 0..8 {
+                write_settings(&p2, &s2).unwrap();
+            }
+        });
+        h1.join().unwrap();
+        h2.join().unwrap();
+        let after_concurrent: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(matches!(
+            after_concurrent["trim"].as_str(),
+            Some("paperback" | "trade")
+        ));
+        assert_eq!(after_concurrent["futureFlag"], serde_json::json!({"v": 42}));
+
+        // Trace step 5: Corrupt file on disk -> `read_settings` returns defaults without
+        // clobbering the corrupt bytes on disk.
+        let corrupt_payload = "{not valid json";
+        std::fs::write(&path, corrupt_payload).unwrap();
+        let fallback = read_settings(&path);
+        assert!(fallback.trim.is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), corrupt_payload);
+
+        // Trace step 6: Zero orphan temp artifacts alongside `settings.json`.
+        let entries: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["settings.json".to_string()]);
+    }
 }

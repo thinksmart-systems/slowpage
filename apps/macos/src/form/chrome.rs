@@ -189,7 +189,7 @@ fn paint(
     if let Some(rect) = placed.chat {
         root = root.child(fade_layer(
             ease,
-            talk::pane(Some(rect), form, &library, stage.clone()),
+            talk::pane(Some(rect), form, &library, stage.clone(), on_open.clone()),
         ));
     }
     let actions = on_peer.clone();

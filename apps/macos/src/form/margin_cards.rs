@@ -173,6 +173,17 @@ pub(crate) fn commit_card(
     let (next, wrote) = spike_library::margin::submit_card(ink, key, submitted, &path);
     if wrote == spike_library::margin::CardWrite::Saved {
         spike_pdf::invalidate_saved_marks();
+        if key.kind == spike_library::margin::CardKind::Reply {
+            if let Some(prompt) = crate::alan::extract_alan_mention_prompt(submitted) {
+                crate::alan::spawn_margin_alan_ask(
+                    key.book.clone(),
+                    key.note_id,
+                    prompt,
+                    None,
+                    None,
+                );
+            }
+        }
     }
     next
 }

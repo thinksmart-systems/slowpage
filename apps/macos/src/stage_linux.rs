@@ -58,6 +58,10 @@ pub(super) struct PageTile {
 pub(super) struct FrameSnapshot {
     pub(super) tiles: Vec<PageTile>,
     pub(super) gutter: Option<(f64, f64, f64)>,
+    pub(super) folio_left: String,
+    pub(super) folio_right: String,
+    pub(super) folio_center: String,
+    pub(super) folio_bounds: (f64, f64),
 }
 
 struct SlideAnim {
@@ -95,6 +99,9 @@ struct State {
     last_scroll_turn: Option<Instant>,
     drag_start: Option<(f64, f64)>,
     drag_end: Option<(f64, f64)>,
+    footer_hovered: bool,
+    folio_hide_left: bool,
+    folio_hide_right: bool,
     ease_leg: u64,
     ease_started: Option<Instant>,
     shelf_leg: u64,
@@ -131,6 +138,9 @@ impl State {
             last_scroll_turn: None,
             drag_start: None,
             drag_end: None,
+            footer_hovered: false,
+            folio_hide_left: false,
+            folio_hide_right: false,
             ease_leg: 0,
             ease_started: None,
             shelf_leg: 0,
@@ -144,10 +154,28 @@ impl State {
         }
     }
 
+    fn sheet_frame(&self) -> crate::typeset_page::PageFrame {
+        let presented =
+            crate::ease::present(self.stage_w, self.stage_h, 0.0, crate::ease::current());
+        let inset = if presented.radius > 0.5 {
+            crate::tokens::INSET
+        } else {
+            0.0
+        };
+        let left = (presented.card.x - inset).max(0.0);
+        let right = (presented.card.x + presented.card.w + inset).min(self.stage_w.max(1.0));
+        crate::typeset_page::PageFrame {
+            x: left,
+            y: 0.0,
+            w: (right - left).max(200.0),
+            h: self.stage_h.max(200.0),
+        }
+    }
+
     fn card_frame(&self) -> crate::typeset_page::PageFrame {
         let presented =
             crate::ease::present(self.stage_w, self.stage_h, 0.0, crate::ease::current());
-        let p = presented.page;
+        let p = crate::form::reading_content_rect(presented.page);
         crate::typeset_page::PageFrame {
             x: p.x,
             y: p.y,
@@ -192,6 +220,8 @@ impl State {
         self.passage = None;
         self.find = None;
         self.slide = None;
+        self.folio_hide_left = false;
+        self.folio_hide_right = false;
         self.clear_footnote();
         crate::web::set_reader_back(None);
         crate::web::set_book(path);
@@ -325,7 +355,26 @@ impl State {
                         });
                     }
                 }
-                (!tiles.is_empty()).then_some(FrameSnapshot { tiles, gutter })
+                let (folio_left, folio_right) =
+                    if session.scrolling() || session.declared().is_some() {
+                        (String::new(), String::new())
+                    } else {
+                        session.footer_for(page)
+                    };
+                let sheet = self.sheet_frame();
+                let side_pad = f64::from(lw) * 0.045 * scale;
+                let left_x = (frame.x + side_pad).max(sheet.x + 22.0);
+                let right_x = (frame.x + frame.w - side_pad)
+                    .min(sheet.x + sheet.w - 22.0)
+                    .max(left_x + 40.0);
+                (!tiles.is_empty()).then_some(FrameSnapshot {
+                    tiles,
+                    gutter,
+                    folio_left,
+                    folio_right,
+                    folio_center: String::new(),
+                    folio_bounds: (left_x, right_x),
+                })
             }
             Mode::Hayro => {
                 let pdf = self.pdf.as_mut()?;
@@ -354,6 +403,7 @@ impl State {
                 };
                 let dst =
                     crate::typeset_page::contained_frame(card, img.width as f32, img.height as f32);
+                let folio_center = format!("{}  /  {}", pdf.page + 1, pdf.pages);
                 Some(FrameSnapshot {
                     tiles: vec![PageTile {
                         rgba: img.bytes,
@@ -362,6 +412,10 @@ impl State {
                         dst,
                     }],
                     gutter: None,
+                    folio_left: String::new(),
+                    folio_right: String::new(),
+                    folio_center,
+                    folio_bounds: (card.x + 22.0, card.x + card.w - 22.0),
                 })
             }
             Mode::Empty => None,
@@ -388,6 +442,8 @@ impl State {
         }
         self.clear_footnote();
         self.passage = None;
+        self.folio_hide_left = false;
+        self.folio_hide_right = false;
         let prev = self.capture_current_frame();
         let mut moved = false;
         match self.mode {
@@ -1028,6 +1084,16 @@ impl State {
                     }
                 }
                 self.publish();
+            }
+            "folio-overlay" => {
+                self.folio_hide_left = args
+                    .get("hide_left")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                self.folio_hide_right = args
+                    .get("hide_right")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
             }
             "follow-link" => {
                 self.clear_footnote();

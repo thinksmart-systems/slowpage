@@ -68,6 +68,8 @@ pub(super) fn shape_block(
                         flush_space(&mut recs, &mut pending_space, cjk);
                         let dy = if piece.paint.sup {
                             -(block.paint.size * 0.34)
+                        } else if piece.paint.sub {
+                            block.paint.size * 0.18
                         } else {
                             0.0
                         };

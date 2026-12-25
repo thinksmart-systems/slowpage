@@ -96,7 +96,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let title_rest = signal(1.0_f32);
     let title_hover = signal(false);
     let chrome_shared = signal(false);
-    let footer_opacity = signal(1.0_f32);
+    let footer_opacity = signal(0.0_f32);
     let shell_on = product_shell();
     let shell_selected = signal(form::SelectId::default());
     let shell_window = signal(form::Window {
@@ -185,9 +185,19 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let dismiss_library = form::gallery::dismiss_action(search_query, catalog);
     let region_rect = form::floating::selection::install_region_context();
     let (footnote_state, return_state) = form::floating::footnote::install_link_context();
+    let footer_editing = form::quiet::install_footer_edit_context();
     let dismiss_tools = {
         let stage = stage.clone();
         move || {
+            if footer_editing.get_untracked() {
+                footer_editing.set(false);
+                form::quiet::clear_footer_pin();
+                stage.command(
+                    "folio-overlay",
+                    serde_json::json!({"hide_left": false, "hide_right": false}),
+                );
+                return true;
+            }
             if footnote_state.get_untracked().is_some() {
                 footnote_state.set(None);
                 form::floating::footnote::clear_footnote_hover();
@@ -529,98 +539,6 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                 }
             }
         })
-        .child(when(
-            {
-                let notice = root_notice.clone();
-                let fault = margin_fault.clone();
-                let note = margin_note.clone();
-                let visit = visit.clone();
-                move || {
-                    let reading = visit.get().surface == visit::Surface::Reading;
-                    !notice.get().is_empty()
-                        || (reading
-                            && (!fault.get().is_empty() || !note.get().notice_line().is_empty()))
-                }
-            },
-            {
-                let notice = root_notice.clone();
-                let fault = margin_fault.clone();
-                let note = margin_note.clone();
-                move || {
-                    text(move || {
-                        let open = notice.get();
-                        if !open.is_empty() {
-                            open
-                        } else {
-                            let save = note.get().notice_line();
-                            if !save.is_empty() {
-                                save
-                            } else {
-                                fault.get()
-                            }
-                        }
-                    })
-                    .text_size(px(13.0))
-                    .px_4()
-                    .h(px(28.0))
-                }
-            },
-        ))
-        .child(when(
-            {
-                let bars_row = bars_row.clone();
-                let visit = visit.clone();
-                move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
-            },
-            {
-                move || {
-                    if shell_on {
-                        return form::quiet::book_title(
-                            column,
-                            title,
-                            title_opacity,
-                            shell_chrome,
-                            shell_form,
-                            shell_window,
-                        );
-                    }
-                    view()
-                        .h(px(44.0))
-                        .px_4()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .opacity(title_opacity)
-                        .on_mouse_enter({
-                            move |_: &MouseEvent| {
-                                if !chrome_shared.get() {
-                                    title_hover.set(true);
-                                    title_opacity.set(1.0);
-                                }
-                            }
-                        })
-                        .on_mouse_leave({
-                            move |_: &MouseEvent| {
-                                if !chrome_shared.get() {
-                                    title_hover.set(false);
-                                    title_opacity.set(title_rest.get());
-                                }
-                            }
-                        })
-                        .child(
-                            text(move || title.get())
-                                .text_size(px(15.0))
-                                .text_color(hsla(0.0, 0.0, 0.12, 1.0)),
-                        )
-                        .child(
-                            text(move || variant.get())
-                                .text_size(px(13.0))
-                                .text_color(hsla(0.0, 0.0, 0.12, 1.0)),
-                        )
-                }
-            },
-        ))
         .child(
             view()
                 .flex_1()
@@ -758,7 +676,21 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                     }
                                     form::commit_column(&column, shelf);
                                     let gen = event.data["book_gen"].as_u64().unwrap_or(0);
+                                    let prev_gen = margin_gen.get_untracked();
                                     set_if_changed(margin_gen, gen);
+                                    if footer_editing.get_untracked()
+                                        && (next_live.moving
+                                            || prev_gen != gen
+                                            || previous.book != next_live.book
+                                            || event.data["empty"] == true)
+                                    {
+                                        footer_editing.set(false);
+                                        form::quiet::clear_footer_pin();
+                                        stage.command(
+                                            "folio-overlay",
+                                            serde_json::json!({"hide_left": false, "hide_right": false}),
+                                        );
+                                    }
                                     let next_measures = crate::visit::fresh_measures(
                                         event
                                             .data
@@ -911,6 +843,8 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                     // Immersion removes the library immediately. Fade in the page
                                     // without keeping a second copy of the shelf above the stage.
                                     shelf_pass::note_shelf(shell_form.get());
+                                    footer_editing.set(false);
+                                    form::quiet::clear_footer_pin();
                                     form::show_reading(&shell_form);
                                     let mut current = visit.get();
                                     current.scroll = form::shelf_scroll();
@@ -938,6 +872,84 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                     },
                 )),
         )
+        .child(when(
+            {
+                let bars_row = bars_row.clone();
+                let visit = visit.clone();
+                move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
+            },
+            {
+                move || {
+                    if shell_on {
+                        return form::quiet::book_title(
+                            column,
+                            title,
+                            title_opacity,
+                            shell_chrome,
+                            shell_form,
+                            shell_window,
+                        );
+                    }
+                    view()
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .h(px(44.0))
+                        .px_4()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .opacity(title_opacity)
+                        .on_mouse_enter({
+                            move |_: &MouseEvent| {
+                                if !chrome_shared.get() {
+                                    title_hover.set(true);
+                                    title_opacity.set(1.0);
+                                }
+                            }
+                        })
+                        .on_mouse_leave({
+                            move |_: &MouseEvent| {
+                                if !chrome_shared.get() {
+                                    title_hover.set(false);
+                                    title_opacity.set(title_rest.get());
+                                }
+                            }
+                        })
+                        .child(
+                            text(move || title.get())
+                                .text_size(px(15.0))
+                                .text_color(hsla(0.0, 0.0, 0.12, 1.0)),
+                        )
+                        .child(
+                            text(move || variant.get())
+                                .text_size(px(13.0))
+                                .text_color(hsla(0.0, 0.0, 0.12, 1.0)),
+                        )
+                }
+            },
+        ))
+        .child(when(
+            {
+                let bars_row = bars_row.clone();
+                let visit = visit.clone();
+                move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
+            },
+            move || {
+                form::quiet::footer(
+                    left,
+                    right,
+                    shell_form,
+                    shell_on,
+                    shell_window,
+                    footer_stage.clone(),
+                    controls,
+                    footer_opacity,
+                )
+            },
+        ))
         .child(when(
             move || visit::show_reading_chrome(shell_on, visit.get().surface, shelf_on.get()),
             {
@@ -1030,6 +1042,8 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
             let html = html.clone();
             move || {
                 text_view()
+                    .absolute()
+                    .inset(px(0.0))
                     .html(move || SharedString::from(html.get()))
                     .selectable(true)
                     .p_6()
@@ -1038,20 +1052,61 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
         }))
         .child(when(
             {
-                let bars_row = bars_row.clone();
+                let notice = root_notice.clone();
+                let fault = margin_fault.clone();
+                let note = margin_note.clone();
                 let visit = visit.clone();
-                move || visit::show_reader_chrome(shell_on, bars_row.get(), visit.get().surface)
+                move || {
+                    let reading = visit.get().surface == visit::Surface::Reading;
+                    !notice.get().is_empty()
+                        || (reading
+                            && (!fault.get().is_empty() || !note.get().notice_line().is_empty()))
+                }
             },
-            move || {
-                form::quiet::footer(
-                    left,
-                    right,
-                    shell_form,
-                    shell_on,
-                    shell_window,
-                    footer_stage.clone(),
-                    controls,
-                )
+            {
+                let notice = root_notice.clone();
+                let fault = margin_fault.clone();
+                let note = margin_note.clone();
+                move || {
+                    view()
+                        .absolute()
+                        .top(px(tokens::CHROME_H + 6.0))
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .pointer_events(PointerEvents::None)
+                        .child(
+                            view()
+                                .h(px(28.0))
+                                .px(px(12.0))
+                                .rounded(px(14.0))
+                                .bg(rgb(tokens::CARD).to_hsla())
+                                .border_1()
+                                .border_color(hsla(0.0, 0.0, 0.0, 0.08))
+                                .shadow(tokens::card_shadows())
+                                .flex()
+                                .items_center()
+                                .child(
+                                    text(move || {
+                                        let open = notice.get();
+                                        if !open.is_empty() {
+                                            open
+                                        } else {
+                                            let save = note.get().notice_line();
+                                            if !save.is_empty() {
+                                                save
+                                            } else {
+                                                fault.get()
+                                            }
+                                        }
+                                    })
+                                    .text_size(px(13.0))
+                                    .text_color(rgb(tokens::INK).to_hsla()),
+                                ),
+                        )
+                }
             },
         ))
         .child(agent_presence::overlay(agent_presence))

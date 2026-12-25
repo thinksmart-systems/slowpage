@@ -38,6 +38,16 @@ impl State {
             "reading-seek" | "reading-jump" | "preview-jump" | "preview-seek" => {
                 self.move_rail(name, args);
             }
+            "folio-overlay" => {
+                self.folio_hide_left = args
+                    .get("hide_left")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                self.folio_hide_right = args
+                    .get("hide_right")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+            }
             "goto-page" => {
                 if let Some(page) = args
                     .as_u64()

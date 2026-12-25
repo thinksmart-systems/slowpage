@@ -138,9 +138,24 @@ impl Typesetter {
             let inset = prepared.reader_size.map_or(0., |em| {
                 contents::inset(&mut paint, &mut recs, frame.measure, em)
             });
-            if paint.contents.is_none() || cursor > frame.top {
+            // Preserve chapter-opening sinkage at page top; collapse ordinary
+            // block top margins when a block begins at the top of a new page.
+            if cursor > frame.top + 0.5 || prepared.starts.contains(&index) {
                 cursor += paint.margin_top;
             }
+            let block_left_pad = if paint.contents.is_some() {
+                0.0
+            } else {
+                paint.margin_left.min(frame.measure * 0.35)
+            };
+            let block_right_pad = if paint.contents.is_some() {
+                0.0
+            } else {
+                paint.margin_right.min(frame.measure * 0.35)
+            };
+            let base_measure = (frame.measure - inset).max(1.0);
+            let min_measure = base_measure.min(paint.size * 4.0);
+            let avail_measure = (base_measure - block_left_pad - block_right_pad).max(min_measure);
             let segments = split_forced(&recs);
             // The last line is the last line of the paragraph, matching the
             // reader's `g === groups.length - 1`. A forced break earlier in
@@ -160,7 +175,7 @@ impl Typesetter {
                     hyphen,
                     seg,
                     &paint,
-                    frame.measure - inset,
+                    avail_measure,
                     indent && !(seg_i == 0 && index > 0 && prepared.starts.contains(&(index - 1))),
                     tune,
                     block.heading || prepared.starts.contains(&index),
@@ -204,11 +219,14 @@ impl Typesetter {
                     } else {
                         inset
                     };
+                    let line_base = (frame.measure - line_inset).max(1.0);
+                    let line_measure = (line_base - block_left_pad - block_right_pad)
+                        .max(line_base.min(paint.size * 4.0));
                     let placed = place_line(
                         &atoms,
                         &span,
-                        frame.left + line_inset,
-                        frame.measure - line_inset,
+                        frame.left + line_inset + block_left_pad,
+                        line_measure,
                         baseline,
                         &block.paint,
                         span.first,

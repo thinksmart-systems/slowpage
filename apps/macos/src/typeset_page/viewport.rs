@@ -197,7 +197,10 @@ impl Session {
         }
     }
     fn chapter_range(&self) -> std::ops::Range<u32> {
-        let start = self.breaks.partition_point(|&leaf| leaf <= self.first());
+        self.chapter_range_for(self.first())
+    }
+    fn chapter_range_for(&self, first_leaf: u32) -> std::ops::Range<u32> {
+        let start = self.breaks.partition_point(|&leaf| leaf <= first_leaf);
         let a = if start == 0 {
             0
         } else {
@@ -275,6 +278,13 @@ impl Session {
         self.page_size().0 - self.leaf_size().0 * 0.09
     }
     pub fn footer(&self) -> (String, String) {
+        self.footer_for(self.page)
+    }
+
+    /// Per-sheet printed folio captions for any chapter page/spread index `view`.
+    /// Both departing and incoming sheets render their own exact page numbers
+    /// during a layered slide.
+    pub fn footer_for(&self, view: u32) -> (String, String) {
         if self.scrolling() {
             return (
                 if self.chapter().is_empty() {
@@ -285,10 +295,14 @@ impl Session {
                 format!("{:.0}%", self.progress() * 100.),
             );
         }
-        let (local, pages) = self.chapter_pages();
-        let shown = self.first_in(self.page + 1) - self.first();
+        let view = view.min(self.page_count().saturating_sub(1));
+        let first = self.first_in(view);
+        let shown = self.first_in(view + 1).saturating_sub(first).max(1);
+        let r = self.chapter_range_for(first);
+        let local = first.saturating_sub(r.start) + 1;
+        let pages = r.end.saturating_sub(r.start).max(1);
         let remaining = pages.saturating_sub(local + shown - 1);
-        let label = match self.book_pages() {
+        let label = match self.book_pages_for(first) {
             Some((_, 0)) if self.draft_size().is_some() => "正在重排…".into(),
             Some((_, 0)) => "全书分页中…".into(),
             Some((start, total)) if shown > 1 => format!("{start}–{} / {total}", start + shown - 1),
@@ -303,6 +317,40 @@ impl Session {
                 format!("本章还剩 {remaining} 页")
             },
         )
+    }
+
+    /// Extended visible tiles for continuous scroll painting so scrolling lines
+    /// flow continuously into the feathered top/bottom safe zones instead of
+    /// hard-clipping at the header/footer seams.
+    pub fn visible_scroll_bleed(&self, top_bleed: f32, bottom_bleed: f32) -> Vec<Leaf> {
+        if !self.scrolling() {
+            return self.visible(self.page);
+        }
+        let (_, h) = self.leaf_size();
+        let offset = self.stream.offset;
+        let vis_top = (offset - top_bleed.max(0.0)).max(0.0);
+        let vis_bot = offset + h + bottom_bleed.max(0.0);
+        let index = self.stream.tiles.partition_point(|t| t.bottom <= vis_top);
+        self.stream.tiles[index..]
+            .iter()
+            .take_while(|t| t.top < vis_bot)
+            .map(|t| Leaf {
+                y: t.y - offset,
+                top: (t.top - offset).max(-top_bleed.max(0.0)),
+                bottom: (t.bottom - offset).min(h + bottom_bleed.max(0.0)),
+                ..*t
+            })
+            .collect()
+    }
+
+    /// Normalized `(top, bottom)` feather strength in `[0, 1]` for continuous scroll.
+    pub fn scroll_bleed_strength(&self) -> (f32, f32) {
+        if !self.scrolling() {
+            return (0.0, 0.0);
+        }
+        let top = (self.stream.offset / 28.0).clamp(0.0, 1.0);
+        let bottom = ((self.stream.end - self.stream.offset) / 28.0).clamp(0.0, 1.0);
+        (top, bottom)
     }
     pub fn is_display_page(&self) -> bool {
         !self.scrolling() && self.layout.is_display_page()
@@ -737,11 +785,18 @@ mod tests {
             if s.scrolling() {
                 assert!(s.scroll_by(190.));
                 assert!(s.visible(s.page()).len() > 1);
+                let (mid_top, mid_bot) = s.scroll_bleed_strength();
+                assert!(mid_top > 0.99 && mid_bot > 0.99);
+                assert!(s.visible_scroll_bleed(48., 54.).len() >= s.visible(s.page()).len());
                 s.seek(0.);
                 assert_eq!(s.progress(), 0.);
                 assert_eq!(s.chapter(), "范愛農");
                 s.seek(1.);
                 assert_eq!(s.progress(), 1.);
+                s.scroll_by(-1.0e6);
+                assert_eq!(s.scroll_bleed_strength().0, 0.0);
+                s.scroll_by(1.0e6);
+                assert_eq!(s.scroll_bleed_strength().1, 0.0);
                 s.show_sentence(offset);
             }
         }

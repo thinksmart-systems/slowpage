@@ -16,6 +16,8 @@ mod book;
 pub(crate) use book::{shared_typesetter, PollBook};
 mod faces;
 use faces::{face_paths, FacePaths};
+mod neighbor;
+pub(crate) use neighbor::NeighborPaint;
 mod resize;
 mod scrub;
 pub(crate) use resize::Ink;
@@ -146,6 +148,7 @@ pub struct Session {
     setter: Arc<Typesetter>,
     resize: resize::Resize,
     scrub: scrub::Scrub,
+    neighbor: neighbor::NeighborCache,
     book: Option<book::Pagination>,
     layout: ChapterLayout,
     epub_path: String,
@@ -227,6 +230,7 @@ impl Session {
             setter: Arc::new(setter),
             resize: Default::default(),
             scrub: Default::default(),
+            neighbor: Default::default(),
             book: None,
             english: !slowpage_typeset::parse::cjk_book(&loaded.xhtml),
             stream: Default::default(),
@@ -424,6 +428,7 @@ impl Session {
         self.stylesheet = loaded.stylesheet;
         self.href = loaded.href;
         self.clean.clear();
+        self.neighbor.clear();
         self.show_sentence(local);
         self.generation = self.generation.saturating_add(1);
         Ok(())
@@ -561,6 +566,7 @@ impl Session {
     pub fn set_pixels(&mut self, pixels: (u32, u32)) {
         if self.pixels != Some(pixels) {
             self.clean.clear();
+            self.neighbor.clear_rasters();
             self.pixels = Some(pixels);
         }
     }
@@ -607,6 +613,7 @@ impl Session {
         self.layout = layout;
         self.rebuild_stream();
         self.clean.clear();
+        self.neighbor.clear();
         Ok(())
     }
 

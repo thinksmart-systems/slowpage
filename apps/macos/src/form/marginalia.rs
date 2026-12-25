@@ -6,12 +6,9 @@ use spike_library::column::{Column, Mode};
 use spike_library::margin::{LivePage, MarginInk};
 
 pub(crate) fn stage_frame(size: Window, trip: crate::ease::Trip) -> crate::ease::Presented {
-    // The native stage is a flex sibling of the running head and footer.
-    // Fitting into the whole window would move a note halfway up the page.
-    let head = f64::from(t::CHROME_H);
-    let height = size.height - head - f64::from(quiet::FOOTER_H);
-    let mut frame = crate::ease::present(size.width, height.max(1.), 0., trip);
-    frame.page.y += head;
+    // The native stage fills the full window; top chrome and bottom folio float over it.
+    let mut frame = crate::ease::present(size.width, size.height.max(1.), 0., trip);
+    frame.page = crate::form::reading_content_rect(frame.page);
     if let Some(margin) = &mut frame.margin {
         margin.h = size.height;
     }

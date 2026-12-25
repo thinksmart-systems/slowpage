@@ -59,31 +59,54 @@ impl State {
         Some(crate::typeset_page::contained_frame(outer, w, h))
     }
 
-    /// Full reading sheet horizontal span (the white paper card) used for
-    /// whole-page slide clipping and stride, so text glides cleanly across
-    /// the white margins instead of clipping at the text column edge.
+    /// Full-bleed paper sheet for the active reading column (`y = 0..stage_h`),
+    /// spanning edge-to-edge in Immersive mode and cleanly bounded by the sidebar
+    /// and right annotation drawer in Page-and-Panel mode.
+    pub(super) fn reading_sheet_frame(&self) -> PageFrame {
+        self.reading_sheet_frame_at(0.0, 0.0)
+    }
+
+    pub(super) fn reading_sheet_frame_at(&self, w: f64, h: f64) -> PageFrame {
+        let stage_w = if w > 1.0 { w } else { self.stage_w.max(1.0) };
+        let stage_h = if h > 1.0 { h } else { self.stage_h.max(1.0) };
+        if !self.fits_card() {
+            return PageFrame {
+                x: 0.0,
+                y: 0.0,
+                w: stage_w,
+                h: stage_h,
+            };
+        }
+        let shown = self.presented_at(w, h);
+        let inset = if shown.radius > 0.5 {
+            crate::tokens::INSET
+        } else {
+            0.0
+        };
+        let left = (shown.card.x - inset).max(0.0);
+        let right = (shown.card.x + shown.card.w + inset).min(stage_w);
+        PageFrame {
+            x: left,
+            y: 0.0,
+            w: (right - left).max(1.0),
+            h: stage_h,
+        }
+    }
+
+    /// Full reading sheet rectangle used for whole-page layered slide clipping,
+    /// full-height edge shadow, per-sheet folio drawing, and stride.
     pub(super) fn typeset_slide_frame(&self) -> Option<PageFrame> {
         let frame = self.typeset_raster_frame()?;
-        if self.fits_card() {
-            let card = self.presented_at(0.0, 0.0).card;
-            if card.w > frame.w && card.h > 1.0 {
-                return Some(PageFrame {
-                    x: card.x,
-                    y: frame.y,
-                    w: card.w,
-                    h: frame.h,
-                });
-            }
+        let sheet = self.reading_sheet_frame();
+        if sheet.w >= frame.w && sheet.h >= frame.h {
+            return Some(sheet);
         }
-        if self.stage_w > frame.w {
-            return Some(PageFrame {
-                x: 0.0,
-                y: frame.y,
-                w: self.stage_w,
-                h: frame.h,
-            });
-        }
-        Some(self.layout_box().unwrap_or(frame))
+        Some(PageFrame {
+            x: sheet.x.min(frame.x),
+            y: 0.0,
+            w: sheet.w.max(frame.w),
+            h: self.stage_h.max(frame.y + frame.h),
+        })
     }
     pub(super) fn change_layout(&mut self, name: &str, args: &Value) {
         use crate::layout::{MAX_SIZE, MIN_SIZE};
@@ -125,6 +148,7 @@ impl State {
             || self.typeset_motion.is_some()
             || self.typeset_drag != 0.
             || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some()
         {
             return;
         }
@@ -153,6 +177,7 @@ impl State {
             || self.typeset_motion.is_some()
             || self.typeset_drag != 0.
             || self.typeset_glide.is_some()
+            || self.typeset_cross.is_some()
         {
             return;
         }

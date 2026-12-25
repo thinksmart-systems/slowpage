@@ -156,6 +156,10 @@ impl Session {
         self.resize.motion = Some(motion);
     }
 
+    pub(crate) fn animating_resize(&self) -> bool {
+        self.resize.motion.is_some()
+    }
+
     fn install_size(&mut self, g: Geometry, layout: ChapterLayout, animate: bool) {
         let from = animate.then(|| {
             self.resize
@@ -168,6 +172,7 @@ impl Session {
         self.layout = layout;
         self.rebuild_stream();
         self.clean.clear();
+        self.neighbor.clear();
         self.show_sentence(self.held);
         self.generation += 1;
         self.resize.motion = from.map(|old| Motion::new(old, self.visible_ink()));

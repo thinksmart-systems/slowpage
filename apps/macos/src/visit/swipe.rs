@@ -196,6 +196,27 @@ impl Swipe {
         self.release
     }
 
+    /// True while a finger is actively dragging the page.
+    pub fn live_gesture(&self) -> bool {
+        self.live
+    }
+
+    /// True while the current interrupted touch is being ignored until lift.
+    pub fn is_ignoring(&self) -> bool {
+        self.ignore
+    }
+
+    /// Catch a returning glide mid-flight so the finger continues seamlessly
+    /// from the live on-screen offset with zero jump.
+    pub fn resume_from(&mut self, shift: f64) {
+        if !self.live && shift.is_finite() {
+            self.live = true;
+            self.travel = shift;
+            self.notch = 0.0;
+            self.ignore = false;
+        }
+    }
+
     /// Drop a follow or the finger-up glide. A chapter, a reveal, a return,
     /// a resize, a reopen, or another book calls this. A key does not.
     pub fn cancel_release(&mut self) -> bool {
@@ -326,5 +347,40 @@ impl Swipe {
             self.last_commit = Some(id);
         }
         self.release = true;
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+
+    #[test]
+    fn resume_from_catches_returning_glide_without_jump_and_can_commit() {
+        let mut swipe = Swipe::default();
+        assert!(!swipe.live_gesture());
+        swipe.resume_from(36.0);
+        assert!(swipe.live_gesture());
+        let follow = swipe.offer(
+            WheelTick {
+                finger: Finger::Down,
+                momentum: false,
+                dx: 24.0,
+                dy: 0.0,
+            },
+            1,
+            5,
+        );
+        assert_eq!(follow, WheelMove::Follow(60.0));
+        let commit = swipe.offer(
+            WheelTick {
+                finger: Finger::Up,
+                momentum: false,
+                dx: 0.0,
+                dy: 0.0,
+            },
+            1,
+            5,
+        );
+        assert_eq!(commit, WheelMove::Commit(1));
     }
 }

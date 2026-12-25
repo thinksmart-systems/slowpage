@@ -151,26 +151,18 @@ pub fn cjk_book(xhtml: &str) -> bool {
             if let Some(rel) = body[i..].to_ascii_lowercase().find(close) {
                 i += rel + close.len();
                 skip_tag = None;
+                in_tag = false;
                 continue;
             }
             break;
         }
         if bytes[i] == b'<' {
             let tail = &bytes[i..];
-            if tail
-                .get(..6)
-                .is_some_and(|b| b.eq_ignore_ascii_case(b"<style"))
-            {
+            if starts_with_open_tag(tail, b"<style") {
                 skip_tag = Some("</style>");
-            } else if tail
-                .get(..7)
-                .is_some_and(|b| b.eq_ignore_ascii_case(b"<script"))
-            {
+            } else if starts_with_open_tag(tail, b"<script") {
                 skip_tag = Some("</script>");
-            } else if tail
-                .get(..5)
-                .is_some_and(|b| b.eq_ignore_ascii_case(b"<head"))
-            {
+            } else if starts_with_open_tag(tail, b"<head") {
                 skip_tag = Some("</head>");
             }
             in_tag = true;
@@ -196,6 +188,14 @@ pub fn cjk_book(xhtml: &str) -> bool {
         }
     }
     cjk > 0 && cjk * 10 >= letters
+}
+
+fn starts_with_open_tag(tail: &[u8], tag: &[u8]) -> bool {
+    tail.get(..tag.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(tag))
+        && tail
+            .get(tag.len())
+            .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
 }
 
 fn fallback_paint(cjk: bool, font_size: Option<f32>) -> Paint {
@@ -909,6 +909,15 @@ mod tests {
         assert!(!cjk_book(english_with_quote));
         let chinese_with_latin = "<html><body><p>《如何阅读一本书》介绍了 Slowpage 与 Knuth-Plass 算法在中文书页里的排版细节。</p></body></html>";
         assert!(cjk_book(chinese_with_latin));
+    }
+
+    #[test]
+    fn cjk_book_handles_header_tag_and_plain_text_after_style() {
+        let epub3_header = "<html><body><header><h1>第一章 朝花夕拾</h1></header><p>这是中文正文内容。</p></body></html>";
+        assert!(cjk_book(epub3_header));
+        let text_after_style =
+            "<html><body><style>p { color: black; }</style>这是一段紧跟在样式后面的中文正文</body></html>";
+        assert!(cjk_book(text_after_style));
     }
 
     #[test]

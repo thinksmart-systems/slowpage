@@ -185,9 +185,19 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let dismiss_library = form::gallery::dismiss_action(search_query, catalog);
     let region_rect = form::floating::selection::install_region_context();
     let (footnote_state, return_state) = form::floating::footnote::install_link_context();
+    let footer_editing = form::quiet::install_footer_edit_context();
     let dismiss_tools = {
         let stage = stage.clone();
         move || {
+            if footer_editing.get_untracked() {
+                footer_editing.set(false);
+                form::quiet::clear_footer_pin();
+                stage.command(
+                    "folio-overlay",
+                    serde_json::json!({"hide_left": false, "hide_right": false}),
+                );
+                return true;
+            }
             if footnote_state.get_untracked().is_some() {
                 footnote_state.set(None);
                 form::floating::footnote::clear_footnote_hover();
@@ -666,7 +676,21 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                     }
                                     form::commit_column(&column, shelf);
                                     let gen = event.data["book_gen"].as_u64().unwrap_or(0);
+                                    let prev_gen = margin_gen.get_untracked();
                                     set_if_changed(margin_gen, gen);
+                                    if footer_editing.get_untracked()
+                                        && (next_live.moving
+                                            || prev_gen != gen
+                                            || previous.book != next_live.book
+                                            || event.data["empty"] == true)
+                                    {
+                                        footer_editing.set(false);
+                                        form::quiet::clear_footer_pin();
+                                        stage.command(
+                                            "folio-overlay",
+                                            serde_json::json!({"hide_left": false, "hide_right": false}),
+                                        );
+                                    }
                                     let next_measures = crate::visit::fresh_measures(
                                         event
                                             .data
@@ -819,6 +843,8 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                     // Immersion removes the library immediately. Fade in the page
                                     // without keeping a second copy of the shelf above the stage.
                                     shelf_pass::note_shelf(shell_form.get());
+                                    footer_editing.set(false);
+                                    form::quiet::clear_footer_pin();
                                     form::show_reading(&shell_form);
                                     let mut current = visit.get();
                                     current.scroll = form::shelf_scroll();

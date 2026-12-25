@@ -412,7 +412,7 @@ impl State {
         };
         let shown = self.presented_at(w, h);
         let content = crate::form::reading_content_rect(shown.page);
-        let sheet = self.reading_sheet_frame();
+        let sheet = self.reading_sheet_frame_at(w, h);
         let (from, incoming, shift) = self.pdf_shift(self.current_page());
         let forward = self.pdf_neighbor_forward(shift);
         let right = if incoming == Some(from) {
@@ -459,14 +459,18 @@ impl State {
             } else {
                 ((from, None), (next, Some(right)))
             };
-            push_slot(
-                &mut slots,
-                lower.0,
-                lower.1,
-                layer.lower_shift,
-                sheet.x,
-                sheet.w,
-            );
+            let lower_x = layer.edge_x.clamp(sheet.x, sheet.x + sheet.w);
+            let lower_w = (sheet.x + sheet.w - lower_x).max(0.0);
+            if lower_w > 0.25 {
+                push_slot(
+                    &mut slots,
+                    lower.0,
+                    lower.1,
+                    layer.lower_shift,
+                    lower_x,
+                    lower_w,
+                );
+            }
             let upper_w = (layer.edge_x - sheet.x).clamp(0.0, sheet.w);
             if upper_w > 0.25 {
                 push_slot(
@@ -517,7 +521,7 @@ impl State {
             p.clip.y.max(clip_bounds.y)
         };
         let paint_b = if is_zoomed {
-            clip_bounds.y + clip_bounds.h
+            (content.y + content.h + 20.0).min(clip_bounds.y + clip_bounds.h)
         } else {
             (p.clip.y + p.clip.h).min(clip_bounds.y + clip_bounds.h)
         };

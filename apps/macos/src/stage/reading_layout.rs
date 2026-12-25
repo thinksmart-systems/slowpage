@@ -63,27 +63,33 @@ impl State {
     /// spanning edge-to-edge in Immersive mode and cleanly bounded by the sidebar
     /// and right annotation drawer in Page-and-Panel mode.
     pub(super) fn reading_sheet_frame(&self) -> PageFrame {
+        self.reading_sheet_frame_at(0.0, 0.0)
+    }
+
+    pub(super) fn reading_sheet_frame_at(&self, w: f64, h: f64) -> PageFrame {
+        let stage_w = if w > 1.0 { w } else { self.stage_w.max(1.0) };
+        let stage_h = if h > 1.0 { h } else { self.stage_h.max(1.0) };
         if !self.fits_card() {
             return PageFrame {
                 x: 0.0,
                 y: 0.0,
-                w: self.stage_w.max(1.0),
-                h: self.stage_h.max(1.0),
+                w: stage_w,
+                h: stage_h,
             };
         }
-        let shown = self.presented_at(0.0, 0.0);
+        let shown = self.presented_at(w, h);
         let inset = if shown.radius > 0.5 {
             crate::tokens::INSET
         } else {
             0.0
         };
         let left = (shown.card.x - inset).max(0.0);
-        let right = (shown.card.x + shown.card.w + inset).min(self.stage_w.max(1.0));
+        let right = (shown.card.x + shown.card.w + inset).min(stage_w);
         PageFrame {
             x: left,
             y: 0.0,
             w: (right - left).max(1.0),
-            h: self.stage_h.max(1.0),
+            h: stage_h,
         }
     }
 

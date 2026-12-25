@@ -85,6 +85,7 @@ struct CrossChapterSlide {
     velocity: f64,
     started: Instant,
     commit: bool,
+    queued: i32,
     token: u64,
 }
 
@@ -325,6 +326,15 @@ struct FittedLinkPage {
 struct Stage {
     view: Retained<StageView>,
     state: Rc<RefCell<State>>,
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let link = self.view.ivars().display_link.borrow_mut().take();
+        if let Some(link) = link {
+            let _: () = unsafe { msg_send![&*link, invalidate] };
+        }
+    }
 }
 
 impl Stage {

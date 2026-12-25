@@ -155,6 +155,7 @@ impl Session {
         }
         // An unreadable item must not turn a partial count into a book total.
         book.pending = None;
+        self.neighbor.clear();
         PollBook::Changed
     }
 

@@ -197,8 +197,6 @@ impl State {
         self.typeset_glide = None;
         self.typeset_cross = None;
         self.typeset_motion = None;
-        self.folio_hide_left = false;
-        self.folio_hide_right = false;
         let _ = self.typeset_swipe.cancel_release();
         if let Some(sentence) = land {
             self.apply_typeset_sentence(sentence);
@@ -342,11 +340,12 @@ impl State {
                 return;
             }
         }
-        if self
+        if let Some(cross) = self
             .typeset_cross
-            .as_ref()
-            .is_some_and(|cross| cross.commit)
+            .as_mut()
+            .filter(|cross| cross.commit && cross.book == self.book_gen)
         {
+            cross.queued = if delta < 0 { -1 } else { 1 };
             return;
         }
         self.abandon_typeset_jump();
@@ -419,6 +418,7 @@ impl State {
                         velocity: 0.0,
                         started: Instant::now(),
                         commit: true,
+                        queued: 0,
                         token,
                     });
                     return;
@@ -426,6 +426,9 @@ impl State {
             }
             if token != 0 {
                 self.typeset_swipe.note_answer(token, "no");
+            }
+            if crate::material::reduce_motion() {
+                return;
             }
             self.typeset_motion = Some(TypesetMotion {
                 slide: crate::visit::Slide {
@@ -472,7 +475,10 @@ impl State {
                 self.typeset_cross = None;
                 if cross.commit && crate::visit::accept_landed(&mut self.typeset_swipe, cross.token)
                 {
-                    let _ = self.turn_chapter_edge(cross.delta);
+                    let turned = self.turn_chapter_edge(cross.delta);
+                    if turned && cross.queued != 0 {
+                        self.begin_typeset_slide(cross.queued, 0);
+                    }
                 }
                 return TypesetPaint::Rest;
             }

@@ -201,6 +201,11 @@ impl Swipe {
         self.live
     }
 
+    /// True while the current interrupted touch is being ignored until lift.
+    pub fn is_ignoring(&self) -> bool {
+        self.ignore
+    }
+
     /// Catch a returning glide mid-flight so the finger continues seamlessly
     /// from the live on-screen offset with zero jump.
     pub fn resume_from(&mut self, shift: f64) {

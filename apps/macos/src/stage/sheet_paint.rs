@@ -45,6 +45,18 @@ pub(super) struct LayeredSlide {
 
 pub(super) fn layered_slide(sheet: PageFrame, shift: f64, forward: bool) -> LayeredSlide {
     let w = sheet.w.max(1.0);
+    // When a retargeted jump reverses direction across 0 (e.g. from=-400 to=+1200),
+    // translate `from` continuously across 0 instead of clamping flat at 0.
+    if (forward && shift < 0.0) || (!forward && shift > 0.0) {
+        return LayeredSlide {
+            lower_shift: 0.0,
+            upper_shift: -shift.clamp(-w, w),
+            edge_x: sheet.x + w,
+            veil_alpha: 0.0,
+            edge_fade: 0.0,
+            upper_is_from: true,
+        };
+    }
     let (lower_shift, upper_shift, edge_x, veil_alpha, upper_is_from) = if forward {
         let s = shift.clamp(0.0, w);
         let p = (s / w).clamp(0.0, 1.0);
@@ -125,7 +137,16 @@ pub(super) fn paint_lower_veil(ctx: &CGContext, sheet: PageFrame, edge_x: f64, a
 /// Hardware-smooth full-height right-edge drop shadow and `0.5pt` paper-edge
 /// hairline cast by the upper sheet onto the lower sheet.
 pub(super) fn paint_edge_shadow(ctx: &CGContext, sheet: PageFrame, edge_x: f64, edge_fade: f64) {
-    if edge_fade <= 0.001 || edge_x <= sheet.x + 0.25 || edge_x >= sheet.x + sheet.w - 0.25 {
+    if !sheet.w.is_finite()
+        || !sheet.h.is_finite()
+        || !edge_x.is_finite()
+        || !edge_fade.is_finite()
+        || sheet.w <= 0.0
+        || sheet.h <= 0.0
+        || edge_fade <= 0.001
+        || edge_x <= sheet.x + 0.25
+        || edge_x >= sheet.x + sheet.w - 0.25
+    {
         return;
     }
     let Some(space) = rgb_space() else {
@@ -245,6 +266,9 @@ pub(super) fn paint_scroll_feather(
     top_alpha: f64,
     bottom_alpha: f64,
 ) {
+    if !sheet.w.is_finite() || !sheet.h.is_finite() || sheet.w <= 0.0 || sheet.h <= 0.0 {
+        return;
+    }
     let Some(space) = rgb_space() else {
         return;
     };
@@ -515,6 +539,20 @@ mod tests {
         assert_eq!(end.upper_shift, 0.0);
         assert_eq!(end.edge_x, 1200.0);
         assert_eq!(end.edge_fade, 0.0);
+    }
+
+    #[test]
+    fn opposite_sign_retarget_translates_continuously_without_clamping_flat() {
+        let rev = layered_slide(SHEET, -300.0, true);
+        assert!(rev.upper_is_from);
+        assert_eq!(rev.upper_shift, 300.0);
+        assert_eq!(rev.edge_x, 1200.0);
+        assert_eq!(rev.edge_fade, 0.0);
+
+        let rev_back = layered_slide(SHEET, 300.0, false);
+        assert!(rev_back.upper_is_from);
+        assert_eq!(rev_back.upper_shift, -300.0);
+        assert_eq!(rev_back.edge_fade, 0.0);
     }
 
     #[test]

@@ -16,9 +16,8 @@ impl State {
         {
             schedule_chrome_pump(view, 0.016);
         }
-        if let Some(frame) = self.typeset_raster_frame() {
-            self.note_typeset_card(frame.w, frame.h);
-        }
+        let card_sheet = self.reading_sheet_frame();
+        self.note_typeset_card(card_sheet.w, card_sheet.h);
         let window: Option<Retained<NSWindow>> = unsafe { msg_send![view, window] };
         if window.is_some_and(|w| w.inLiveResize()) {
             self.reflow_typeset_live(Instant::now());
@@ -544,12 +543,8 @@ impl State {
                 );
             }
         } else if self.fits_card() {
-            if let Some(session) = self.typeset.as_ref() {
-                let (left_folio, right_folio) = if session.declared().is_none() {
-                    session.footer_for(page)
-                } else {
-                    crate::reading::footer_zh(page + 1, session.page_count().max(1))
-                };
+            if let Some(session) = self.typeset.as_ref().filter(|s| s.declared().is_none()) {
+                let (left_folio, right_folio) = session.footer_for(page);
                 let (left_x, right_x) = sheet_paint::epub_folio_bounds(sheet, frame, w, scale);
                 let hide_left = !sliding && self.folio_hide_left;
                 let hide_right = !sliding && self.folio_hide_right;

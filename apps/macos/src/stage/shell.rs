@@ -17,7 +17,10 @@ impl State {
             || self.typeset_cross.is_some()
             || self.pdf_motion.is_some()
             || self.pdf_glide.is_some()
-            || self.typeset.as_ref().is_some_and(|s| s.composing())
+            || self
+                .typeset
+                .as_ref()
+                .is_some_and(|s| s.composing() || s.animating_resize())
     }
 
     pub(super) fn cut_footer_for_turn(&mut self) {
@@ -577,10 +580,18 @@ impl State {
             .typeset
             .as_ref()
             .filter(|s| self.mode == Mode::Typeset && s.declared().is_none());
+        let text_span = flow.map(|s| {
+            let raw = s.text_span();
+            let scale = self
+                .typeset_raster_frame()
+                .map(|f| (f.w / f64::from(s.page_size().0.max(1.0))) as f32)
+                .unwrap_or(1.0);
+            raw * scale
+        });
         let mut status = json!({
             "pdf_view":self.pdf_pose(),
             "reading_size":flow.and_then(|s| s.reading_size()),
-            "section_title":flow.map(|s|s.chapter()),"text_span":flow.map(|s|s.text_span()),"spread":flow.is_some_and(|s|s.columns()==2),
+            "section_title":flow.map(|s|s.chapter()),"text_span":text_span,"spread":flow.is_some_and(|s|s.columns()==2),
             "reading_fraction":flow.map(|s|s.progress()),"leaf":flow.and_then(|s|s.book_pages().map(|(page,_)|page)),"leaves":flow.and_then(|s|s.book_pages().map(|(_,total)|total)),
             "title": title,
             "variant": variant,

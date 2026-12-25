@@ -5,13 +5,37 @@ use spike_library::margin::CardIn;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static FOOTER_PINNED: AtomicBool = AtomicBool::new(false);
+static FOOTER_HOVERED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn footer_pinned() -> bool {
     FOOTER_PINNED.load(Ordering::Relaxed)
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn footer_hovered() -> bool {
+    FOOTER_HOVERED.load(Ordering::Relaxed)
+}
+
 fn set_footer_pinned(pinned: bool) {
     FOOTER_PINNED.store(pinned, Ordering::Relaxed);
+}
+
+fn set_footer_hovered(hovered: bool) {
+    FOOTER_HOVERED.store(hovered, Ordering::Relaxed);
+}
+
+pub(crate) fn clear_footer_pin() {
+    FOOTER_PINNED.store(false, Ordering::Relaxed);
+    FOOTER_HOVERED.store(false, Ordering::Relaxed);
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct FooterEdit(pub Signal<bool>);
+
+pub(crate) fn install_footer_edit_context() -> Signal<bool> {
+    let sig = signal(false);
+    provide_context(FooterEdit(sig));
+    sig
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -72,7 +96,7 @@ fn edge(stage: ElementRef, delta: i32, rail_left: f64, rail_width: f64, height: 
 
 pub(super) const FOOTER_H: f32 = READING_SAFE_BOTTOM as f32;
 
-fn footer_insets(form: Form) -> (f32, f32) {
+fn footer_insets(form: Form, window_w: f32) -> (f32, f32) {
     match form {
         Form::PageAndPanel { sidebar, margin } => (
             if sidebar.shown() {
@@ -80,7 +104,11 @@ fn footer_insets(form: Form) -> (f32, f32) {
             } else {
                 0.
             },
-            if margin.shown() { MARGIN_W as f32 } else { 0. },
+            if margin.shown() && margin_is_column(f64::from(window_w)) {
+                MARGIN_W as f32
+            } else {
+                0.
+            },
         ),
         _ => (0., 0.),
     }
@@ -88,13 +116,27 @@ fn footer_insets(form: Form) -> (f32, f32) {
 
 #[test]
 fn page_count_stays_inside_the_reading_column() {
-    assert_eq!(footer_insets(Form::Immersive), (0., 0.));
+    assert_eq!(footer_insets(Form::Immersive, 1200.0), (0., 0.));
     assert_eq!(
-        footer_insets(Form::PageAndPanel {
-            sidebar: Presence::Hidden,
-            margin: Presence::Shown
-        }),
+        footer_insets(
+            Form::PageAndPanel {
+                sidebar: Presence::Hidden,
+                margin: Presence::Shown
+            },
+            1200.0
+        ),
         (0., MARGIN_W as f32)
+    );
+    // Narrow window: margin drawer covers the card rather than reserving a column.
+    assert_eq!(
+        footer_insets(
+            Form::PageAndPanel {
+                sidebar: Presence::Hidden,
+                margin: Presence::Shown
+            },
+            700.0
+        ),
+        (0., 0.)
     );
 }
 
@@ -109,8 +151,15 @@ pub(crate) fn footer(
     footer_opacity: Signal<f32>,
 ) -> AnyElement {
     let over = signal(false);
+    let hoisted_edit = use_context::<FooterEdit>().map(|e| e.0);
     dynamic(move || {
         if !shell {
+            if let Some(edit) = hoisted_edit {
+                if edit.get_untracked() {
+                    edit.set(false);
+                }
+            }
+            clear_footer_pin();
             return view()
                 .absolute()
                 .bottom(px(0.0))
@@ -126,8 +175,9 @@ pub(crate) fn footer(
                 .child(text(move || left.get()).text_size(px(13.0)).tabular_nums())
                 .child(text(move || right.get()).text_size(px(13.0)).tabular_nums());
         }
-        let (start, end) = footer_insets(form.get());
-        let width = (window.get().width as f32 - start - end).max(0.);
+        let win_w = window.get().width as f32;
+        let (start, end) = footer_insets(form.get(), win_w);
+        let width = (win_w - start - end).max(0.);
         if controls.available.get() {
             return folio(
                 stage,
@@ -139,6 +189,12 @@ pub(crate) fn footer(
                 end,
                 footer_opacity,
             );
+        }
+        if let Some(edit) = hoisted_edit {
+            if edit.get_untracked() {
+                edit.set(false);
+                clear_footer_pin();
+            }
         }
         // Card PDF sheets print their centered page folio directly onto each
         // sliding sheet; NSH only layers the hover-revealed right remainder.
@@ -166,9 +222,6 @@ pub(crate) fn footer(
                                 0.0_f32
                             }
                         })
-                        .transition_opacity()
-                        .duration(motion_ms())
-                        .ease_out()
                         .child(
                             text(move || right.get())
                                 .text_size(px(12.0))
@@ -214,14 +267,15 @@ pub(crate) fn footer(
                     .pointer_events(PointerEvents::None)
                     .opacity(move || {
                         if (over.get() || footer_opacity.get() > 0.05) && width >= 330. {
-                            1.0_f32
+                            if over.get() {
+                                1.0_f32
+                            } else {
+                                footer_opacity.get()
+                            }
                         } else {
                             0.0_f32
                         }
                     })
-                    .transition_opacity()
-                    .duration(motion_ms())
-                    .ease_out()
                     .child(
                         text(move || right.get())
                             .text_size(px(12.0))
@@ -367,8 +421,8 @@ pub(crate) fn book_title(
         .pointer_events(move || super::chrome_events(opacity.get()))
         .child(dynamic(move || {
             let name = title.get();
-            let (left, right) = footer_insets(form.get());
             let w = window.get().width as f32;
+            let (left, right) = footer_insets(form.get(), w);
             let axis = (w + left - right) / 2.;
             let clear = if form.get() == Form::Immersive
                 && floating::inline_search(window.get())
@@ -468,7 +522,13 @@ fn folio(
         0.
     };
     let (side, rail) = footer_columns(width, extent, spread, scroll, caption);
-    let editing = signal(false);
+    let editing = use_context::<FooterEdit>()
+        .map(|e| e.0)
+        .unwrap_or_else(|| signal(false));
+    if scroll && editing.get_untracked() {
+        editing.set(false);
+        clear_footer_pin();
+    }
     let value = signal(String::new());
     let accent = rgb(masthead::ORANGE).to_hsla();
     let counting = move || !scroll && controls.book_total.get().unwrap_or_default() == 0;
@@ -495,12 +555,12 @@ fn folio(
                     }
                 }
                 editing.set(false);
-                set_footer_pinned(false);
+                clear_footer_pin();
                 sync_folio_overlay(false, false);
             };
             let cancel = move || {
                 editing.set(false);
-                set_footer_pinned(false);
+                clear_footer_pin();
                 sync_folio_overlay(false, false);
             };
             return view()
@@ -512,6 +572,8 @@ fn folio(
                 .h(px(28.))
                 .rounded(px(8.))
                 .bg(rgb(crate::tokens::CARD).to_hsla())
+                .on_mouse_enter(move |_: &MouseEvent| set_footer_hovered(true))
+                .on_mouse_leave(move |_: &MouseEvent| set_footer_hovered(false))
                 .child(
                     nsh_core::element::input()
                         .auto_focus(true)
@@ -553,6 +615,8 @@ fn folio(
             .px(px(9.))
             .ml(px(if scroll { 0.0 } else { -9.0 }))
             .hover(|s| s.bg(wash(0.06)))
+            .on_mouse_enter(move |_: &MouseEvent| set_footer_hovered(true))
+            .on_mouse_leave(move |_: &MouseEvent| set_footer_hovered(false))
             .accessible(true)
             .role(AccessibilityRole::Button)
             .label(if scroll {
@@ -648,7 +712,9 @@ fn folio(
             preview.set(Some(v.end()));
             if !scroll {
                 set_footer_pinned(true);
-                sync_folio_overlay(true, true);
+                if previous.is_none() {
+                    sync_folio_overlay(true, true);
+                }
             }
             if !scroll && previous.map(f64::round) == Some(target) {
                 return;
@@ -670,7 +736,7 @@ fn folio(
             }
         });
     let track_alpha = move || {
-        if inactive() {
+        if inactive() || (!scroll && editing.get() && width < 460.0) {
             0.0_f32
         } else if scroll || preview.get().is_some() || tracking.get() {
             1.0_f32
@@ -682,9 +748,8 @@ fn folio(
         .w(px(rail))
         .h(px(28.))
         .opacity(track_alpha)
-        .transition_opacity()
-        .duration(motion_ms())
-        .ease_out()
+        .on_mouse_enter(move |_: &MouseEvent| set_footer_hovered(true))
+        .on_mouse_leave(move |_: &MouseEvent| set_footer_hovered(false))
         .pointer_events(move || {
             if track_alpha() > 0.05 {
                 PointerEvents::Auto

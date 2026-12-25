@@ -273,6 +273,18 @@ impl Flick {
     pub fn take_release_velocity(&mut self) -> f64 {
         std::mem::take(&mut self.release_velocity)
     }
+    /// True once the active touch locked onto vertical scrolling.
+    pub fn is_vertical(&self) -> bool {
+        self.vertical
+    }
+    /// Seed horizontal travel when catching a returning glide mid-flight so
+    /// flick-direction checks stay aligned with `Swipe::travel`.
+    pub fn seed_resume(&mut self, shift: f64) {
+        *self = Self::default();
+        if shift.is_finite() {
+            self.travel = shift;
+        }
+    }
     fn threshold(&self, width: f64, fresh: bool) -> f64 {
         if fresh && self.speed.abs() > 0.42 && self.speed * self.travel > 0. {
             16.

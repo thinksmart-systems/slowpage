@@ -37,10 +37,10 @@ impl State {
                     .and_then(|s| s.to_str())
                     .unwrap_or("PDF")
                     .to_string();
-                let (left, right) = crate::reading::shown_page_footer(true, page, pages);
+                let (_left, right) = crate::reading::shown_page_footer(true, page, pages);
                 (
                     title,
-                    left,
+                    String::new(),
                     right,
                     page,
                     pages,
@@ -115,7 +115,16 @@ impl State {
             "anchor": Value::Null,
             "title_opacity": 1.0,
             "chrome_shared": false,
-            "footer_opacity": if self.slide.is_some() { 0.0 } else if self.footer_hovered || crate::form::quiet::footer_pinned() { 1.0 } else { 0.0 },
+            "footer_opacity": if self.slide.is_some() {
+                0.0
+            } else if self.footer_hovered
+                || crate::form::quiet::footer_hovered()
+                || crate::form::quiet::footer_pinned()
+            {
+                1.0
+            } else {
+                0.0
+            },
             "bars_row": true,
             "trim": self.trim_id,
             "page": shown_page,
@@ -469,13 +478,18 @@ impl LinuxStage {
         area.add_controller(drag);
 
         // Motion controller for pointer cursor + footnote hover preview.
+        let footer_leave_at = Rc::new(std::cell::Cell::new(None::<Instant>));
         let motion = gtk::EventControllerMotion::new();
         {
             let state = Rc::clone(&state);
             let area_ref = area.clone();
+            let footer_leave_at = Rc::clone(&footer_leave_at);
             motion.connect_motion(move |_, x, y| {
+                footer_leave_at.set(None);
                 let mut st = state.borrow_mut();
-                let near_bottom = y >= (st.stage_h - 60.0).max(0.0);
+                let sheet = st.sheet_frame();
+                let near_bottom =
+                    y >= (st.stage_h - 60.0).max(0.0) && x >= sheet.x && x <= sheet.x + sheet.w;
                 let hover_changed = st.footer_hovered != near_bottom;
                 st.footer_hovered = near_bottom;
                 let over = st.pointer_moved(x, y);
@@ -490,19 +504,21 @@ impl LinuxStage {
         {
             let state = Rc::clone(&state);
             let area_ref = area.clone();
+            let footer_leave_at = Rc::clone(&footer_leave_at);
             motion.connect_leave(move |_| {
                 area_ref.set_cursor(gdk::Cursor::from_name("default", None).as_ref());
                 let mut st = state.borrow_mut();
-                let hover_changed = st.footer_hovered;
-                st.footer_hovered = false;
+                if st.footer_hovered
+                    && !crate::form::quiet::footer_hovered()
+                    && !crate::form::quiet::footer_pinned()
+                {
+                    footer_leave_at.set(Some(Instant::now()));
+                }
                 st.hover = None;
                 if let Some(p) = st.footnote.as_mut() {
                     if !p.pinned && !crate::form::floating::footnote::footnote_hovered() {
                         p.leave_at.get_or_insert_with(Instant::now);
                     }
-                }
-                if hover_changed {
-                    st.publish();
                 }
             });
         }
@@ -536,6 +552,8 @@ impl LinuxStage {
         {
             let state = Rc::clone(&state);
             let area_weak = area.downgrade();
+            let footer_leave_at = Rc::clone(&footer_leave_at);
+            let mut last_footer_visible = false;
             glib::timeout_add_local(Duration::from_millis(16), move || {
                 let Some(area) = area_weak.upgrade() else {
                     return glib::ControlFlow::Break;
@@ -543,6 +561,23 @@ impl LinuxStage {
                 let mut st = state.borrow_mut();
                 let mut need_draw = st.slide.is_some();
                 let mut need_publish = st.tick_hover();
+                if crate::form::quiet::footer_hovered() || crate::form::quiet::footer_pinned() {
+                    footer_leave_at.set(None);
+                } else if footer_leave_at
+                    .get()
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(80))
+                {
+                    footer_leave_at.set(None);
+                    st.footer_hovered = false;
+                }
+                let footer_visible = st.slide.is_none()
+                    && (st.footer_hovered
+                        || crate::form::quiet::footer_hovered()
+                        || crate::form::quiet::footer_pinned());
+                if footer_visible != last_footer_visible {
+                    last_footer_visible = footer_visible;
+                    need_publish = true;
+                }
                 if st
                     .slide
                     .as_ref()

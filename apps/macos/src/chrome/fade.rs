@@ -71,22 +71,43 @@ pub(super) fn near_top(window: &NSWindow) -> bool {
 pub(super) fn near_bottom(window: &NSWindow) -> bool {
     let mouse = objc2_app_kit::NSEvent::mouseLocation();
     let frame = window.frame();
-    mouse.x >= frame.origin.x
-        && mouse.x <= frame.origin.x + frame.size.width
-        && mouse.y >= frame.origin.y
-        && mouse.y <= frame.origin.y + 60.0
+    if mouse.y < frame.origin.y || mouse.y > frame.origin.y + 60.0 {
+        return false;
+    }
+    let local_x = mouse.x - frame.origin.x;
+    if local_x < 0.0 || local_x > frame.size.width {
+        return false;
+    }
+    // Constrain hover reveal to the active reading sheet column so hovering the
+    // right Notes composer or left sidebar in Page-and-Panel does not trigger it.
+    let shown = crate::ease::present(
+        frame.size.width,
+        frame.size.height,
+        0.0,
+        crate::ease::current(),
+    );
+    let inset = if shown.radius > 0.5 {
+        crate::tokens::INSET
+    } else {
+        0.0
+    };
+    let left = (shown.card.x - inset).max(0.0);
+    let right = (shown.card.x + shown.card.w + inset).min(frame.size.width);
+    local_x >= left && local_x <= right
 }
 
 /// Sample the bottom 60pt band for the hover-revealed progress scrubber HUD.
 /// Immediately cuts to 0 while a horizontal page turn/swipe is active.
 pub(super) fn sync_bottom_chrome(window: &NSWindow, rt: &Runtime) {
     if !shell_on() || !rt.reading.get() {
+        crate::form::quiet::clear_footer_pin();
         rt.footer_fade.set(ChromeFade::hidden());
         rt.footer_tick.set(None);
         rt.footer_alpha.set(0.0);
         return;
     }
     if rt.turning.get() {
+        crate::form::quiet::clear_footer_pin();
         rt.footer_fade.set(ChromeFade::hidden());
         rt.footer_tick.set(None);
         rt.footer_cut.set(false);

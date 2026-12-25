@@ -41,19 +41,25 @@ impl State {
         // finger resumes 1:1 from the exact live shift without jumping.
         if tick.finger == crate::visit::Finger::Down
             && !tick.momentum
+            && crate::ease::pointer_turns(crate::ease::current())
             && !self.typeset_swipe.live_gesture()
+            && !self.typeset_swipe.is_ignoring()
+            && !self.flick.is_vertical()
             && tick.dx.abs() > tick.dy.abs()
         {
             let returning_glide = self
                 .typeset_glide
                 .as_ref()
-                .is_some_and(|g| g.glide.write.is_none());
+                .is_some_and(|g| g.glide.write.is_none() && self.typeset_land.is_none());
             let returning_cross = self.typeset_cross.as_ref().is_some_and(|c| !c.commit);
             if returning_glide || returning_cross {
                 let (_, live_shift) = self.typeset_pose();
-                self.typeset_glide = None;
-                self.typeset_cross = None;
-                self.typeset_swipe.resume_from(live_shift);
+                if live_shift.abs() > 0.5 {
+                    self.typeset_glide = None;
+                    self.typeset_cross = None;
+                    self.flick.seed_resume(live_shift);
+                    self.typeset_swipe.resume_from(live_shift);
+                }
             }
         }
         let tick = self.flick.track(tick, width, &mut self.typeset_swipe);
@@ -107,6 +113,7 @@ impl State {
                     velocity: release_velocity,
                     started: Instant::now(),
                     commit: true,
+                    queued: 0,
                     token,
                 });
                 return;
@@ -124,6 +131,10 @@ impl State {
             if at_cross_edge(delta) {
                 self.typeset_drag = 0.0;
                 self.typeset_glide = None;
+                self.typeset_land = None;
+                if crate::material::reduce_motion() {
+                    return;
+                }
                 self.typeset_cross = Some(CrossChapterSlide {
                     book: self.book_gen,
                     delta,
@@ -132,6 +143,7 @@ impl State {
                     velocity: release_velocity,
                     started: Instant::now(),
                     commit: false,
+                    queued: 0,
                     token: 0,
                 });
                 return;
@@ -204,15 +216,29 @@ impl State {
                 if queued == 0 {
                     return;
                 }
-                if let Some(glide) = self.typeset_glide.as_mut() {
+                let accepted = if let Some(glide) = self.typeset_glide.as_mut() {
                     glide.glide.queued = queued;
-                }
+                    true
+                } else if let Some(cross) = self
+                    .typeset_cross
+                    .as_mut()
+                    .filter(|c| c.commit && c.book == self.book_gen)
+                {
+                    cross.queued = queued;
+                    true
+                } else {
+                    false
+                };
                 if let Some(token) = self.typeset_swipe.commit_token() {
-                    self.typeset_swipe.note_answer(token, "queued");
+                    self.typeset_swipe
+                        .note_answer(token, if accepted { "queued" } else { "no" });
                 }
             }
             crate::visit::TypesetWheel::Ease { forward } => {
                 self.typeset_drag = 0.0;
+                if crate::material::reduce_motion() {
+                    return;
+                }
                 let page = self
                     .typeset
                     .as_ref()
@@ -253,7 +279,10 @@ impl State {
         let tick = crate::layout::page_wheel(phase, momentum, dx, dy);
         if tick.finger == crate::visit::Finger::Down
             && !tick.momentum
+            && crate::ease::pointer_turns(crate::ease::current())
             && !self.pdf_swipe.live_gesture()
+            && !self.pdf_swipe.is_ignoring()
+            && !self.flick.is_vertical()
             && tick.dx.abs() > tick.dy.abs()
             && self
                 .pdf_glide
@@ -261,8 +290,11 @@ impl State {
                 .is_some_and(|g| g.glide.write.is_none())
         {
             let (_, _, live_shift) = self.pdf_shift(index);
-            self.pdf_glide = None;
-            self.pdf_swipe.resume_from(live_shift);
+            if live_shift.abs() > 0.5 {
+                self.pdf_glide = None;
+                self.flick.seed_resume(live_shift);
+                self.pdf_swipe.resume_from(live_shift);
+            }
         }
         let tick = self.flick.track(tick, width, &mut self.pdf_swipe);
         let release_velocity = self.flick.take_release_velocity();

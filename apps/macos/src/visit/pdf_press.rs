@@ -219,10 +219,13 @@ pub fn spring_glide(from: f64, to: f64, velocity: f64, elapsed_ms: u32) -> (f64,
     let t = f64::from(elapsed_ms) / 1000.0;
     let v0 = if velocity.is_finite() { velocity } else { 0.0 };
     let max_v = SPRING_OMEGA * x0.abs();
+    // Clamp release velocity strictly toward `to` (never opposing `to`), so
+    // cancelled drags begin returning immediately with zero flat-clamp stall
+    // and forward commits preserve release momentum without overshooting `to`.
     let v0 = if x0 < 0.0 {
-        v0.clamp(-max_v * 0.35, max_v)
+        v0.clamp(0.0, max_v)
     } else {
-        v0.clamp(-max_v, max_v * 0.35)
+        v0.clamp(-max_v, 0.0)
     };
     let c2 = v0 + SPRING_OMEGA * x0;
     let decay = (-SPRING_OMEGA * t).exp();
@@ -695,6 +698,25 @@ mod spring_tests {
         }
         let (end, done_end) = spring_glide(120.0, 1200.0, 2400.0, SPRING_MAX_MS);
         assert!(done_end && (end - 1200.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cancelled_drag_with_outward_velocity_returns_immediately_without_flat_stall() {
+        // Dragged forward (+80pt) then released with outward velocity (+900pt/s)
+        // below commit threshold: spring must start returning toward 0 immediately
+        // instead of stalling flat against the clamp boundary.
+        let (p16, done16) = spring_glide(80.0, 0.0, 900.0, 16);
+        assert!(!done16);
+        assert!(
+            p16 < 76.0 && p16 > 0.0,
+            "expected immediate return at 16ms, got {p16}"
+        );
+        // Mirror case: dragged backward (-80pt) with outward velocity (-900pt/s).
+        let (n16, _) = spring_glide(-80.0, 0.0, -900.0, 16);
+        assert!(
+            n16 > -76.0 && n16 < 0.0,
+            "expected immediate mirror return at 16ms, got {n16}"
+        );
     }
 }
 

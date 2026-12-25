@@ -355,11 +355,12 @@ impl State {
                         });
                     }
                 }
-                let (folio_left, folio_right) = if session.scrolling() {
-                    (String::new(), String::new())
-                } else {
-                    session.footer_for(page)
-                };
+                let (folio_left, folio_right) =
+                    if session.scrolling() || session.declared().is_some() {
+                        (String::new(), String::new())
+                    } else {
+                        session.footer_for(page)
+                    };
                 let sheet = self.sheet_frame();
                 let side_pad = f64::from(lw) * 0.045 * scale;
                 let left_x = (frame.x + side_pad).max(sheet.x + 22.0);
@@ -441,6 +442,8 @@ impl State {
         }
         self.clear_footnote();
         self.passage = None;
+        self.folio_hide_left = false;
+        self.folio_hide_right = false;
         let prev = self.capture_current_frame();
         let mut moved = false;
         match self.mode {

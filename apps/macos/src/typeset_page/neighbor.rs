@@ -1,7 +1,8 @@
 //! Background pre-warming and instant O(1) commit for adjacent spine chapters,
 //! allowing cross-chapter trackpad swipes and key turns to glide with the exact
 //! same Apple Books layered sheet animation instead of hard-cutting.
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
+use std::time::Duration;
 
 use super::scrub::Prepared;
 use super::viewport::{spreads, tiles, Leaf};
@@ -11,20 +12,27 @@ use super::*;
 pub(super) struct NeighborCache {
     prev: Option<NeighborSlot>,
     next: Option<NeighborSlot>,
+    generation: u64,
 }
 
 enum NeighborSlot {
     Loading {
         href: String,
+        generation: u64,
+        bold: bool,
         rx: Receiver<Option<Prepared>>,
     },
     Ready(Box<NeighborChapter>),
     Failed {
         href: String,
+        generation: u64,
     },
 }
 
 struct NeighborChapter {
+    key_href: String,
+    generation: u64,
+    bold: bool,
     prepared: Prepared,
     spreads: Vec<u32>,
     breaks: Vec<u32>,
@@ -49,7 +57,7 @@ pub(crate) struct NeighborPaint {
 }
 
 impl NeighborChapter {
-    fn from_prepared(prepared: Prepared) -> Self {
+    fn from_prepared(key_href: String, generation: u64, bold: bool, prepared: Prepared) -> Self {
         let mut spread_starts = Vec::new();
         if prepared.flow.is_some_and(|f| f.columns == 2) {
             spread_starts.extend(spreads(&prepared.layout).map(|r| r.start));
@@ -59,6 +67,9 @@ impl NeighborChapter {
             .filter(|&index| prepared.layout.opens_chapter(index))
             .collect();
         Self {
+            key_href,
+            generation,
+            bold,
             prepared,
             spreads: spread_starts,
             breaks,
@@ -189,8 +200,17 @@ impl NeighborChapter {
 impl NeighborSlot {
     fn href(&self) -> &str {
         match self {
-            NeighborSlot::Loading { href, .. } | NeighborSlot::Failed { href } => href,
-            NeighborSlot::Ready(ch) => &ch.prepared.loaded.href,
+            NeighborSlot::Loading { href, .. } | NeighborSlot::Failed { href, .. } => href,
+            NeighborSlot::Ready(ch) => &ch.key_href,
+        }
+    }
+
+    fn generation(&self) -> u64 {
+        match self {
+            NeighborSlot::Loading { generation, .. } | NeighborSlot::Failed { generation, .. } => {
+                *generation
+            }
+            NeighborSlot::Ready(ch) => ch.generation,
         }
     }
 }
@@ -199,6 +219,7 @@ impl NeighborCache {
     pub(super) fn clear(&mut self) {
         self.prev = None;
         self.next = None;
+        self.generation = self.generation.wrapping_add(1);
     }
 
     pub(super) fn clear_rasters(&mut self) {
@@ -210,10 +231,35 @@ impl NeighborCache {
     }
 }
 
+fn neighbor_pixels(
+    pixels: Option<(u32, u32)>,
+    current_leaf: (f32, f32),
+    neighbor_leaf: (f32, f32),
+) -> Option<(u32, u32)> {
+    let (pw, ph) = pixels?;
+    if current_leaf.0 <= 0.0 || current_leaf.1 <= 0.0 {
+        return Some((pw, ph));
+    }
+    let sx = f64::from(pw) / f64::from(current_leaf.0);
+    let sy = f64::from(ph) / f64::from(current_leaf.1);
+    Some((
+        (f64::from(neighbor_leaf.0) * sx).round().max(1.0) as u32,
+        (f64::from(neighbor_leaf.1) * sy).round().max(1.0) as u32,
+    ))
+}
+
 impl Session {
     fn neighbor_href(&self, delta: i32) -> Option<String> {
         let idx = self.neighbor(delta)?;
         self.spine.get(idx).cloned()
+    }
+
+    fn slot(&self, delta: i32) -> Option<&NeighborSlot> {
+        if delta < 0 {
+            self.neighbor.prev.as_ref()
+        } else {
+            self.neighbor.next.as_ref()
+        }
     }
 
     fn slot_mut(&mut self, delta: i32) -> &mut Option<NeighborSlot> {
@@ -224,21 +270,36 @@ impl Session {
         }
     }
 
+    fn ready_matches(&self, ch: &NeighborChapter, href: &str) -> bool {
+        let bold = self.bold && self.bold_ready;
+        ch.key_href == href
+            && ch.generation == self.neighbor.generation
+            && ch.bold == bold
+            && ch.prepared.flow == self.flow_for(ch.prepared.english)
+    }
+
     /// Trigger non-blocking background pre-warming when sitting on the first
     /// or last page of a chapter.
     pub(crate) fn warm_boundary_neighbors(&mut self) {
-        if self.scrolling() || self.declared.is_some() || self.composing() {
+        if self.scrolling()
+            || self.declared.is_some()
+            || self.composing()
+            || self.draft_size().is_some()
+        {
             return;
         }
         self.poll_neighbors();
+        let gen = self.neighbor.generation;
+        let bold = self.bold && self.bold_ready;
         for delta in [-1, 1] {
             let Some(href) = self.neighbor_href(delta) else {
                 continue;
             };
-            let matches = self
-                .slot_mut(delta)
-                .as_ref()
-                .is_some_and(|s| s.href() == href);
+            let matches = match self.slot(delta) {
+                Some(NeighborSlot::Ready(ch)) => self.ready_matches(ch, &href),
+                Some(slot) => slot.href() == href && slot.generation() == gen,
+                None => false,
+            };
             if matches {
                 continue;
             }
@@ -246,15 +307,18 @@ impl Session {
             let sections = self.sections.clone();
             let setter = self.setter.clone();
             let flows = [false, true].map(|en| self.flow_for(en));
-            let bold = self.bold && self.bold_ready;
-            let spine = self.spine.clone();
             let target_href = href.clone();
             let (tx, rx) = mpsc::channel();
-            *self.slot_mut(delta) = Some(NeighborSlot::Loading { href, rx });
+            *self.slot_mut(delta) = Some(NeighborSlot::Loading {
+                href,
+                generation: gen,
+                bold,
+                rx,
+            });
             std::thread::spawn(move || {
                 let prepared =
                     open_chapter(&path, &target_href, &target_href).and_then(|mut loaded| {
-                        loaded.href = spine_href(&spine, &loaded.href);
+                        loaded.href = target_href;
                         Prepared::compose(loaded, &setter, &sections, flows, bold)
                     });
                 let _ = tx.send(prepared.ok());
@@ -264,24 +328,49 @@ impl Session {
 
     pub(crate) fn poll_neighbors(&mut self) -> bool {
         let mut promoted = false;
+        let gen = self.neighbor.generation;
+        let current_bold = self.bold && self.bold_ready;
+        let flows = [false, true].map(|en| self.flow_for(en));
         for slot in [&mut self.neighbor.prev, &mut self.neighbor.next] {
             let next_state = match slot.as_ref() {
-                Some(NeighborSlot::Loading { href, rx }) => match rx.try_recv() {
-                    Ok(Some(prepared)) => {
-                        promoted = true;
-                        Some(NeighborSlot::Ready(Box::new(
-                            NeighborChapter::from_prepared(prepared),
-                        )))
+                Some(NeighborSlot::Loading {
+                    href,
+                    generation,
+                    bold,
+                    rx,
+                }) => {
+                    if *generation != gen || *bold != current_bold {
+                        Some(None)
+                    } else {
+                        match rx.try_recv() {
+                            Ok(Some(prepared))
+                                if prepared.flow == flows[prepared.english as usize] =>
+                            {
+                                promoted = true;
+                                Some(Some(NeighborSlot::Ready(Box::new(
+                                    NeighborChapter::from_prepared(
+                                        href.clone(),
+                                        gen,
+                                        *bold,
+                                        prepared,
+                                    ),
+                                ))))
+                            }
+                            Ok(Some(_)) => Some(None),
+                            Ok(None) | Err(TryRecvError::Disconnected) => {
+                                Some(Some(NeighborSlot::Failed {
+                                    href: href.clone(),
+                                    generation: gen,
+                                }))
+                            }
+                            Err(TryRecvError::Empty) => None,
+                        }
                     }
-                    Ok(None) | Err(TryRecvError::Disconnected) => {
-                        Some(NeighborSlot::Failed { href: href.clone() })
-                    }
-                    Err(TryRecvError::Empty) => None,
-                },
+                }
                 _ => None,
             };
             if let Some(state) = next_state {
-                *slot = Some(state);
+                *slot = state;
             }
         }
         promoted
@@ -292,33 +381,76 @@ impl Session {
         let Some(href) = self.neighbor_href(delta) else {
             return false;
         };
-        if matches!(
-            self.slot_mut(delta).as_ref(),
-            Some(NeighborSlot::Ready(ch)) if ch.prepared.loaded.href == href
-        ) {
-            return true;
+        let gen = self.neighbor.generation;
+        let bold = self.bold && self.bold_ready;
+        match self.slot(delta) {
+            Some(NeighborSlot::Ready(ch)) if self.ready_matches(ch, &href) => return true,
+            Some(NeighborSlot::Failed {
+                href: failed_href,
+                generation,
+            }) if failed_href == &href && *generation == gen => return false,
+            _ => {}
         }
-        // If background warm is still running when a swipe starts, wait briefly
-        // or compose synchronously so the cross-chapter sheet is never blank.
+        // If a matching background warm is already in flight, wait briefly so we
+        // reuse its work instead of dropping it and duplicating compose on main.
+        let waited = if let Some(NeighborSlot::Loading {
+            href: loading_href,
+            generation,
+            bold: loading_bold,
+            rx,
+        }) = self.slot(delta)
+        {
+            if loading_href == &href && *generation == gen && *loading_bold == bold {
+                match rx.recv_timeout(Duration::from_millis(60)) {
+                    Ok(Some(p)) if p.flow == self.flow_for(p.english) => Some(Ok(p)),
+                    Ok(None) | Err(RecvTimeoutError::Disconnected) => Some(Err(())),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(result) = waited {
+            return match result {
+                Ok(p) => {
+                    *self.slot_mut(delta) = Some(NeighborSlot::Ready(Box::new(
+                        NeighborChapter::from_prepared(href, gen, bold, p),
+                    )));
+                    true
+                }
+                Err(()) => {
+                    *self.slot_mut(delta) = Some(NeighborSlot::Failed {
+                        href,
+                        generation: gen,
+                    });
+                    false
+                }
+            };
+        }
         let prepared = open_chapter(&self.epub_path, &href, &href).and_then(|mut loaded| {
-            loaded.href = spine_href(&self.spine, &loaded.href);
+            loaded.href = href.clone();
             Prepared::compose(
                 loaded,
                 &self.setter,
                 &self.sections,
                 [false, true].map(|en| self.flow_for(en)),
-                self.bold && self.bold_ready,
+                bold,
             )
         });
         match prepared {
             Ok(p) => {
                 *self.slot_mut(delta) = Some(NeighborSlot::Ready(Box::new(
-                    NeighborChapter::from_prepared(p),
+                    NeighborChapter::from_prepared(href, gen, bold, p),
                 )));
                 true
             }
             Err(_) => {
-                *self.slot_mut(delta) = Some(NeighborSlot::Failed { href });
+                *self.slot_mut(delta) = Some(NeighborSlot::Failed {
+                    href,
+                    generation: gen,
+                });
                 false
             }
         }
@@ -331,6 +463,7 @@ impl Session {
             return None;
         }
         let setter = self.setter.clone();
+        let current_leaf = self.leaf_size();
         let pixels = self.pixels;
         let draft = self.draft_size().is_some();
         let (
@@ -392,12 +525,13 @@ impl Session {
         } else {
             format!("本章还剩 {remaining} 页")
         };
+        let nb_pixels = neighbor_pixels(pixels, current_leaf, (leaf_w, leaf_h));
         let mut out_tiles = Vec::with_capacity(visible.len());
         let Some(NeighborSlot::Ready(ch)) = self.slot_mut(delta).as_mut() else {
             return None;
         };
         for leaf in visible {
-            if let Some(image) = ch.raster_cached(&setter, pixels, leaf.index) {
+            if let Some(image) = ch.raster_cached(&setter, nb_pixels, leaf.index) {
                 let opening = ch.opening(leaf.index);
                 out_tiles.push(NeighborTile {
                     leaf,
@@ -419,19 +553,32 @@ impl Session {
     }
 
     /// Commit a pre-warmed adjacent spine chapter in O(1) without re-composing,
-    /// falling back to `open_neighbor(delta)` if not cached.
+    /// falling back to `open_neighbor(delta)` if not cached or incompatible.
     pub(crate) fn commit_prepared_neighbor(&mut self, delta: i32) -> Result<bool, String> {
         self.poll_neighbors();
+        if self.scrolling() || self.declared.is_some() {
+            return self.open_neighbor(delta);
+        }
         let Some(href) = self.neighbor_href(delta) else {
             return Ok(false);
         };
-        let taken = match self.slot_mut(delta).take() {
-            Some(NeighborSlot::Ready(ch)) if ch.prepared.loaded.href == href => Some(ch),
-            _ => None,
+        let prev_leaf = self.leaf_size();
+        let matches = matches!(
+            self.slot(delta),
+            Some(NeighborSlot::Ready(ch)) if self.ready_matches(ch, &href)
+        );
+        let taken = if matches {
+            match self.slot_mut(delta).take() {
+                Some(NeighborSlot::Ready(ch)) => Some(ch),
+                _ => None,
+            }
+        } else {
+            None
         };
         let Some(ch) = taken else {
             return self.open_neighbor(delta);
         };
+        let next_leaf = ch.leaf_size();
         self.cancel_preview();
         self.neighbor.clear();
         self.resize = Default::default();
@@ -444,7 +591,11 @@ impl Session {
         self.spreads = ch.spreads;
         self.breaks = ch.breaks;
         self.stream = Default::default();
-        self.clean = ch.clean;
+        if (next_leaf.0 - prev_leaf.0).abs() > 0.5 || (next_leaf.1 - prev_leaf.1).abs() > 0.5 {
+            self.clean.clear();
+        } else {
+            self.clean = ch.clean;
+        }
         self.caret = None;
         self.range = None;
         self.generation = self.generation.saturating_add(1);

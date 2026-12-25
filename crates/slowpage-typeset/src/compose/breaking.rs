@@ -49,6 +49,113 @@ pub(super) fn break_segment(
     first_segment: bool,
     tune: BreakTune,
 ) -> (Vec<Atom>, Vec<Span>) {
+    break_segment_opts(
+        faces,
+        segmenter,
+        hyphen,
+        recs,
+        paint,
+        measure,
+        first_segment,
+        tune,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn break_segment_opts(
+    faces: &Faces,
+    segmenter: icu_segmenter::LineSegmenterBorrowed<'static>,
+    hyphen: &Hyphenator,
+    recs: &[Rec],
+    paint: &Paint,
+    measure: f32,
+    first_segment: bool,
+    tune: BreakTune,
+    balance_heading: bool,
+) -> (Vec<Atom>, Vec<Span>) {
+    let initial = break_segment_inner(
+        faces,
+        segmenter,
+        hyphen,
+        recs,
+        paint,
+        measure,
+        first_segment,
+        tune,
+    );
+    if !balance_heading {
+        return initial;
+    }
+    let target = initial.1.len();
+    if !(2..=4).contains(&target) {
+        return initial;
+    }
+    let widths = span_widths(&initial.0, &initial.1);
+    let longest = widths.iter().copied().fold(0.0_f64, f64::max);
+    let last = widths.last().copied().unwrap_or(0.0);
+    if longest <= 0.0 || last >= longest * 0.55 {
+        return initial;
+    }
+    let mut lo = (measure * 0.52).max(paint.size * 4.0);
+    let mut hi = measure;
+    let mut best = initial;
+    let mut best_ratio = last / longest;
+    for _ in 0..7 {
+        let mid = (lo + hi) * 0.5;
+        let cand = break_segment_inner(
+            faces,
+            segmenter,
+            hyphen,
+            recs,
+            paint,
+            mid,
+            first_segment,
+            tune,
+        );
+        if cand.1.len() <= target {
+            let cw = span_widths(&cand.0, &cand.1);
+            let c_max = cw.iter().copied().fold(0.0_f64, f64::max);
+            let c_min = cw.iter().copied().fold(f64::INFINITY, f64::min);
+            if c_max > 0.0 && c_min / c_max > best_ratio {
+                best_ratio = c_min / c_max;
+                best = cand;
+            }
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    // Restore the true page measure on each balanced span so alignment stays centered.
+    let indent = if first_segment { paint.indent } else { 0.0 };
+    for (idx, span) in best.1.iter_mut().enumerate() {
+        span.ideal = if idx == 0 {
+            (measure as f64 - indent as f64).max(1.0)
+        } else {
+            measure as f64
+        };
+    }
+    best
+}
+
+fn span_widths(atoms: &[Atom], spans: &[Span]) -> Vec<f64> {
+    spans
+        .iter()
+        .map(|s| natural_width(atoms, s.start, s.end))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn break_segment_inner(
+    faces: &Faces,
+    segmenter: icu_segmenter::LineSegmenterBorrowed<'static>,
+    hyphen: &Hyphenator,
+    recs: &[Rec],
+    paint: &Paint,
+    measure: f32,
+    first_segment: bool,
+    tune: BreakTune,
+) -> (Vec<Atom>, Vec<Span>) {
     let indent = if first_segment { paint.indent } else { 0.0 };
     let mut lengths = vec![measure as f64; 512];
     lengths[0] = (measure as f64 - indent as f64).max(1.0);
@@ -57,7 +164,26 @@ pub(super) fn break_segment(
     let plain = itemize(faces, hyphen, recs, paint, &allow, false, tune);
     if cjk_heavy {
         let breaks = greedy_breaks(&plain, &lengths);
-        return spans_from(plain, breaks, &lengths, paint.contents.is_none());
+        let fill = paint.align == Align::Justify && paint.contents.is_none();
+        return spans_from(plain, breaks, &lengths, fill);
+    }
+    let avoid_runt = paint.align == Align::Justify && paint.contents.is_none();
+    if paint.align != Align::Justify {
+        // Ragged lines (Left/Center/Right) prefer breaking cleanly at word
+        // spaces and only hyphenate when a word overflows the measure.
+        let cap = 1.5;
+        if let Some(breaks) = feasible_at(&plain, &lengths, cap, false) {
+            return spans_from(plain, breaks, &lengths, false);
+        }
+        let em = paint.size as f64;
+        if !paint.hyphens {
+            return tightest(plain, &lengths, em, false);
+        }
+        let with = itemize(faces, hyphen, recs, paint, &allow, true, tune);
+        if let Some(breaks) = feasible_at(&with, &lengths, cap, false) {
+            return spans_from(with, breaks, &lengths, false);
+        }
+        return tightest(with, &lengths, em, false);
     }
     if tune.tolerance {
         return tolerance_tune(faces, hyphen, recs, paint, &allow, &plain, &lengths, tune);
@@ -69,30 +195,35 @@ pub(super) fn break_segment(
     // passes use the cap. Pass 3 adds emergencystretch, smallest of 1em and
     // 2em that fits the cap, and keeps that set only when its true ratios are
     // tighter than the minimum-demerit set.
-    if let Some(breaks) = feasible_at(&plain, &lengths, VISUAL_RATIO_CAP) {
+    if let Some(breaks) = feasible_at(&plain, &lengths, VISUAL_RATIO_CAP, avoid_runt) {
         return spans_from(plain, breaks, &lengths, false);
     }
     let em = paint.size as f64;
     if !paint.hyphens {
-        return tightest(plain, &lengths, em);
+        return tightest(plain, &lengths, em, avoid_runt);
     }
     let with = itemize(faces, hyphen, recs, paint, &allow, true, tune);
-    if let Some(breaks) = feasible_at(&with, &lengths, VISUAL_RATIO_CAP) {
+    if let Some(breaks) = feasible_at(&with, &lengths, VISUAL_RATIO_CAP, avoid_runt) {
         return spans_from(with, breaks, &lengths, false);
     }
-    tightest(with, &lengths, em)
+    tightest(with, &lengths, em, avoid_runt)
 }
 
 const VISUAL_RATIO_CAP: f64 = 0.75;
+const RUNT_PENALTY: f64 = 3_000.0;
 
 fn break_at(
     atoms: &[Atom],
     lengths: &[f64],
     cap: f64,
     looseness: i32,
+    avoid_runt: bool,
 ) -> Result<Vec<usize>, MaxAdjustmentExceeded> {
     let mut opts = BreakOpts::product();
     opts.looseness = looseness;
+    if avoid_runt {
+        opts.final_short_line_penalty = RUNT_PENALTY;
+    }
     if cap.is_finite() {
         opts.max_adjustment_ratio = Some(cap);
         opts.initial_max_adjustment_ratio = cap.min(0.5);
@@ -118,8 +249,8 @@ fn loosen_glues(atoms: &[Atom], extra: f64) -> Vec<Atom> {
         .collect()
 }
 
-fn feasible_at(atoms: &[Atom], lengths: &[f64], cap: f64) -> Option<Vec<usize>> {
-    let breaks = break_at(atoms, lengths, cap, 0).ok()?;
+fn feasible_at(atoms: &[Atom], lengths: &[f64], cap: f64, avoid_runt: bool) -> Option<Vec<usize>> {
+    let breaks = break_at(atoms, lengths, cap, 0, avoid_runt).ok()?;
     let ratios = ratios_of(atoms, &breaks, lengths);
     if ratios
         .iter()
@@ -143,10 +274,15 @@ fn peak_ratio(atoms: &[Atom], breaks: &[usize], lengths: &[f64]) -> f64 {
         .fold(0.0, f64::max)
 }
 
-fn tightest(atoms: Vec<Atom>, lengths: &[f64], em: f64) -> (Vec<Atom>, Vec<Span>) {
+fn tightest(
+    atoms: Vec<Atom>,
+    lengths: &[f64],
+    em: f64,
+    avoid_runt: bool,
+) -> (Vec<Atom>, Vec<Span>) {
     let mut best_breaks = None;
     let mut best_peak = f64::INFINITY;
-    if let Ok(breaks) = break_at(&atoms, lengths, f64::INFINITY, 0) {
+    if let Ok(breaks) = break_at(&atoms, lengths, f64::INFINITY, 0, avoid_runt) {
         let ratios = ratios_of(&atoms, &breaks, lengths);
         if ratios.iter().all(|ratio| ratio.is_finite()) {
             best_peak = peak_ratio(&atoms, &breaks, lengths);
@@ -155,7 +291,7 @@ fn tightest(atoms: Vec<Atom>, lengths: &[f64], em: f64) -> (Vec<Atom>, Vec<Span>
     }
     for extra in [em, em * 2.0] {
         let loosened = loosen_glues(&atoms, extra);
-        let Ok(breaks) = break_at(&loosened, lengths, VISUAL_RATIO_CAP, 0) else {
+        let Ok(breaks) = break_at(&loosened, lengths, VISUAL_RATIO_CAP, 0, avoid_runt) else {
             continue;
         };
         if !ratios_of(&atoms, &breaks, lengths)
@@ -211,7 +347,7 @@ fn spans_from(
             let ratio = if fill && !ragged {
                 fill_ratio(&atoms, start, end, ideal)
             } else if fill {
-                0.0
+                shrink_ratio(&atoms, start, end, ideal)
             } else {
                 ratios.get(n).copied().unwrap_or(0.0)
             };
@@ -232,11 +368,36 @@ fn spans_from(
     (atoms, spans)
 }
 
+fn shrink_ratio(atoms: &[Atom], start: usize, end: usize, ideal: f64) -> f64 {
+    if start > end || end >= atoms.len() {
+        return 0.0;
+    }
+    let slack = ideal - natural_width(atoms, start, end);
+    if slack >= -0.1 {
+        return 0.0;
+    }
+    let mut shrink = 0.0;
+    for atom in atoms.iter().take(end).skip(start + 1) {
+        let item = atom.item;
+        if item.kind == Kind::Glue && !atom.micro && item.shrink > 0.0 {
+            shrink += item.shrink;
+        }
+    }
+    if shrink > 0.0 {
+        (slack / shrink).max(-1.0)
+    } else {
+        0.0
+    }
+}
+
 fn fill_ratio(atoms: &[Atom], start: usize, end: usize, ideal: f64) -> f64 {
     if start > end || end >= atoms.len() {
         return 0.0;
     }
     let slack = ideal - natural_width(atoms, start, end);
+    if slack < -0.1 {
+        return shrink_ratio(atoms, start, end, ideal);
+    }
     if slack <= 0.5 {
         return 0.0;
     }
@@ -305,16 +466,16 @@ fn tolerance_tune(
     tune: BreakTune,
 ) -> (Vec<Atom>, Vec<Span>) {
     let em = paint.size as f64;
-    if let Some(breaks) = feasible_at(plain, lengths, VISUAL_RATIO_CAP) {
+    if let Some(breaks) = feasible_at(plain, lengths, VISUAL_RATIO_CAP, false) {
         if hyphen_run_of(plain, &breaks) <= 2 {
             return spans_from(plain.to_vec(), breaks, lengths, false);
         }
     }
     if !paint.hyphens {
-        return tightest(plain.to_vec(), lengths, em);
+        return tightest(plain.to_vec(), lengths, em, false);
     }
     let with = itemize(faces, hyphen, recs, paint, allow, true, tune);
-    if let Some(breaks) = feasible_at(&with, lengths, VISUAL_RATIO_CAP) {
+    if let Some(breaks) = feasible_at(&with, lengths, VISUAL_RATIO_CAP, false) {
         if hyphen_run_of(&with, &breaks) <= 2 {
             return spans_from(with, breaks, lengths, false);
         }
@@ -345,30 +506,30 @@ fn tolerance_tune(
             best_atoms = atoms.clone();
         }
     };
-    if let Some(breaks) = feasible_at(plain, lengths, tex_pre) {
+    if let Some(breaks) = feasible_at(plain, lengths, tex_pre, false) {
         keep(&plain.to_vec(), breaks);
     }
-    if let Some(breaks) = feasible_at(&with, lengths, tex_tol) {
+    if let Some(breaks) = feasible_at(&with, lengths, tex_tol, false) {
         keep(&with, breaks);
     }
-    if let Ok(breaks) = break_at(&with, lengths, f64::INFINITY, 0) {
+    if let Ok(breaks) = break_at(&with, lengths, f64::INFINITY, 0, false) {
         keep(&with, breaks);
     }
     for looseness in [-1, 1] {
-        if let Ok(breaks) = break_at(&with, lengths, f64::INFINITY, looseness) {
+        if let Ok(breaks) = break_at(&with, lengths, f64::INFINITY, looseness, false) {
             keep(&with, breaks);
         }
     }
     for extra in [em, em * 2.0] {
         let loosened = loosen_glues(&with, extra);
-        if let Ok(breaks) = break_at(&loosened, lengths, VISUAL_RATIO_CAP, 0) {
+        if let Ok(breaks) = break_at(&loosened, lengths, VISUAL_RATIO_CAP, 0, false) {
             keep(&with, breaks);
         }
     }
     if let Some(breaks) = best_breaks {
         return spans_from(best_atoms, breaks, lengths, false);
     }
-    tightest(with, lengths, em)
+    tightest(with, lengths, em, false)
 }
 
 fn hyphen_run_of(atoms: &[Atom], breaks: &[usize]) -> u32 {
@@ -396,7 +557,11 @@ pub(super) fn itemize(
     tune: BreakTune,
 ) -> Vec<Atom> {
     let space = space_width(faces, paint.size);
-    let shrink = if tune.tex_shrink {
+    let ragged = paint.align != Align::Justify;
+    let space_stretch = if ragged { space * 3.0 } else { space };
+    let shrink = if ragged {
+        0.0
+    } else if tune.tex_shrink {
         space / 3.0
     } else {
         (space - 3.0).max(0.0)
@@ -408,22 +573,38 @@ pub(super) fn itemize(
     let mut i = 0;
     while i < recs.len() {
         if recs[i].space {
+            let non_breaking = recs[i].ch == '\u{00A0}';
             let prev_open = previous_glyph(recs, i).is_some_and(|rec| is_open(rec.ch));
             let next_close = recs[i + 1..]
                 .iter()
                 .find(|rec| !rec.space)
                 .is_some_and(|rec| is_close(rec.ch));
-            if prev_open || next_close {
+            if prev_open || next_close || (non_breaking && atoms.is_empty()) {
                 atoms.push(box_atom(space, Vec::new()));
+            } else if non_breaking {
+                // TeX `~`: infinite penalty before glue prevents line breaks
+                // while still participating in justified word spacing.
+                atoms.push(Atom {
+                    item: Item::penalty(0.0, 1000.0, false),
+                    glyphs: Vec::new(),
+                    micro: false,
+                });
+                atoms.push(glue_atom(space, space_stretch, shrink));
             } else {
-                atoms.push(glue_atom(space, space, shrink));
+                atoms.push(glue_atom(space, space_stretch, shrink));
             }
             i += 1;
             continue;
         }
-        if let Some(prev) = previous_glyph(recs, i) {
+        // Only insert CJK-Latin quarter-em autospace when no explicit space
+        // already sits between the scripts and neither side is full-width
+        // CJK punctuation (which already carries its own aki).
+        if i > 0 && !recs[i - 1].space && !recs[i - 1].forced {
+            let prev = &recs[i - 1];
             let boundary_break = prev.cjk != recs[i].cjk
                 && !is_open(prev.ch)
+                && !is_open(recs[i].ch)
+                && !is_close(prev.ch)
                 && !is_close(recs[i].ch)
                 && !is_ambiguous_quote(prev.ch)
                 && !is_ambiguous_quote(recs[i].ch);
@@ -441,7 +622,7 @@ pub(super) fn itemize(
             }
         }
         if recs[i].cjk {
-            push_cjk(&mut atoms, &recs[i], i, recs, allow);
+            push_cjk(&mut atoms, &recs[i], i, recs, allow, paint.hanging);
             i += 1;
         } else {
             let start = i;
@@ -479,17 +660,42 @@ fn previous_glyph(recs: &[Rec], index: usize) -> Option<&Rec> {
         .find(|rec| !rec.space && !rec.forced)
 }
 
-fn push_cjk(atoms: &mut Vec<Atom>, rec: &Rec, index: usize, recs: &[Rec], allow: &HashSet<usize>) {
+fn is_cjk_open(ch: char) -> bool {
+    is_open(ch) && !is_ambiguous_quote(ch)
+}
+
+fn is_cjk_close(ch: char) -> bool {
+    is_close(ch) && !is_ambiguous_quote(ch)
+}
+
+fn push_cjk(
+    atoms: &mut Vec<Atom>,
+    rec: &Rec,
+    index: usize,
+    recs: &[Rec],
+    allow: &HashSet<usize>,
+    hanging: bool,
+) {
     let size = rec.size as f64;
     let aki = size * 0.5;
+    let prev_imm =
+        (index > 0 && !recs[index - 1].space && !recs[index - 1].forced).then(|| &recs[index - 1]);
+    let next_imm = recs.get(index + 1).filter(|r| !r.space && !r.forced);
     let break_before = index > 0 && allow.contains(&(index - 1)) && !recs[index - 1].space;
     let break_after = allow.contains(&index);
+    let next_is_cjk_open = next_imm.is_some_and(|n| is_cjk_open(n.ch));
+    let next_is_cjk_close = next_imm.is_some_and(|n| is_cjk_close(n.ch));
+    let next_is_close = recs[index + 1..]
+        .iter()
+        .find(|rec| !rec.space && !rec.forced)
+        .is_some_and(|rec| is_close(rec.ch));
+
     // Curly quotes keep the font's own advance. The half-em aki belongs to
     // the unambiguous brackets, and a quarter-em is not added beside a quote.
     if is_ambiguous_quote(rec.ch) {
         let width = rec.advance as f64;
         atoms.push(box_atom(width, vec![glyph_of(rec, 0.0)]));
-        if break_after {
+        if break_after && !next_is_close && !next_is_cjk_open {
             atoms.push(glue_atom(0.0, 1.0, 0.0));
             atoms.push(Atom {
                 item: Item::penalty(0.0, 0.0, false),
@@ -498,42 +704,97 @@ fn push_cjk(atoms: &mut Vec<Atom>, rec: &Rec, index: usize, recs: &[Rec], allow:
             });
         }
     } else if is_open(rec.ch) {
-        if break_before && !is_close(recs[index - 1].ch) {
-            atoms.push(glue_atom(0.0, 1.0, 0.0));
-            atoms.push(Atom {
-                item: Item::penalty(0.0, 0.0, false),
-                glyphs: Vec::new(),
-                micro: false,
-            });
-            atoms.push(glue_atom(aki, 0.0, 0.0));
-        } else if index > 0 {
-            atoms.push(box_atom(aki, Vec::new()));
+        // Preceding closing mark already emitted the shared compressed gap,
+        // and consecutive opening marks compress without extra aki between them.
+        let prev_close = prev_imm.is_some_and(|p| is_cjk_close(p.ch));
+        let prev_open = prev_imm.is_some_and(|p| is_cjk_open(p.ch));
+        if !prev_close && !prev_open {
+            if break_before {
+                atoms.push(glue_atom(0.0, 1.0, 0.0));
+                atoms.push(Atom {
+                    item: Item::penalty(0.0, 0.0, false),
+                    glyphs: Vec::new(),
+                    micro: false,
+                });
+                atoms.push(glue_atom(aki, 0.0, aki * 0.5));
+            } else if index > 0 {
+                atoms.push(box_atom(aki, Vec::new()));
+            }
         }
         let mut opening = glyph_of(rec, 0.0);
         opening.advance = aki as f32;
         atoms.push(box_atom(aki, vec![opening]));
     } else if is_close(rec.ch) {
-        atoms.push(box_atom(aki, vec![glyph_of(rec, 0.0)]));
-        let trailing_aki = if is_close_bracket(rec.ch) {
-            rec.size as f64 * 0.15
+        if !hanging && !next_is_cjk_close {
+            // Without hanging punctuation, a closing mark that may end a line
+            // keeps its full cell advance so it neither hangs nor collides
+            // with the preceding Han character.
+            let width = rec.advance as f64;
+            atoms.push(box_atom(width, vec![glyph_of(rec, 0.0)]));
+            if break_after {
+                atoms.push(glue_atom(0.0, 1.0, 0.0));
+                atoms.push(Atom {
+                    item: Item::penalty(0.0, 0.0, false),
+                    glyphs: Vec::new(),
+                    micro: false,
+                });
+            }
         } else {
-            aki
-        };
-        let next_ok = index + 1 == recs.len() || !is_open(recs[index + 1].ch);
-        if break_after && next_ok {
-            atoms.push(glue_atom(0.0, 1.0, 0.0));
-            atoms.push(glue_atom(trailing_aki, 0.0, 0.0));
-        } else if index + 1 < recs.len() {
-            atoms.push(box_atom(trailing_aki, Vec::new()));
+            atoms.push(box_atom(aki, vec![glyph_of(rec, 0.0)]));
+            if next_is_cjk_close {
+                // Consecutive closing marks (e.g. `。」`, `》。`) compress to 0.5em each.
+            } else if next_is_cjk_open {
+                // Closing followed by opening (`。「`, `》《`) shares a single
+                // breakable compressed gap instead of two rigid half-em boxes.
+                let shared_gap = if is_close_bracket(rec.ch) {
+                    size * 0.25
+                } else {
+                    aki
+                };
+                if break_after {
+                    atoms.push(glue_atom(0.0, 1.0, 0.0));
+                    atoms.push(Atom {
+                        item: Item::penalty(0.0, 0.0, false),
+                        glyphs: Vec::new(),
+                        micro: false,
+                    });
+                    atoms.push(glue_atom(shared_gap, 0.0, shared_gap * 0.5));
+                } else {
+                    atoms.push(box_atom(shared_gap, Vec::new()));
+                }
+            } else {
+                let trailing_aki = if is_close_bracket(rec.ch) {
+                    size * 0.15
+                } else {
+                    aki
+                };
+                let trailing_shrink = if is_close_bracket(rec.ch) {
+                    0.0
+                } else {
+                    aki * 0.5
+                };
+                if break_after {
+                    atoms.push(glue_atom(0.0, 1.0, 0.0));
+                    atoms.push(Atom {
+                        item: Item::penalty(0.0, 0.0, false),
+                        glyphs: Vec::new(),
+                        micro: false,
+                    });
+                    atoms.push(glue_atom(trailing_aki, 0.0, trailing_shrink));
+                } else if index + 1 < recs.len() {
+                    atoms.push(box_atom(trailing_aki, Vec::new()));
+                }
+            }
         }
     } else {
         let width = rec.advance as f64;
         atoms.push(box_atom(width, vec![glyph_of(rec, 0.0)]));
-        let next_is_close = recs[index + 1..]
-            .iter()
-            .find(|rec| !rec.space && !rec.forced)
-            .is_some_and(|rec| is_close(rec.ch));
-        if break_after && !next_is_close {
+        // Keep double em-dash `——` and double ellipsis `……` inseparable per CLREQ.
+        let inseparable =
+            matches!(rec.ch, '\u{2014}' | '\u{2026}') && next_imm.is_some_and(|n| n.ch == rec.ch);
+        // Skip trailing stretch glue when the next char is a CJK opening bracket
+        // because `is_open` emits the single shared stretch + breakpoint + aki.
+        if break_after && !next_is_close && !next_is_cjk_open && !inseparable {
             atoms.push(glue_atom(0.0, 1.0, 0.0));
             atoms.push(Atom {
                 item: Item::penalty(0.0, 0.0, false),
@@ -550,6 +811,14 @@ struct HyphenGlyphs<'a> {
     bold_italic: &'a AtomGlyph,
 }
 
+#[derive(Clone, Copy)]
+enum WordBreak {
+    /// Insert a hyphen glyph (`-`) when breaking here (Liang / `&shy;`).
+    Hyphen,
+    /// Break cleanly after an existing hyphen or dash (`-`, `–`, `—`) with no extra glyph.
+    ExplicitDash,
+}
+
 fn push_word(
     atoms: &mut Vec<Atom>,
     hyphen: &Hyphenator,
@@ -562,24 +831,42 @@ fn push_word(
         return;
     }
     let chars: Vec<char> = recs.iter().map(|rec| rec.ch).collect();
-    let mut points = Vec::new();
+    let mut breaks: Vec<(usize, WordBreak)> = Vec::new();
+    // Explicit soft hyphens (`&shy;`) and dash breaks (`-`, `–`, `—`) apply
+    // across multi-segment compounds (e.g. `twenty-first`, `well—known`).
+    for (idx, &ch) in chars.iter().enumerate() {
+        if ch == '\u{00AD}' && idx > 0 && idx + 1 < chars.len() {
+            breaks.push((idx + 1, WordBreak::Hyphen));
+        } else if matches!(ch, '-' | '\u{2013}' | '\u{2014}') && idx > 0 && idx + 1 < chars.len() {
+            breaks.push((idx + 1, WordBreak::ExplicitDash));
+        }
+    }
     if hyphenate {
-        if let Some((start, letters)) = ascii_run(&chars) {
-            if letters.len() >= TEX_HYPHEN_LEFT_MIN + TEX_HYPHEN_RIGHT_MIN {
+        for (start, end, letters) in alphabetic_runs(&chars) {
+            if chars[start..end].contains(&'\u{00AD}') {
+                continue;
+            }
+            if letters.chars().count() >= TEX_HYPHEN_LEFT_MIN + TEX_HYPHEN_RIGHT_MIN {
                 for point in hyphen.breaks(&letters, TEX_HYPHEN_LEFT_MIN, TEX_HYPHEN_RIGHT_MIN) {
-                    points.push(start + point);
+                    breaks.push((start + point, WordBreak::Hyphen));
                 }
             }
         }
     }
-    points.push(recs.len());
+    breaks.sort_by_key(|&(pos, _)| pos);
+    breaks.dedup_by_key(|item| item.0);
+    breaks.push((recs.len(), WordBreak::ExplicitDash));
+
     let mut prev = 0;
-    for point in points {
+    for (point, kind) in breaks {
         if point > prev {
             let slice = &recs[prev..point];
             let mut glyphs: Vec<AtomGlyph> = Vec::new();
             let mut dx = 0.0f32;
             for rec in slice {
+                if rec.ch == '\u{00AD}' {
+                    continue;
+                }
                 if rec.gid == 0 && rec.advance == 0.0 {
                     if let Some(prev_glyph) = glyphs.last_mut() {
                         if prev_glyph.node == rec.node {
@@ -596,36 +883,50 @@ fn push_word(
             push_micro(atoms, width, &glyphs, tune);
         }
         if point < recs.len() {
-            let mut hyphen_glyph =
-                hyphen_for_break(&recs[point - 1], &recs[point], hyphens).clone();
-            hyphen_glyph.node = recs[point].node;
-            hyphen_glyph.offset = recs[point].offset;
-            hyphen_glyph.ch = '-';
-            hyphen_glyph.span = 0;
-            atoms.push(Atom {
-                item: Item::penalty(hyphen_glyph.advance as f64, TEX_HYPHEN_PENALTY, true),
-                glyphs: vec![hyphen_glyph],
-                micro: false,
-            });
+            match kind {
+                WordBreak::Hyphen => {
+                    let mut hyphen_glyph =
+                        hyphen_for_break(&recs[point - 1], &recs[point], hyphens).clone();
+                    hyphen_glyph.node = recs[point].node;
+                    hyphen_glyph.offset = recs[point].offset;
+                    hyphen_glyph.ch = '-';
+                    hyphen_glyph.span = 0;
+                    atoms.push(Atom {
+                        item: Item::penalty(hyphen_glyph.advance as f64, TEX_HYPHEN_PENALTY, true),
+                        glyphs: vec![hyphen_glyph],
+                        micro: false,
+                    });
+                }
+                WordBreak::ExplicitDash => {
+                    atoms.push(Atom {
+                        item: Item::penalty(0.0, TEX_HYPHEN_PENALTY * 0.5, false),
+                        glyphs: Vec::new(),
+                        micro: false,
+                    });
+                }
+            }
         }
         prev = point;
     }
 }
 
-fn ascii_run(chars: &[char]) -> Option<(usize, String)> {
-    let mut start = None;
-    let mut letters = String::new();
-    for (index, ch) in chars.iter().enumerate() {
-        if ch.is_ascii_alphabetic() {
-            if start.is_none() {
-                start = Some(index);
+fn alphabetic_runs(chars: &[char]) -> Vec<(usize, usize, String)> {
+    let mut runs = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_alphabetic() {
+            let start = i;
+            let mut letters = String::new();
+            while i < chars.len() && chars[i].is_alphabetic() {
+                letters.push(chars[i]);
+                i += 1;
             }
-            letters.push(*ch);
-        } else if start.is_some() {
-            break;
+            runs.push((start, i, letters));
+        } else {
+            i += 1;
         }
     }
-    start.map(|start| (start, letters))
+    runs
 }
 
 fn glyph_of(rec: &Rec, dx: f32) -> AtomGlyph {

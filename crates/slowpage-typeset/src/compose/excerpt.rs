@@ -44,9 +44,13 @@ fn placed_lines(
         span.paragraph_last = true;
     }
     let leading = paint.leading.max(paint.size);
+    let cjk = recs.iter().any(|rec| rec.cjk && !rec.space && !rec.forced);
+    let (ascent, descent) = faces.metrics(cjk, paint.size);
+    let baseline_offset = (((leading - (ascent + descent)) * 0.5) + ascent)
+        .clamp(paint.size * 0.78, leading - paint.size * 0.12);
     let mut lines = Vec::with_capacity(spans.len());
     for (row, span) in spans.into_iter().enumerate() {
-        let baseline = row as f32 * leading + paint.size * 0.85;
+        let baseline = row as f32 * leading + baseline_offset;
         let placed = place_line(
             &atoms, &span, 0.0, measure, baseline, paint, span.first, tune,
         );

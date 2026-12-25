@@ -71,6 +71,8 @@ pub(super) fn shape_block(
                         } else {
                             0.0
                         };
+                        let bold = piece.paint.weight >= 650;
+                        let font = faces.face_for(cjk, piece.paint.italic, bold);
                         recs.push(Rec {
                             ch,
                             node: piece.node,
@@ -82,13 +84,7 @@ pub(super) fn shape_block(
                             cjk,
                             space: false,
                             forced: false,
-                            font: if cjk {
-                                2
-                            } else if piece.paint.italic {
-                                1
-                            } else {
-                                0
-                            },
+                            font,
                             gid: 0,
                             advance: piece.paint.size * 0.5,
                             x_offset: 0.0,
@@ -103,6 +99,12 @@ pub(super) fn shape_block(
         recs.pop();
     }
     punctuation::tie_ambiguous_quotes(&mut recs);
+    // Keep bold CJK quotes on CJK_BOLD_FACE when available.
+    for rec in &mut recs {
+        if rec.cjk && !rec.space && !rec.forced && rec.weight >= 650 {
+            rec.font = faces.face_for(true, rec.italic, true);
+        }
+    }
     if bold_word_starts {
         mark_bold_prefixes(&mut recs);
     }
@@ -231,20 +233,15 @@ fn assign_glyphs(faces: &Faces, recs: &mut [Rec], cjk_book: bool) {
         {
             i += 1;
         }
-        let text: String = recs[start..i].iter().map(|rec| rec.ch).collect();
-        let prefix = font == BOLD_FACE || font == BOLD_ITALIC_FACE;
-        let shaped = faces.shape(
-            &text,
-            &ShapeOpts {
-                italic: italic || font == BOLD_ITALIC_FACE,
-                cjk: font == 2,
-                bold: prefix,
-                size,
-                weight,
-                small_caps,
-                oldstyle: !cjk_book && font != 2 && !prefix,
-            },
-        );
+        let mut text = String::with_capacity(i - start);
+        let mut map = Vec::with_capacity(i - start);
+        for (rel, rec) in recs[start..i].iter().enumerate() {
+            if rec.ch == '\u{00AD}' {
+                continue;
+            }
+            text.push(rec.ch);
+            map.push(rel);
+        }
         // A ligature is one glyph whose cluster is the first source character.
         // The other characters in that cluster keep no advance of their own.
         for rec in &mut recs[start..i] {
@@ -252,18 +249,88 @@ fn assign_glyphs(faces: &Faces, recs: &mut [Rec], cjk_book: bool) {
             rec.advance = 0.0;
             rec.x_offset = 0.0;
         }
+        if text.is_empty() {
+            continue;
+        }
+        let is_cjk = font == 2 || font == CJK_BOLD_FACE;
+        let is_bold = font == BOLD_FACE || font == BOLD_ITALIC_FACE || font == CJK_BOLD_FACE;
+        let shaped = faces.shape(
+            &text,
+            &ShapeOpts {
+                italic: italic || font == BOLD_ITALIC_FACE,
+                cjk: is_cjk,
+                bold: is_bold,
+                size,
+                weight,
+                small_caps,
+                oldstyle: !cjk_book && !is_cjk && !is_bold,
+            },
+        );
+        let mut missing = Vec::new();
         for glyph in shaped {
-            if glyph.char_index >= i - start {
+            let Some(&rel) = map.get(glyph.char_index) else {
+                continue;
+            };
+            let rec = &mut recs[start + rel];
+            if glyph.gid == 0 {
+                if !is_ignorable_format(rec.ch) {
+                    missing.push(start + rel);
+                }
                 continue;
             }
-            let rec = &mut recs[start + glyph.char_index];
             if rec.gid == 0 {
                 rec.gid = glyph.gid;
                 rec.advance = glyph.advance;
                 rec.x_offset = glyph.x_offset;
+                rec.dy -= glyph.y_offset;
             } else {
                 rec.advance += glyph.advance;
             }
+        }
+        for idx in missing {
+            try_fallback_glyph(faces, &mut recs[idx], cjk_book);
+        }
+    }
+}
+
+fn is_ignorable_format(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}' | '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{2060}' | '\u{FEFF}'
+    )
+}
+
+fn try_fallback_glyph(faces: &Faces, rec: &mut Rec, cjk_book: bool) {
+    if rec.gid != 0 {
+        return;
+    }
+    let single = rec.ch.to_string();
+    let is_cjk = rec.font == 2 || rec.font == CJK_BOLD_FACE;
+    let candidates: [u8; 3] = if is_cjk { [2, 0, 1] } else { [0, 2, 1] };
+    for cand in candidates {
+        if cand == rec.font {
+            continue;
+        }
+        let cand_cjk = cand == 2;
+        let shaped = faces.shape(
+            &single,
+            &ShapeOpts {
+                italic: cand == 1,
+                cjk: cand_cjk,
+                bold: false,
+                size: rec.size,
+                weight: 400,
+                small_caps: false,
+                oldstyle: !cjk_book && !cand_cjk,
+            },
+        );
+        if let Some(glyph) = shaped.into_iter().find(|g| g.gid != 0) {
+            rec.font = cand;
+            rec.gid = glyph.gid;
+            rec.advance = glyph.advance;
+            rec.x_offset = glyph.x_offset;
+            rec.dy -= glyph.y_offset;
+            return;
         }
     }
 }

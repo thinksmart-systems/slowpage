@@ -89,21 +89,38 @@ pub(super) fn place_line(
     // positionItems floors the ratio at -1 and draws anything above that,
     // including a ratio past the 0.75 cap. Zeroing those lines leaves them
     // short of the measure and hides them from the gap figure.
-    let used = if span.fill && span.ratio.is_finite() {
-        span.ratio.max(0.0)
-    } else if justify && span.ratio.is_finite() {
+    let used = if (span.fill || justify || span.ratio < 0.0) && span.ratio.is_finite() {
         span.ratio.max(-1.0)
     } else {
         0.0
     };
     let natural = natural_width(atoms, span.start, span.end);
+    // Optical centering for CJK centered lines ending in a full-width closing
+    // punctuation box: exclude trailing half-em cell whitespace so headings
+    // like "第一章。" sit visually centered.
+    let center_width = if paint.align == Align::Center && span.start <= span.end {
+        let trim = (span.start..=span.end)
+            .rfind(|&n| !atoms[n].glyphs.is_empty() && atoms[n].item.kind == Kind::Box)
+            .and_then(|idx| {
+                let last = atoms[idx].glyphs.last()?;
+                let full_close = punctuation::is_cjk_font(u16::from(last.font))
+                    && is_close(last.ch)
+                    && !is_ambiguous_quote(last.ch)
+                    && atoms[idx].item.width > f64::from(last.size) * 0.6;
+                full_close.then(|| f64::from(last.size) * 0.5)
+            })
+            .unwrap_or(0.0);
+        (natural - trim).max(0.0)
+    } else {
+        natural
+    };
     let indent = if span.first {
         (measure as f64 - span.ideal).max(0.0) as f32
     } else {
         0.0
     };
     let mut x = match paint.align {
-        Align::Center => left + (measure - natural as f32) / 2.0,
+        Align::Center => left + (measure - center_width as f32) / 2.0,
         Align::Right => left + measure - natural as f32,
         Align::Justify | Align::Left => left + indent,
     };
@@ -112,19 +129,13 @@ pub(super) fn place_line(
     let mut gaps = Vec::new();
     let (scale, track, extra_per_space) = line_factor(atoms, span, used, paint, tune);
     if span.start <= span.end {
-        let last_box = (span.start..=span.end)
-            .rfind(|&n| !atoms[n].glyphs.is_empty() && atoms[n].item.kind == Kind::Box);
         for (index, atom) in atoms.iter().enumerate().take(span.end + 1).skip(span.start) {
-            let at_end = last_box == Some(index);
             match atom.item.kind {
                 Kind::Box => {
                     let count = atom.glyphs.len() as f32;
                     for (nth, glyph) in atom.glyphs.iter().enumerate() {
                         let advance = glyph.advance * scale + track;
-                        let mut draw_x = x + glyph.dx * scale + track * nth as f32;
-                        if at_end && !paint.hanging && is_close(glyph.ch) {
-                            draw_x = x + atom.item.width as f32 * scale - advance;
-                        }
+                        let draw_x = x + glyph.dx * scale + track * nth as f32;
                         glyphs.push(PlacedGlyph {
                             font: FontId(glyph.font as u16),
                             glyph_id: glyph.gid,
@@ -152,10 +163,14 @@ pub(super) fn place_line(
                     // A space glue also has stretch, and growing it would push the last
                     // box past the measure.
                     let drawn = if span.fill {
-                        if width == 0.0 {
-                            width + used * atom.item.stretch
+                        if used >= 0.0 {
+                            if width == 0.0 {
+                                width + used * atom.item.stretch
+                            } else {
+                                width
+                            }
                         } else {
-                            width
+                            (width + used * atom.item.shrink).max(0.0)
                         }
                     } else if used >= 0.0 {
                         width

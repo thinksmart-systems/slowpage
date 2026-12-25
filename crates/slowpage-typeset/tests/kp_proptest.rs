@@ -86,10 +86,8 @@ proptest! {
     ) {
         let opts = BreakOpts {
             max_adjustment_ratio: None,
-            initial_max_adjustment_ratio: 0.5,
-            double_hyphen_penalty: 10_000.0,
-            adjacent_loose_tight_penalty: 10_000.0,
             looseness,
+            ..BreakOpts::product()
         };
         let breaks = break_lines(&items, &lengths, opts)
             .expect("unconstrained Knuth-Plass must always succeed via fallback");
@@ -106,9 +104,8 @@ proptest! {
         let opts = BreakOpts {
             max_adjustment_ratio: Some(cap),
             initial_max_adjustment_ratio: cap.min(0.5),
-            double_hyphen_penalty: 10_000.0,
-            adjacent_loose_tight_penalty: 10_000.0,
             looseness,
+            ..BreakOpts::product()
         };
         if let Ok(breaks) = break_lines(&items, &lengths, opts) {
             assert_break_invariants(&items, &breaks);

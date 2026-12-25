@@ -1,4 +1,4 @@
-use crate::face::{Faces, ShapeOpts, BOLD_FACE, BOLD_ITALIC_FACE};
+use crate::face::{Faces, ShapeOpts, BOLD_FACE, BOLD_ITALIC_FACE, CJK_BOLD_FACE};
 use crate::hyphen::Hyphenator;
 use crate::interact::{self, ChapterText};
 use crate::kp::{self, BreakOpts, Item, Kind, MaxAdjustmentExceeded};
@@ -85,8 +85,18 @@ impl Typesetter {
         Ok(())
     }
 
+    pub fn load_cjk_bold_at(&mut self, path: &str, index: u32) -> Result<(), TypesetError> {
+        self.faces
+            .load_cjk_bold(path, index)
+            .map_err(TypesetError::Font)
+    }
+
     pub fn bold_ready(&self) -> bool {
         self.faces.has_bold() && self.faces.has_bold_italic()
+    }
+
+    pub fn cjk_bold_ready(&self) -> bool {
+        self.faces.has_cjk_bold()
     }
 
     fn layout_prepared(
@@ -144,7 +154,7 @@ impl Typesetter {
                 }
                 let cjk = seg.iter().any(|rec| rec.cjk && !rec.space && !rec.forced);
                 let break_at = Instant::now();
-                let (atoms, mut spans) = break_segment(
+                let (atoms, mut spans) = break_segment_opts(
                     &self.faces,
                     segmenter,
                     hyphen,
@@ -153,6 +163,7 @@ impl Typesetter {
                     frame.measure - inset,
                     indent && !(seg_i == 0 && index > 0 && prepared.starts.contains(&(index - 1))),
                     tune,
+                    block.heading || prepared.starts.contains(&index),
                 );
                 break_ms += break_at.elapsed().as_secs_f64() * 1000.0;
                 let last_span = spans.len().saturating_sub(1);
@@ -166,6 +177,9 @@ impl Typesetter {
                 }
                 let leading = block.paint.leading.max(block.paint.size);
                 invariants::assert_leading(leading);
+                let (ascent, descent) = self.faces.metrics(cjk, block.paint.size);
+                let baseline_offset = (((leading - (ascent + descent)) * 0.5) + ascent)
+                    .clamp(block.paint.size * 0.72, leading - block.paint.size * 0.12);
                 let lines = spans.len();
                 for (line, span) in spans.into_iter().enumerate() {
                     if cursor > frame.top + 0.5
@@ -184,7 +198,7 @@ impl Typesetter {
                         pages.push(Page::default());
                         cursor = frame.top;
                     }
-                    let baseline = cursor + block.paint.size * 0.8;
+                    let baseline = cursor + baseline_offset;
                     let line_inset = if span.first && paint.indent < 0. {
                         0.
                     } else {
@@ -648,7 +662,7 @@ mod breaking;
 mod place;
 mod shape;
 
-use breaking::{break_segment, natural_width, Atom, Span};
+use breaking::{break_segment, break_segment_opts, natural_width, Atom, Span};
 #[cfg(test)]
 use breaking::{icu_breaks, itemize};
 use place::place_line;

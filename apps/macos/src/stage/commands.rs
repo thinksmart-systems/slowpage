@@ -610,7 +610,7 @@ impl State {
         let display = self.scale.display() as f64;
         self.offset = (line_y * display - 36.0).max(0.0);
         if let Some(Anchor::Pdf { text, .. }) = &self.anchor {
-            let _ = std::fs::write(crate::verify_session::ipc_path("drag.txt"), text);
+            crate::verify_session::write_ipc("drag.txt", text);
         }
     }
 }

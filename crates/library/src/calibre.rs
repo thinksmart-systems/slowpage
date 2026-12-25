@@ -176,10 +176,35 @@ impl Cursor {
                 Availability::Unreadable(Unreadable::Missing),
             );
         }
-        let book_dir = self.root.join(&pending.folder);
+        let folder_path = Path::new(&pending.folder);
+        if !crate::disk::has_safe_relative_components(folder_path) {
+            return Book::new(
+                id,
+                SourceName::Calibre,
+                pending.title,
+                pending.author,
+                None,
+                Availability::Unreadable(Unreadable::Unsupported),
+            );
+        }
+        let book_dir = self.root.join(folder_path);
+        if !crate::disk::under_roots(&book_dir, std::slice::from_ref(&self.root)) {
+            return Book::new(
+                id,
+                SourceName::Calibre,
+                pending.title,
+                pending.author,
+                None,
+                Availability::Unreadable(Unreadable::Unsupported),
+            );
+        }
         let mut availability = Availability::Unreadable(Unreadable::Missing);
         for (format, stem) in pending.formats {
-            let file = book_dir.join(format!("{stem}.{}", format.to_ascii_lowercase()));
+            let file_name = format!("{stem}.{}", format.to_ascii_lowercase());
+            if !crate::disk::has_safe_relative_components(Path::new(&file_name)) {
+                continue;
+            }
+            let file = book_dir.join(file_name);
             let candidate = from_disk(&file, std::slice::from_ref(&self.root), false);
             if matches!(
                 candidate,

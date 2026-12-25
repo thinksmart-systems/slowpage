@@ -40,10 +40,66 @@ pub fn creators(path: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+/// Maximum decompressed bytes allowed for a single EPUB manifest entry (32 MiB).
+pub const MAX_EPUB_ENTRY_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum cumulative decompressed bytes allowed across an EPUB archive (256 MiB).
+pub const MAX_EPUB_TOTAL_BYTES: usize = 256 * 1024 * 1024;
+
+struct BoundedWriter {
+    buf: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
+}
+
+impl BoundedWriter {
+    fn new(limit: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            limit,
+            exceeded: false,
+        }
+    }
+}
+
+impl std::io::Write for BoundedWriter {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        if self.buf.len().saturating_add(data.len()) > self.limit {
+            self.exceeded = true;
+            return Err(std::io::Error::other(
+                "epub entry exceeds decompression limit",
+            ));
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn read_entry_bounded(
+    entry: &rbook::epub::manifest::EpubManifestEntry<'_>,
+    limit: usize,
+) -> Result<Vec<u8>, EntryReadError> {
+    let mut writer = BoundedWriter::new(limit);
+    match entry.copy_bytes(&mut writer) {
+        Ok(_) => Ok(writer.buf),
+        Err(_) if writer.exceeded => Err(EntryReadError::LimitExceeded),
+        Err(_) => Err(EntryReadError::Io),
+    }
+}
+
+enum EntryReadError {
+    LimitExceeded,
+    Io,
+}
+
 /// Cover bytes from the OPF cover meta or a `cover-image` manifest item.
 pub fn cover_bytes(path: &std::path::Path) -> Option<Vec<u8>> {
     let epub = Epub::open(path).ok()?;
-    epub.manifest().cover_image()?.read_bytes().ok()
+    let entry = epub.manifest().cover_image()?;
+    read_entry_bounded(&entry, MAX_EPUB_ENTRY_BYTES).ok()
 }
 
 /// Four long samples for the measurement tools. Never use as a reader index.
@@ -168,13 +224,63 @@ fn index(epub: &Epub, path: &std::path::Path) -> Result<ReadingIndex, String> {
 }
 
 pub fn pack(path: &str) -> Result<PackedBook, String> {
+    pack_with_limits(path, MAX_EPUB_ENTRY_BYTES, MAX_EPUB_TOTAL_BYTES)
+}
+
+/// Pack an EPUB from a filesystem path with explicit per-entry and cumulative byte caps.
+pub fn pack_with_limits(
+    path: &str,
+    max_entry_bytes: usize,
+    max_total_bytes: usize,
+) -> Result<PackedBook, String> {
     let epub = Epub::open(path).map_err(|e| format!("epub open: {e}"))?;
-    let book = index(&epub, std::path::Path::new(path))?;
+    pack_epub(
+        &epub,
+        std::path::Path::new(path),
+        max_entry_bytes,
+        max_total_bytes,
+    )
+}
+
+/// Pack an EPUB directly from in-memory archive bytes with explicit decompression caps.
+pub fn pack_bytes_with_limits(
+    bytes: Vec<u8>,
+    max_entry_bytes: usize,
+    max_total_bytes: usize,
+) -> Result<PackedBook, String> {
+    let epub = Epub::read(std::io::Cursor::new(bytes)).map_err(|e| format!("epub open: {e}"))?;
+    pack_epub(
+        &epub,
+        std::path::Path::new("memory.epub"),
+        max_entry_bytes,
+        max_total_bytes,
+    )
+}
+
+fn pack_epub(
+    epub: &Epub,
+    path: &std::path::Path,
+    max_entry_bytes: usize,
+    max_total_bytes: usize,
+) -> Result<PackedBook, String> {
+    let book = index(epub, path)?;
     let mut files = HashMap::new();
+    let mut total_bytes = 0usize;
     for entry in epub.manifest().iter() {
         let href = normalize_href(entry.href().as_ref());
-        if let Ok(bytes) = entry.read_bytes() {
-            files.insert(href, bytes);
+        let remaining = max_total_bytes.saturating_sub(total_bytes);
+        let limit = max_entry_bytes.min(remaining);
+        match read_entry_bounded(&entry, limit) {
+            Ok(bytes) => {
+                total_bytes = total_bytes.saturating_add(bytes.len());
+                files.insert(href, bytes);
+            }
+            Err(EntryReadError::LimitExceeded) => {
+                return Err(format!(
+                    "epub decompression limit exceeded at {href} (per-entry={max_entry_bytes}, total={max_total_bytes})"
+                ));
+            }
+            Err(EntryReadError::Io) => {}
         }
     }
     let href = book.spine[0].clone();
@@ -534,9 +640,6 @@ pub fn paginate_blitz(html: &str) -> Result<BlitzPages, String> {
 }
 
 pub fn normalize_chapter(html: &str) -> String {
-    if !needs_cjk_normalize(html) {
-        return html.to_string();
-    }
     let lower = html.to_ascii_lowercase();
     let Some(body_at) = lower.find("<body") else {
         return html.to_string();
@@ -549,7 +652,11 @@ pub fn normalize_chapter(html: &str) -> String {
         .find("</body>")
         .map(|i| start + i)
         .unwrap_or(html.len());
-    let paras = paragraphs_from_plain(&strip_tags(&html[start..end]));
+    let body = &html[start..end];
+    if !needs_cjk_normalize(body) {
+        return html.to_string();
+    }
+    let paras = paragraphs_from_plain(&decode_basic_entities(&strip_tags(body)));
     let mut rebuilt = String::new();
     for para in paras {
         if para.dateline {
@@ -572,8 +679,120 @@ struct Para {
     dateline: bool,
 }
 
-fn needs_cjk_normalize(html: &str) -> bool {
-    html.contains('\u{E4C2}') || html.contains('\u{3000}') || html.contains('\u{25A1}')
+/// Only normalize plain-text fallback bodies (no `<p>` or rich XHTML elements)
+/// or Gutenberg CJK OCR wraps marked with U+E4C2 that carry no rich markup.
+/// Standard CJK EPUBs containing U+3000 or U+25A1 keep their XHTML untouched.
+fn needs_cjk_normalize(body: &str) -> bool {
+    if has_rich_markup(body) {
+        return false;
+    }
+    if body.contains('\u{E4C2}') {
+        return true;
+    }
+    !has_html_tag(body, "p") && body.contains('\u{3000}') && body.contains('\n')
+}
+
+fn has_rich_markup(body: &str) -> bool {
+    const RICH_TAGS: &[&str] = &[
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "img",
+        "a",
+        "em",
+        "strong",
+        "b",
+        "i",
+        "table",
+        "ul",
+        "ol",
+        "blockquote",
+        "figure",
+        "svg",
+        "ruby",
+        "span",
+        "sup",
+        "sub",
+        "code",
+        "pre",
+        "section",
+        "article",
+        "nav",
+        "div",
+    ];
+    RICH_TAGS.iter().any(|tag| has_html_tag(body, tag))
+}
+
+fn has_html_tag(html: &str, tag: &str) -> bool {
+    let bytes = html.as_bytes();
+    let needle = tag.as_bytes();
+    let mut i = 0;
+    while i + 1 + needle.len() <= bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1..i + 1 + needle.len()].eq_ignore_ascii_case(needle)
+            && bytes
+                .get(i + 1 + needle.len())
+                .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>' || *b == b'/')
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn decode_basic_entities(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after = &rest[amp + 1..];
+        let Some(semi) = after.find(';') else {
+            out.push_str(&rest[amp..]);
+            return out;
+        };
+        let entity = &after[..semi];
+        if let Some(decoded) = decode_entity(entity) {
+            out.push_str(&decoded);
+            rest = &after[semi + 1..];
+        } else {
+            out.push('&');
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_entity(entity: &str) -> Option<String> {
+    match entity {
+        "amp" => Some("&".to_string()),
+        "lt" => Some("<".to_string()),
+        "gt" => Some(">".to_string()),
+        "quot" => Some("\"".to_string()),
+        "apos" => Some("'".to_string()),
+        "nbsp" => Some("\u{00A0}".to_string()),
+        "mdash" => Some("—".to_string()),
+        "ndash" => Some("–".to_string()),
+        "hellip" => Some("…".to_string()),
+        "ldquo" => Some("“".to_string()),
+        "rdquo" => Some("”".to_string()),
+        "lsquo" => Some("‘".to_string()),
+        "rsquo" => Some("’".to_string()),
+        _ if entity.starts_with('#') => {
+            let num = &entity[1..];
+            let code = if let Some(hex) = num.strip_prefix(['x', 'X']) {
+                u32::from_str_radix(hex, 16).ok()?
+            } else {
+                num.parse::<u32>().ok()?
+            };
+            char::from_u32(code).map(|ch| ch.to_string())
+        }
+        _ => None,
+    }
 }
 
 fn strip_tags(html: &str) -> String {
@@ -595,7 +814,6 @@ fn strip_tags(html: &str) -> String {
 
 fn paragraphs_from_plain(text: &str) -> Vec<Para> {
     let text = text.replace('\u{E4C2}', "");
-    let text = text.replace("二百\u{25A1}", "二百冊");
     let mut paras = Vec::new();
     let mut cur = String::new();
     for line in text.split('\n') {
@@ -932,5 +1150,42 @@ mod tests {
         assert!(!out.contains("讀賣 新"));
         let latin = normalize_chapter("<html><body><p>Mr Bennet</p></body></html>");
         assert!(latin.contains("Mr Bennet"));
+    }
+
+    #[test]
+    fn normalize_chapter_preserves_valid_cjk_xhtml_and_never_rewrites_squares() {
+        let rich = "<html><body><h1>第一章</h1><p>\u{3000}\u{3000}共有二百\u{25A1}藏書，<em>強調</em>&nbsp;<a href=\"#fn1\">注</a><img src=\"fig.png\"/></p></body></html>";
+        assert_eq!(normalize_chapter(rich), rich);
+
+        let simple_p =
+            "<html><body><p>\u{3000}\u{3000}標準中文段落，含二百\u{25A1}字樣。</p></body></html>";
+        assert_eq!(normalize_chapter(simple_p), simple_p);
+
+        let plain_fallback = "<html><body>\u{3000}\u{3000}這是一段較長的中文正文&mdash;續\n行二百\u{25A1}。\n\u{3000}\u{3000}第二段。</body></html>";
+        let normalized = normalize_chapter(plain_fallback);
+        assert!(
+            normalized.contains("這是一段較長的中文正文—續行二百\u{25A1}。"),
+            "{normalized}"
+        );
+        assert!(!normalized.contains("二百冊"), "{normalized}");
+        assert!(!normalized.contains("&amp;mdash;"), "{normalized}");
+    }
+
+    #[test]
+    fn pack_enforces_entry_and_cumulative_decompression_limits() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../library/fixtures/apple/Plain Essay.epub"
+        );
+        let bytes = std::fs::read(path).expect("read fixture epub");
+        let err = pack_bytes_with_limits(bytes.clone(), 16, 1024)
+            .err()
+            .expect("entry cap");
+        assert!(err.contains("decompression limit"), "{err}");
+
+        let err_total = pack_bytes_with_limits(bytes, 1024 * 1024, 32)
+            .err()
+            .expect("total cap");
+        assert!(err_total.contains("decompression limit"), "{err_total}");
     }
 }

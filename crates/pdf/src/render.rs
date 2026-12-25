@@ -36,7 +36,10 @@ pub(crate) fn pdfium_page_link_targets(
     doc: &PdfiumDoc,
     index: usize,
 ) -> Vec<(PageLink, Option<LinkTarget>)> {
-    let Ok(page) = doc.doc.pages().get(index as i32) else {
+    let Ok(idx) = i32::try_from(index) else {
+        return Vec::new();
+    };
+    let Ok(page) = doc.doc.pages().get(idx) else {
         return Vec::new();
     };
     let (origin_x, origin_y) = rendered_origin(&page);
@@ -119,19 +122,63 @@ fn bookmark_page(mark: &PdfBookmark<'_>, pages: usize) -> u32 {
     index as u32 + 1
 }
 
+/// Hard cap on a single rasterized page RGBA buffer (64 MiB).
+pub(crate) const MAX_RASTER_BYTES: u64 = 64 * 1024 * 1024;
+
+pub(crate) fn validate_raster_dimensions(
+    width_pt: f32,
+    height_pt: f32,
+    scale: f32,
+    max_side: u32,
+) -> Result<(u32, u32), String> {
+    if !width_pt.is_finite()
+        || !height_pt.is_finite()
+        || !scale.is_finite()
+        || width_pt <= 0.0
+        || height_pt <= 0.0
+        || scale <= 0.0
+    {
+        return Err(format!(
+            "invalid raster geometry {width_pt}x{height_pt} at scale {scale}"
+        ));
+    }
+    let wf = (f64::from(width_pt) * f64::from(scale)).round();
+    let hf = (f64::from(height_pt) * f64::from(scale)).round();
+    if !wf.is_finite() || !hf.is_finite() || wf < 1.0 || hf < 1.0 {
+        return Err(format!("degenerate raster size {wf}x{hf}"));
+    }
+    if wf > f64::from(max_side) || hf > f64::from(max_side) {
+        return Err(format!("raster {wf}x{hf} exceeds side limit {max_side}"));
+    }
+    let px_w = wf as u32;
+    let px_h = hf as u32;
+    let bytes = u64::from(px_w)
+        .checked_mul(u64::from(px_h))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .ok_or_else(|| format!("raster {px_w}x{px_h} byte size overflow"))?;
+    if bytes > MAX_RASTER_BYTES {
+        return Err(format!(
+            "raster {px_w}x{px_h} ({bytes} bytes) exceeds {MAX_RASTER_BYTES}-byte RGBA cap"
+        ));
+    }
+    Ok((px_w, px_h))
+}
+
 pub(crate) fn raster_pdfium(
     doc: &PdfiumDoc,
     index: usize,
     scale: PixelScale,
 ) -> Result<Rgba, String> {
-    let page = doc
-        .doc
-        .pages()
-        .get(index as i32)
-        .map_err(|e| format!("page: {e}"))?;
-    let px = (page.width().value * scale.px_per_pt()).round() as i32;
+    let idx = i32::try_from(index).map_err(|_| format!("page index {index} out of range"))?;
+    let page = doc.doc.pages().get(idx).map_err(|e| format!("page: {e}"))?;
+    let (px_w, _px_h) = validate_raster_dimensions(
+        page.width().value,
+        page.height().value,
+        scale.px_per_pt(),
+        i32::MAX as u32,
+    )?;
     let bitmap = page
-        .render_with_config(&PdfRenderConfig::new().set_target_width(px))
+        .render_with_config(&PdfRenderConfig::new().set_target_width(px_w as i32))
         .map_err(|e| format!("render: {e}"))?;
     let bytes = bitmap.as_rgba_bytes();
     let width = bitmap.width() as u32;
@@ -152,13 +199,13 @@ pub(crate) fn raster_pdfium(
 }
 
 pub(crate) fn raster_hayro(doc: &HayroDoc, index: usize, scale: f32) -> Result<Rgba, String> {
-    let page = &doc.pdf.pages()[index];
+    let page = doc
+        .pdf
+        .pages()
+        .get(index)
+        .ok_or_else(|| format!("hayro page index {index} out of range"))?;
     let (pw, ph) = page.render_dimensions();
-    let px_w = (pw * scale).round() as u32;
-    let px_h = (ph * scale).round() as u32;
-    if px_w > u16::MAX as u32 || px_h > u16::MAX as u32 {
-        return Err(format!("hayro pixmap {px_w}x{px_h} exceeds u16"));
-    }
+    let _ = validate_raster_dimensions(pw, ph, scale, u32::from(u16::MAX))?;
     let cache = RenderCache::new();
     let pixmap = render(
         page,
@@ -197,10 +244,12 @@ pub(crate) fn text_pdfium(doc: &PdfiumDoc, index: usize) -> PageText {
 }
 
 pub(crate) fn read_pdfium(doc: &PdfiumDoc, index: usize) -> Result<PageText, String> {
+    let idx =
+        i32::try_from(index).map_err(|_| format!("pdfium page index {index} out of range"))?;
     let page = doc
         .doc
         .pages()
-        .get(index as i32)
+        .get(idx)
         .map_err(|err| format!("pdfium page: {err}"))?;
     let height = page.height().value;
     let text = page.text().map_err(|err| format!("pdfium text: {err}"))?;
@@ -228,7 +277,12 @@ pub(crate) fn read_pdfium(doc: &PdfiumDoc, index: usize) -> Result<PageText, Str
 }
 
 pub(crate) fn text_hayro(doc: &HayroDoc, index: usize) -> PageText {
-    let page = &doc.pdf.pages()[index];
+    let Some(page) = doc.pdf.pages().get(index) else {
+        return PageText {
+            plain: String::new(),
+            glyphs: Vec::new(),
+        };
+    };
     let (w, h) = page.render_dimensions();
     let cache = InterpreterCache::new();
     let mut context = Context::new(

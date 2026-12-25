@@ -409,7 +409,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - uses: taiki-e/install-action@just
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: just
       - name: Install Quint
         run: npm install -g @informalsystems/quint@0.35.0
       - name: Typecheck, replay, and simulate formal specs

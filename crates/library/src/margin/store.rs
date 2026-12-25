@@ -28,6 +28,15 @@ pub struct NoteOrder {
     pub block: u32,
 }
 
+/// One stored reply attached to a [`StoredNote`], preserving author and Alan provenance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredReply {
+    pub id: i64,
+    pub author: String,
+    pub body: String,
+    pub alan_rollout_id: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredNote {
     pub id: i64,
@@ -43,6 +52,7 @@ pub struct StoredNote {
     pub order: Option<NoteOrder>,
     pub unresolved: bool,
     pub replies: Vec<String>,
+    pub reply_records: Vec<StoredReply>,
 }
 
 pub struct Notes {
@@ -93,6 +103,9 @@ impl Notes {
         add_column_if_missing(&tx, "order_block", "INTEGER")?;
         add_column_if_missing(&tx, "unresolved", "INTEGER NOT NULL DEFAULT 0")?;
         add_column_if_missing(&tx, "region_json", "TEXT")?;
+        add_column_if_missing(&tx, "updated_at", "INTEGER")?;
+        add_column_if_missing_on(&tx, "replies", "author", "TEXT NOT NULL DEFAULT ''")?;
+        add_column_if_missing_on(&tx, "replies", "alan_rollout_id", "TEXT")?;
         tx.execute_batch("CREATE INDEX IF NOT EXISTS notes_book_spine ON notes(book, spine);")
             .map_err(|err| err.to_string())?;
         tx.commit().map_err(|err| err.to_string())?;
@@ -119,12 +132,13 @@ impl Notes {
             .conn
             .unchecked_transaction()
             .map_err(|err| err.to_string())?;
+        let now_secs = unix_now_secs();
         tx.execute(
             "INSERT INTO notes (
                 book, page, spine, start_at, end_at, passage, body, author, quads, text_right,
-                order_chapter, order_block, unresolved
+                order_chapter, order_block, unresolved, updated_at
              )
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13)",
             params![
                 note.book,
                 note.page,
@@ -138,6 +152,7 @@ impl Notes {
                 note.text_right,
                 order.map(|o| o.chapter),
                 order.map(|o| o.block),
+                now_secs,
             ],
         )
         .map_err(|err| err.to_string())?;
@@ -315,8 +330,8 @@ impl Notes {
         let changed = self
             .conn
             .execute(
-                "UPDATE notes SET body = ?1 WHERE id = ?2 AND book = ?3",
-                params![body, id, book],
+                "UPDATE notes SET body = ?1, updated_at = ?4 WHERE id = ?2 AND book = ?3",
+                params![body, id, book, unix_now_secs()],
             )
             .map_err(|err| err.to_string())?;
         if changed == 0 {
@@ -410,6 +425,7 @@ impl Notes {
                     order: decode_order(row.get(10)?, row.get(11)?),
                     unresolved: row.get::<_, i64>(12)? != 0,
                     replies: Vec::new(),
+                    reply_records: Vec::new(),
                 })
             })
             .map_err(|err| err.to_string())?;
@@ -429,14 +445,29 @@ pub(super) fn decode_order(chapter: Option<u32>, block: Option<u32>) -> Option<N
     })
 }
 
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+
 fn add_column_if_missing(
     tx: &rusqlite::Transaction<'_>,
     column: &str,
     definition: &str,
 ) -> Result<(), String> {
+    add_column_if_missing_on(tx, "notes", column, definition)
+}
+
+fn add_column_if_missing_on(
+    tx: &rusqlite::Transaction<'_>,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
     let has_column = {
         let mut stmt = tx
-            .prepare("PRAGMA table_info(notes)")
+            .prepare(&format!("PRAGMA table_info({table})"))
             .map_err(|err| err.to_string())?;
         let names = stmt
             .query_map([], |row| row.get::<_, String>(1))
@@ -453,7 +484,7 @@ fn add_column_if_missing(
         return Ok(());
     }
     tx.execute(
-        &format!("ALTER TABLE notes ADD COLUMN {column} {definition}"),
+        &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
         [],
     )
     .map_err(|err| err.to_string())?;

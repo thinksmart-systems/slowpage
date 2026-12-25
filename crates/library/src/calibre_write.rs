@@ -750,15 +750,7 @@ fn write_metadata_opf(dir: &Path, book: &StoredBook) -> Result<(), WriteError> {
         title_sort = xml_escape(&book.title_sort),
     );
     let dest = dir.join("metadata.opf");
-    let tmp = dir.join("metadata.opf.part");
-    if let Err(err) = fs::write(&tmp, body) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err.into());
-    }
-    if let Err(err) = fs::rename(&tmp, &dest) {
-        let _ = fs::remove_file(&tmp);
-        return Err(err.into());
-    }
+    crate::disk::write_atomic_synced(&dest, body.as_bytes())?;
     Ok(())
 }
 

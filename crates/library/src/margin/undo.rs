@@ -371,12 +371,22 @@ fn restore_note(
         ],
     )
     .map_err(|err| err.to_string())?;
-    for reply in &note.replies {
-        tx.execute(
-            "INSERT INTO replies (note_id, body) VALUES (?1, ?2)",
-            params![note.id, reply],
-        )
-        .map_err(|err| err.to_string())?;
+    if !note.reply_records.is_empty() {
+        for reply in &note.reply_records {
+            tx.execute(
+                "INSERT INTO replies (note_id, body, author, alan_rollout_id) VALUES (?1, ?2, ?3, ?4)",
+                params![note.id, reply.body, reply.author, reply.alan_rollout_id],
+            )
+            .map_err(|err| err.to_string())?;
+        }
+    } else {
+        for reply in &note.replies {
+            tx.execute(
+                "INSERT INTO replies (note_id, body) VALUES (?1, ?2)",
+                params![note.id, reply],
+            )
+            .map_err(|err| err.to_string())?;
+        }
     }
     Ok(())
 }

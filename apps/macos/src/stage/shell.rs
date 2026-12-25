@@ -793,7 +793,9 @@ pub(super) fn publish_shell_if_resized(
 }
 
 pub(crate) fn trace_resize(source: &str, width: f64, height: f64, published: bool) {
-    if std::env::var("SPIKE_RESIZE_TRACE").ok().as_deref() != Some("1") {
+    if std::env::var("SPIKE_RESIZE_TRACE").ok().as_deref() != Some("1")
+        || !crate::verify_session::ipc_enabled()
+    {
         return;
     }
     let Ok(elapsed) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
@@ -803,15 +805,7 @@ pub(crate) fn trace_resize(source: &str, width: f64, height: f64, published: boo
         "{{\"t\":{:.4},\"src\":\"{source}\",\"w\":{width:.1},\"h\":{height:.1},\"published\":{published}}}\n",
         elapsed.as_secs_f64()
     );
-    let path = crate::verify_session::ipc_path("resize-trace.jsonl");
-    if let Ok(mut file) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        use std::io::Write;
-        let _ = file.write_all(line.as_bytes());
-    }
+    crate::verify_session::append_ipc("resize-trace.jsonl", line.as_bytes());
 }
 
 /// The shell status event is skipped when this key is unchanged. Lights are

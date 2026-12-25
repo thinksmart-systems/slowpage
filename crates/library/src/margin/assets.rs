@@ -179,15 +179,8 @@ impl AssetStore {
         let deduplicated = path.exists();
 
         if !deduplicated {
-            fs::create_dir_all(&self.root).map_err(|err| AssetError::Io(err.to_string()))?;
-            let tmp = self
-                .root
-                .join(format!(".tmp-{sha256}-{}.part", std::process::id()));
-            fs::write(&tmp, bytes).map_err(|err| AssetError::Io(err.to_string()))?;
-            if let Err(err) = fs::rename(&tmp, &path) {
-                let _ = fs::remove_file(&tmp);
-                return Err(AssetError::Io(err.to_string()));
-            }
+            crate::disk::write_atomic_synced(&path, bytes)
+                .map_err(|err| AssetError::Io(err.to_string()))?;
         }
 
         Ok(StoredAsset {

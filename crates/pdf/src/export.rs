@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use hayro::hayro_interpret::hayro_syntax::object::{Array, ObjectIdentifier, Rect as PdfRect};
 use hayro::hayro_interpret::hayro_syntax::page::Rotation;
@@ -112,7 +113,49 @@ enum XrefKind {
 /// Incrementally append annotations onto `original` without modifying any byte
 /// of the original PDF prefix.
 pub fn export_annotated_pdf(original: &[u8], notes: &[ExportNote]) -> Result<ExportedPdf, String> {
-    let pdf = Pdf::new(original.to_vec()).map_err(|err| match err {
+    let shared = Arc::new(original.to_vec());
+    let (delta, summary) = build_incremental_delta(Arc::clone(&shared), notes)?;
+    drop(shared);
+    if delta.is_empty() {
+        return Ok(ExportedPdf {
+            bytes: original.to_vec(),
+            summary,
+        });
+    }
+    let mut out = Vec::with_capacity(original.len() + delta.len());
+    out.extend_from_slice(original);
+    out.extend_from_slice(&delta);
+    Ok(ExportedPdf {
+        bytes: out,
+        summary,
+    })
+}
+
+/// Stream an incrementally annotated PDF directly into `writer`, keeping peak
+/// memory to a single shared `Arc<Vec<u8>>` copy of the original PDF plus the
+/// incremental annotation delta.
+pub fn export_annotated_pdf_to_writer<W: std::io::Write>(
+    original: Arc<Vec<u8>>,
+    notes: &[ExportNote],
+    writer: &mut W,
+) -> Result<ExportSummary, String> {
+    let (delta, summary) = build_incremental_delta(Arc::clone(&original), notes)?;
+    writer
+        .write_all(&original)
+        .map_err(|err| format!("write original pdf: {err}"))?;
+    if !delta.is_empty() {
+        writer
+            .write_all(&delta)
+            .map_err(|err| format!("write incremental pdf delta: {err}"))?;
+    }
+    Ok(summary)
+}
+
+fn build_incremental_delta(
+    original: Arc<Vec<u8>>,
+    notes: &[ExportNote],
+) -> Result<(Vec<u8>, ExportSummary), String> {
+    let pdf = Pdf::new(Arc::clone(&original)).map_err(|err| match err {
         LoadPdfError::Decryption(_) => {
             "encrypted PDFs cannot be incrementally exported".to_string()
         }
@@ -120,9 +163,10 @@ pub fn export_annotated_pdf(original: &[u8], notes: &[ExportNote]) -> Result<Exp
             "invalid or malformed PDF cannot be incrementally exported".to_string()
         }
     })?;
-    let prev_xref = find_last_startxref(original)
+    let bytes = original.as_slice();
+    let prev_xref = find_last_startxref(bytes)
         .ok_or_else(|| "PDF has no valid startxref offset".to_string())?;
-    let xref_kind = detect_xref_kind(original, prev_xref)
+    let xref_kind = detect_xref_kind(bytes, prev_xref)
         .ok_or_else(|| "PDF cross-reference section at startxref is unrecognized".to_string())?;
 
     let pages = pdf.pages();
@@ -145,26 +189,25 @@ pub fn export_annotated_pdf(original: &[u8], notes: &[ExportNote]) -> Result<Exp
     }
 
     if by_page.is_empty() {
-        return Ok(ExportedPdf {
-            bytes: original.to_vec(),
-            summary,
-        });
+        return Ok((Vec::new(), summary));
     }
 
     let root_id = pdf.xref().root_id();
-    let info_ref = find_trailer_ref(original, prev_xref, b"/Info");
-    let mut next_obj_num = compute_next_obj_num(original, prev_xref, &pdf);
+    let info_ref = find_trailer_ref(bytes, prev_xref, b"/Info");
+    let mut next_obj_num = compute_next_obj_num(bytes, prev_xref, &pdf);
 
-    let mut out = Vec::with_capacity(original.len() + by_page.len() * 1024);
-    out.extend_from_slice(original);
-    if !out.ends_with(b"\n") {
-        out.push(b'\n');
+    let base_offset = bytes.len();
+    let mut delta = Vec::with_capacity(by_page.len() * 1024);
+    if !bytes.ends_with(b"\n") {
+        delta.push(b'\n');
     }
 
     let mut new_entries: Vec<(u32, u16, usize)> = Vec::new();
 
     for (page_index, page_notes) in by_page {
-        let page = &pages[page_index];
+        let page = pages
+            .get(page_index)
+            .ok_or_else(|| format!("page {} out of range", page_index + 1))?;
         let page_id = page
             .raw()
             .obj_id()
@@ -194,14 +237,14 @@ pub fn export_annotated_pdf(original: &[u8], notes: &[ExportNote]) -> Result<Exp
             };
 
             let ap_id = alloc_obj_num(&mut next_obj_num)?;
-            let ap_offset = out.len();
-            write_appearance_object(&mut out, ap_id, bbox, &pdf_quads, note.color, alpha);
+            let ap_offset = base_offset + delta.len();
+            write_appearance_object(&mut delta, ap_id, bbox, &pdf_quads, note.color, alpha);
             new_entries.push((ap_id, 0, ap_offset));
 
             let annot_id = alloc_obj_num(&mut next_obj_num)?;
-            let annot_offset = out.len();
+            let annot_offset = base_offset + delta.len();
             write_highlight_object(
-                &mut out, annot_id, page_id, ap_id, bbox, &pdf_quads, note, alpha,
+                &mut delta, annot_id, page_id, ap_id, bbox, &pdf_quads, note, alpha,
             );
             new_entries.push((annot_id, 0, annot_offset));
 
@@ -213,27 +256,28 @@ pub fn export_annotated_pdf(original: &[u8], notes: &[ExportNote]) -> Result<Exp
             continue;
         }
 
+        let before_entries = new_entries.len();
         append_page_annots(
-            &mut out,
+            &mut delta,
             page.raw(),
             page_id,
             &page_annot_ids,
             &mut new_entries,
         )?;
+        for entry in &mut new_entries[before_entries..] {
+            entry.2 += base_offset;
+        }
     }
 
     if summary.exported_annotations == 0 {
-        return Ok(ExportedPdf {
-            bytes: original.to_vec(),
-            summary,
-        });
+        return Ok((Vec::new(), summary));
     }
 
-    let new_xref_offset = out.len();
+    let new_xref_offset = base_offset + delta.len();
     match xref_kind {
         XrefKind::Table => {
             write_xref_table(
-                &mut out,
+                &mut delta,
                 &mut new_entries,
                 next_obj_num,
                 root_id,
@@ -246,7 +290,7 @@ pub fn export_annotated_pdf(original: &[u8], notes: &[ExportNote]) -> Result<Exp
             let xref_obj_num = alloc_obj_num(&mut next_obj_num)?;
             new_entries.push((xref_obj_num, 0, new_xref_offset));
             write_xref_stream(
-                &mut out,
+                &mut delta,
                 xref_obj_num,
                 &mut new_entries,
                 next_obj_num,
@@ -258,10 +302,7 @@ pub fn export_annotated_pdf(original: &[u8], notes: &[ExportNote]) -> Result<Exp
         }
     }
 
-    Ok(ExportedPdf {
-        bytes: out,
-        summary,
-    })
+    Ok((delta, summary))
 }
 
 /// Export a book's notes (in caller-supplied reading order) to structured Markdown.
@@ -845,30 +886,102 @@ fn compute_next_obj_num(data: &[u8], prev_xref: usize, pdf: &Pdf) -> u32 {
     next
 }
 
-fn find_trailer_u32(data: &[u8], prev_xref: usize, key: &[u8]) -> Option<u32> {
-    let slice = data.get(prev_xref..)?;
-    let pos = slice.windows(key.len()).position(|w| w == key)?;
-    let mut i = pos + key.len();
-    while i < slice.len() && is_pdf_ws(slice[i]) {
-        i += 1;
-    }
-    let start = i;
-    while i < slice.len() && slice[i].is_ascii_digit() {
-        i += 1;
-    }
-    if i == start {
-        return None;
-    }
-    std::str::from_utf8(&slice[start..i]).ok()?.parse().ok()
+fn is_pdf_delimiter(byte: u8) -> bool {
+    is_pdf_ws(byte)
+        || matches!(
+            byte,
+            b'(' | b')' | b'<' | b'>' | b'[' | b']' | b'{' | b'}' | b'/' | b'%'
+        )
 }
 
-fn find_trailer_ref(data: &[u8], prev_xref: usize, key: &[u8]) -> Option<(u32, u16)> {
-    let slice = data.get(prev_xref..)?;
-    let pos = slice.windows(key.len()).position(|w| w == key)?;
-    let mut i = pos + key.len();
-    while i < slice.len() && is_pdf_ws(slice[i]) {
-        i += 1;
+fn skip_pdf_ws_and_comments(slice: &[u8], mut i: usize) -> usize {
+    while i < slice.len() {
+        if is_pdf_ws(slice[i]) {
+            i += 1;
+        } else if slice[i] == b'%' {
+            i += 1;
+            while i < slice.len() && slice[i] != b'\n' && slice[i] != b'\r' {
+                i += 1;
+            }
+        } else {
+            break;
+        }
     }
+    i
+}
+
+fn skip_pdf_string(slice: &[u8], mut i: usize) -> usize {
+    if slice.get(i) != Some(&b'(') {
+        return i;
+    }
+    i += 1;
+    let mut depth = 1usize;
+    while i < slice.len() && depth > 0 {
+        match slice[i] {
+            b'\\' => i = (i + 2).min(slice.len()),
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    i
+}
+
+fn extract_balanced_dict(slice: &[u8], start: usize) -> Option<&[u8]> {
+    let i = skip_pdf_ws_and_comments(slice, start);
+    if slice.get(i..i + 2) != Some(b"<<") {
+        return None;
+    }
+    let inner_start = i + 2;
+    let mut pos = inner_start;
+    let mut depth = 1usize;
+    while pos < slice.len() && depth > 0 {
+        match slice[pos] {
+            b'%' => pos = skip_pdf_ws_and_comments(slice, pos),
+            b'(' => pos = skip_pdf_string(slice, pos),
+            b'<' if slice.get(pos + 1) == Some(&b'<') => {
+                depth += 1;
+                pos += 2;
+            }
+            b'>' if slice.get(pos + 1) == Some(&b'>') => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&slice[inner_start..pos]);
+                }
+                pos += 2;
+            }
+            _ => pos += 1,
+        }
+    }
+    None
+}
+
+fn extract_trailer_dict(data: &[u8], prev_xref: usize) -> Option<&[u8]> {
+    let slice = data.get(prev_xref..)?;
+    let mut i = skip_pdf_ws_and_comments(slice, 0);
+    if slice.get(i..)?.starts_with(b"xref") && slice.get(i + 4).is_none_or(|b| is_pdf_delimiter(*b))
+    {
+        i += 4;
+        while i < slice.len() {
+            i = skip_pdf_ws_and_comments(slice, i);
+            if slice.get(i..)?.starts_with(b"trailer")
+                && slice.get(i + 7).is_none_or(|b| is_pdf_delimiter(*b))
+            {
+                return extract_balanced_dict(slice, i + 7);
+            }
+            while i < slice.len() && !is_pdf_ws(slice[i]) {
+                i += 1;
+            }
+        }
+        return None;
+    }
+    // PDF 1.5+ XRef stream object: `<obj> <gen> obj << ... >> stream`
     let obj_start = i;
     while i < slice.len() && slice[i].is_ascii_digit() {
         i += 1;
@@ -876,13 +989,7 @@ fn find_trailer_ref(data: &[u8], prev_xref: usize, key: &[u8]) -> Option<(u32, u
     if i == obj_start {
         return None;
     }
-    let obj: u32 = std::str::from_utf8(&slice[obj_start..i])
-        .ok()?
-        .parse()
-        .ok()?;
-    while i < slice.len() && is_pdf_ws(slice[i]) {
-        i += 1;
-    }
+    i = skip_pdf_ws_and_comments(slice, i);
     let gen_start = i;
     while i < slice.len() && slice[i].is_ascii_digit() {
         i += 1;
@@ -890,15 +997,97 @@ fn find_trailer_ref(data: &[u8], prev_xref: usize, key: &[u8]) -> Option<(u32, u
     if i == gen_start {
         return None;
     }
-    let gen_num: u16 = std::str::from_utf8(&slice[gen_start..i])
-        .ok()?
-        .parse()
-        .ok()?;
-    while i < slice.len() && is_pdf_ws(slice[i]) {
+    i = skip_pdf_ws_and_comments(slice, i);
+    if !slice.get(i..)?.starts_with(b"obj")
+        || !slice.get(i + 3).is_none_or(|b| is_pdf_delimiter(*b))
+    {
+        return None;
+    }
+    extract_balanced_dict(slice, i + 3)
+}
+
+fn find_trailer_value<'a>(data: &'a [u8], prev_xref: usize, key: &[u8]) -> Option<&'a [u8]> {
+    let dict = extract_trailer_dict(data, prev_xref)?;
+    let mut i = 0usize;
+    let mut dict_depth = 0usize;
+    let mut array_depth = 0usize;
+    while i < dict.len() {
+        i = skip_pdf_ws_and_comments(dict, i);
+        if i >= dict.len() {
+            break;
+        }
+        match dict[i] {
+            b'(' => i = skip_pdf_string(dict, i),
+            b'<' if dict.get(i + 1) == Some(&b'<') => {
+                dict_depth += 1;
+                i += 2;
+            }
+            b'>' if dict.get(i + 1) == Some(&b'>') => {
+                dict_depth = dict_depth.saturating_sub(1);
+                i += 2;
+            }
+            b'<' => {
+                i += 1;
+                while i < dict.len() && dict[i] != b'>' {
+                    i += 1;
+                }
+                i = (i + 1).min(dict.len());
+            }
+            b'[' => {
+                array_depth += 1;
+                i += 1;
+            }
+            b']' => {
+                array_depth = array_depth.saturating_sub(1);
+                i += 1;
+            }
+            b'/' => {
+                let start = i;
+                i += 1;
+                while i < dict.len() && !is_pdf_delimiter(dict[i]) {
+                    i += 1;
+                }
+                if dict_depth == 0 && array_depth == 0 && &dict[start..i] == key {
+                    let val_start = skip_pdf_ws_and_comments(dict, i);
+                    return Some(&dict[val_start..]);
+                }
+            }
+            _ => {
+                while i < dict.len() && !is_pdf_delimiter(dict[i]) {
+                    i += 1;
+                }
+            }
+        }
+    }
+    None
+}
+
+fn parse_pdf_uint(slice: &[u8], start: usize) -> Option<(u64, usize)> {
+    let mut i = start;
+    while i < slice.len() && slice[i].is_ascii_digit() {
         i += 1;
     }
-    if slice.get(i) == Some(&b'R') {
-        Some((obj, gen_num))
+    if i == start || slice.get(i).is_some_and(|b| !is_pdf_delimiter(*b)) {
+        return None;
+    }
+    let val = std::str::from_utf8(&slice[start..i]).ok()?.parse().ok()?;
+    Some((val, i))
+}
+
+fn find_trailer_u32(data: &[u8], prev_xref: usize, key: &[u8]) -> Option<u32> {
+    let rest = find_trailer_value(data, prev_xref, key)?;
+    let (val, _) = parse_pdf_uint(rest, 0)?;
+    u32::try_from(val).ok()
+}
+
+fn find_trailer_ref(data: &[u8], prev_xref: usize, key: &[u8]) -> Option<(u32, u16)> {
+    let rest = find_trailer_value(data, prev_xref, key)?;
+    let (obj, i) = parse_pdf_uint(rest, 0)?;
+    let i = skip_pdf_ws_and_comments(rest, i);
+    let (gen_num, i) = parse_pdf_uint(rest, i)?;
+    let i = skip_pdf_ws_and_comments(rest, i);
+    if rest.get(i) == Some(&b'R') && rest.get(i + 1).is_none_or(|b| is_pdf_delimiter(*b)) {
+        Some((u32::try_from(obj).ok()?, u16::try_from(gen_num).ok()?))
     } else {
         None
     }

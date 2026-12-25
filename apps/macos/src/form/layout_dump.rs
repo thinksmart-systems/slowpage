@@ -11,11 +11,7 @@ pub(super) fn write_layout(placed: &Placement, library: &LibraryIn, list: bool) 
     let sidebar = placed.sidebar.map(|rect| rect.w).unwrap_or(0.0);
     let chat = placed.chat.map(|rect| rect.w).unwrap_or(0.0);
     let body = serde_json::json!({ "sidebar_w": sidebar, "chat_w": chat, "card": card, "gray": placed.gray });
-    let path = crate::verify_session::ipc_path("shell-layout.json");
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(&path, body.to_string());
+    crate::verify_session::write_ipc("shell-layout.json", body.to_string());
     write_frames(placed, library, list);
 }
 
@@ -534,7 +530,7 @@ fn push_chrome_boxes(
 }
 
 fn traffic_nodes(window_w: f32, window_h: f32) -> Vec<serde_json::Value> {
-    let Ok(text) = std::fs::read_to_string(crate::verify_session::ipc_path("chrome.json")) else {
+    let Some(text) = crate::verify_session::read_ipc("chrome.json") else {
         return Vec::new();
     };
     let Ok(body) = serde_json::from_str::<serde_json::Value>(&text) else {
@@ -661,9 +657,5 @@ fn write_frames(placed: &Placement, library: &LibraryIn, list: bool) {
         "nodes": nodes,
     });
     crate::stage::trace_resize("layout-json", window_w, window_h, true);
-    let path = crate::verify_session::ipc_path("layout.json");
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(&path, body.to_string());
+    crate::verify_session::write_ipc("layout.json", body.to_string());
 }

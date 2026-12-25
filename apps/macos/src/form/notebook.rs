@@ -225,12 +225,23 @@ pub(crate) fn export_annotated_pdf(
     if same_path(src, dest) {
         return Err("annotated PDF export must write to a separate copy, not the original".into());
     }
-    let original = std::fs::read(src).map_err(|err| format!("read source PDF: {err}"))?;
+    let original =
+        std::sync::Arc::new(std::fs::read(src).map_err(|err| format!("read source PDF: {err}"))?);
     let stored = Notes::open(db_path)?.list_book(book_path)?;
     let export_notes = export_notes_from_stored(&stored);
-    let exported = spike_pdf::export::export_annotated_pdf(&original, &export_notes)?;
-    write_atomic(dest, &exported.bytes)?;
-    Ok(exported.summary)
+    let mut summary = spike_pdf::export::ExportSummary::default();
+    spike_library::write_atomic_synced_with(dest, |file| {
+        let res = spike_pdf::export::export_annotated_pdf_to_writer(
+            std::sync::Arc::clone(&original),
+            &export_notes,
+            file,
+        )
+        .map_err(std::io::Error::other)?;
+        summary = res;
+        Ok(())
+    })
+    .map_err(|err| err.to_string())?;
+    Ok(summary)
 }
 
 fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
@@ -244,20 +255,8 @@ fn same_path(a: &std::path::Path, b: &std::path::Path) -> bool {
 }
 
 fn write_atomic(dest: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|err| format!("create export dir: {err}"))?;
-    }
-    let file_name = dest
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("export");
-    let tmp = dest.with_file_name(format!(".{file_name}.tmp-{}", std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|err| format!("write export temp file: {err}"))?;
-    if let Err(err) = std::fs::rename(&tmp, dest) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("rename export file: {err}"));
-    }
-    Ok(())
+    spike_library::write_atomic_synced(dest, bytes)
+        .map_err(|err| format!("atomic export write: {err}"))
 }
 
 /// One quiet export row, shown only when every visible note belongs to one book

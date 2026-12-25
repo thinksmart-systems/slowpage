@@ -170,7 +170,7 @@ fn break_lines_with(
         return Ok(Vec::new());
     };
     if !(last.kind == Kind::Penalty && last.cost <= MIN_COST) {
-        panic!("paragraph items must end with a forced break");
+        return Err(MaxAdjustmentExceeded);
     }
     let negative_widths = items.iter().any(|item| item.width < 0.0);
     let sums = prefix_sums(items);
@@ -1087,12 +1087,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "paragraph items must end with a forced break")]
     fn rejects_an_optional_final_penalty() {
-        let _ = break_lines(
-            &[Item::box_(10.0), Item::penalty(0.0, -999.0, false)],
-            &[10.0],
-            BreakOpts::product(),
+        assert_eq!(
+            break_lines(
+                &[Item::box_(10.0), Item::penalty(0.0, -999.0, false)],
+                &[10.0],
+                BreakOpts::product(),
+            ),
+            Err(MaxAdjustmentExceeded)
         );
     }
 

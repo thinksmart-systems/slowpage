@@ -37,7 +37,9 @@ jobs:
             crates/slowpage-typeset
 
       - name: Install cargo-mutants
-        uses: taiki-e/install-action@cargo-mutants
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: cargo-mutants
 
       - name: Fetch typesetter test fixtures
         if: inputs.mutate_file == '' || startsWith(inputs.mutate_file, 'crates/slowpage-typeset/')

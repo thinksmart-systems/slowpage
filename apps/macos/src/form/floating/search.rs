@@ -72,7 +72,7 @@ impl Reader {
             .child(
                 view().px(px(5.)).flex_shrink(0.).child(
                     text(move || count(&column.get().find))
-                        .font_family(SharedString::from("Menlo"))
+                        .tabular_nums()
                         .text_color(icon_ink())
                         .text_size(px(13.)),
                 ),

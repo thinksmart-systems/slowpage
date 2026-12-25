@@ -33,6 +33,7 @@ pub(super) fn brand(size: f32) -> AnyElement {
                 .font_family(SharedString::from("Helvetica Neue"))
                 .font_weight(FontWeight::BOLD)
                 .text_size(px(size))
+                .letter_spacing(px(t::track(size, t::BRAND_TRACK_EM)))
                 .text_color(ink())
                 .line_height(px(size * 1.22)),
         )

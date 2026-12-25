@@ -348,7 +348,7 @@ pub(super) fn paint_epub_folio(
     CGContext::save_g_state(Some(ctx));
     CGContext::set_alpha(Some(ctx), alpha);
     if !hide_left && !left.is_empty() {
-        let font = menlo_or_tabular(12.0);
+        let font = NSFont::monospacedDigitSystemFontOfSize_weight(12.0, 0.0);
         let ink = NSColor::colorWithSRGBRed_green_blue_alpha(
             110.0 / 255.0,
             110.0 / 255.0,
@@ -399,7 +399,7 @@ pub(super) fn paint_pdf_folio(ctx: &CGContext, sheet: PageFrame, shift: f64, cen
     let text_y = band_y + (crate::form::READING_SAFE_BOTTOM - text_h) * 0.5;
     CGContext::save_g_state(Some(ctx));
     CGContext::set_alpha(Some(ctx), alpha);
-    let font = menlo_or_tabular(11.5);
+    let font = NSFont::monospacedDigitSystemFontOfSize_weight(12.0, 0.0);
     let ink = NSColor::colorWithSRGBRed_green_blue_alpha(
         110.0 / 255.0,
         110.0 / 255.0,
@@ -434,11 +434,6 @@ pub(super) fn format_pdf_folio(
         Some(false) => format!("{base}  ·  左栏"),
         None => base,
     }
-}
-
-fn menlo_or_tabular(size: f64) -> objc2::rc::Retained<NSFont> {
-    NSFont::fontWithName_size(&NSString::from_str("Menlo"), size)
-        .unwrap_or_else(|| NSFont::monospacedDigitSystemFontOfSize_weight(size, 0.0))
 }
 
 fn draw_text_line(

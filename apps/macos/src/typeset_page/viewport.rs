@@ -20,10 +20,13 @@ impl Geometry {
     pub fn fit(width: f32, height: f32, prefs: Preferences, english: bool, fixed: bool) -> Self {
         let scroll = !fixed && prefs.mode == Mode::Scroll;
         // Pick the column count first so automatic size cannot oscillate at
-        // the spread boundary. A manual size keeps the existing fit rule.
-        let split = prefs.size.map_or(980., |n| {
-            (Self::type_size(n, english) * 43. + 100.).max(820.)
-        });
+        // the spread boundary. English stays single-column until both leaves
+        // hold a comfortable ~48–60ch reading measure (~24–27em).
+        let split =
+            prefs.size.map_or(if english { 1120. } else { 980. }, |n| {
+                (Self::type_size(n, english) * if english { 48. } else { 43. } + 100.)
+                    .max(if english { 980. } else { 820. })
+            });
         let spread = !fixed && prefs.mode == Mode::Auto && width >= split;
         let gap = if spread {
             (width * 0.066).min(100.).round()
@@ -32,9 +35,15 @@ impl Geometry {
         };
         let columns = if spread { 2 } else { 1 };
         let measure: f32 = if scroll {
-            32.
+            if english {
+                28.
+            } else {
+                32.
+            }
         } else if spread {
             26.
+        } else if english {
+            27.
         } else {
             30.
         };
@@ -712,6 +721,10 @@ mod tests {
         let geometry = |w, p| Geometry::fit(w, 740., p, false, false);
         assert_eq!(geometry(640., p).columns, 1);
         assert_eq!(geometry(1000., p).columns, 2);
+        // English waits until 1120pt before splitting so each spread column
+        // keeps a comfortable 45–60ch reading measure.
+        assert_eq!(Geometry::fit(1040., 740., p, true, false).columns, 1);
+        assert_eq!(Geometry::fit(1160., 740., p, true, false).columns, 2);
         assert_eq!(geometry(1360., p).columns, 2);
         assert!(geometry(640., p).size < geometry(1360., p).size);
         assert_eq!(Geometry::fit(1360., 740., p, false, true).columns, 1);

@@ -417,7 +417,8 @@ pub(super) fn column_tabs(
 
 pub(super) fn numeral(value: usize, color: Hsla) -> AnyElement {
     text(format!("{value:02}"))
-        .font_family(SharedString::from("Menlo"))
+        .font_family(SharedString::from(t::FONT_STACK))
+        .tabular_nums()
         .text_size(px(t::LABEL_SIZE))
         .text_color(color)
         .line_height(px(16.))
@@ -442,7 +443,7 @@ pub(super) fn heading(rect: Rect, mode: Mode, count: usize, column: Signal<Colum
         .flex_row()
         .gap(px(8.))
         .border_b(px(0.5))
-        .border_color(wash(0.48))
+        .border_color(wash(0.14))
         .child(
             text(title)
                 .font_weight(FontWeight::BOLD)

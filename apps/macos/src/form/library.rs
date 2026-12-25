@@ -258,6 +258,7 @@ fn heading(
                 text(title)
                     .text_size(px(size))
                     .line_height(px(size * 1.25))
+                    .letter_spacing(px(t::track(size, t::DISPLAY_TRACK_EM)))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink())
                     .truncate()
@@ -272,7 +273,8 @@ fn heading(
             view().pb(px(size * 0.67)).child(
                 text(count)
                     .text_size(px(15.))
-                    .font_family(SharedString::from("Menlo"))
+                    .font_family(SharedString::from(t::FONT_STACK))
+                    .tabular_nums()
                     .text_color(ink())
                     .accessible(true)
                     .label(format!("{} 本", library.book_count)),
@@ -721,10 +723,10 @@ pub(super) fn plate_type_size(height: f32) -> (f32, f32) {
     }
 }
 
-/// NSH's line box is 1.2 of the font size when line height is unset. The
-/// cover clips its children, so the frame has to hold that box.
+/// PingFang SC spans 1.40em (ascent + descent). Reserve 1.4x inside
+/// `overflow_hidden()` covers so CJK glyphs and Latin descenders never clip.
 pub(super) fn plate_line_box(size: f32) -> f32 {
-    (size * 1.2).ceil()
+    (size * 1.4).ceil()
 }
 
 pub(super) fn art_size(card: &CoverCard, width: f32, height: f32) -> (f32, f32) {
@@ -855,9 +857,9 @@ fn plate_line(
     if width > 64.0 && weight == crate::tokens::H1_WEIGHT {
         return text(label.clone())
             .w(px(width))
-            .font_family(SharedString::from("Baskerville"))
+            .font_family(SharedString::from(crate::chrome::title_face(&label)))
             .text_size(px(size + 1.0))
-            .line_height(px(line_h + 3.0))
+            .line_height(px(line_h + 2.0))
             .font_weight(weight)
             .text_color(color)
             .number_of_lines(3)

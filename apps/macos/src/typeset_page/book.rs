@@ -5,7 +5,8 @@ use super::*;
 
 #[cfg(not(target_os = "macos"))]
 pub(super) fn linux_reader_faces() -> Option<FacePaths> {
-    let (latin, italic, cjk, bold, bold_italic) = crate::platform_sys::linux_reader_faces()?;
+    let (latin, italic, cjk, bold, bold_italic, cjk_bold) =
+        crate::platform_sys::linux_reader_faces()?;
     Some(FacePaths {
         latin: latin.0,
         latin_index: latin.1,
@@ -15,6 +16,7 @@ pub(super) fn linux_reader_faces() -> Option<FacePaths> {
         cjk_index: cjk.1,
         bold,
         bold_italic,
+        cjk_bold,
     })
 }
 use crate::layout::Preferences;
@@ -26,7 +28,7 @@ pub(crate) fn shared_typesetter() -> Option<Arc<Typesetter>> {
     SHARED
         .get_or_init(|| {
             let faces = super::face_paths()?;
-            Typesetter::open_at(
+            let mut setter = Typesetter::open_at(
                 &faces.latin,
                 faces.latin_index,
                 &faces.italic,
@@ -34,8 +36,14 @@ pub(crate) fn shared_typesetter() -> Option<Arc<Typesetter>> {
                 &faces.cjk,
                 faces.cjk_index,
             )
-            .ok()
-            .map(Arc::new)
+            .ok()?;
+            if let (Some((bold, bi)), Some((italic, bii))) = (&faces.bold, &faces.bold_italic) {
+                let _ = setter.load_bold_at(bold, *bi, italic, *bii);
+            }
+            if let Some((cjk_bold, cbi)) = &faces.cjk_bold {
+                let _ = setter.load_cjk_bold_at(cjk_bold, *cbi);
+            }
+            Some(Arc::new(setter))
         })
         .clone()
 }
@@ -236,20 +244,6 @@ impl Session {
 mod tests {
     use super::*;
 
-    #[cfg(not(target_os = "macos"))]
-    pub(super) fn linux_reader_faces() -> Option<FacePaths> {
-        let (latin, italic, cjk, bold, bold_italic) = crate::platform_sys::linux_reader_faces()?;
-        Some(FacePaths {
-            latin: latin.0,
-            latin_index: latin.1,
-            italic: italic.0,
-            italic_index: italic.1,
-            cjk: cjk.0,
-            cjk_index: cjk.1,
-            bold,
-            bold_italic,
-        })
-    }
     fn settle(book: &mut Session, p: Preferences) {
         let g = book.geometry(1280., 730., p);
         book.configure(g);

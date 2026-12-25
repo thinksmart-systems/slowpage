@@ -273,13 +273,17 @@ pub(crate) fn fc_match_font(pattern: &str) -> Option<(String, u32)> {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn linux_reader_faces() -> Option<(
+pub(crate) type LinuxFaces = (
     (String, u32),
     (String, u32),
     (String, u32),
     Option<(String, u32)>,
     Option<(String, u32)>,
-)> {
+    Option<(String, u32)>,
+);
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn linux_reader_faces() -> Option<LinuxFaces> {
     let latin = fc_match_font("Noto Serif:style=Regular")
         .or_else(|| fc_match_font("serif:style=Regular"))
         .or_else(|| fc_match_font("sans-serif:style=Regular"))?;
@@ -294,5 +298,7 @@ pub(crate) fn linux_reader_faces() -> Option<(
     let bold = fc_match_font("Noto Serif:style=Bold").or_else(|| fc_match_font("serif:style=Bold"));
     let bold_italic = fc_match_font("Noto Serif:style=Bold Italic")
         .or_else(|| fc_match_font("serif:style=Bold Italic"));
-    Some((latin, italic, cjk, bold, bold_italic))
+    let cjk_bold = fc_match_font("Noto Serif CJK SC:style=Bold")
+        .or_else(|| fc_match_font("Source Han Serif SC:style=Bold"));
+    Some((latin, italic, cjk, bold, bold_italic, cjk_bold))
 }

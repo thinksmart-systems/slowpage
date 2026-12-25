@@ -552,7 +552,8 @@ fn fallbacks_stay_under_the_book() {
     assert!(en.contains("Songti SC"));
     assert!(en.contains("22px"));
     assert!(en.contains("1.48"));
-    assert!(en.contains("text-indent: 2em"));
+    assert!(en.contains("text-indent: 1.4em"));
+    assert!(!en.contains(":where(p, li, blockquote)"));
     assert!(en.contains("-webkit-hyphenate-limit-before: 2"));
     assert!(en.contains("-webkit-hyphenate-limit-after: 3"));
     assert!(en.contains("-webkit-hyphenate-limit-lines: 2"));
@@ -561,6 +562,7 @@ fn fallbacks_stay_under_the_book() {
     let zh = fallback_css("zh-CN");
     assert!(zh.contains("20px"));
     assert!(zh.contains("1.70"));
+    assert!(zh.contains("text-indent: 2em"));
     assert!(zh.contains("text-autospace: normal"));
     assert!(zh.contains("text-spacing-trim: trim-start"));
     assert!(zh.contains("line-break: strict"));
@@ -595,7 +597,7 @@ fn page_sheet_does_not_restyle_type() {
     assert!(!css.contains("line-height"));
     assert!(!css.contains("hyphens"));
     let zh = page_css("zh");
-    assert!(zh.contains("64ch"));
+    assert!(zh.contains("32ic"));
     assert!(zh.contains("11%"));
 }
 

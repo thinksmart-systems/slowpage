@@ -15,14 +15,13 @@
 mod book;
 pub(crate) use book::{shared_typesetter, PollBook};
 mod faces;
+use faces::{face_paths, FacePaths};
 mod neighbor;
 pub(crate) use neighbor::NeighborPaint;
 mod resize;
 mod scrub;
 pub(crate) use resize::Ink;
 mod viewport;
-use faces::face_paths;
-use std::path::Path;
 use std::sync::Arc;
 use viewport::Geometry;
 
@@ -124,34 +123,6 @@ pub fn turned_page(page: u32, count: u32, delta: i32) -> u32 {
     (page as i32 + delta).clamp(0, last) as u32
 }
 
-impl FacePaths {
-    fn face(&self, index: u16) -> Option<(&str, u32)> {
-        match index {
-            0 => Some((&self.latin, self.latin_index)),
-            1 => Some((&self.italic, self.italic_index)),
-            2 => Some((&self.cjk, self.cjk_index)),
-            i if i == u16::from(slowpage_typeset::BOLD_FACE) => {
-                self.bold.as_ref().map(|(p, i)| (p.as_str(), *i))
-            }
-            i if i == u16::from(slowpage_typeset::BOLD_ITALIC_FACE) => {
-                self.bold_italic.as_ref().map(|(p, i)| (p.as_str(), *i))
-            }
-            _ => None,
-        }
-    }
-}
-
-pub(super) struct FacePaths {
-    pub(super) latin: String,
-    pub(super) italic: String,
-    pub(super) cjk: String,
-    pub(super) latin_index: u32,
-    pub(super) italic_index: u32,
-    pub(super) cjk_index: u32,
-    pub(super) bold: Option<(String, u32)>,
-    pub(super) bold_italic: Option<(String, u32)>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FindSpan {
     pub start: u32,
@@ -231,6 +202,9 @@ impl Session {
         } else {
             false
         };
+        if let Some((cjk_bold, cjk_bold_index)) = &faces.cjk_bold {
+            let _ = setter.load_cjk_bold_at(cjk_bold, *cjk_bold_index);
+        }
         let href = spine_href(&packed.spine, &loaded.href);
         let bold = bold_ready && crate::settings::bold_word_starts(&crate::settings::path());
         let sections = spike_epub::contents(std::path::Path::new(epub_path), &packed.spine);
@@ -738,7 +712,7 @@ fn compose_chapter(
         base_href: href,
         measure: None,
         font_size: flow.map(|f| f.size),
-        tune: BreakTune::default(),
+        tune: BreakTune::editorial(),
         bold_word_starts: bold,
     };
     match flow {
@@ -842,6 +816,7 @@ mod tests {
     use super::*;
     use slowpage_typeset::INK_RGB;
     use slowpage_typeset::{PAPERBACK_HEIGHT, PAPERBACK_WIDTH};
+    use std::path::Path;
 
     #[test]
     #[ignore = "requires the Chinese EPUB and fixture fonts"]

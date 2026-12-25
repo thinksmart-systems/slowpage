@@ -254,8 +254,7 @@ pub(crate) fn footer(
                         page
                     }
                 })
-                .font_family(SharedString::from("Menlo"))
-                .text_size(px(11.5))
+                .text_size(px(12.0))
                 .tabular_nums()
                 .text_color(icon_ink()),
             )
@@ -453,9 +452,10 @@ pub(crate) fn book_title(
                     .pl(px(left))
                     .pr(px(right))
                     .child(
-                        text(name)
+                        text(name.clone())
+                            .font_family(SharedString::from(crate::chrome::title_face(&name)))
                             .text_size(px(15.))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(ink()),
                     )
                     .child(text(section).text_size(px(13.)).text_color(quiet()));
@@ -648,9 +648,6 @@ fn folio(
                     .text_color(icon_ink())
                     .text_size(px(12.))
                     .tabular_nums();
-                if !scroll {
-                    label = label.font_family(SharedString::from("Menlo"));
-                }
                 if scroll {
                     label = label.w(px(caption)).truncate();
                 }
@@ -801,6 +798,7 @@ fn folio(
                     .child(
                         text(move || format!("{:.0}", preview.get().unwrap_or_default()))
                             .text_size(px(12.))
+                            .tabular_nums()
                             .text_color(rgb(0xffffff).to_hsla()),
                     )
             },
@@ -837,6 +835,7 @@ fn folio(
         })
         .flex_shrink(0.)
         .text_size(px(12.))
+        .tabular_nums()
         .text_color(quiet());
         let gap = 20.;
         return bar

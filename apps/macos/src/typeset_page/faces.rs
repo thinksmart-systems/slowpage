@@ -1,12 +1,42 @@
-//! Font face discovery for `slowpage-typeset` (environment, fixtures, and
-//! platform system fonts).
-use super::*;
+//! Typesetter font-face resolution for macOS, Linux, fixtures, and env overrides.
+
+use std::path::Path;
+
+pub(super) struct FacePaths {
+    pub(super) latin: String,
+    pub(super) italic: String,
+    pub(super) cjk: String,
+    pub(super) latin_index: u32,
+    pub(super) italic_index: u32,
+    pub(super) cjk_index: u32,
+    pub(super) bold: Option<(String, u32)>,
+    pub(super) bold_italic: Option<(String, u32)>,
+    pub(super) cjk_bold: Option<(String, u32)>,
+}
+
+impl FacePaths {
+    pub(super) fn face(&self, index: u16) -> Option<(&str, u32)> {
+        match index {
+            0 => Some((&self.latin, self.latin_index)),
+            1 => Some((&self.italic, self.italic_index)),
+            2 => Some((&self.cjk, self.cjk_index)),
+            i if i == u16::from(slowpage_typeset::BOLD_FACE) => {
+                self.bold.as_ref().map(|(p, i)| (p.as_str(), *i))
+            }
+            i if i == u16::from(slowpage_typeset::BOLD_ITALIC_FACE) => {
+                self.bold_italic.as_ref().map(|(p, i)| (p.as_str(), *i))
+            }
+            i if i == u16::from(slowpage_typeset::CJK_BOLD_FACE) => {
+                self.cjk_bold.as_ref().map(|(p, i)| (p.as_str(), *i))
+            }
+            _ => None,
+        }
+    }
+}
 
 pub(super) fn face_paths() -> Option<FacePaths> {
-    if let Some(paths) = env_faces() {
-        if files_ok(&paths) {
-            return Some(paths);
-        }
+    if let Some(paths) = env_faces().filter(files_ok) {
+        return Some(paths);
     }
     if let Some(paths) = fixture_faces() {
         return Some(paths);
@@ -22,6 +52,8 @@ fn env_faces() -> Option<FacePaths> {
         env_path("SPIKE_TYPESET_BOLD").map(|path| (path, env_index("SPIKE_TYPESET_BOLD_INDEX")));
     let bold_italic = env_path("SPIKE_TYPESET_BOLD_ITALIC")
         .map(|path| (path, env_index("SPIKE_TYPESET_BOLD_ITALIC_INDEX")));
+    let cjk_bold = env_path("SPIKE_TYPESET_CJK_BOLD")
+        .map(|path| (path, env_index("SPIKE_TYPESET_CJK_BOLD_INDEX")));
     Some(FacePaths {
         latin,
         italic,
@@ -31,6 +63,7 @@ fn env_faces() -> Option<FacePaths> {
         cjk_index: env_index("SPIKE_TYPESET_CJK_INDEX"),
         bold,
         bold_italic,
+        cjk_bold,
     })
 }
 
@@ -59,6 +92,7 @@ fn fixture_faces() -> Option<FacePaths> {
     }
     let bold = dir.join("EBGaramond-Bold.ttf");
     let bold_italic = dir.join("EBGaramond-BoldItalic.ttf");
+    let cjk_bold = dir.join("NotoSerifCJKsc-Bold.otf");
     Some(FacePaths {
         latin: latin.display().to_string(),
         italic: italic.display().to_string(),
@@ -70,6 +104,9 @@ fn fixture_faces() -> Option<FacePaths> {
         bold_italic: bold_italic
             .is_file()
             .then(|| (bold_italic.display().to_string(), 0)),
+        cjk_bold: cjk_bold
+            .is_file()
+            .then(|| (cjk_bold.display().to_string(), 0)),
     })
 }
 
@@ -86,6 +123,7 @@ fn files_ok(paths: &FacePaths) -> bool {
         && Path::new(&paths.cjk).is_file()
         && optional_file(&paths.bold)
         && optional_file(&paths.bold_italic)
+        && optional_file(&paths.cjk_bold)
 }
 
 #[cfg(target_os = "macos")]
@@ -103,7 +141,7 @@ fn reader_faces() -> Option<FacePaths> {
     let cjk = system_face(
         &["Songti.ttc", "Songti SC.ttc", "STSongti.ttc"],
         &["songti"],
-        &["bold"],
+        &["bold", "black", "light"],
     )?;
     let bold = system_face(
         &["Iowan Old Style.ttc", "IowanOldStyle.ttc"],
@@ -115,6 +153,18 @@ fn reader_faces() -> Option<FacePaths> {
         &["iowan", "bold", "italic"],
         &[],
     );
+    let cjk_bold = system_face(
+        &["Songti.ttc", "Songti SC.ttc", "STSongti.ttc"],
+        &["songti", "sc", "bold"],
+        &["black", "light"],
+    )
+    .or_else(|| {
+        system_face(
+            &["Songti.ttc", "Songti SC.ttc", "STSongti.ttc"],
+            &["songti", "bold"],
+            &["black", "light"],
+        )
+    });
     Some(FacePaths {
         latin: latin.0,
         latin_index: latin.1,
@@ -124,12 +174,13 @@ fn reader_faces() -> Option<FacePaths> {
         cjk_index: cjk.1,
         bold,
         bold_italic,
+        cjk_bold,
     })
 }
 
 #[cfg(not(target_os = "macos"))]
 fn reader_faces() -> Option<FacePaths> {
-    book::linux_reader_faces()
+    super::book::linux_reader_faces()
 }
 
 #[cfg(target_os = "macos")]
@@ -181,6 +232,7 @@ fn pick_index(path: &str, accept: &[&str], reject: &[&str]) -> Option<u32> {
 #[cfg(all(test, target_os = "macos"))]
 #[test]
 fn reader_can_open_system_faces_without_fixture_fonts() {
+    use slowpage_typeset::Typesetter;
     let root = Path::new("/System/Library/Fonts/Supplemental");
     if !root.join("Songti.ttc").is_file() || !root.join("Iowan Old Style.ttc").is_file() {
         return;
@@ -192,7 +244,7 @@ fn reader_can_open_system_faces_without_fixture_fonts() {
         name.contains("Songti") && name.contains("Regular"),
         "{name}"
     );
-    Typesetter::open_at(
+    let mut setter = Typesetter::open_at(
         &faces.latin,
         faces.latin_index,
         &faces.italic,
@@ -201,4 +253,8 @@ fn reader_can_open_system_faces_without_fixture_fonts() {
         faces.cjk_index,
     )
     .expect("reader faces");
+    if let Some((path, idx)) = &faces.cjk_bold {
+        setter.load_cjk_bold_at(path, *idx).expect("cjk bold face");
+        assert!(setter.cjk_bold_ready());
+    }
 }

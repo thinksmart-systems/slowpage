@@ -164,12 +164,13 @@ fn introduction(subject: Option<&CoverCard>) -> AnyElement {
         "发送时只附上本次对话。退出应用后，Slowpage 不保留对话。"
     };
     group
-        .child(view().w_full().h(px(1.)).bg(wash(0.15)))
         .child(
-            text(notice)
-                .text_size(px(12.5))
-                .line_height(px(20.))
-                .text_color(rgb(crate::tokens::CITE).to_hsla()),
+            view().pt(px(6.)).child(
+                text(notice)
+                    .text_size(px(12.0))
+                    .line_height(px(19.))
+                    .text_color(rgb(crate::tokens::CITE).to_hsla()),
+            ),
         )
         .into_element()
 }
@@ -498,13 +499,16 @@ fn chat_line(
                     .py(px(crate::tokens::BUBBLE_PY))
                     .bg(rgb(crate::tokens::CARD).to_hsla())
                     .shadow(crate::tokens::bubble_shadows())
-                    .child(line!(
-                        line.text.clone(),
-                        crate::tokens::MSG_SIZE,
-                        crate::tokens::BODY_WEIGHT,
-                        ink(),
-                        crate::tokens::BODY_TRACK_EM
-                    )),
+                    .child(
+                        line!(
+                            line.text.clone(),
+                            crate::tokens::MSG_SIZE,
+                            crate::tokens::BODY_WEIGHT,
+                            ink(),
+                            crate::tokens::BODY_TRACK_EM
+                        )
+                        .line_height(px(20.0)),
+                    ),
             )
             .into_element(),
         "chips" => {
@@ -561,13 +565,16 @@ fn chat_line(
                 }
             }
             body_block
-                .child(line!(
-                    line.text.clone(),
-                    crate::tokens::MSG_SIZE,
-                    crate::tokens::BODY_WEIGHT,
-                    ink(),
-                    crate::tokens::BODY_TRACK_EM
-                ))
+                .child(
+                    line!(
+                        line.text.clone(),
+                        crate::tokens::MSG_SIZE,
+                        crate::tokens::BODY_WEIGHT,
+                        ink(),
+                        crate::tokens::BODY_TRACK_EM
+                    )
+                    .line_height(px(20.0)),
+                )
                 .into_element()
         }
     }
@@ -625,13 +632,16 @@ fn cited_assistant_line(
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .child(line!(
-            body_text,
-            crate::tokens::MSG_SIZE,
-            crate::tokens::BODY_WEIGHT,
-            ink(),
-            crate::tokens::BODY_TRACK_EM
-        ))
+        .child(
+            line!(
+                body_text,
+                crate::tokens::MSG_SIZE,
+                crate::tokens::BODY_WEIGHT,
+                ink(),
+                crate::tokens::BODY_TRACK_EM
+            )
+            .line_height(px(20.0)),
+        )
         .child(pills)
         .into_element()
 }

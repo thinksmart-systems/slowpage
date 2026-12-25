@@ -136,7 +136,8 @@ pub fn ratio_within(width: f64, height: f64, want_w: f64, want_h: f64) -> bool {
 struct Face {
     size_px: u8,
     line_height: &'static str,
-    measure_ch: u8,
+    measure: &'static str,
+    indent: &'static str,
     margin_top: u16,
     margin_side: u8,
     margin_bottom: u16,
@@ -153,7 +154,8 @@ fn face(lang: &str) -> Face {
         Face {
             size_px: 20,
             line_height: "1.70",
-            measure_ch: 64,
+            measure: "32ic",
+            indent: "2em",
             margin_top: 72,
             margin_side: 11,
             margin_bottom: 64,
@@ -163,7 +165,8 @@ fn face(lang: &str) -> Face {
         Face {
             size_px: 22,
             line_height: "1.48",
-            measure_ch: 48,
+            measure: "48ch",
+            indent: "1.4em",
             margin_top: 88,
             margin_side: 14,
             margin_bottom: 72,
@@ -204,16 +207,35 @@ pub fn fallback_css(lang: &str) -> String {
     hanging-punctuation: first allow-end last;
     {cjk}
   }}
-  :where(p, li, blockquote) {{
-    text-indent: 2em;
+  :where(p) {{
+    text-indent: {indent};
     margin-top: 0;
     margin-bottom: 0;
+  }}
+  :where(blockquote) {{
+    text-indent: 0;
+    margin-top: 0.75em;
+    margin-bottom: 0.75em;
+  }}
+  :where(li) {{
+    text-indent: 0;
+    margin-top: 0;
+    margin-bottom: 0.25em;
+  }}
+  :where(h1, h2, h3, h4, h5, h6) {{
+    text-indent: 0;
+    hyphens: none;
+    -webkit-hyphens: none;
+    line-height: 1.25;
+    margin-top: 1em;
+    margin-bottom: 0.4em;
   }}
 }}
 "#,
         stack = FONT_STACK,
         size = face.size_px,
         leading = face.line_height,
+        indent = face.indent,
         cjk = cjk,
     )
 }
@@ -272,12 +294,12 @@ html {{
   align-items: center !important;
   justify-content: space-between !important;
   height: calc(100% - 8px) !important;
-  margin-left: max({side}%, calc((100% - {measure}ch) / 2)) !important;
-  margin-right: max({side}%, calc((100% - {measure}ch) / 2)) !important;
+  margin-left: max({side}%, calc((100% - {measure}) / 2)) !important;
+  margin-right: max({side}%, calc((100% - {measure}) / 2)) !important;
 }}
-p, li, blockquote, h1, h2, h3 {{
-  padding-left: max({side}%, calc((100% - {measure}ch) / 2)) !important;
-  padding-right: max({side}%, calc((100% - {measure}ch) / 2)) !important;
+p, li, blockquote, h1, h2, h3, h4, h5, h6, pre, figure {{
+  padding-left: max({side}%, calc((100% - {measure}) / 2)) !important;
+  padding-right: max({side}%, calc((100% - {measure}) / 2)) !important;
   box-sizing: border-box !important;
 }}
 body > * {{
@@ -295,7 +317,7 @@ body::-webkit-scrollbar {{ display: none; }}
         top = face.margin_top,
         bottom = face.margin_bottom,
         side = face.margin_side,
-        measure = face.measure_ch,
+        measure = face.measure,
     )
 }
 

@@ -25,9 +25,7 @@ my %approved_fonts = map { $_ => 1 } (
     "Songti SC",
     "EB Garamond",
     "Noto Serif CJK SC",
-    "Menlo",
     "Helvetica Neue",
-    "Baskerville",
     "-apple-system",
     "system-ui",
 );

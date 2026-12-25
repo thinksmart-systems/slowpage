@@ -445,7 +445,15 @@ impl Title {
         weight: FontWeight,
         normal: AnyElement,
     ) -> AnyElement {
-        self.styled(value, size, weight, normal, t::FONT_STACK, ink(), size + 5.)
+        self.styled(
+            value,
+            size,
+            weight,
+            normal,
+            t::FONT_STACK,
+            ink(),
+            (size * 1.32).ceil(),
+        )
     }
     pub fn styled(
         self,
@@ -694,11 +702,13 @@ pub(super) fn index_row(
         .child(
             view().w(px(if wide { 50. } else { 34. })).child(
                 text(format!("{:02}", index + 1))
-                    .font_family(SharedString::from("Menlo"))
+                    .font_family(SharedString::from(t::FONT_STACK))
+                    .tabular_nums()
                     .text_size(px(13.))
                     .text_color(ink()),
             ),
         );
+    let title_size = if wide { 28. } else { 18. };
     let mut name = view()
         .flex_1()
         .min_w(px(0.))
@@ -709,10 +719,19 @@ pub(super) fn index_row(
         .child(
             marquee.show(
                 title,
-                if wide { 28. } else { 18. },
+                title_size,
                 FontWeight::SEMIBOLD,
                 text(title.to_owned())
-                    .text_size(px(if wide { 28. } else { 18. }))
+                    .text_size(px(title_size))
+                    .line_height(px((title_size * 1.32).ceil()))
+                    .letter_spacing(px(t::track(
+                        title_size,
+                        if wide {
+                            t::DISPLAY_TRACK_EM
+                        } else {
+                            t::BODY_TRACK_EM
+                        },
+                    )))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(ink())
                     .truncate()

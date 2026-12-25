@@ -131,11 +131,7 @@ pub(super) fn jacket(
                 .w(px(w * 0.86))
                 .top(px(w * if design.image_first { 1.01 } else { 0.166 }))
                 .child({
-                    let family = if card.title.is_ascii() {
-                        "Baskerville"
-                    } else {
-                        "Songti SC"
-                    };
+                    let family = crate::chrome::title_face(&card.title);
                     let title = text(card.title.clone())
                         .font_family(SharedString::from(family))
                         .text_size(px(title_size))

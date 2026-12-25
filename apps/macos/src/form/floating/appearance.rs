@@ -31,7 +31,7 @@ fn label(s: impl Into<String>) -> AnyElement {
 fn rule() -> AnyElement {
     view()
         .h(px(1.))
-        .bg(wash(0.10))
+        .bg(wash(0.07))
         .mx(px(9.))
         .my(px(6.))
         .into_element()
@@ -129,7 +129,7 @@ fn size_control(c: Controls, stage: ElementRef) -> AnyElement {
                         .child(
                             text(move || size().to_string())
                                 .text_size(px(13.))
-                                .font_family(SharedString::from("Menlo"))
+                                .tabular_nums()
                                 .text_color(ink()),
                         ),
                 )
@@ -147,6 +147,7 @@ fn size_control(c: Controls, stage: ElementRef) -> AnyElement {
                         }
                     })
                     .text_size(px(12.))
+                    .tabular_nums()
                     .text_color(quiet()),
                 ),
         )

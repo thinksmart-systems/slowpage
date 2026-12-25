@@ -204,13 +204,13 @@ impl State {
                             NSStringDrawing,
                         };
                         use objc2_foundation::NSDictionary;
-                        let font = NSFont::systemFontOfSize_weight(11., 0.23);
+                        let font = NSFont::systemFontOfSize_weight(12., 0.23);
                         let ink = NSColor::colorWithSRGBRed_green_blue_alpha(0.78, 0.24, 0., 1.);
                         let attrs = NSDictionary::from_slices(
                             &[NSFontAttributeName, NSForegroundColorAttributeName],
                             &[font.as_ref() as &AnyObject, ink.as_ref() as &AnyObject],
                         );
-                        NSString::from_str(&name.to_uppercase()).drawInRect_withAttributes(
+                        NSString::from_str(&name).drawInRect_withAttributes(
                             NSRect::new(
                                 NSPoint::new(left, y - if scroll { 39. } else { 37. }),
                                 NSSize::new(measure, 17.),

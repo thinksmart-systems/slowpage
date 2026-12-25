@@ -390,9 +390,10 @@ pub(super) fn list(
                         .truncate(),
                 );
             if !item.passage.is_empty() {
+                let face = crate::chrome::title_face(&item.passage);
                 lines = lines.child(
                     text(item.passage)
-                        .font_family(SharedString::from("Songti SC"))
+                        .font_family(SharedString::from(face))
                         .text_color(ink())
                         .text_size(px(17.0))
                         .line_height(px(26.0))

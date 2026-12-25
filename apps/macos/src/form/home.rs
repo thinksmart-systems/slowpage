@@ -74,7 +74,7 @@ fn label(value: String, size: f32, strong: bool) -> AnyElement {
         } else {
             rgb(0x696963).to_hsla()
         })
-        .line_height(px(size + 6.0))
+        .line_height(px((size * 1.4).ceil()))
         .truncate()
         .into_element()
 }

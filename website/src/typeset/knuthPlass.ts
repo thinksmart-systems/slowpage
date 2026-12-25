@@ -24,14 +24,14 @@ type TexLayout = {
 // The vendored file declares `createTexLayout` without exporting it.
 const tex = new Function(`${layoutSource}\nreturn createTexLayout();`)() as TexLayout
 
-/** Same values as `BREAKS`, `HYPHEN_COST`, `LEFT_MIN` and `RIGHT_MIN` in spikes/justify/justify.js. */
+/** Same values as `crates/slowpage-typeset` (`TEX_HYPHEN_PENALTY = 50`, 2/3 mins). */
 const BREAKS = {
   maxAdjustmentRatio: 0.75,
   initialMaxAdjustmentRatio: 0.5,
   doubleHyphenPenalty: 10000,
   adjacentLooseTightPenalty: 10000,
 }
-const HYPHEN_COST = 200
+const HYPHEN_COST = 50
 const LEFT_MIN = 2
 const RIGHT_MIN = 3
 
@@ -138,25 +138,21 @@ function measurer(font: string) {
   }
 }
 
-/**
- * Break one paragraph. `indent` shortens the first line only. Returns null
- * when no break set fits the adjustment cap, which is when the reader also
- * leaves a paragraph to WebKit.
- */
-export function setParagraph(text: string, font: string, width: number, indent: number): SetLine[] | null {
-  const measure = measurer(font)
-  const space = measure(' ')
-  const hyphen = Math.max(1, measure('-'))
+function buildItems(
+  words: string[],
+  measure: (s: string) => number,
+  space: number,
+  hyphen: number,
+  hyphenate: boolean,
+): { items: Item[]; strings: string[] } {
   const items: Item[] = []
   const strings: string[] = []
-
-  const words = text.split(/\s+/).filter(Boolean)
   words.forEach((word, wi) => {
     if (wi > 0) {
       items.push({ type: 'glue', width: space, stretch: space, shrink: Math.max(0, space - 3) })
       strings.push(' ')
     }
-    const bounds = [...hyphenPoints(word), word.length]
+    const bounds = hyphenate ? [...hyphenPoints(word), word.length] : [word.length]
     let prev = 0
     bounds.forEach((at, n) => {
       const piece = word.slice(prev, at)
@@ -175,15 +171,46 @@ export function setParagraph(text: string, font: string, width: number, indent: 
   strings.push('')
   items.push({ type: 'penalty', width: 0, cost: tex.MIN_COST, flagged: false })
   strings.push('')
+  return { items, strings }
+}
 
-  const lengths = [width - indent, ...new Array(64).fill(width)]
-  let breaks: number[]
+function tryBreak(items: Item[], lengths: number[], opts: Record<string, unknown>): number[] | null {
   try {
-    breaks = tex.breakLines(items, lengths, BREAKS)
+    return tex.breakLines(items, lengths, opts)
   } catch (err) {
     if (err instanceof tex.MaxAdjustmentExceededError) return null
     throw err
   }
+}
+
+/**
+ * Break one paragraph using the same three-pass TeX strategy as `slowpage-typeset`:
+ * Pass 1 without hyphens inside the 0.75 cap, Pass 2 with hyphens inside 0.75,
+ * Pass 3 uncapped minimum-demerit fallback.
+ */
+export function setParagraph(text: string, font: string, width: number, indent: number): SetLine[] | null {
+  const measure = measurer(font)
+  const space = measure(' ')
+  const hyphen = Math.max(1, measure('-'))
+  const words = text.split(/\s+/).filter(Boolean)
+  const lengths = [width - indent, ...new Array(64).fill(width)]
+
+  // Pass 1: pretolerance (no hyphenation)
+  const plain = buildItems(words, measure, space, hyphen, false)
+  let chosen = plain
+  let breaks = tryBreak(plain.items, lengths, BREAKS)
+  if (!breaks) {
+    // Pass 2: tolerance (with Liang hyphenation)
+    const hyphenated = buildItems(words, measure, space, hyphen, true)
+    chosen = hyphenated
+    breaks = tryBreak(hyphenated.items, lengths, BREAKS)
+    if (!breaks) {
+      // Pass 3: uncapped minimum-demerit fallback
+      breaks = tryBreak(hyphenated.items, lengths, { ...BREAKS, maxAdjustmentRatio: null })
+    }
+  }
+  if (!breaks) return null
+  const { items, strings } = chosen
 
   const lines: SetLine[] = []
   for (let l = 0; l < breaks.length - 1; l++) {

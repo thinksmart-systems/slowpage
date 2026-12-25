@@ -43,9 +43,10 @@
 .prose {
   --type: clamp(18px,1.7cqw,23px);
   width: var(--measure); font: 400 var(--type)/1.74 var(--serif); color: #1c1915;
-  text-align: justify; line-break: strict; user-select: text; -webkit-user-select: text;
+  text-align: justify; line-break: strict; text-autospace: normal; text-spacing-trim: normal;
+  hanging-punctuation: first allow-end last; user-select: text; -webkit-user-select: text;
 }
-.prose:lang(en) { --type: clamp(19px,1.85cqw,24px); line-height: 1.54; hyphens: auto }
+.prose:lang(en) { --type: clamp(19px,1.85cqw,24px); line-height: 1.54; hyphens: auto; text-wrap: pretty }
 .prose[data-size="0"] { font-size: calc(.86 * var(--type)) }
 .prose[data-size="2"] { font-size: calc(1.16 * var(--type)) }
 .prose p { text-indent: 2em }

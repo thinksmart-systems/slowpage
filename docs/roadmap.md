@@ -1,5 +1,7 @@
 # Roadmap
 
+Design direction for cross-device reading is tracked in [ADR-0001 · Local-first reading resume](adr/0001-local-first-reading-resume.md).
+
 ## 1. Feasibility spike
 
 Done on 2026-11-03. PDF is pdfium. EPUB is the system WKWebView. UNDER RE-EVALUATION (2026-11-10). Morris wants a fully native, pure-Rust EPUB implementation on NSH, for cross-platform reach and full control of layout. The first step is `crates/slowpage-typeset`. The reader is still WKWebView. PDF via pdfium-render is unchanged. The comparison, including why hayro lost on text, is in `docs/spike/report.md`. No product features in this step.

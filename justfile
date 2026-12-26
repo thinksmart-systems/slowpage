@@ -94,43 +94,57 @@ fast-check:
 verify-fast base="origin/main":
     #!/usr/bin/env bash
     set -euo pipefail
-    just --justfile "{{justfile()}}" fast-check
     base="{{base}}"
     all_crates=0
-    if git rev-parse --verify "$base^{commit}" >/dev/null 2>&1; then
-        merge_base="$(git merge-base "$base" HEAD 2>/dev/null || printf '%s\n' "$base")"
+    if ! git rev-parse --verify "$base^{commit}" >/dev/null 2>&1; then
+        if [[ "$base" != "origin/main" ]]; then
+            printf 'error: verify-fast: base ref is not a commit: %s\n' "$base" >&2
+            exit 1
+        fi
+        printf 'verify-fast: default base ref %s not found; verifying all crates.\n' "$base" >&2
+        changed=""
+        all_crates=1
+    elif merge_base="$(git merge-base "$base" HEAD 2>/dev/null)"; then
         changed="$(
             {
-                git diff --name-only "$merge_base" HEAD
-                git diff --name-only
-                git diff --cached --name-only
-                git ls-files --others --exclude-standard
+                git -c core.quotePath=false diff --name-only --no-renames "$merge_base" HEAD
+                git -c core.quotePath=false diff --name-only --no-renames
+                git -c core.quotePath=false diff --cached --name-only --no-renames
+                git -c core.quotePath=false ls-files --others --exclude-standard
             } | awk 'NF' | sort -u
         )"
     else
-        printf 'verify-fast: base ref %s not found; verifying all crates.\n' "$base" >&2
+        printf 'verify-fast: no merge-base for %s; verifying all crates.\n' "$base" >&2
         changed=""
         all_crates=1
     fi
+    just --justfile "{{justfile()}}" fast-check
 
     t_report=0 t_bold=0 t_library=0 t_icon=0 t_epub=0 t_measure=0 t_pdf=0 t_shell=0 t_typeset=0
     if [[ "$all_crates" -eq 0 ]]; then
         while IFS= read -r path; do
             [[ -z "$path" ]] && continue
             case "$path" in
-                Cargo.toml|Cargo.lock|rust-toolchain.toml|.config/nextest.toml|clippy.toml)
+                Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|.config/*|clippy.toml)
                     all_crates=1
                     break
                     ;;
-                apps/macos/*) t_shell=1 ;;
+                apps/macos/*) t_shell=1; t_library=1 ;;
                 crates/report/*) t_report=1 ;;
+                crates/pdf/fixtures/*) t_pdf=1; t_shell=1 ;;
                 crates/pdf/*) t_pdf=1 ;;
                 crates/epub/*) t_epub=1 ;;
                 crates/measure/*) t_measure=1 ;;
                 crates/bold-word-starts/*) t_bold=1 ;;
                 crates/icon/*) t_icon=1 ;;
+                crates/library/fixtures/*) t_library=1; t_epub=1; t_pdf=1; t_shell=1 ;;
                 crates/library/*) t_library=1 ;;
                 crates/slowpage-typeset/*) t_typeset=1 ;;
+                spikes/*) t_shell=1; t_typeset=1 ;;
+                assets/*) t_shell=1; t_icon=1 ;;
+                docs/design/typeset/*) t_typeset=1 ;;
+                docs/prototypes/reading-view/*) t_shell=1 ;;
+                fuzz/*) t_typeset=1 ;;
             esac
         done <<< "$changed"
     fi
@@ -142,23 +156,27 @@ verify-fast base="origin/main":
     clippy_all_args=()
     clippy_features=()
     test_args=()
-    if [[ "$t_report" -eq 1 ]]; then clippy_all_args+=(-p spike-report); test_args+=(-p spike-report); fi
-    if [[ "$t_bold" -eq 1 ]]; then clippy_all_args+=(-p spike-bold-word-starts); test_args+=(-p spike-bold-word-starts); fi
+    selected=()
+    if [[ "$t_report" -eq 1 ]]; then clippy_all_args+=(-p spike-report); test_args+=(-p spike-report); selected+=(spike-report); fi
+    if [[ "$t_bold" -eq 1 ]]; then clippy_all_args+=(-p spike-bold-word-starts); test_args+=(-p spike-bold-word-starts); selected+=(spike-bold-word-starts); fi
     if [[ "$t_library" -eq 1 ]]; then
         clippy_all_args+=(-p spike-library)
         clippy_features=(--features spike-library/fixture)
         test_args+=(-p spike-library)
+        selected+=(spike-library)
     fi
-    if [[ "$t_icon" -eq 1 ]]; then clippy_all_args+=(-p spike-icon); test_args+=(-p spike-icon); fi
-    if [[ "$t_epub" -eq 1 ]]; then clippy_all_args+=(-p spike-epub); test_args+=(-p spike-epub); fi
-    if [[ "$t_measure" -eq 1 ]]; then clippy_all_args+=(-p spike-measure); fi
-    if [[ "$t_pdf" -eq 1 ]]; then test_args+=(-p spike-pdf); fi
-    if [[ "$t_shell" -eq 1 ]]; then clippy_all_args+=(-p spike-shell); test_args+=(-p spike-shell); fi
+    if [[ "$t_icon" -eq 1 ]]; then clippy_all_args+=(-p spike-icon); test_args+=(-p spike-icon); selected+=(spike-icon); fi
+    if [[ "$t_epub" -eq 1 ]]; then clippy_all_args+=(-p spike-epub); test_args+=(-p spike-epub); selected+=(spike-epub); fi
+    if [[ "$t_measure" -eq 1 ]]; then clippy_all_args+=(-p spike-measure); selected+=(spike-measure); fi
+    if [[ "$t_pdf" -eq 1 ]]; then test_args+=(-p spike-pdf); selected+=(spike-pdf); fi
+    if [[ "$t_shell" -eq 1 ]]; then clippy_all_args+=(-p spike-shell); test_args+=(-p spike-shell); selected+=(spike-shell); fi
+    if [[ "$t_typeset" -eq 1 ]]; then selected+=(slowpage-typeset); fi
 
-    if [[ "${#clippy_all_args[@]}" -eq 0 && "$t_pdf" -eq 0 && "$t_typeset" -eq 0 ]]; then
+    if [[ "${#selected[@]}" -eq 0 ]]; then
         printf 'verify-fast: no Rust crates changed relative to %s; fast-check passed.\n' "$base"
         exit 0
     fi
+    printf 'verify-fast: checking affected crates: %s\n' "${selected[*]}"
 
     if [[ "${#clippy_all_args[@]}" -gt 0 ]]; then
         cargo clippy --locked --manifest-path {{manifest}} \

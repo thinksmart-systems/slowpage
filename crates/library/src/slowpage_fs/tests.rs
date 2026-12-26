@@ -1143,8 +1143,37 @@ fn annotations_index_reading_state_bookmarks_and_socket_permissions_work() {
         .permissions()
         .mode()
         & 0o777;
-    assert_eq!(dir_mode, 0o700, "socket parent dir must be 0700");
+    assert_eq!(
+        dir_mode, 0o700,
+        "newly created socket parent dir must be 0700"
+    );
     assert_eq!(sock_mode, 0o600, "socket must be 0600");
     let handle = listener.spawn().expect("spawn");
     handle.shutdown();
+
+    // 5. Binding inside an existing 0755 directory must preserve its mode while keeping the socket 0600.
+    let shared_dir = dir.path().join("existing-shared");
+    std::fs::create_dir_all(&shared_dir).expect("mkdir shared");
+    std::fs::set_permissions(&shared_dir, std::fs::Permissions::from_mode(0o755))
+        .expect("chmod shared 0755");
+    let shared_sock = shared_dir.join(DEFAULT_AP_SOCKET_NAME);
+    let shared_fs = SlowpageFs::open_in_support_dir(dir.path()).expect("open shared fs");
+    let shared_listener =
+        SlowpageApListener::bind(&shared_sock, shared_fs).expect("bind in existing dir");
+    let shared_dir_mode = std::fs::metadata(&shared_dir)
+        .expect("shared dir meta")
+        .permissions()
+        .mode()
+        & 0o777;
+    let shared_sock_mode = std::fs::symlink_metadata(&shared_sock)
+        .expect("shared sock meta")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(
+        shared_dir_mode, 0o755,
+        "pre-existing parent directory permissions must not be narrowed"
+    );
+    assert_eq!(shared_sock_mode, 0o600, "socket must remain 0600");
+    shared_listener.spawn().expect("spawn shared").shutdown();
 }

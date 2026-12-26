@@ -154,7 +154,7 @@ fn verify_peer_same_uid(_stream: &UnixStream) -> io::Result<()> {
 }
 
 fn ensure_owner_dir_0700(dir: &Path) -> io::Result<()> {
-    if !dir.as_os_str().is_empty() {
+    if !dir.as_os_str().is_empty() && std::fs::symlink_metadata(dir).is_err() {
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -172,8 +172,10 @@ pub struct SlowpageApListener {
 }
 
 impl SlowpageApListener {
-    /// Binds a new `slowpage.ap.sock` listener inside a `0700` parent directory
-    /// with atomic `0600` socket permissions (no post-bind TOCTOU window).
+    /// Binds a new `slowpage.ap.sock` listener with atomic `0600` socket
+    /// permissions (no post-bind TOCTOU window), creating any missing parent
+    /// directory with `0700` while leaving pre-existing directory permissions
+    /// intact.
     ///
     /// Rejects binding if an active listener is already serving `socket_path`
     /// (`ErrorKind::AddrInUse`), and removes an existing socket only after

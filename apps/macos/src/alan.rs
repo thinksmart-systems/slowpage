@@ -7,8 +7,11 @@ mod pdf_blocks;
 mod runtime;
 mod stream_state;
 use crate::form::CoverCard;
-#[allow(unused_imports)]
-pub(crate) use runtime::{ask_margin_note, GroundedAskResult, MarginAskRequest, MarginAskResult};
+pub(crate) use runtime::{
+    extract_alan_mention_prompt, resolve_book_id_for_path, resolve_book_open_path,
+    spawn_margin_alan_ask, start_live_ap_listener, sync_live_books, sync_live_page,
+    GroundedAskResult,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};

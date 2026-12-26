@@ -54,7 +54,7 @@ pub(super) fn clear() {
     }
 }
 
-fn send(talk: Talk, book: &str) {
+fn send(talk: Talk, book_id: &str, book_title: &str) {
     let question = talk.draft.get().trim().to_owned();
     if question.is_empty() || talk.busy.get() {
         return;
@@ -71,8 +71,9 @@ fn send(talk: Talk, book: &str) {
         text: question.clone(),
     });
     let messages=transcript.iter().skip(transcript.len().saturating_sub(12)).map(|m|serde_json::json!({"speaker":m.kind,"text":m.text.chars().take(2400).collect::<String>()})).collect::<Vec<_>>();
-    let payload = serde_json::json!({"book":book,"conversation":messages}).to_string();
-    let book_owned = book.to_owned();
+    let payload = serde_json::json!({"book_id":book_id,"book":book_title,"conversation":messages})
+        .to_string();
+    let book_owned = book_id.to_owned();
     batch(|| {
         talk.busy.set(true);
         talk.failed.set(false);
@@ -175,13 +176,39 @@ fn introduction(subject: Option<&CoverCard>) -> AnyElement {
         .into_element()
 }
 
-pub(super) fn thread(library: &LibraryIn) -> AnyElement {
+pub(super) fn thread(
+    library: &LibraryIn,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
+) -> AnyElement {
     let Some(talk) = use_context::<Talk>() else {
         return view().into_element();
     };
     let prior = library.chat.clone();
     let subject = library.continue_reading.first().cloned();
     let stocked = !library.covers.is_empty();
+    let books_for_jump: Vec<(String, String)> = library
+        .covers
+        .iter()
+        .chain(library.continue_reading.iter())
+        .filter_map(|card| {
+            let path = card.open_path.clone()?;
+            let id = crate::alan::resolve_book_id_for_path(&path);
+            Some((id, path))
+        })
+        .collect();
+    let on_jump = move |target: VerifiedCitation| {
+        talk.active_jump.set(Some(target.clone()));
+        let resolved_path = crate::alan::resolve_book_open_path(&target.book_id).or_else(|| {
+            books_for_jump
+                .iter()
+                .find(|(id, path)| id == &target.book_id || path == &target.book_id)
+                .map(|(_, path)| path.clone())
+        });
+        if let Some(path) = resolved_path {
+            persist_citation_jump_target(&crate::settings::path(), &path, &target);
+            on_open(path, CoverFrom::Shelf);
+        }
+    };
     dynamic(move || {
         let mut column = view()
             .w_full()
@@ -211,7 +238,7 @@ pub(super) fn thread(library: &LibraryIn) -> AnyElement {
         }
         if !talk.reset.get() {
             for row in &prior {
-                column = column.child(chat_line(row, None, None, talk.active_jump));
+                column = column.child(chat_line(row, None, None, on_jump.clone()));
             }
         }
         let ledgers = talk.ledgers.get();
@@ -221,8 +248,26 @@ pub(super) fn thread(library: &LibraryIn) -> AnyElement {
                 row,
                 ledgers.get(&idx),
                 reasoning_map.get(&idx).map(String::as_str),
-                talk.active_jump,
+                on_jump.clone(),
             ));
+        }
+        if let Some(jumped) = talk.active_jump.get() {
+            let notice = if jumped.anchor.page > 0 {
+                format!(
+                    "已定位引文 [{}] · {} p.{}",
+                    jumped.source_key, jumped.anchor.chapter, jumped.anchor.page
+                )
+            } else {
+                format!(
+                    "已定位引文 [{}] · {}",
+                    jumped.source_key, jumped.anchor.chapter
+                )
+            };
+            column = column.child(
+                text(notice)
+                    .text_size(px(12.0))
+                    .text_color(rgb(crate::tokens::CITE).to_hsla()),
+            );
         }
         if talk.busy.get() {
             let status = talk
@@ -250,12 +295,14 @@ pub(super) fn thread(library: &LibraryIn) -> AnyElement {
     .into_element()
 }
 
-pub(super) fn composer(book: &str) -> AnyElement {
+pub(super) fn composer(book_id: &str, book_title: &str) -> AnyElement {
     let Some(talk) = use_context::<Talk>() else {
         return view().into_element();
     };
-    let submit = book.to_owned();
-    let press = submit.clone();
+    let submit_id = book_id.to_owned();
+    let submit_title = book_title.to_owned();
+    let press_id = submit_id.clone();
+    let press_title = submit_title.clone();
     let enabled = computed(move || !talk.busy.get() && !talk.draft.with(|d| d.trim().is_empty()));
     let submit_btn = dynamic(move || {
         let enabled = enabled.get();
@@ -274,14 +321,15 @@ pub(super) fn composer(book: &str) -> AnyElement {
             .role(AccessibilityRole::Button)
             .label("发送");
         if enabled {
-            let book = press.clone();
+            let id = press_id.clone();
+            let title = press_title.clone();
             button = button
                 .focusable(true)
                 .focus_visible(masthead::focus_ring)
                 .hover(|s| s.bg(rgb(0xd84000).to_hsla()))
                 .active(|s| s.opacity(0.7))
                 .tooltip(hint("发送  ↩"))
-                .on_press(move || send(talk, &book));
+                .on_press(move || send(talk, &id, &title));
         } else {
             button = button
                 .disabled(true)
@@ -302,8 +350,8 @@ pub(super) fn composer(book: &str) -> AnyElement {
         .flex_row()
         .items_center()
         .gap(px(crate::tokens::COMPOSER_ROW_GAP));
-    if !book.is_empty() {
-        tools = tools.child(scope_chip(book));
+    if !book_title.is_empty() {
+        tools = tools.child(scope_chip(book_title));
     }
     let tools = tools
         .child(view().flex_1().min_w(px(0.0)))
@@ -339,7 +387,7 @@ pub(super) fn composer(book: &str) -> AnyElement {
                 .submit_behavior(SubmitBehavior::Submit)
                 .on_submit(move |text: &str| {
                     talk.draft.set(text.to_owned());
-                    send(talk, &submit);
+                    send(talk, &submit_id, &submit_title);
                 }),
         )
         .child(tools)
@@ -351,11 +399,13 @@ pub(super) fn pane(
     form: Signal<Form>,
     library: &LibraryIn,
     stage: Option<ElementRef>,
+    on_open: impl Fn(String, CoverFrom) + Clone + 'static,
 ) -> AnyElement {
-    let chip = library
-        .continue_reading
-        .first()
-        .map(|card| card.title.clone())
+    let subject = library.continue_reading.first();
+    let chip_title = subject.map(|card| card.title.clone()).unwrap_or_default();
+    let subject_book_id = subject
+        .and_then(|card| card.open_path.as_deref())
+        .map(crate::alan::resolve_book_id_for_path)
         .unwrap_or_default();
     let mut pane = view().w(px(CHAT_W as f32)).h_full().flex().flex_col();
     if let Some(rect) = rect {
@@ -367,8 +417,8 @@ pub(super) fn pane(
             .h(px(rect.h as f32));
     }
     pane.child(chat_head(form, stage))
-        .child(thread(library))
-        .child(composer(&chip))
+        .child(thread(library, on_open))
+        .child(composer(&subject_book_id, &chip_title))
         .into_element()
 }
 
@@ -473,7 +523,7 @@ fn chat_line(
     line: &ChatLine,
     ledger: Option<&ReadSourceLedger>,
     reasoning: Option<&str>,
-    active_jump: Signal<Option<VerifiedCitation>>,
+    on_jump: impl Fn(VerifiedCitation) + Clone + 'static,
 ) -> AnyElement {
     match line.kind.as_str() {
         "time" => view()
@@ -560,7 +610,7 @@ fn chat_line(
                 let (segments, verified) = parse_reply_citations(&line.text, ledger);
                 if !verified.is_empty() {
                     return body_block
-                        .child(cited_assistant_line(&segments, &verified, active_jump))
+                        .child(cited_assistant_line(&segments, &verified, on_jump))
                         .into_element();
                 }
             }
@@ -583,7 +633,7 @@ fn chat_line(
 fn cited_assistant_line(
     segments: &[CitationSegment],
     verified: &[VerifiedCitation],
-    active_jump: Signal<Option<VerifiedCitation>>,
+    on_jump: impl Fn(VerifiedCitation) + Clone + 'static,
 ) -> AnyElement {
     let body_text: String = segments
         .iter()
@@ -600,6 +650,7 @@ fn cited_assistant_line(
         .gap(px(crate::tokens::CHIP_GAP));
     for citation in verified {
         let target = citation.clone();
+        let jump = on_jump.clone();
         let label = format!("[{}] p.{}", citation.source_key, citation.anchor.page);
         let tip = format!(
             "{} · {} (p.{})",
@@ -617,7 +668,7 @@ fn cited_assistant_line(
                 .role(AccessibilityRole::Button)
                 .label(tip.clone())
                 .tooltip(hint(tip))
-                .on_press(move || active_jump.set(Some(target.clone())))
+                .on_press(move || jump(target.clone()))
                 .child(line!(
                     label,
                     crate::tokens::CHIP_SIZE,
@@ -674,4 +725,179 @@ fn scope_chip(book: &str) -> AnyElement {
             crate::tokens::BODY_TRACK_EM,
         )))
         .into_element()
+}
+
+/// Maps a canonical (undecorated, script-stripped) EPUB chapter UTF-16 offset
+/// into the active reader's bold-word-decorated UTF-16 coordinate space.
+///
+/// `bold_word::decorate` only wraps word starts in `<span>` elements without
+/// adding or removing visible characters; its sole effect on `dom_text` UTF-16
+/// offsets is whether `keepEmDash` inserts `U+2060` (WORD JOINER) before `—`.
+/// Counting non-`U+2060` UTF-16 units in the canonical DOM text and locating
+/// the same visible unit index in the decorated DOM text translates canonical
+/// `SlowpageFs` block offsets into active reader coordinates regardless of
+/// whether the user toggled bold word starts before or after citation creation.
+fn map_canonical_utf16_offset_to_decorated(sanitized_html: &str, canonical_utf16: u32) -> u32 {
+    let plain = spike_epub::dom_text(sanitized_html);
+    let decorated_html = crate::bold_word::decorate(sanitized_html, true);
+    let decorated = spike_epub::dom_text(&decorated_html);
+
+    let mut plain_pos = 0u32;
+    let mut visible_units = 0u32;
+    for ch in plain.chars() {
+        if plain_pos >= canonical_utf16 {
+            break;
+        }
+        let u16_len = ch.len_utf16() as u32;
+        if ch != '\u{2060}' {
+            visible_units = visible_units.saturating_add(u16_len);
+        }
+        plain_pos = plain_pos.saturating_add(u16_len);
+    }
+
+    let mut dec_pos = 0u32;
+    let mut seen_visible = 0u32;
+    for ch in decorated.chars() {
+        if seen_visible >= visible_units {
+            break;
+        }
+        let u16_len = ch.len_utf16() as u32;
+        if ch != '\u{2060}' {
+            seen_visible = seen_visible.saturating_add(u16_len);
+        }
+        dec_pos = dec_pos.saturating_add(u16_len);
+    }
+    dec_pos
+}
+
+fn resolve_epub_jump_offset(
+    settings_path: &std::path::Path,
+    book_path: &str,
+    chapter_href: &str,
+    canonical_utf16: u32,
+) -> u32 {
+    if !crate::settings::bold_word_starts(settings_path) {
+        return canonical_utf16;
+    }
+    let Ok(packed) = spike_epub::pack(book_path) else {
+        return canonical_utf16;
+    };
+    let want = spike_epub::normalize_href(chapter_href);
+    let bytes = packed.files.get(chapter_href).or_else(|| {
+        packed
+            .files
+            .iter()
+            .find(|(href, _)| spike_epub::normalize_href(href) == want)
+            .map(|(_, bytes)| bytes)
+    });
+    let Some(bytes) = bytes else {
+        return canonical_utf16;
+    };
+    let normalized = spike_epub::normalize_chapter(&String::from_utf8_lossy(bytes));
+    let sanitized = spike_epub::strip_untrusted_scripts(&normalized);
+    map_canonical_utf16_offset_to_decorated(&sanitized, canonical_utf16)
+}
+
+/// Persists the jump destination for a verified citation before opening the reader.
+///
+/// Paginated citations (PDF, `page > 0`) save their page, offset, and chapter;
+/// unpaginated EPUB citations (`page == 0`, non-empty spine `chapter`) save
+/// `page = 1` with the cited spine `href` and active-reader UTF-16 `start_offset`
+/// via `record_anchor` so `stage::open` jumps directly to that chapter and
+/// offset instead of reopening the prior reading position.
+fn persist_citation_jump_target(
+    settings_path: &std::path::Path,
+    book_path: &str,
+    target: &VerifiedCitation,
+) {
+    let chapter = target.anchor.chapter.trim();
+    if target.anchor.page > 0 {
+        let _ = crate::settings::record_progress(
+            settings_path,
+            book_path,
+            target.anchor.page,
+            None,
+            target.anchor.start_offset,
+            chapter,
+        );
+    } else if !chapter.is_empty() {
+        let start_offset = resolve_epub_jump_offset(
+            settings_path,
+            book_path,
+            chapter,
+            target.anchor.start_offset,
+        );
+        let _ = crate::settings::record_anchor(
+            settings_path,
+            book_path,
+            1,
+            None,
+            start_offset,
+            chapter,
+        );
+    }
+}
+
+#[cfg(test)]
+mod citation_jump_tests {
+    use super::*;
+    use spike_library::slowpage_fs::BlockAnchor;
+
+    #[test]
+    fn epub_unpaginated_citation_persists_chapter_href_and_offset() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let settings_path = dir.path().join("settings.json");
+        let book_path = "/books/pride.epub";
+        crate::settings::record_progress(&settings_path, book_path, 4, None, 42, "ch1.xhtml")
+            .expect("seed prior position");
+
+        let citation = VerifiedCitation {
+            source_key: "S1".into(),
+            book_id: "apple:pride".into(),
+            block_id: "c3-b2".into(),
+            content_hash: "abc".into(),
+            anchor: BlockAnchor {
+                chapter: "OEBPS/ch3.xhtml".into(),
+                page: 0,
+                start_offset: 128,
+                end_offset: 256,
+            },
+        };
+        persist_citation_jump_target(&settings_path, book_path, &citation);
+
+        assert_eq!(
+            crate::settings::resume_href(&settings_path, book_path),
+            "OEBPS/ch3.xhtml"
+        );
+        assert_eq!(
+            crate::settings::resume_offset(&settings_path, book_path),
+            128
+        );
+        assert_eq!(crate::settings::resume_page(&settings_path, book_path), 1);
+        assert!(crate::settings::resume_caret(&settings_path, book_path));
+    }
+
+    #[test]
+    fn canonical_epub_offset_maps_to_bold_word_decorated_reader_coordinates() {
+        let html = "<body><p>a—b</p>\n<p>Target</p></body>";
+        let sanitized = spike_epub::strip_untrusted_scripts(&spike_epub::normalize_chapter(html));
+        let plain = spike_epub::dom_text(&sanitized);
+        let spans = spike_library::slowpage_fs::extract::split_paragraphs_with_utf16_spans(&plain);
+        let target_span = spans
+            .iter()
+            .find(|(_, _, text)| text == "Target")
+            .expect("target block");
+        assert_eq!(target_span.0, 5, "canonical offset includes U+2060 joiner");
+
+        let decorated = spike_epub::dom_text(&crate::bold_word::decorate(&sanitized, true));
+        let mapped = map_canonical_utf16_offset_to_decorated(&sanitized, target_span.0);
+        let decorated_units: Vec<u16> = decorated.encode_utf16().collect();
+        let target_units: Vec<u16> = "Target".encode_utf16().collect();
+        let expected = decorated_units
+            .windows(target_units.len())
+            .position(|w| w == target_units)
+            .expect("Target in decorated DOM") as u32;
+        assert_eq!(expected, 4);
+        assert_eq!(mapped, expected);
+    }
 }

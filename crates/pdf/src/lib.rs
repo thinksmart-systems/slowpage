@@ -1,10 +1,36 @@
 #![allow(clippy::too_many_arguments)]
 
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use hayro::hayro_interpret::hayro_syntax::Pdf;
 use pdfium_render::prelude::*;
 use spike_report::{PdfEngine, PixelScale, Quad};
+
+static PDFIUM_INIT: Mutex<()> = Mutex::new(());
+static PDFIUM: OnceLock<Pdfium> = OnceLock::new();
+
+fn shared_pdfium(lib_dir: &str) -> Result<&'static Pdfium, String> {
+    if let Some(pdfium) = PDFIUM.get() {
+        return Ok(pdfium);
+    }
+    let _guard = PDFIUM_INIT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(pdfium) = PDFIUM.get() {
+        return Ok(pdfium);
+    }
+    let path = Pdfium::pdfium_platform_library_name_at_path(lib_dir);
+    let instance = match Pdfium::bind_to_library(&path) {
+        Ok(bindings) => Pdfium::new(bindings),
+        Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => Pdfium::default(),
+        Err(err) => return Err(format!("bind pdfium: {err}")),
+    };
+    let _ = PDFIUM.set(instance);
+    PDFIUM
+        .get()
+        .ok_or_else(|| "pdfium initialization failed".to_string())
+}
 
 mod cover;
 pub mod export;
@@ -95,12 +121,7 @@ impl Document {
         let started = Instant::now();
         match engine {
             PdfEngine::Pdfium => {
-                let path = Pdfium::pdfium_platform_library_name_at_path(lib_dir);
-                let pdfium = Box::leak(Box::new(match Pdfium::bind_to_library(&path) {
-                    Ok(bindings) => Pdfium::new(bindings),
-                    Err(PdfiumError::PdfiumLibraryBindingsAlreadyInitialized) => Pdfium::default(),
-                    Err(err) => return Err(format!("bind pdfium: {err}")),
-                }));
+                let pdfium = shared_pdfium(lib_dir)?;
                 let bind_ms = started.elapsed().as_secs_f64() * 1000.0;
                 let opened = Instant::now();
                 let doc = pdfium
@@ -133,11 +154,18 @@ impl Document {
 
     pub fn page_size_pt(&self, index: usize) -> (f32, f32) {
         match self {
-            Document::Pdfium(doc) => match doc.doc.pages().page_size(index as i32) {
-                Ok(size) => (size.width().value, size.height().value),
-                Err(_) => (0., 0.),
+            Document::Pdfium(doc) => match i32::try_from(index)
+                .ok()
+                .and_then(|idx| doc.doc.pages().page_size(idx).ok())
+            {
+                Some(size) => (size.width().value, size.height().value),
+                None => (0., 0.),
             },
-            Document::Hayro(doc) => doc.pdf.pages()[index].render_dimensions(),
+            Document::Hayro(doc) => doc
+                .pdf
+                .pages()
+                .get(index)
+                .map_or((0., 0.), |page| page.render_dimensions()),
         }
     }
 

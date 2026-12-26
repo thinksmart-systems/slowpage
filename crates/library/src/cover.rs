@@ -29,7 +29,7 @@ pub(crate) fn cached_cover(book: &Path, support: &Path, id: &BookId) -> Option<C
         return None;
     }
     let covers = support.join("covers");
-    let name = id.0.replace(':', "_");
+    let name = crate::cover_cache_stem(id);
     let book_mtime = std::fs::metadata(book).ok().and_then(|m| m.modified().ok());
     let sibling_mtime = sibling(book)
         .and_then(|p| std::fs::metadata(p).ok())
@@ -40,7 +40,7 @@ pub(crate) fn cached_cover(book: &Path, support: &Path, id: &BookId) -> Option<C
         (None, Some(b)) => Some(b),
         (None, None) => None,
     };
-    for ext in ["png", "jpg", "img"] {
+    for ext in ["png", "jpg", "webp"] {
         let candidate = covers.join(format!("{name}.{ext}"));
         let Ok(meta) = std::fs::metadata(&candidate) else {
             continue;
@@ -220,12 +220,15 @@ pub(super) fn cloud_cover(scope: &crate::Scope, id: &BookId) -> Option<CoverFile
         path.symlink_metadata()
             .is_ok_and(|m| m.is_file() && !crate::disk::dataless(&m) && m.len() <= 16 * 1024 * 1024)
     };
-    for ext in ["jpg", "png", "img"] {
-        let path = covers.join(format!("apple_{key}.{ext}"));
-        if local(&path) {
-            let cover = CoverFile::read(path);
-            if cover.dimensions().is_some() {
-                return Some(cover);
+    let hashed_stem = crate::cover_cache_stem(id);
+    for stem in [hashed_stem.as_str(), &format!("apple_{key}")] {
+        for ext in ["jpg", "png", "webp"] {
+            let path = covers.join(format!("{stem}.{ext}"));
+            if local(&path) {
+                let cover = CoverFile::read(path);
+                if cover.dimensions().is_some() {
+                    return Some(cover);
+                }
             }
         }
     }

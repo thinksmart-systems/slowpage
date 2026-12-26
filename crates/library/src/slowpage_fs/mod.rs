@@ -10,9 +10,11 @@
 
 pub mod blocks;
 pub mod citations;
+mod db;
 pub mod extract;
 pub mod server;
 pub mod socket;
+mod views;
 pub mod wire;
 
 #[cfg(test)]

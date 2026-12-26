@@ -361,3 +361,44 @@ fn incremental_export_preserves_existing_indirect_annots_and_rejects_malformed_p
         export_annotated_pdf(b"not a pdf", &[sample_note(AnnotationStyle::Highlight)]).is_err()
     );
 }
+
+#[test]
+fn trailer_parser_ignores_prefix_keys_nested_dicts_comments_and_stream_payloads() {
+    let table_data = b"xref\n0 1\n0000000000 65535 f \ntrailer\n<< /SizeExtra 999 /Nested << /Size 888 /Info 99 0 R >> % /Size 777\n/Comment (/Size 666 /Info 88 0 R) /Size 12 /InfoExtra 44 0 R /Info 7 0 R >>\nstartxref\n0\n%%EOF\n";
+    assert_eq!(find_trailer_u32(table_data, 0, b"/Size"), Some(12));
+    assert_eq!(find_trailer_ref(table_data, 0, b"/Info"), Some((7, 0)));
+
+    let stream_data = b"4 0 obj\n<< /Type /XRef /Size 5 /Root 1 0 R /Length 40 >>\nstream\n/Size 9999 /Info 77 0 R\nendstream\nendobj\n";
+    assert_eq!(find_trailer_u32(stream_data, 0, b"/Size"), Some(5));
+    assert_eq!(find_trailer_ref(stream_data, 0, b"/Info"), None);
+}
+
+#[test]
+fn hayro_out_of_bounds_page_and_oversized_raster_return_errors_without_panicking() {
+    let original = build_pdf("", "[0 0 200 300]");
+    let (doc, _, _) =
+        crate::Document::open(spike_report::PdfEngine::Hayro, original, "").expect("hayro open");
+    assert_eq!(doc.page_size_pt(99), (0.0, 0.0));
+    assert!(doc.raster(99, spike_report::PixelScale::Retina1x).is_err());
+    assert!(doc.text(99).plain.is_empty());
+
+    let giant = build_pdf("", "[0 0 10000 10000]");
+    let (giant_doc, _, _) =
+        crate::Document::open(spike_report::PdfEngine::Hayro, giant, "").expect("giant open");
+    let err = giant_doc
+        .raster(0, spike_report::PixelScale::Retina1x)
+        .err()
+        .expect("giant page must hit 64 MiB RGBA cap");
+    assert!(err.contains("RGBA cap"), "{err}");
+
+    let original_arc = Arc::new(build_pdf("", "[0 0 200 300]"));
+    let mut streamed = Vec::new();
+    let summary = export_annotated_pdf_to_writer(
+        Arc::clone(&original_arc),
+        &[sample_note(AnnotationStyle::Highlight)],
+        &mut streamed,
+    )
+    .expect("streamed export");
+    assert_eq!(summary.exported_annotations, 1);
+    assert!(streamed.starts_with(&original_arc));
+}

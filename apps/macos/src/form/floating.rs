@@ -113,17 +113,46 @@ pub(super) fn save(
         body,
         &margin::Visible {
             book: margin::LiveBook {
-                book: current.book,
+                book: current.book.clone(),
                 gen: gen.get(),
             },
             page: current.page,
-            spine: current.spine,
+            spine: current.spine.clone(),
             moving: current.moving,
         },
     );
     let saved = saved_note(&before.new_note, &next.new_note);
     note.set(next);
     if saved {
+        if let Some(prompt) = crate::alan::extract_alan_mention_prompt(body) {
+            let db_path = crate::settings::support_dir().join("annotations.sqlite");
+            if let Ok(rows) = spike_library::margin::Notes::open(&db_path)
+                .and_then(|s| s.list(&current.book, current.page, &current.spine))
+            {
+                if let Some(created) = rows.iter().max_by_key(|n| n.id) {
+                    let current_page = Some(spike_library::slowpage_fs::CurrentPage {
+                        book_id: crate::alan::resolve_book_id_for_path(&current.book),
+                        title: std::path::Path::new(&current.book)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("Book")
+                            .to_string(),
+                        spine: current.spine.clone(),
+                        page: current.page,
+                        total_pages: 0,
+                        selection_passage: (!created.passage.trim().is_empty())
+                            .then(|| created.passage.clone()),
+                    });
+                    crate::alan::spawn_margin_alan_ask(
+                        current.book.clone(),
+                        created.id,
+                        prompt,
+                        current_page,
+                        Some(stage.clone()),
+                    );
+                }
+            }
+        }
         if let Some(open) = writing {
             open.set(false);
         }
@@ -640,11 +669,12 @@ impl Reader {
             } else {
                 "回复"
             };
-            pop = pop.child(
-                view()
-                    .max_h(px(208.))
-                    .child(margin_card_field(note, key, hint)),
-            );
+            pop = pop.child(view().max_h(px(208.)).child(margin_card_field(
+                note,
+                key,
+                hint,
+                self.stage.clone(),
+            )));
         } else {
             let body = margin::shown_text(n).to_string();
             let book = self.live.get().book;

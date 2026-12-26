@@ -4,6 +4,8 @@
 //! leftover blur file, and it does not append a status log.
 
 use std::io::Write;
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub const SESSION_ENV: &str = "SLOWPAGE_VERIFY_SESSION";
@@ -13,10 +15,82 @@ pub const LOG_CAP_BYTES: u64 = 262_144;
 pub const DEFAULT_IPC_DIR: &str = "/tmp/slowpage-spike";
 pub const IPC_DUMP_ENV: &str = "SLOWPAGE_IPC_DUMP";
 
-/// True only when a verification/test/fixture session is active and expects
-/// IPC JSON dumps (`chrome.json`, `layout.json`, `reader.json`, etc.).
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn current_euid() -> u32 {
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: `geteuid` is an async-signal-safe, thread-safe POSIX syscall.
+    unsafe { geteuid() }
+}
+
+/// Returns `true` iff an explicit valid verify session token is set via
+/// `SLOWPAGE_VERIFY_SESSION` or legacy `SUPERREADER_VERIFY_SESSION`.
+pub fn has_verify_session() -> bool {
+    let raw = std::env::var(SESSION_ENV)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .or_else(|| std::env::var(LEGACY_SESSION_ENV).ok());
+    session_id(raw.as_deref()).is_some()
+}
+
+/// Verifies that `dir` is an existing non-symlink directory owned by the
+/// current user with strict `0700` permissions.
+pub fn is_trusted_ipc_dir(dir: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        if meta.uid() != current_euid() {
+            return false;
+        }
+        if (meta.mode() & 0o777) != 0o700 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Creates `dir` with `0700` mode if absent, then verifies [`is_trusted_ipc_dir`].
+pub fn ensure_trusted_ipc_dir(dir: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(dir).is_err() {
+        #[cfg(unix)]
+        {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        #[cfg(not(unix))]
+        {
+            std::fs::create_dir_all(dir)?;
+        }
+    }
+    if !is_trusted_ipc_dir(dir) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            format!(
+                "refusing untrusted IPC directory {} (must be owner-only 0700 non-symlink)",
+                dir.display()
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// True only when an explicit verification/IPC dump session is opted in via
+/// `SLOWPAGE_VERIFY_SESSION` (or legacy `SUPERREADER_VERIFY_SESSION`) or
+/// `SLOWPAGE_IPC_DUMP=1`.
 ///
-/// Normal production launches return `false` and skip all verification disk I/O.
+/// Normal production launches — including those with `SLOWPAGE_SUPPORT_DIR`,
+/// `SLOWPAGE_LIBRARY`, or `SLOWPAGE_CALIBRE` set — return `false` and never
+/// read or write `/tmp/slowpage-spike`.
 pub fn ipc_enabled() -> bool {
     #[cfg(not(test))]
     {
@@ -30,32 +104,16 @@ pub fn ipc_enabled() -> bool {
 }
 
 fn compute_ipc_enabled() -> bool {
-    for key in [
-        SESSION_ENV,
-        LEGACY_SESSION_ENV,
-        IPC_DIR_ENV,
-        IPC_DUMP_ENV,
-        "SLOWPAGE_SUPPORT_DIR",
-        "SLOWPAGE_FORM_FIXTURE",
-        "SLOWPAGE_LIBRARY",
-        "SLOWPAGE_CALIBRE",
-        "SLOWPAGE_FOLDER",
-        "SUPERREADER_SUPPORT_DIR",
-        "SUPERREADER_FORM_FIXTURE",
-        "SUPERREADER_LIBRARY",
-        "SUPERREADER_CALIBRE",
-        "SUPERREADER_FOLDER",
-    ] {
-        if std::env::var_os(key).is_some_and(|v| !v.is_empty()) {
+    if has_verify_session() {
+        return true;
+    }
+    if let Ok(dump) = std::env::var(IPC_DUMP_ENV) {
+        let trimmed = dump.trim().to_ascii_lowercase();
+        if !trimmed.is_empty() && !matches!(trimmed.as_str(), "0" | "false" | "off" | "no") {
             return true;
         }
     }
-    if std::env::vars_os()
-        .any(|(k, v)| !v.is_empty() && k.to_str().is_some_and(|name| name.starts_with("SPIKE_")))
-    {
-        return true;
-    }
-    Path::new(DEFAULT_IPC_DIR).join("support-dir").is_file()
+    false
 }
 
 /// Root directory for verification IPC JSON/flag files.
@@ -78,14 +136,65 @@ pub fn ipc_path(name: &str) -> PathBuf {
     ipc_dir().join(name)
 }
 
-/// Create [`ipc_dir`] if needed and write `contents` to `name` inside it.
+fn is_safe_ipc_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains("..")
+}
+
+/// Create [`ipc_dir`] with `0700` owner-only permissions if needed and write
+/// `contents` to `name` inside it. Refuses to write into an untrusted directory.
 pub fn write_ipc(name: &str, contents: impl AsRef<[u8]>) {
-    if !ipc_enabled() {
+    if !ipc_enabled() || !is_safe_ipc_name(name) {
         return;
     }
     let dir = ipc_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    if ensure_trusted_ipc_dir(&dir).is_err() {
+        return;
+    }
     let _ = std::fs::write(dir.join(name), contents);
+}
+
+/// Append `contents` to `name` inside a verified owner-only [`ipc_dir`].
+pub fn append_ipc(name: &str, contents: &[u8]) {
+    if !ipc_enabled() || !is_safe_ipc_name(name) {
+        return;
+    }
+    let dir = ipc_dir();
+    if ensure_trusted_ipc_dir(&dir).is_err() {
+        return;
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join(name))
+    {
+        use std::io::Write;
+        let _ = file.write_all(contents);
+    }
+}
+
+/// Read a text file from [`ipc_dir`] only when IPC is explicitly enabled and
+/// the directory is owned by the current UID with `0700` permissions.
+pub fn read_ipc(name: &str) -> Option<String> {
+    if !ipc_enabled() || !is_safe_ipc_name(name) {
+        return None;
+    }
+    let dir = ipc_dir();
+    if !is_trusted_ipc_dir(&dir) {
+        return None;
+    }
+    std::fs::read_to_string(dir.join(name)).ok()
+}
+
+/// Return whether `name` exists as a regular file inside a trusted [`ipc_dir`].
+pub fn ipc_file_exists(name: &str) -> bool {
+    if !ipc_enabled() || !is_safe_ipc_name(name) {
+        return false;
+    }
+    let dir = ipc_dir();
+    if !is_trusted_ipc_dir(&dir) {
+        return false;
+    }
+    dir.join(name).is_file()
 }
 
 pub fn session_id(raw: Option<&str>) -> Option<String> {
@@ -363,6 +472,48 @@ mod tests {
         match prev_old {
             Some(v) => std::env::set_var(LEGACY_SESSION_ENV, v),
             None => std::env::remove_var(LEGACY_SESSION_ENV),
+        }
+    }
+
+    #[test]
+    fn ipc_is_decoupled_from_library_and_support_envs_and_rejects_untrusted_dir() {
+        let keys = [
+            SESSION_ENV,
+            LEGACY_SESSION_ENV,
+            IPC_DUMP_ENV,
+            "SLOWPAGE_SUPPORT_DIR",
+            "SLOWPAGE_LIBRARY",
+            "SLOWPAGE_CALIBRE",
+        ];
+        let saved: Vec<(&str, Option<String>)> =
+            keys.iter().map(|&k| (k, std::env::var(k).ok())).collect();
+        for &k in &keys {
+            std::env::remove_var(k);
+        }
+        std::env::set_var("SLOWPAGE_SUPPORT_DIR", "/tmp/some-support");
+        std::env::set_var("SLOWPAGE_LIBRARY", "/tmp/some-library");
+        std::env::set_var("SLOWPAGE_CALIBRE", "/tmp/some-calibre");
+        assert!(
+            !ipc_enabled(),
+            "SLOWPAGE_SUPPORT_DIR/LIBRARY/CALIBRE must never enable /tmp IPC dumping"
+        );
+        std::env::set_var(SESSION_ENV, "verify-optin-1");
+        assert!(ipc_enabled());
+
+        let loose = scratch("loose-mode");
+        #[cfg(unix)]
+        {
+            std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert!(!is_trusted_ipc_dir(&loose));
+            std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(is_trusted_ipc_dir(&loose));
+        }
+        let _ = std::fs::remove_dir_all(&loose);
+        for (k, v) in saved {
+            match v {
+                Some(val) => std::env::set_var(k, val),
+                None => std::env::remove_var(k),
+            }
         }
     }
 }

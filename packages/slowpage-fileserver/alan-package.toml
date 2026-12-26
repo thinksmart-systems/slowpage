@@ -1,0 +1,19 @@
+schema_version = 1
+kind = "fileserver"
+version = "0.1.0"
+description = "Slowpage aP file-server exposing library catalog, reading state, bookmarks, annotations, and search at /mnt/slowpage."
+
+[fileserver]
+id = "slowpage"
+description = "Mounts Slowpage library, reading progress, bookmarks, and annotations at /mnt/slowpage: read notes/catalog/search in ro; append annotation replies in rw."
+entrypoint = "bin/slowpagefs"
+allow_network = false
+network_domains = []
+timeout_secs = 30
+max_message_bytes = 1048576
+
+[fileserver.transport]
+type = "stdio"
+command = "bin/slowpagefs"
+args = []
+env = {}

@@ -345,11 +345,11 @@ fn simple_matches(part: &Simple, anc: &Anc) -> bool {
     true
 }
 
-pub(super) fn apply_decl(paint: &mut Paint, name: &str, value: &str) {
+pub(super) fn apply_decl(paint: &mut Paint, name: &str, value: &str, parent_size: f32) {
     let value = value.split('!').next().unwrap_or(value).trim();
     match name {
         "font-size" => {
-            if let Some(size) = length_px(value, paint.size, paint.size) {
+            if let Some(size) = length_px(value, parent_size, parent_size) {
                 if size >= 1.0 && paint.size > 0.0 {
                     paint.leading = paint.leading / paint.size * size;
                     if !paint.indent_set {

@@ -139,14 +139,30 @@ fn support_dir_follows_a_verify_override_and_ignores_a_blank_one() {
 #[test]
 fn glyph_cache_stays_inside_the_support_override() {
     let dir = std::env::temp_dir().join(format!("superreader-glyphs-{}", std::process::id()));
+    let ipc_dir = std::env::temp_dir().join(format!("superreader-ipc-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&ipc_dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let previous = std::env::var("SUPERREADER_SUPPORT_DIR").ok();
-    let support_file = crate::verify_session::ipc_path("support-dir");
-    let previous_file = std::fs::read_to_string(&support_file).ok();
+    let prev_slowpage = std::env::var("SLOWPAGE_SUPPORT_DIR").ok();
+    let prev_legacy = std::env::var("SUPERREADER_SUPPORT_DIR").ok();
+    let prev_session = std::env::var(crate::verify_session::SESSION_ENV).ok();
+    let prev_legacy_session = std::env::var(crate::verify_session::LEGACY_SESSION_ENV).ok();
+    let prev_ipc_dir = std::env::var(crate::verify_session::IPC_DIR_ENV).ok();
+
+    std::env::remove_var("SLOWPAGE_SUPPORT_DIR");
     std::env::remove_var("SUPERREADER_SUPPORT_DIR");
-    std::fs::create_dir_all(crate::verify_session::ipc_dir()).unwrap();
+    std::env::remove_var(crate::verify_session::SESSION_ENV);
+    std::env::remove_var(crate::verify_session::LEGACY_SESSION_ENV);
+    std::env::set_var(crate::verify_session::IPC_DIR_ENV, &ipc_dir);
+    crate::verify_session::ensure_trusted_ipc_dir(&ipc_dir).unwrap();
+    let support_file = ipc_dir.join("support-dir");
     std::fs::write(&support_file, dir.to_string_lossy().as_bytes()).unwrap();
+
+    // Without explicit SLOWPAGE_VERIFY_SESSION, ambient support-dir file must NOT hijack support_dir().
+    assert_eq!(configured_support_dir(), None);
+
+    // With explicit SLOWPAGE_VERIFY_SESSION and trusted 0700 dir, support-dir override applies.
+    std::env::set_var(crate::verify_session::SESSION_ENV, "glyph-test-01");
     let cache = glyph_cache_dir();
     assert!(cache.starts_with(&dir), "{cache:?}");
     let real = default_support_dir().join("shell-glyphs");
@@ -155,18 +171,23 @@ fn glyph_cache_stays_inside_the_support_override() {
     let name = format!("probe-{}.png", std::process::id());
     std::fs::write(cache.join(&name), b"png").unwrap();
     assert!(!real.join(&name).exists());
+
     let _ = std::fs::remove_dir_all(&dir);
-    match previous_file {
-        Some(value) => {
-            let _ = std::fs::write(&support_file, value);
+    let _ = std::fs::remove_dir_all(&ipc_dir);
+    for (k, v) in [
+        ("SLOWPAGE_SUPPORT_DIR", prev_slowpage),
+        ("SUPERREADER_SUPPORT_DIR", prev_legacy),
+        (crate::verify_session::SESSION_ENV, prev_session),
+        (
+            crate::verify_session::LEGACY_SESSION_ENV,
+            prev_legacy_session,
+        ),
+        (crate::verify_session::IPC_DIR_ENV, prev_ipc_dir),
+    ] {
+        match v {
+            Some(value) => std::env::set_var(k, value),
+            None => std::env::remove_var(k),
         }
-        None => {
-            let _ = std::fs::remove_file(&support_file);
-        }
-    }
-    match previous {
-        Some(value) => std::env::set_var("SUPERREADER_SUPPORT_DIR", value),
-        None => std::env::remove_var("SUPERREADER_SUPPORT_DIR"),
     }
 }
 

@@ -148,7 +148,7 @@ pub fn cjk_book(xhtml: &str) -> bool {
     let mut i = 0usize;
     while i < bytes.len() {
         if let Some(close) = skip_tag {
-            if let Some(rel) = body[i..].to_ascii_lowercase().find(close) {
+            if let Some(rel) = find_ascii_case_insensitive(&bytes[i..], close.as_bytes()) {
                 i += rel + close.len();
                 skip_tag = None;
                 in_tag = false;
@@ -196,6 +196,37 @@ fn starts_with_open_tag(tail: &[u8], tag: &[u8]) -> bool {
         && tail
             .get(tag.len())
             .is_some_and(|b| b.is_ascii_whitespace() || *b == b'>')
+}
+
+fn find_ascii_case_insensitive(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    let first = needle[0].to_ascii_lowercase();
+    for i in 0..=haystack.len() - needle.len() {
+        if haystack[i].to_ascii_lowercase() == first
+            && haystack[i..i + needle.len()].eq_ignore_ascii_case(needle)
+        {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn find_closing_raw_tag(haystack: &[u8], tag: &[u8]) -> Option<usize> {
+    let mut pos = 0;
+    while let Some(rel) = find_ascii_case_insensitive(&haystack[pos..], tag) {
+        let start = pos + rel;
+        let mut end = start + tag.len();
+        while end < haystack.len() && haystack[end].is_ascii_whitespace() {
+            end += 1;
+        }
+        if haystack.get(end) == Some(&b'>') {
+            return Some(end + 1);
+        }
+        pos = start + 1;
+    }
+    None
 }
 
 fn fallback_paint(cjk: bool, font_size: Option<f32>) -> Paint {
@@ -315,7 +346,18 @@ impl<'a> Parser<'a> {
                 let close = xhtml[i + 1..].starts_with('/');
                 let tag_start = i + 1 + usize::from(close);
                 let mut j = tag_start;
-                while j < bytes.len() && bytes[j] != b'>' {
+                let mut quote: Option<u8> = None;
+                while j < bytes.len() {
+                    let b = bytes[j];
+                    if let Some(q) = quote {
+                        if b == q {
+                            quote = None;
+                        }
+                    } else if b == b'"' || b == b'\'' {
+                        quote = Some(b);
+                    } else if b == b'>' {
+                        break;
+                    }
                     j += 1;
                 }
                 if j >= bytes.len() {
@@ -342,9 +384,16 @@ impl<'a> Parser<'a> {
                     continue;
                 }
                 let attrs = &raw[name_end..];
-                if tag == "style" {
-                    if let Some(end) = xhtml[i..].to_ascii_lowercase().find("</style>") {
-                        i += end + "</style>".len();
+                if tag == "style" || tag == "script" {
+                    let close_needle = if tag == "style" {
+                        b"</style".as_slice()
+                    } else {
+                        b"</script".as_slice()
+                    };
+                    if let Some(end) = find_closing_raw_tag(&bytes[i..], close_needle) {
+                        i += end;
+                    } else {
+                        i = bytes.len();
                     }
                     continue;
                 }
@@ -444,14 +493,21 @@ impl<'a> Parser<'a> {
             .as_ref()
             .map(|p| p.paint.clone())
             .unwrap_or_else(|| self.fallback.clone());
+        let parent_size = paint.size;
         paint.margin_top = 0.0;
         paint.margin_bottom = 0.0;
+        paint.size_set = false;
+        paint.leading_set = false;
+        paint.indent_set = false;
+        paint.align_set = false;
+        paint.hyphens_set = false;
+        paint.hanging_set = false;
         let prev = parent
             .as_ref()
             .map(|p| p.prev_tag.clone())
             .unwrap_or_default();
         // Resolve sensible semantic defaults before applying publisher CSS so
-        // publisher declarations always win.
+        // publisher declarations targeting this element always win.
         if is_heading(tag) {
             let (scale, lead, top_em, bot_em) = match tag {
                 "h1" => (1.65, 1.20, 1.10, 0.45),
@@ -461,28 +517,18 @@ impl<'a> Parser<'a> {
                 "h5" => (1.00, 1.35, 0.70, 0.25),
                 _ => (0.95, 1.35, 0.70, 0.25),
             };
-            if !paint.indent_set {
-                paint.indent = 0.;
-            }
-            if !paint.align_set {
+            paint.indent = 0.;
+            if paint.align == Align::Justify {
                 paint.align = Align::Left;
             }
-            if !paint.size_set {
-                paint.size *= scale;
-            }
-            if !paint.leading_set {
-                paint.leading = paint.size * lead;
-            }
-            if !paint.hyphens_set {
-                paint.hyphens = false;
-            }
+            paint.size *= scale;
+            paint.leading = paint.size * lead;
+            paint.hyphens = false;
             paint.weight = 700;
             paint.margin_top = paint.size * top_em;
             paint.margin_bottom = paint.size * bot_em;
         } else if tag == "blockquote" {
-            if !paint.indent_set {
-                paint.indent = 0.;
-            }
+            paint.indent = 0.;
             paint.margin_top = paint.size * 0.75;
             paint.margin_bottom = paint.size * 0.75;
             paint.margin_left += paint.size * 1.5;
@@ -492,36 +538,24 @@ impl<'a> Parser<'a> {
             paint.margin_bottom = paint.size * 0.5;
             paint.margin_left += paint.size * 1.5;
         } else if tag == "li" && paint.contents.is_none() {
-            if !paint.indent_set {
-                paint.indent = 0.;
-            }
+            paint.indent = 0.;
             paint.margin_bottom = paint.size * 0.25;
         } else if tag == "pre" {
-            if !paint.indent_set {
-                paint.indent = 0.;
-            }
-            if !paint.align_set {
-                paint.align = Align::Left;
-            }
-            if !paint.hyphens_set {
-                paint.hyphens = false;
-            }
+            paint.indent = 0.;
+            paint.align = Align::Left;
+            paint.hyphens = false;
             paint.margin_top = paint.size * 0.75;
             paint.margin_bottom = paint.size * 0.75;
         } else if tag == "sup" {
             paint.sup = true;
             paint.sub = false;
-            if !paint.size_set {
-                paint.size = (paint.size * 0.72).max(9.0);
-            }
+            paint.size = (paint.size * 0.72).max(9.0);
         } else if tag == "sub" {
             paint.sub = true;
             paint.sup = false;
-            if !paint.size_set {
-                paint.size = (paint.size * 0.72).max(9.0);
-            }
+            paint.size = (paint.size * 0.72).max(9.0);
         }
-        self.apply(&mut paint, tag, &class, &id, &prev, attrs);
+        self.apply(&mut paint, parent_size, tag, &class, &id, &prev, attrs);
         let inline = is_inline(tag);
         let role = contents_role(tag, &class, attrs, paint.contents);
         if let Some(role) = role {
@@ -647,17 +681,27 @@ impl<'a> Parser<'a> {
         self.stack.iter().any(|frame| frame.tag == "head")
     }
 
-    fn apply(&self, paint: &mut Paint, tag: &str, class: &str, id: &str, prev: &str, attrs: &str) {
+    #[allow(clippy::too_many_arguments)]
+    fn apply(
+        &self,
+        paint: &mut Paint,
+        parent_size: f32,
+        tag: &str,
+        class: &str,
+        id: &str,
+        prev: &str,
+        attrs: &str,
+    ) {
         let chain = ancestor_chain(&self.stack, tag, class, id, prev);
         let mut decls = matching_decls(self.rules, &chain);
         if let Some(style) = attr(attrs, "style") {
             decls.extend(parse_decls(&style));
         }
         for (name, value) in decls.iter().filter(|(name, _)| name == "font-size") {
-            apply_decl(paint, name, value);
+            apply_decl(paint, name, value, parent_size);
         }
         for (name, value) in decls.iter().filter(|(name, _)| name != "font-size") {
-            apply_decl(paint, name, value);
+            apply_decl(paint, name, value, parent_size);
         }
         if matches!(tag, "em" | "i") {
             paint.italic = true;
@@ -688,19 +732,66 @@ fn ancestor_chain(stack: &[Frame], tag: &str, class: &str, id: &str, prev: &str)
 }
 
 fn attr(attrs: &str, name: &str) -> Option<String> {
-    let lower = attrs.to_ascii_lowercase();
-    let needle = format!("{name}=");
-    let pos = lower.find(&needle)?;
-    let rest = attrs[pos + needle.len()..].trim_start();
-    let quote = rest.chars().next()?;
-    if quote == '"' || quote == '\'' {
-        let body = &rest[1..];
-        let end = body.find(quote)?;
-        Some(body[..end].to_string())
-    } else {
-        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-        Some(rest[..end].to_string())
+    let bytes = attrs.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_i = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/' || bytes[i] == b'>')
+        {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let key_start = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+            && bytes[i] != b'>'
+        {
+            i += 1;
+        }
+        let key = &attrs[key_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let val = if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let q = bytes[i];
+                i += 1;
+                let val_start = i;
+                while i < bytes.len() && bytes[i] != q {
+                    i += 1;
+                }
+                let slice = &attrs[val_start..i];
+                if i < bytes.len() {
+                    i += 1;
+                }
+                slice
+            } else {
+                let val_start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'>' {
+                    i += 1;
+                }
+                &attrs[val_start..i]
+            }
+        } else {
+            ""
+        };
+        if !key.is_empty() && key.eq_ignore_ascii_case(name) {
+            return Some(val.to_string());
+        }
+        if i == prev_i {
+            i += 1;
+        }
     }
+    None
 }
 
 fn utf16_units(text: &str) -> u32 {
@@ -943,5 +1034,64 @@ mod tests {
         let bq = &parsed.blocks[4].paint;
         assert_eq!(bq.indent, 0.0);
         assert!(bq.margin_left > 0.0 && bq.margin_right > 0.0);
+    }
+
+    #[test]
+    fn body_css_does_not_suppress_heading_or_sup_sub_scaling_and_attrs_respect_quotes() {
+        let css = "body { font-size: 1em; text-align: justify; }";
+        let html = "<html><body><script>if (a < b && c > d) { alert('</p>'); }</script><h1 data-id=\"wrong\" id = \"real-h1\" title=\"a > b\">Title</h1><p>H<sub>2</sub>O and x<sup>2</sup></p></body></html>";
+        let parsed = parse_chapter(html, css, false, Some(20.0));
+        assert_eq!(parsed.blocks.len(), 2);
+        let h1 = &parsed.blocks[0];
+        assert!(h1.heading);
+        assert!(
+            h1.paint.size > 30.0,
+            "h1 must scale over body: {}",
+            h1.paint.size
+        );
+        assert_eq!(h1.paint.align, Align::Left);
+        let Chunk::Text(h1_piece) = &h1.chunks[0] else {
+            panic!("expected heading text");
+        };
+        assert_eq!(h1_piece.text, "Title");
+        assert_eq!(h1_piece.anchors, vec!["real-h1".to_string()]);
+        let p = &parsed.blocks[1];
+        let sub_piece = p
+            .chunks
+            .iter()
+            .find_map(|c| match c {
+                Chunk::Text(piece) if piece.paint.sub => Some(piece),
+                _ => None,
+            })
+            .expect("sub piece");
+        let sup_piece = p
+            .chunks
+            .iter()
+            .find_map(|c| match c {
+                Chunk::Text(piece) if piece.paint.sup => Some(piece),
+                _ => None,
+            })
+            .expect("sup piece");
+        assert!(
+            sub_piece.paint.size < 16.0,
+            "sub size={}",
+            sub_piece.paint.size
+        );
+        assert!(
+            sup_piece.paint.size < 16.0,
+            "sup size={}",
+            sup_piece.paint.size
+        );
+    }
+
+    #[test]
+    fn attr_and_parse_terminate_on_unquoted_gt_and_nested_quotes() {
+        // Regression test for LibFuzzer timeout on malformed nested quotes
+        // producing an unquoted `>` inside attribute text.
+        assert_eq!(attr("class=\"a\" > id=\"ok\"", "id").as_deref(), Some("ok"));
+        assert_eq!(attr(">>> === />", "id"), None);
+        let malformed = "<html><body><blockquote class=\"epi<?xml version=\"1.0\" encoding=\"utf-8\"?><html xmlns=\"http://www.w3.org/1999/xhtml\"><p>First line<br/>Second line</p></blockquote><p>After</p></body></html>";
+        let parsed = parse_chapter(malformed, "", false, None);
+        assert!(parsed.web_units >= parsed.web_scalars);
     }
 }

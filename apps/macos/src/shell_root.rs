@@ -117,6 +117,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let margin_fault = signal(String::new());
     let margin_note = signal(spike_library::margin::MarginInk::default());
     let margin_gen = signal(0_u64);
+    let margin_notes_rev = signal(0_u64);
     let margin_measures = signal(Vec::<spike_library::margin::FreshMeasure>::new());
     let shell_chrome = signal(form::chrome_off());
     let bars_row = signal(shell_on);
@@ -493,6 +494,35 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let agent_presence = agent_presence::install();
     let _live_bridge = agent_bridge::use_live_agent_bridge();
     let _control_socket = control_ipc::start_control_ipc(agent_registry);
+    if let Some(ap_handle) = alan::start_live_ap_listener(&settings::support_dir()) {
+        let _ = stored(ap_handle);
+    }
+    effect({
+        let catalog = catalog.clone();
+        move || {
+            let entries = spike_library::slowpage_fs::BookEntry::from_catalog(&catalog.get());
+            alan::sync_live_books(entries);
+        }
+    });
+    effect({
+        let margin_live = margin_live.clone();
+        let title = title.clone();
+        move || {
+            let live = margin_live.get();
+            if live.book.is_empty() || live.page == 0 {
+                alan::sync_live_page(None);
+            } else {
+                alan::sync_live_page(Some(spike_library::slowpage_fs::CurrentPage {
+                    book_id: alan::resolve_book_id_for_path(&live.book),
+                    title: title.get(),
+                    spine: live.spine,
+                    page: live.page,
+                    total_pages: 0,
+                    selection_passage: None,
+                }));
+            }
+        }
+    });
     let drop_visit = visit.clone();
     let drop_notice = notice.clone();
     let drop_title = title.clone();
@@ -698,6 +728,10 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                             .unwrap_or(&serde_json::Value::Null),
                                     );
                                     set_if_changed(margin_measures, next_measures);
+                                    set_if_changed(
+                                        margin_notes_rev,
+                                        event.data["notes_rev"].as_u64().unwrap_or(0),
+                                    );
                                     let updated = margin_note.with_untracked(|cur| {
                                         form::absorb_margin(cur, &event.data, &next_live)
                                     });
@@ -1010,6 +1044,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                         margin_hold.with(|_| ());
                         writing.with(|_| ());
                         margin_gen.with(|_| ());
+                        margin_notes_rev.with(|_| ());
                         margin_measures.with(|_| ());
                         turns.with(|_| ());
                         untracked(|| {

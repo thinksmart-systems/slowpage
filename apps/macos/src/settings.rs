@@ -221,8 +221,14 @@ pub fn configured_support_dir() -> Option<PathBuf> {
     if let Ok(value) = std::env::var("SUPERREADER_SUPPORT_DIR") {
         return trimmed_dir(value.trim());
     }
-    let text =
-        std::fs::read_to_string(crate::verify_session::ipc_path("support-dir")).unwrap_or_default();
+    if !crate::verify_session::has_verify_session() {
+        return None;
+    }
+    let dir = crate::verify_session::ipc_dir();
+    if !crate::verify_session::is_trusted_ipc_dir(&dir) {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join("support-dir")).unwrap_or_default();
     trimmed_dir(text.trim())
 }
 

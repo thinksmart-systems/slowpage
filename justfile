@@ -63,7 +63,9 @@ lint:
     cargo clippy --locked --manifest-path {{typeset_manifest}} --all-targets -- -D warnings
 
 doc:
-    RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path {{manifest}} -p spike-report -p spike-epub -p spike-bold-word-starts -p spike-library --no-deps
+    RUSTDOCFLAGS="-D warnings" cargo doc --locked --manifest-path {{manifest}} --workspace --no-deps
+
+fast-check: fmt-check source-size arch test-governance bold-word-starts-ip python-size ui-design ast-check
 
 bold-word-starts-ip:
     scripts/lint-bold-word-starts.sh
@@ -97,6 +99,9 @@ formal-check:
     quint typecheck formal/settings_persistence.qnt
     quint test --backend=typescript formal/settings_persistence.qnt
     quint run --backend=typescript formal/settings_persistence.qnt --invariant=inv --max-samples=1000 --max-steps=50
+    quint typecheck formal/slowpage_fs.qnt
+    quint test --backend=typescript formal/slowpage_fs.qnt
+    quint run --backend=typescript formal/slowpage_fs.qnt --invariant=inv --max-samples=1000 --max-steps=50
 
 fuzz-check:
     cargo check --locked --manifest-path fuzz/Cargo.toml
@@ -106,7 +111,7 @@ ast-check:
     set -euo pipefail
     if command -v ast-grep >/dev/null 2>&1; then
         AST_GREP=ast-grep
-    elif command -v sg >/dev/null 2>&1; then
+    elif command -v sg >/dev/null 2>&1 && sg --version 2>/dev/null | grep -qi "ast-grep"; then
         AST_GREP=sg
     else
         echo "error: ast-grep (sg) is not installed (install with: brew install ast-grep or cargo install ast-grep)" >&2

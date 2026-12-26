@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "Headless EPUB chapter typesetter. The shell paints its glyph runs behind SPIKE_TYPESET=1. WKWebView stays the default reader."
+description = "Headless pure-Rust EPUB chapter typesetter (HarfRust, Skrifa, Knuth-Plass justification, CJK/CLREQ line breaking, and bold word-start rendering)."
 
 [[bin]]
 name = "typeset-pages"

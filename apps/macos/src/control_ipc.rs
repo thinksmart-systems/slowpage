@@ -7,9 +7,15 @@
 //!   then `<support_dir>/control.sock` (falling back to `nsh_ui_sdk::app_socket_path("slowpage")`
 //!   when the support path would exceed macOS `SUN_LEN`).
 
-use std::io;
+use std::fs::OpenOptions;
+use std::io::{self, Write as _};
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use nsh_core::prelude::stored;
 use nsh_ui_sdk::{
     app_socket_path, fail_closed_confirm_policy, spawn_agent_ipc, AgentIpcOptions, AgentRegistry,
     IpcExposurePolicy,
@@ -19,6 +25,114 @@ pub const CONTROL_IPC_ENV: &str = "SLOWPAGE_CONTROL_IPC";
 pub const CONTROL_SOCKET_ENV: &str = "SLOWPAGE_CONTROL_SOCKET";
 pub const LEGACY_AGENT_SOCKET_ENV: &str = "SLOWPAGE_AGENT_SOCKET";
 pub const DEFAULT_CONTROL_SOCKET_FILE: &str = "control.sock";
+pub const APP_MANIFEST_FILE: &str = "app.json";
+pub const SLOWPAGE_APP_ID: &str = "systems.thinksmart.slowpage";
+
+static MANIFEST_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(unix)]
+#[allow(unsafe_code)]
+fn current_euid() -> u32 {
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: `geteuid` is an async-signal-safe POSIX syscall with no pointer args.
+    unsafe { geteuid() }
+}
+
+#[cfg(not(unix))]
+fn current_euid() -> u32 {
+    0
+}
+
+/// Lifecycle guard that removes `<support>/app.json` on drop only if the
+/// manifest on disk still belongs to this process's PID.
+pub struct AppManifestGuard {
+    path: PathBuf,
+    pid: u32,
+}
+
+impl AppManifestGuard {
+    /// Returns the filesystem path of the emitted `app.json` manifest.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for AppManifestGuard {
+    fn drop(&mut self) {
+        let should_remove = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .and_then(|json| json.get("pid").and_then(serde_json::Value::as_u64))
+            .is_some_and(|pid| pid == u64::from(self.pid));
+        if should_remove {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Atomically emits an owner-only (`0o600`) `app.json` discovery manifest compatible
+/// with both `nsh-ui-sdk` (`app`, `socketPath`) and Alan `desktopfs` (`app_id`, `uid`, `socket`).
+pub fn emit_app_manifest(manifest_path: &Path, socket_path: &Path) -> io::Result<AppManifestGuard> {
+    if let Some(parent) = manifest_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    let pid = std::process::id();
+    let uid = current_euid();
+    let started_at_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0u64, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let sock = socket_path.to_string_lossy();
+    let payload = serde_json::json!({
+        "protocol": "nsh-agent/0.3",
+        "app": "slowpage",
+        "app_id": SLOWPAGE_APP_ID,
+        "pid": pid,
+        "uid": uid,
+        "socketPath": sock,
+        "socket": sock,
+        "startedAtMs": started_at_ms,
+    });
+    let mut body = serde_json::to_vec(&payload)
+        .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+    body.push(b'\n');
+
+    let seq = MANIFEST_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let name = manifest_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(APP_MANIFEST_FILE);
+    let tmp = manifest_path.with_file_name(format!(".{name}.tmp.{pid}.{seq}"));
+    let write_res = (|| -> io::Result<()> {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&tmp)?;
+        #[cfg(unix)]
+        {
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(&body)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, manifest_path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(AppManifestGuard {
+        path: manifest_path.to_path_buf(),
+        pid,
+    })
+}
 
 /// macOS `sockaddr_un.sun_path` is 104 bytes including NUL; leave headroom.
 const MAX_UNIX_SOCKET_PATH_BYTES: usize = 100;
@@ -101,7 +215,7 @@ fn ensure_socket_parent_dir(socket_path: &Path) -> io::Result<()> {
 }
 
 /// Binds Slowpage's `0600` same-UID `nsh-agent/0.3` control socket at `socket_path` onto the
-/// active NSH `Owner`.
+/// active NSH `Owner` and emits a lifecycle-bound atomic `0600` `app.json` discovery manifest.
 pub fn start_control_ipc_at(
     socket_path: impl Into<PathBuf>,
     registry: AgentRegistry,
@@ -109,7 +223,25 @@ pub fn start_control_ipc_at(
     let path = socket_path.into();
     ensure_socket_parent_dir(&path)?;
     registry.set_app_name("slowpage");
-    spawn_agent_ipc(registry, control_ipc_options(path))
+    let bound = spawn_agent_ipc(registry, control_ipc_options(path))?;
+    let manifest_path = bound
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .join(APP_MANIFEST_FILE);
+    match emit_app_manifest(&manifest_path, &bound) {
+        Ok(guard) => {
+            let _ = stored(guard);
+        }
+        Err(err) => {
+            tracing::warn!(
+                %err,
+                path = %manifest_path.display(),
+                "failed to write slowpage app.json discovery manifest"
+            );
+        }
+    }
+    Ok(bound)
 }
 
 /// Starts Slowpage's default-on control IPC server on the active NSH `Owner` unless disabled via
@@ -242,5 +374,49 @@ mod tests {
         assert_eq!(opts.exposure, IpcExposurePolicy::Always);
         assert!(opts.two_phase_confirm);
         assert!(opts.allow_decision.is_some());
+    }
+
+    #[test]
+    fn app_manifest_emits_atomic_0600_json_and_cleans_up_only_matching_pid() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let manifest_path = dir.path().join(APP_MANIFEST_FILE);
+        let sock_path = dir.path().join(DEFAULT_CONTROL_SOCKET_FILE);
+
+        {
+            let guard = emit_app_manifest(&manifest_path, &sock_path).expect("emit manifest");
+            assert_eq!(guard.path(), manifest_path.as_path());
+            #[cfg(unix)]
+            {
+                let mode = std::fs::metadata(&manifest_path)
+                    .expect("meta")
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                assert_eq!(mode, 0o600, "app.json must be 0600");
+            }
+            let text = std::fs::read_to_string(&manifest_path).expect("read manifest");
+            let json: serde_json::Value = serde_json::from_str(&text).expect("parse manifest");
+            assert_eq!(json["protocol"], "nsh-agent/0.3");
+            assert_eq!(json["app"], "slowpage");
+            assert_eq!(json["app_id"], SLOWPAGE_APP_ID);
+            assert_eq!(json["pid"], std::process::id());
+            assert_eq!(json["uid"], current_euid());
+            assert_eq!(json["socketPath"], sock_path.to_string_lossy().as_ref());
+            assert_eq!(json["socket"], sock_path.to_string_lossy().as_ref());
+            assert!(json["startedAtMs"].as_u64().unwrap_or(0) > 0);
+        }
+        assert!(
+            !manifest_path.exists(),
+            "app.json should be removed on drop when pid matches"
+        );
+
+        // If another instance overwrites app.json with a different PID, dropping an older guard keeps it.
+        let guard = emit_app_manifest(&manifest_path, &sock_path).expect("emit second");
+        std::fs::write(&manifest_path, r#"{"pid":99999999,"app":"slowpage"}"#).expect("overwrite");
+        drop(guard);
+        assert!(
+            manifest_path.exists(),
+            "drop must not delete app.json owned by another PID"
+        );
     }
 }

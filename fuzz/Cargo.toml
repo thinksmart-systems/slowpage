@@ -10,6 +10,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 slowpage-typeset = { path = "../crates/slowpage-typeset" }
+spike-epub = { path = "../crates/epub" }
+spike-library = { path = "../crates/library" }
+spike-pdf = { path = "../crates/pdf" }
+spike-report = { path = "../crates/report" }
 
 # Standalone workspace so root `cargo test --workspace` stays unaffected.
 [workspace]
@@ -17,6 +21,27 @@ slowpage-typeset = { path = "../crates/slowpage-typeset" }
 [[bin]]
 name = "typeset_parse"
 path = "fuzz_targets/typeset_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "epub_pack"
+path = "fuzz_targets/epub_pack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pdf_parse"
+path = "fuzz_targets/pdf_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "slowpage_fs_wire"
+path = "fuzz_targets/slowpage_fs_wire.rs"
 test = false
 doc = false
 bench = false

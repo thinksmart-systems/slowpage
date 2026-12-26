@@ -336,3 +336,101 @@ fn alan_host_serve_mounts_slowpage_read_only_when_binary_present() {
     eprintln!("alan binary: {bin}");
     outcome.expect("alan host serve mount handshake");
 }
+
+/// Persistent `slowpage.ap.sock` listener started by the desktop app lazily
+/// extracts and serves PDF/EPUB blocks and full-text search results after
+/// `sync_live_books`, without requiring an in-app Alan turn to run first.
+#[test]
+fn persistent_live_ap_listener_serves_blocks_and_search_after_catalog_sync() {
+    let support = TempDir::new().expect("support");
+    let pdf_path = support.path().join("inversion.pdf");
+    std::fs::write(
+        &pdf_path,
+        text_pdf(&["Invert always invert", "Compound latticework"]),
+    )
+    .expect("write pdf");
+
+    let handle = super::runtime::start_live_ap_listener(support.path())
+        .expect("start persistent slowpage.ap.sock");
+    let book = BookEntry {
+        id: "live-pdf-1".into(),
+        notes_key: pdf_path.to_string_lossy().into_owned(),
+        title: "Inversion Notes".into(),
+        author: Some("Munger".into()),
+        source: "fixture".into(),
+        kind: Some("pdf".into()),
+        ready: true,
+        unavailable: None,
+    };
+    super::runtime::sync_live_books(vec![book]);
+
+    let mut client = Wire::connect(handle.socket_path());
+    let index_bytes = client
+        .read_file(&["books", "live-pdf-1", "blocks", "index.json"])
+        .expect("blocks index");
+    let index: BlockIndexView = serde_json::from_slice(&index_bytes).expect("parse index");
+    assert_eq!(
+        index.blocks.len(),
+        2,
+        "expected 2 lazily extracted PDF blocks"
+    );
+
+    let first_block = format!("{}.json", index.blocks[0].block_id);
+    let block_bytes = client
+        .read_file(&["books", "live-pdf-1", "blocks", first_block.as_str()])
+        .expect("block read");
+    assert!(String::from_utf8_lossy(&block_bytes)
+        .to_lowercase()
+        .contains("invert"));
+
+    let search_bytes = client
+        .read_file(&["search", "query", "latticework"])
+        .expect("search");
+    let search: SearchResultsView = serde_json::from_slice(&search_bytes).expect("parse search");
+    assert_eq!(search.hits.len(), 1);
+    assert_eq!(search.hits[0].book_id, "live-pdf-1");
+
+    drop(client);
+    drop(handle);
+}
+
+/// Unscoped in-app Alan turns (e.g. shelf recommendation / all-library search
+/// with empty `book_id`) register `PdfBlockProvider` on the per-turn `SlowpageFs`
+/// so PDF-only libraries expose populated block indexes and search hits.
+#[test]
+fn unscoped_grounded_fs_lazily_populates_pdf_blocks_for_all_library_search() {
+    let support = TempDir::new().expect("support");
+    let pdf_path = support.path().join("only.pdf");
+    std::fs::write(
+        &pdf_path,
+        text_pdf(&["Mental models compound over decades"]),
+    )
+    .expect("write pdf");
+    let books = vec![entry("pdf-only", "pdf", &pdf_path)];
+    let fs = SlowpageFs::open_in_support_dir(support.path()).expect("open fs");
+
+    super::runtime::populate_grounded_fs(&fs, &books, "", None);
+
+    let sock = support.path().join(DEFAULT_AP_SOCKET_NAME);
+    let handle = SlowpageApListener::bind(&sock, fs)
+        .expect("bind")
+        .spawn()
+        .expect("spawn");
+    let mut client = Wire::connect(handle.socket_path());
+
+    let index_bytes = client
+        .read_file(&["books", "pdf-only", "blocks", "index.json"])
+        .expect("blocks index");
+    let index: BlockIndexView = serde_json::from_slice(&index_bytes).expect("parse index");
+    assert_eq!(index.blocks.len(), 1);
+
+    let search_bytes = client
+        .read_file(&["search", "query", "compound"])
+        .expect("search");
+    let search: SearchResultsView = serde_json::from_slice(&search_bytes).expect("parse search");
+    assert_eq!(search.hits.len(), 1);
+    assert_eq!(search.hits[0].book_id, "pdf-only");
+
+    drop(client);
+    drop(handle);
+}

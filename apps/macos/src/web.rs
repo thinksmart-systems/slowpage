@@ -236,10 +236,68 @@ fn paint_web_backing(web: &AnyObject) {
     }
 }
 
+fn generate_csp_nonce() -> String {
+    use sha2::{Digest, Sha256};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NONCE_SEQ: AtomicU64 = AtomicU64::new(1);
+    let seq = NONCE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0u128, |d| d.as_nanos());
+    let mut hasher = Sha256::new();
+    hasher.update(std::process::id().to_le_bytes());
+    hasher.update(seq.to_le_bytes());
+    hasher.update(now.to_le_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(32);
+    for byte in &digest[..16] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+pub(crate) fn build_epub_csp_meta(nonce: &str) -> String {
+    format!(
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src epub: blob: data: file:; font-src epub: data:; style-src 'unsafe-inline' epub:; script-src 'nonce-{nonce}';\">"
+    )
+}
+
+/// Escapes `</` as `<\/` (and `<!--` as `<\!--`) so untrusted strings embedded
+/// inside inline `<script>` JSON literals can never break out of the script tag.
+pub(crate) fn escape_inline_script_json(raw: &str) -> String {
+    raw.replace("</", "<\\/").replace("<!--", "<\\!--")
+}
+
+pub(crate) use spike_epub::strip_untrusted_scripts;
+
+/// Allowlist for WKWebView navigation actions inside untrusted EPUB chapters.
+/// Only local `epub:` book URLs and `about:blank` are permitted.
+pub(crate) fn is_allowed_epub_navigation_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("epub://") || lower == "about:blank"
+}
+
+fn inject_csp_meta(html: &mut String, meta: &str) {
+    let lower = html.to_ascii_lowercase();
+    if let Some(head_at) = lower.find("<head") {
+        if let Some(gt) = html[head_at..].find('>') {
+            html.insert_str(head_at + gt + 1, meta);
+            return;
+        }
+    }
+    html.insert_str(0, meta);
+}
+
 fn inject(bytes: &[u8], language: &str, breaks: &str, bold: bool, doc: u64) -> Vec<u8> {
     let html = spike_epub::normalize_chapter(&String::from_utf8_lossy(bytes));
+    let html = strip_untrusted_scripts(&html);
     let html = crate::reading::prepare_html(&html, language);
     let mut html = crate::bold_word::decorate(&html, bold);
+    let nonce = generate_csp_nonce();
+    let csp_meta = build_epub_csp_meta(&nonce);
+    inject_csp_meta(&mut html, &csp_meta);
     let justify =
         crate::reading::justify_source(std::env::var("SPIKE_JUSTIFY").as_deref() != Ok("0"));
     let starts = if bold { "true" } else { "false" };
@@ -250,10 +308,13 @@ fn inject(bytes: &[u8], language: &str, breaks: &str, bold: bool, doc: u64) -> V
             reader.fragment.clone().unwrap_or_default(),
         )
     });
-    let fragment = serde_json::to_string(&fragment).unwrap_or_else(|_| "\"\"".to_string());
-    let find = FIND_BOOT.with(|slot| slot.borrow().clone());
+    let fragment = escape_inline_script_json(
+        &serde_json::to_string(&fragment).unwrap_or_else(|_| "\"\"".to_string()),
+    );
+    let breaks = escape_inline_script_json(breaks);
+    let find = escape_inline_script_json(&FIND_BOOT.with(|slot| slot.borrow().clone()));
     let script = format!(
-        "<script>window.spikeDoc={doc};window.__spikeBreaks={breaks};window.__spikeWordStarts={starts};window.__spikeStamp=(window.__spikeBreaks&&window.__spikeBreaks.stamp)||\"\";window.__spikeLoad={load};window.__spikeFragment={fragment};window.__spikeFindRanges={find};</script><script>{justify}</script><script>{PAGE_JS}</script><script>{}</script><script>if(window.spikeFind&&window.__spikeFindRanges)window.spikeFind(window.__spikeFindRanges);</script>",
+        "<script nonce=\"{nonce}\">window.spikeDoc={doc};window.__spikeBreaks={breaks};window.__spikeWordStarts={starts};window.__spikeStamp=(window.__spikeBreaks&&window.__spikeBreaks.stamp)||\"\";window.__spikeLoad={load};window.__spikeFragment={fragment};window.__spikeFindRanges={find};</script><script nonce=\"{nonce}\">{justify}</script><script nonce=\"{nonce}\">{PAGE_JS}</script><script nonce=\"{nonce}\">{}</script><script nonce=\"{nonce}\">if(window.spikeFind&&window.__spikeFindRanges)window.spikeFind(window.__spikeFindRanges);</script>",
         crate::reading::page_script(language)
     );
     if let Some(at) = html.to_ascii_lowercase().rfind("</body>") {

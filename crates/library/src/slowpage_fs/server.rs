@@ -6,33 +6,44 @@
 //! Slowpage's single-writer `annotations.sqlite` connection.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, RwLock};
 
-use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use rusqlite::{params, OptionalExtension};
 
 use super::blocks::{
     build_block_index_view, build_block_view, decode_query_segment, is_safe_block_id,
     search_scoped_blocks, SearchScope, SearchScopeView, TextBlock,
 };
+use super::db::DbHandle;
+use super::extract::{extract_book_blocks_map, BlockProvider, EpubBlockProvider};
+use super::views::{
+    query_all_annotation_summaries, query_all_bookmarks, query_annotation_note,
+    query_book_annotation_summaries, query_book_bookmarks, query_replies_for_note,
+    read_settings_reading_fields, render_book_toc_json, ActivePage, BookMetaView, InactivePage,
+    ReadingStateView,
+};
 use super::wire::{ErrorCode, Fid, FileKind, Offset, OpenMode, Qid, Request, Response, Stat};
 use super::{
-    is_safe_segment, BookEntry, CommittedTurn, CurrentPage, ReplyPayload, ReplyRecord,
-    ValidatedReply, VerifiedCitation, MAX_READ_CHUNK_BYTES, MAX_WRITE_BUFFER_BYTES,
+    is_safe_segment, BookEntry, CommittedTurn, CurrentPage, ReplyPayload, ValidatedReply,
+    VerifiedCitation, MAX_READ_CHUNK_BYTES, MAX_WRITE_BUFFER_BYTES,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum NodePath {
     Root,
+    AnnotationsRootDir,
+    AnnotationsRootIndex,
     LibraryDir,
     LibraryBooks,
+    LibraryReadingState,
     CurrentDir,
     CurrentPageFile,
     BooksDir,
     BookDir(String),
     BookMeta(String),
     BookToc(String),
+    BookBookmarks(String),
     BlocksDir(String),
     BlocksIndex(String),
     BlockFile(String, String),
@@ -51,6 +62,7 @@ impl NodePath {
     fn kind(&self) -> FileKind {
         match self {
             Self::Root
+            | Self::AnnotationsRootDir
             | Self::LibraryDir
             | Self::CurrentDir
             | Self::BooksDir
@@ -60,10 +72,13 @@ impl NodePath {
             | Self::AnnotationDir(_, _)
             | Self::SearchDir
             | Self::SearchQueryDir => FileKind::Dir,
-            Self::LibraryBooks
+            Self::AnnotationsRootIndex
+            | Self::LibraryBooks
+            | Self::LibraryReadingState
             | Self::CurrentPageFile
             | Self::BookMeta(_)
             | Self::BookToc(_)
+            | Self::BookBookmarks(_)
             | Self::BlocksIndex(_)
             | Self::BlockFile(_, _)
             | Self::AnnotationsIndex(_)
@@ -81,14 +96,18 @@ impl NodePath {
     fn name(&self) -> String {
         match self {
             Self::Root => "/".to_string(),
+            Self::AnnotationsRootDir => "annotations".to_string(),
+            Self::AnnotationsRootIndex => "index.json".to_string(),
             Self::LibraryDir => "library".to_string(),
             Self::LibraryBooks => "books.json".to_string(),
+            Self::LibraryReadingState => "reading-state.json".to_string(),
             Self::CurrentDir => "current".to_string(),
             Self::CurrentPageFile => "page".to_string(),
             Self::BooksDir => "books".to_string(),
             Self::BookDir(id) => id.clone(),
             Self::BookMeta(_) => "meta.json".to_string(),
             Self::BookToc(_) => "toc.json".to_string(),
+            Self::BookBookmarks(_) => "bookmarks.json".to_string(),
             Self::BlocksDir(_) => "blocks".to_string(),
             Self::BlocksIndex(_) => "index.json".to_string(),
             Self::BlockFile(_, block_id) => format!("{block_id}.json"),
@@ -107,14 +126,18 @@ impl NodePath {
     fn canonical_key(&self) -> String {
         match self {
             Self::Root => "/".to_string(),
+            Self::AnnotationsRootDir => "/annotations".to_string(),
+            Self::AnnotationsRootIndex => "/annotations/index.json".to_string(),
             Self::LibraryDir => "/library".to_string(),
             Self::LibraryBooks => "/library/books.json".to_string(),
+            Self::LibraryReadingState => "/library/reading-state.json".to_string(),
             Self::CurrentDir => "/current".to_string(),
             Self::CurrentPageFile => "/current/page".to_string(),
             Self::BooksDir => "/books".to_string(),
             Self::BookDir(id) => format!("/books/{id}"),
             Self::BookMeta(id) => format!("/books/{id}/meta.json"),
             Self::BookToc(id) => format!("/books/{id}/toc.json"),
+            Self::BookBookmarks(id) => format!("/books/{id}/bookmarks.json"),
             Self::BlocksDir(id) => format!("/books/{id}/blocks"),
             Self::BlocksIndex(id) => format!("/books/{id}/blocks/index.json"),
             Self::BlockFile(id, block_id) => format!("/books/{id}/blocks/{block_id}.json"),
@@ -148,79 +171,15 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
     hash
 }
 
-#[derive(Serialize)]
-struct InactivePage {
-    active: bool,
-}
-
-#[derive(Serialize)]
-struct ActivePage<'a> {
-    active: bool,
-    book_id: &'a str,
-    title: &'a str,
-    spine: &'a str,
-    page: u32,
-    total_pages: u32,
-    selection_passage: Option<&'a str>,
-}
-
-#[derive(Serialize)]
-struct BookMetaView<'a> {
-    id: &'a str,
-    title: &'a str,
-    author: Option<&'a str>,
-    source: &'a str,
-    kind: Option<&'a str>,
-    ready: bool,
-    unavailable: Option<&'a str>,
-    annotation_count: usize,
-}
-
-#[derive(Serialize)]
-struct TocEntryView {
-    index: usize,
-    title: String,
-    depth: usize,
-    href: String,
-    fragment: String,
-    offset: Option<u32>,
-}
-
-#[derive(Serialize)]
-struct BookTocView<'a> {
-    book_id: &'a str,
-    entries: Vec<TocEntryView>,
-}
-
-#[derive(Serialize)]
-struct AnnotationSummaryView {
-    id: i64,
-    page: u32,
-    spine: String,
-    start: u32,
-    end: u32,
-    author: String,
-    passage: String,
-    body: String,
-    reply_count: usize,
-}
-
-#[derive(Serialize)]
-struct AnnotationNoteView {
-    id: i64,
-    book_id: String,
-    page: u32,
-    spine: String,
-    start: u32,
-    end: u32,
-    author: String,
-    passage: String,
-    body: String,
-    replies: Vec<ReplyRecord>,
+fn unix_now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
 }
 
 struct SlowpageState {
-    conn: Connection,
+    db: DbHandle,
+    settings_path: Option<PathBuf>,
     books: BTreeMap<String, BookEntry>,
     blocks: BTreeMap<String, BTreeMap<String, TextBlock>>,
     search_scope: SearchScope,
@@ -230,14 +189,15 @@ struct SlowpageState {
 }
 
 impl SlowpageState {
-    fn open(annotations_path: &Path) -> Result<Self, String> {
-        if let Some(parent) = annotations_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-        }
-        let conn = Connection::open(annotations_path).map_err(|err| err.to_string())?;
-        ensure_schema(&conn)?;
+    fn open(
+        annotations_path: &Path,
+        settings_path: Option<PathBuf>,
+        force_read_only: bool,
+    ) -> Result<Self, String> {
+        let db = DbHandle::open(annotations_path, force_read_only)?;
         Ok(Self {
-            conn,
+            db,
+            settings_path,
             books: BTreeMap::new(),
             blocks: BTreeMap::new(),
             search_scope: SearchScope::None,
@@ -245,6 +205,17 @@ impl SlowpageState {
             version: 1,
             exclusive_reply_locks: BTreeSet::new(),
         })
+    }
+
+    fn is_read_only(&self) -> bool {
+        self.db.is_read_only()
+    }
+
+    fn refresh_if_read_only(&mut self) -> Result<(), ErrorCode> {
+        if self.db.refresh_if_read_only().map_err(|_| ErrorCode::Io)? {
+            self.bump_version();
+        }
+        Ok(())
     }
 
     fn bump_version(&mut self) {
@@ -258,7 +229,8 @@ impl SlowpageState {
     fn note_exists_for_book(&self, book_id: &str, aid: i64) -> Result<bool, ErrorCode> {
         let book = self.book(book_id)?;
         let count: i64 = self
-            .conn
+            .db
+            .conn()
             .query_row(
                 "SELECT COUNT(*) FROM notes WHERE id = ?1 AND book = ?2",
                 params![aid, book.notes_key],
@@ -271,7 +243,8 @@ impl SlowpageState {
     fn annotation_ids_for_book(&self, book_id: &str) -> Result<Vec<i64>, ErrorCode> {
         let book = self.book(book_id)?;
         let mut stmt = self
-            .conn
+            .db
+            .conn()
             .prepare("SELECT id FROM notes WHERE book = ?1 ORDER BY id")
             .map_err(|_| ErrorCode::Io)?;
         let rows = stmt
@@ -284,124 +257,19 @@ impl SlowpageState {
         Ok(ids)
     }
 
-    fn replies_for_note(&self, note_id: i64) -> Result<Vec<ReplyRecord>, ErrorCode> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, author, body, alan_rollout_id
-                 FROM replies WHERE note_id = ?1 ORDER BY id",
-            )
-            .map_err(|_| ErrorCode::Io)?;
-        let rows = stmt
-            .query_map(params![note_id], |row| {
-                Ok(ReplyRecord {
-                    id: row.get(0)?,
-                    author: row.get(1)?,
-                    body: row.get(2)?,
-                    alan_rollout_id: row.get(3)?,
-                })
-            })
-            .map_err(|_| ErrorCode::Io)?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|_| ErrorCode::Io)?);
-        }
-        Ok(out)
-    }
-
-    fn annotation_summaries(&self, book_id: &str) -> Result<Vec<AnnotationSummaryView>, ErrorCode> {
-        let book = self.book(book_id)?;
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, page, spine, start_at, end_at, author, passage, body
-                 FROM notes WHERE book = ?1 ORDER BY id",
-            )
-            .map_err(|_| ErrorCode::Io)?;
-        let rows = stmt
-            .query_map(params![book.notes_key], |row| {
-                Ok((
-                    row.get::<_, i64>(0)?,
-                    row.get::<_, u32>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, u32>(3)?,
-                    row.get::<_, u32>(4)?,
-                    row.get::<_, String>(5)?,
-                    row.get::<_, String>(6)?,
-                    row.get::<_, String>(7)?,
-                ))
-            })
-            .map_err(|_| ErrorCode::Io)?;
-        let mut out = Vec::new();
-        for row in rows {
-            let (id, page, spine, start, end, author, passage, body) =
-                row.map_err(|_| ErrorCode::Io)?;
-            let reply_count = self.replies_for_note(id)?.len();
-            out.push(AnnotationSummaryView {
-                id,
-                page,
-                spine,
-                start,
-                end,
-                author,
-                passage,
-                body,
-                reply_count,
-            });
-        }
-        Ok(out)
-    }
-
-    fn annotation_note(&self, book_id: &str, aid: i64) -> Result<AnnotationNoteView, ErrorCode> {
-        let book = self.book(book_id)?;
-        let row = self
-            .conn
-            .query_row(
-                "SELECT id, page, spine, start_at, end_at, author, passage, body
-                 FROM notes WHERE id = ?1 AND book = ?2",
-                params![aid, book.notes_key],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, u32>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, u32>(3)?,
-                        row.get::<_, u32>(4)?,
-                        row.get::<_, String>(5)?,
-                        row.get::<_, String>(6)?,
-                        row.get::<_, String>(7)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(|_| ErrorCode::Io)?;
-        let Some((id, page, spine, start, end, author, passage, body)) = row else {
-            return Err(ErrorCode::NotFound);
-        };
-        let replies = self.replies_for_note(id)?;
-        Ok(AnnotationNoteView {
-            id,
-            book_id: book_id.to_string(),
-            page,
-            spine,
-            start,
-            end,
-            author,
-            passage,
-            body,
-            replies,
-        })
-    }
-
     fn append_reply(
         &mut self,
         book_id: &str,
         aid: i64,
         reply: &ValidatedReply,
     ) -> Result<i64, ErrorCode> {
+        if self.db.is_read_only() {
+            return Err(ErrorCode::NoAccess);
+        }
         let notes_key = self.book(book_id)?.notes_key.clone();
         let tx = self
-            .conn
+            .db
+            .conn()
             .unchecked_transaction()
             .map_err(|_| ErrorCode::Io)?;
         let found: i64 = tx
@@ -421,6 +289,10 @@ impl SlowpageState {
         )
         .map_err(|_| ErrorCode::Io)?;
         let reply_id = tx.last_insert_rowid();
+        let _ = tx.execute(
+            "UPDATE notes SET updated_at = ?1 WHERE id = ?2",
+            params![unix_now_secs(), aid],
+        );
         tx.commit().map_err(|_| ErrorCode::Io)?;
         self.bump_version();
         Ok(reply_id)
@@ -432,14 +304,20 @@ impl SlowpageState {
         }
         match current {
             NodePath::Root => match segment {
+                "annotations" => Ok(NodePath::AnnotationsRootDir),
                 "library" => Ok(NodePath::LibraryDir),
                 "current" => Ok(NodePath::CurrentDir),
                 "books" => Ok(NodePath::BooksDir),
                 "search" => Ok(NodePath::SearchDir),
                 _ => Err(ErrorCode::NotFound),
             },
+            NodePath::AnnotationsRootDir => match segment {
+                "index.json" => Ok(NodePath::AnnotationsRootIndex),
+                _ => Err(ErrorCode::NotFound),
+            },
             NodePath::LibraryDir => match segment {
                 "books.json" => Ok(NodePath::LibraryBooks),
+                "reading-state.json" => Ok(NodePath::LibraryReadingState),
                 _ => Err(ErrorCode::NotFound),
             },
             NodePath::CurrentDir => match segment {
@@ -456,6 +334,7 @@ impl SlowpageState {
             NodePath::BookDir(id) => match segment {
                 "meta.json" => Ok(NodePath::BookMeta(id.clone())),
                 "toc.json" => Ok(NodePath::BookToc(id.clone())),
+                "bookmarks.json" => Ok(NodePath::BookBookmarks(id.clone())),
                 "blocks" => {
                     if !self.search_scope.allows(id) {
                         return Err(ErrorCode::NoAccess);
@@ -513,10 +392,13 @@ impl SlowpageState {
                 let decoded = decode_query_segment(segment).ok_or(ErrorCode::BadRequest)?;
                 Ok(NodePath::SearchQueryResult(decoded))
             }
-            NodePath::LibraryBooks
+            NodePath::AnnotationsRootIndex
+            | NodePath::LibraryBooks
+            | NodePath::LibraryReadingState
             | NodePath::CurrentPageFile
             | NodePath::BookMeta(_)
             | NodePath::BookToc(_)
+            | NodePath::BookBookmarks(_)
             | NodePath::BlocksIndex(_)
             | NodePath::BlockFile(_, _)
             | NodePath::AnnotationsIndex(_)
@@ -529,8 +411,13 @@ impl SlowpageState {
 
     fn render_bytes(&self, node: &NodePath) -> Result<Vec<u8>, ErrorCode> {
         match node {
-            NodePath::Root => Ok(b"books\ncurrent\nlibrary\nsearch".to_vec()),
-            NodePath::LibraryDir => Ok(b"books.json".to_vec()),
+            NodePath::Root => Ok(b"annotations\nbooks\ncurrent\nlibrary\nsearch".to_vec()),
+            NodePath::AnnotationsRootDir => Ok(b"index.json".to_vec()),
+            NodePath::AnnotationsRootIndex => {
+                let summaries = query_all_annotation_summaries(self.db.conn(), &self.books)?;
+                serde_json::to_vec(&summaries).map_err(|_| ErrorCode::Io)
+            }
+            NodePath::LibraryDir => Ok(b"books.json\nreading-state.json".to_vec()),
             NodePath::CurrentDir => Ok(b"page".to_vec()),
             NodePath::BooksDir => {
                 let listing = self.books.keys().cloned().collect::<Vec<_>>().join("\n");
@@ -538,10 +425,15 @@ impl SlowpageState {
             }
             NodePath::BookDir(id) => {
                 if self.search_scope.allows(id) {
-                    Ok(b"annotations\nblocks\nmeta.json\ntoc.json".to_vec())
+                    Ok(b"annotations\nblocks\nbookmarks.json\nmeta.json\ntoc.json".to_vec())
                 } else {
-                    Ok(b"annotations\nmeta.json\ntoc.json".to_vec())
+                    Ok(b"annotations\nbookmarks.json\nmeta.json\ntoc.json".to_vec())
                 }
+            }
+            NodePath::BookBookmarks(id) => {
+                let book = self.book(id)?;
+                let marks = query_book_bookmarks(self.db.conn(), id, &book.notes_key)?;
+                serde_json::to_vec(&marks).map_err(|_| ErrorCode::Io)
             }
             NodePath::BlocksDir(id) => {
                 if !self.search_scope.allows(id) {
@@ -609,6 +501,16 @@ impl SlowpageState {
                 let books: Vec<&BookEntry> = self.books.values().collect();
                 serde_json::to_vec(&books).map_err(|_| ErrorCode::Io)
             }
+            NodePath::LibraryReadingState => {
+                let (place, history) = read_settings_reading_fields(self.settings_path.as_deref());
+                let bookmarks = query_all_bookmarks(self.db.conn(), &self.books)?;
+                serde_json::to_vec(&ReadingStateView {
+                    place,
+                    history,
+                    bookmarks,
+                })
+                .map_err(|_| ErrorCode::Io)
+            }
             NodePath::CurrentPageFile => match &self.current_page {
                 None => {
                     serde_json::to_vec(&InactivePage { active: false }).map_err(|_| ErrorCode::Io)
@@ -641,118 +543,28 @@ impl SlowpageState {
             }
             NodePath::BookToc(id) => {
                 let book = self.book(id)?;
-                let entries = if book.kind.as_deref() == Some("epub") {
-                    let path = Path::new(&book.notes_key);
-                    spike_epub::reading_index(path)
-                        .map(|index| {
-                            spike_epub::contents(path, &index.spine)
-                                .into_iter()
-                                .enumerate()
-                                .map(|(index, sec)| TocEntryView {
-                                    index,
-                                    title: sec.title,
-                                    depth: sec.depth,
-                                    href: sec.href,
-                                    fragment: sec.fragment,
-                                    offset: sec.offset,
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
-                };
-                serde_json::to_vec(&BookTocView {
-                    book_id: &book.id,
-                    entries,
-                })
-                .map_err(|_| ErrorCode::Io)
+                render_book_toc_json(&book.id, &book.notes_key, book.kind.as_deref())
             }
             NodePath::AnnotationsIndex(id) => {
-                let summaries = self.annotation_summaries(id)?;
+                let book = self.book(id)?;
+                let summaries =
+                    query_book_annotation_summaries(self.db.conn(), id, &book.notes_key)?;
                 serde_json::to_vec(&summaries).map_err(|_| ErrorCode::Io)
             }
             NodePath::AnnotationNote(id, aid) => {
-                let note = self.annotation_note(id, *aid)?;
+                let book = self.book(id)?;
+                let note = query_annotation_note(self.db.conn(), id, &book.notes_key, *aid)?;
                 serde_json::to_vec(&note).map_err(|_| ErrorCode::Io)
             }
             NodePath::AnnotationReplies(id, aid) => {
                 if !self.note_exists_for_book(id, *aid)? {
                     return Err(ErrorCode::NotFound);
                 }
-                let replies = self.replies_for_note(*aid)?;
+                let replies = query_replies_for_note(self.db.conn(), *aid)?;
                 serde_json::to_vec(&replies).map_err(|_| ErrorCode::Io)
             }
         }
     }
-}
-
-fn ensure_schema(conn: &Connection) -> Result<(), String> {
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|err| err.to_string())?;
-    tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS notes (
-            id INTEGER PRIMARY KEY,
-            book TEXT NOT NULL,
-            page INTEGER NOT NULL,
-            spine TEXT NOT NULL,
-            start_at INTEGER NOT NULL,
-            end_at INTEGER NOT NULL,
-            passage TEXT NOT NULL,
-            body TEXT NOT NULL,
-            author TEXT NOT NULL,
-            quads TEXT NOT NULL,
-            text_right REAL NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS replies (
-            id INTEGER PRIMARY KEY,
-            note_id INTEGER NOT NULL,
-            body TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS alan_turn_commits (
-            request_id TEXT PRIMARY KEY,
-            book_id TEXT NOT NULL,
-            note_id INTEGER,
-            reply_body TEXT NOT NULL,
-            citations_json TEXT NOT NULL DEFAULT '[]',
-            alan_rollout_id TEXT
-        );
-        CREATE INDEX IF NOT EXISTS notes_book_page ON notes(book, page);",
-    )
-    .map_err(|err| err.to_string())?;
-    add_column_if_missing(&tx, "notes", "spine", "TEXT NOT NULL DEFAULT ''")?;
-    add_column_if_missing(&tx, "replies", "author", "TEXT NOT NULL DEFAULT ''")?;
-    add_column_if_missing(&tx, "replies", "alan_rollout_id", "TEXT")?;
-    tx.commit().map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-fn add_column_if_missing(
-    tx: &rusqlite::Transaction<'_>,
-    table: &str,
-    column: &str,
-    definition: &str,
-) -> Result<(), String> {
-    let pragma = format!("PRAGMA table_info({table})");
-    let has_column = {
-        let mut stmt = tx.prepare(&pragma).map_err(|err| err.to_string())?;
-        let names = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .map_err(|err| err.to_string())?;
-        let mut found = false;
-        for name in names {
-            if name.map_err(|err| err.to_string())? == column {
-                found = true;
-            }
-        }
-        found
-    };
-    if !has_column {
-        let alter = format!("ALTER TABLE {table} ADD COLUMN {column} {definition}");
-        tx.execute(&alter, []).map_err(|err| err.to_string())?;
-    }
-    Ok(())
 }
 
 /// Shared `/mnt/slowpage` `aP` FileServer handle.
@@ -763,30 +575,273 @@ fn add_column_if_missing(
 #[derive(Clone)]
 pub struct SlowpageFs {
     state: Arc<Mutex<SlowpageState>>,
+    toc_cache: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    block_providers: Arc<RwLock<Vec<Arc<dyn BlockProvider>>>>,
 }
 
 impl SlowpageFs {
+    fn from_state(state: SlowpageState) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(state)),
+            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
+            block_providers: Arc::new(RwLock::new(vec![Arc::new(EpubBlockProvider)])),
+        }
+    }
+
+    /// Registers an additional [`BlockProvider`] (for example `PdfBlockProvider`
+    /// from the macOS app) used to lazily populate `/books/<id>/blocks/` and
+    /// `/search/query/<q>` when clients read blocks for a ready book.
+    pub fn register_block_provider(&self, provider: Arc<dyn BlockProvider>) {
+        if let Ok(mut providers) = self.block_providers.write() {
+            providers.push(provider);
+        }
+    }
+
     /// Opens or initializes `annotations.sqlite` (applying additive reply
     /// provenance columns in place if missing) and creates a new FileServer.
+    /// Automatically falls back to live read-only WAL snapshotting if the
+    /// directory is read-only.
     pub fn open(annotations_path: &Path) -> Result<Self, String> {
-        let state = SlowpageState::open(annotations_path)?;
-        Ok(Self {
-            state: Arc::new(Mutex::new(state)),
-        })
+        let settings_path = (annotations_path != Path::new(":memory:"))
+            .then(|| {
+                annotations_path
+                    .parent()
+                    .map(|dir| dir.join("settings.json"))
+            })
+            .flatten();
+        Ok(Self::from_state(SlowpageState::open(
+            annotations_path,
+            settings_path,
+            false,
+        )?))
+    }
+
+    /// Opens `annotations.sqlite` strictly read-only without ever writing to
+    /// its parent directory, refreshing automatically when the DB or `-wal`
+    /// sidecar changes on disk.
+    pub fn open_read_only(annotations_path: &Path) -> Result<Self, String> {
+        let settings_path = (annotations_path != Path::new(":memory:"))
+            .then(|| {
+                annotations_path
+                    .parent()
+                    .map(|dir| dir.join("settings.json"))
+            })
+            .flatten();
+        Ok(Self::from_state(SlowpageState::open(
+            annotations_path,
+            settings_path,
+            true,
+        )?))
+    }
+
+    /// Opens `annotations.sqlite` and binds sibling `settings.json` inside `support_dir`.
+    pub fn open_in_support_dir(support_dir: &Path) -> Result<Self, String> {
+        let annotations_path = support_dir.join("annotations.sqlite");
+        let settings_path = Some(support_dir.join("settings.json"));
+        Ok(Self::from_state(SlowpageState::open(
+            &annotations_path,
+            settings_path,
+            false,
+        )?))
+    }
+
+    /// Opens `annotations.sqlite` and sibling `settings.json` inside `support_dir`
+    /// in strict read-only mode (zero writes to `support_dir`).
+    pub fn open_read_only_in_support_dir(support_dir: &Path) -> Result<Self, String> {
+        let annotations_path = support_dir.join("annotations.sqlite");
+        let settings_path = Some(support_dir.join("settings.json"));
+        Ok(Self::from_state(SlowpageState::open(
+            &annotations_path,
+            settings_path,
+            true,
+        )?))
+    }
+
+    /// Returns whether this FileServer is currently serving in read-only mode.
+    pub fn is_read_only(&self) -> bool {
+        self.state
+            .lock()
+            .map(|state| state.is_read_only())
+            .unwrap_or(true)
     }
 
     /// Replaces the exposed catalog entries under `/library/books.json` and `/books/`.
-    /// Entries with unsafe path identifiers are ignored.
+    /// Entries with unsafe path identifiers are ignored. Cached blocks for unchanged
+    /// books are retained; changed or removed books have their cached blocks cleared.
     pub fn set_books(&self, entries: Vec<BookEntry>) -> Result<(), ErrorCode> {
-        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
-        state.books.clear();
+        let mut guard = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let state = &mut *guard;
+        let prev_books = std::mem::take(&mut state.books);
         for entry in entries {
             if is_safe_segment(&entry.id) {
+                let unchanged = prev_books.get(&entry.id).is_some_and(|prev| {
+                    prev.notes_key == entry.notes_key
+                        && prev.kind == entry.kind
+                        && prev.ready == entry.ready
+                });
+                if !unchanged {
+                    state.blocks.remove(&entry.id);
+                }
                 state.books.insert(entry.id.clone(), entry);
             }
         }
+        state.blocks.retain(|id, _| state.books.contains_key(id));
         state.bump_version();
+        drop(guard);
+        if let Ok(mut cache) = self.toc_cache.lock() {
+            cache.clear();
+        }
         Ok(())
+    }
+
+    fn ensure_blocks_loaded_for(&self, candidate_ids: &[String]) {
+        let missing: Vec<BookEntry> = {
+            let Ok(state) = self.state.lock() else {
+                return;
+            };
+            candidate_ids
+                .iter()
+                .filter(|id| !state.blocks.contains_key(id.as_str()))
+                .filter_map(|id| state.books.get(id.as_str()))
+                .filter(|book| book.ready && state.search_scope.allows(&book.id))
+                .cloned()
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let providers = self
+            .block_providers
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_default();
+        if providers.is_empty() {
+            return;
+        }
+        let extracted: Vec<(BookEntry, BTreeMap<String, TextBlock>)> = missing
+            .into_iter()
+            .filter_map(|book| extract_book_blocks_map(&book, &providers).map(|m| (book, m)))
+            .collect();
+        if extracted.is_empty() {
+            return;
+        }
+        if let Ok(mut state) = self.state.lock() {
+            for (book, map) in extracted {
+                let matches = !state.blocks.contains_key(&book.id)
+                    && state.books.get(&book.id).is_some_and(|cur| {
+                        cur.notes_key == book.notes_key
+                            && cur.kind == book.kind
+                            && cur.ready == book.ready
+                    });
+                if matches {
+                    state.blocks.insert(book.id, map);
+                }
+            }
+        }
+    }
+
+    fn ensure_all_allowed_blocks_loaded(&self) {
+        let allowed_ids: Vec<String> = {
+            let Ok(state) = self.state.lock() else {
+                return;
+            };
+            state
+                .books
+                .values()
+                .filter(|book| {
+                    book.ready
+                        && state.search_scope.allows(&book.id)
+                        && !state.blocks.contains_key(&book.id)
+                })
+                .map(|book| book.id.clone())
+                .collect()
+        };
+        if !allowed_ids.is_empty() {
+            self.ensure_blocks_loaded_for(&allowed_ids);
+        }
+    }
+
+    fn ensure_blocks_for_walk(&self, current: &NodePath, names: &[String]) {
+        let book_id = match current {
+            NodePath::BlocksDir(id) if !names.is_empty() => Some(id.clone()),
+            NodePath::BookDir(id)
+                if names.first().map(String::as_str) == Some("blocks") && names.len() >= 2 =>
+            {
+                Some(id.clone())
+            }
+            NodePath::BooksDir
+                if names.get(1).map(String::as_str) == Some("blocks") && names.len() >= 3 =>
+            {
+                Some(names[0].clone())
+            }
+            NodePath::Root
+                if names.first().map(String::as_str) == Some("books")
+                    && names.get(2).map(String::as_str) == Some("blocks")
+                    && names.len() >= 4 =>
+            {
+                Some(names[1].clone())
+            }
+            _ => None,
+        };
+        if let Some(id) = book_id {
+            self.ensure_blocks_loaded_for(&[id]);
+        }
+    }
+
+    fn render_node_unlocked(&self, node: &NodePath) -> Result<(Vec<u8>, u32), ErrorCode> {
+        match node {
+            NodePath::BlocksDir(id) | NodePath::BlocksIndex(id) | NodePath::BlockFile(id, _) => {
+                self.ensure_blocks_loaded_for(std::slice::from_ref(id));
+            }
+            NodePath::SearchQueryResult(_) => {
+                self.ensure_all_allowed_blocks_loaded();
+            }
+            _ => {}
+        }
+        if let NodePath::BookToc(book_id) = node {
+            let (id, notes_key, kind, version) = {
+                let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+                let book = state.book(book_id)?;
+                (
+                    book.id.clone(),
+                    book.notes_key.clone(),
+                    book.kind.clone(),
+                    state.version,
+                )
+            };
+            let cache_key = format!("{id}\0{notes_key}");
+            if let Ok(cache) = self.toc_cache.lock() {
+                if let Some(hit) = cache.get(&cache_key) {
+                    return Ok((hit.clone(), version));
+                }
+            }
+            let bytes = render_book_toc_json(&id, &notes_key, kind.as_deref())?;
+            if let Ok(mut cache) = self.toc_cache.lock() {
+                cache.insert(cache_key, bytes.clone());
+            }
+            return Ok((bytes, version));
+        }
+        if matches!(node, NodePath::LibraryReadingState) {
+            let settings_path = {
+                let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+                state.settings_path.clone()
+            };
+            let (place, history) = read_settings_reading_fields(settings_path.as_deref());
+            let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+            state.refresh_if_read_only()?;
+            let bookmarks = query_all_bookmarks(state.db.conn(), &state.books)?;
+            let bytes = serde_json::to_vec(&ReadingStateView {
+                place,
+                history,
+                bookmarks,
+            })
+            .map_err(|_| ErrorCode::Io)?;
+            return Ok((bytes, state.version));
+        }
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        state.refresh_if_read_only()?;
+        let bytes = state.render_bytes(node)?;
+        Ok((bytes, state.version))
     }
 
     /// Updates the active reading page exposed at `/current/page`.
@@ -845,9 +900,11 @@ impl SlowpageFs {
         if key.is_empty() {
             return Err(ErrorCode::BadRequest);
         }
-        let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        state.refresh_if_read_only()?;
         let row = state
-            .conn
+            .db
+            .conn()
             .query_row(
                 "SELECT request_id, book_id, note_id, reply_body, citations_json, alan_rollout_id
                  FROM alan_turn_commits WHERE request_id = ?1",
@@ -892,8 +949,12 @@ impl SlowpageFs {
         let citations_json =
             serde_json::to_string(&turn.verified_citations).map_err(|_| ErrorCode::BadRequest)?;
         let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        if state.is_read_only() {
+            return Err(ErrorCode::NoAccess);
+        }
         let tx = state
-            .conn
+            .db
+            .conn()
             .unchecked_transaction()
             .map_err(|_| ErrorCode::Io)?;
         tx.execute(
@@ -988,7 +1049,9 @@ impl SlowpageSession {
         if newfid == fid && self.fids.get(&fid).is_some_and(|f| f.mode.is_some()) {
             return Err(ErrorCode::BadRequest);
         }
-        let state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
+        self.fs.ensure_blocks_for_walk(&current, names);
+        let mut state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
+        state.refresh_if_read_only()?;
         let mut target = current;
         for segment in names {
             target = state.walk_step(&target, segment)?;
@@ -1000,16 +1063,20 @@ impl SlowpageSession {
     }
 
     fn open(&mut self, fid: Fid, mode: OpenMode) -> Result<Response, ErrorCode> {
-        let entry = self.fids.get_mut(&fid).ok_or(ErrorCode::NotFound)?;
-        if entry.mode.is_some() {
-            return Err(ErrorCode::BadRequest);
-        }
-        if !entry.node.writable() && mode != OpenMode::Read {
-            return Err(ErrorCode::NoAccess);
-        }
-        let mut state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
+        let fs_read_only = self.fs.is_read_only();
+        let node = {
+            let entry = self.fids.get(&fid).ok_or(ErrorCode::NotFound)?;
+            if entry.mode.is_some() {
+                return Err(ErrorCode::BadRequest);
+            }
+            if (!entry.node.writable() || fs_read_only) && mode != OpenMode::Read {
+                return Err(ErrorCode::NoAccess);
+            }
+            entry.node.clone()
+        };
         let exclusive_key = if mode == OpenMode::WriteExclusive {
-            if let NodePath::AnnotationReplies(book_id, aid) = &entry.node {
+            if let NodePath::AnnotationReplies(book_id, aid) = &node {
+                let mut state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
                 let key = (book_id.clone(), *aid);
                 if !state.exclusive_reply_locks.insert(key.clone()) {
                     return Err(ErrorCode::NoAccess);
@@ -1021,21 +1088,24 @@ impl SlowpageSession {
         } else {
             None
         };
-        let read_snapshot = if matches!(mode, OpenMode::Read | OpenMode::ReadWrite) {
-            match state.render_bytes(&entry.node) {
-                Ok(bytes) => Some(bytes),
+        let (read_snapshot, version) = if matches!(mode, OpenMode::Read | OpenMode::ReadWrite) {
+            match self.fs.render_node_unlocked(&node) {
+                Ok((bytes, version)) => (Some(bytes), version),
                 Err(code) => {
                     if let Some(key) = &exclusive_key {
-                        state.exclusive_reply_locks.remove(key);
+                        if let Ok(mut state) = self.fs.state.lock() {
+                            state.exclusive_reply_locks.remove(key);
+                        }
                     }
                     return Err(code);
                 }
             }
         } else {
-            None
+            let state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
+            (None, state.version)
         };
-        let qid = entry.node.qid(state.version);
-        drop(state);
+        let qid = node.qid(version);
+        let entry = self.fids.get_mut(&fid).ok_or(ErrorCode::NotFound)?;
         entry.mode = Some(mode);
         entry.read_snapshot = read_snapshot;
         entry.exclusive_key = exclusive_key;
@@ -1085,14 +1155,13 @@ impl SlowpageSession {
 
     fn stat(&self, fid: Fid) -> Result<Response, ErrorCode> {
         let entry = self.fids.get(&fid).ok_or(ErrorCode::NotFound)?;
-        let state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
-        let bytes = state.render_bytes(&entry.node)?;
+        let (bytes, version) = self.fs.render_node_unlocked(&entry.node)?;
         let stat = Stat {
             name: entry.node.name(),
-            qid: entry.node.qid(state.version),
+            qid: entry.node.qid(version),
             length: bytes.len() as u64,
             executable: false,
-            writable: entry.node.writable(),
+            writable: entry.node.writable() && !self.fs.is_read_only(),
         };
         Ok(Response::Stat { stat })
     }

@@ -416,11 +416,14 @@ fn locate_under_roots(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
     if path.is_absolute() {
         return resolve_under_roots(path, roots);
     }
+    if !crate::disk::has_safe_relative_components(path) {
+        return None;
+    }
     let mut first = None;
     let mut placeholder = None;
     for root in roots {
         let joined = root.join(path);
-        if !joined.starts_with(root) {
+        if !crate::disk::under_roots(&joined, std::slice::from_ref(root)) {
             continue;
         }
         if first.is_none() {

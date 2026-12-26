@@ -230,12 +230,8 @@ impl BreakStore {
             return;
         }
         let body = serialize_book(BREAK_ALGO, &self.stamp, &self.chapters);
-        let tmp = self.tmp_path();
         let path = self.path();
-        if fs::write(&tmp, &body).is_err() {
-            return;
-        }
-        let _ = fs::rename(&tmp, &path);
+        let _ = spike_library::write_atomic_synced(&path, body.as_bytes());
     }
 
     fn path(&self) -> PathBuf {

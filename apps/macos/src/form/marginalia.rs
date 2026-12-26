@@ -125,6 +125,7 @@ pub(super) fn connectors_view(scene: &spike_library::margin::Scene) -> AnyElemen
     layer.into_element()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn cards_clip(
     local_rect: Rect,
     size: Window,
@@ -133,6 +134,7 @@ pub(super) fn cards_clip(
     notes: std::rc::Rc<Vec<spike_library::margin::StoredNote>>,
     book: std::rc::Rc<String>,
     card_scene: Memo<std::rc::Rc<spike_library::margin::Scene>>,
+    stage: ElementRef,
 ) -> AnyElement {
     let band = spike_library::margin::band_bottom(size.height);
     let clip_h = (band - spike_library::margin::BAND_TOP).max(0.0);
@@ -162,8 +164,15 @@ pub(super) fn cards_clip(
                     .pointer_events(PointerEvents::BoxNone);
                 for (index, placed) in scene.cards.iter().enumerate() {
                     if let Some(stored) = notes.iter().find(|stored| stored.id == placed.id) {
-                        list =
-                            list.child(margin_card(stored, index + 1, placed, hold, note, &book));
+                        list = list.child(margin_card(
+                            stored,
+                            index + 1,
+                            placed,
+                            hold,
+                            note,
+                            &book,
+                            stage.clone(),
+                        ));
                     }
                 }
                 list
@@ -287,7 +296,14 @@ pub(super) fn attach_drawer(
         connectors = Some(dynamic(move || connectors_view(&card_scene.get())));
         drawer = drawer
             .child(cards_clip(
-                local_rect, size, hold, note, notes_rc, book_rc, card_scene,
+                local_rect,
+                size,
+                hold,
+                note,
+                notes_rc,
+                book_rc,
+                card_scene,
+                stage.clone(),
             ))
             .child(margin_composer(
                 note,

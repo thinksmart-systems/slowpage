@@ -8,9 +8,9 @@ pub use author::author_name;
 mod cache;
 pub use cache::SourceCache;
 mod calibre;
-#[cfg_attr(not(test), expect(dead_code))]
+#[cfg(test)]
 mod calibre_schema;
-#[cfg_attr(not(test), expect(dead_code))]
+#[cfg(test)]
 mod calibre_write;
 pub mod column;
 mod cover;
@@ -22,8 +22,8 @@ mod plate;
 mod shelf_grid;
 pub mod slowpage_fs;
 mod snapshot;
-pub mod trash;
 
+pub use disk::{write_atomic_synced, write_atomic_synced_with};
 pub use plate::{plate_color, png_center_rgb};
 pub use shelf_grid::{row_width, shelf_grid, ShelfGrid};
 
@@ -619,54 +619,70 @@ pub(crate) fn sort_by_id(books: &mut [Book]) {
     books.sort_by(|left, right| left.id.0.cmp(&right.id.0));
 }
 
-pub(crate) fn store_cover_bytes(bytes: &[u8], support: &Path, id: &BookId) -> Option<CoverFile> {
-    let ext = if bytes.starts_with(b"\x89PNG") {
-        "png"
+/// Returns a collision-resistant, path-traversal-proof cache filename stem for `id`.
+///
+/// Preserves the `pdf960-` prefix for validated PDF preview hashes so PDF cover
+/// caches remain recognizable without allowing arbitrary path characters.
+pub(crate) fn cover_cache_stem(id: &BookId) -> String {
+    use sha2::{Digest, Sha256};
+    if let Some(rest) = id.0.strip_prefix("pdf960-") {
+        if !rest.is_empty() && rest.len() <= 64 && rest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return id.0.clone();
+        }
+    }
+    let digest = Sha256::digest(id.0.as_bytes());
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
+fn detect_cover_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG") {
+        Some("png")
     } else if bytes.starts_with(&[0xFF, 0xD8]) {
-        "jpg"
+        Some("jpg")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
     } else {
-        "img"
-    };
+        None
+    }
+}
+
+fn allowlisted_cover_ext(src: &Path) -> Option<&'static str> {
+    let ext = src.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" => Some("jpg"),
+        "png" => Some("png"),
+        "webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+pub(crate) fn store_cover_bytes(bytes: &[u8], support: &Path, id: &BookId) -> Option<CoverFile> {
+    let ext = detect_cover_ext(bytes)?;
     let covers = support.join("covers");
-    if std::fs::create_dir_all(&covers).is_err() {
-        return None;
-    }
-    let name = id.0.replace(':', "_");
+    let name = cover_cache_stem(id);
     let dest = covers.join(format!("{name}.{ext}"));
-    let tmp = covers.join(format!("{name}.{ext}.part"));
-    if std::fs::write(&tmp, bytes).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return None;
-    }
-    if std::fs::rename(&tmp, &dest).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return None;
-    }
+    disk::write_atomic_synced(&dest, bytes).ok()?;
     Some(CoverFile::read(dest))
 }
 
-/// Copies a sibling image into `{support}/covers/` by temp file and rename.
-/// The file name comes from `BookId` with the colon replaced. None on failure.
+/// Copies a sibling image into `{support}/covers/` using a hashed `BookId` stem,
+/// allowlisted image extension (`jpg`/`png`/`webp`), and fsynced atomic rename.
 pub(crate) fn install_cover(src: &Path, support: &Path, id: &BookId) -> Option<CoverFile> {
+    let ext = allowlisted_cover_ext(src)?;
     let covers = support.join("covers");
-    if std::fs::create_dir_all(&covers).is_err() {
-        return None;
-    }
-    let name = id.0.replace(':', "_");
-    let ext = src
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or("img");
+    let name = cover_cache_stem(id);
     let dest = covers.join(format!("{name}.{ext}"));
-    let tmp = covers.join(format!("{name}.{ext}.part"));
-    if std::fs::copy(src, &tmp).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return None;
-    }
-    if std::fs::rename(&tmp, &dest).is_err() {
-        let _ = std::fs::remove_file(&tmp);
-        return None;
-    }
+    disk::write_atomic_synced_with(&dest, |out| {
+        let mut input = std::fs::File::open(src)?;
+        std::io::copy(&mut input, out)?;
+        Ok(())
+    })
+    .ok()?;
     Some(CoverFile::read(dest))
 }
 
@@ -733,17 +749,18 @@ pub(crate) fn home_dir(scope: &Scope) -> Option<&PathBuf> {
 }
 
 pub(crate) fn resolve_under_roots(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
+    if roots.is_empty() {
+        return None;
+    }
     if path.is_absolute() {
-        for root in roots {
-            if path.starts_with(root) {
-                return Some(path.to_path_buf());
-            }
-        }
+        return disk::under_roots(path, roots).then(|| path.to_path_buf());
+    }
+    if !disk::has_safe_relative_components(path) {
         return None;
     }
     for root in roots {
         let joined = root.join(path);
-        if joined.starts_with(root) {
+        if disk::under_roots(&joined, std::slice::from_ref(root)) {
             return Some(joined);
         }
     }

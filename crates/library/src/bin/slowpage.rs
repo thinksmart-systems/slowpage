@@ -2,14 +2,18 @@
 
 #![deny(clippy::unwrap_used)]
 
-use std::io::IsTerminal;
+use std::io::{BufReader, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use spike_library::margin::{NewNote, Notes};
-use spike_library::slowpage_fs::BookEntry;
+use spike_library::slowpage_fs::socket::serve_stdio;
+use spike_library::slowpage_fs::{
+    populate_blocks, BookEntry, EpubBlockProvider, SearchScope, SlowpageApListener, SlowpageFs,
+    DEFAULT_AP_SOCKET_NAME,
+};
 use spike_library::{Home, Notice, Scope};
 
 const MAX_NOTE_BODY_BYTES: usize = 65_536;
@@ -85,10 +89,13 @@ Commands:
   book toc <book_id>
   notes list <book_id>
   notes add <book_id> --body <text> [--page <n>] [--author <name>] [--passage <text>] [--spine <href>]
+  fs-serve [--stdio | --socket <path>]
 
 Environment:
-  SLOWPAGE_SUPPORT_DIR     Support directory override (fallback: SUPERREADER_SUPPORT_DIR)
-  SLOWPAGE_LIBRARY_DIR     Optional library root (Calibre, Apple Books, or folder of EPUB/PDFs)"
+  SLOWPAGE_SUPPORT_DIR       Support directory override
+  ALAN_FILESERVER_DATA_DIR   Alan fileserver data directory fallback
+  SUPERREADER_SUPPORT_DIR    Legacy support directory fallback
+  SLOWPAGE_LIBRARY_DIR       Optional library root (Calibre, Apple Books, or folder of EPUB/PDFs)"
 }
 
 fn emit_json(value: &Value, pretty: bool) {
@@ -154,8 +161,9 @@ fn parse_globals(raw: &[String]) -> Result<(GlobalOpts, Vec<String>), CliError> 
         }
     }
     let rest = raw[i..].to_vec();
-    let env_support =
-        env_nonempty("SLOWPAGE_SUPPORT_DIR").or_else(|| env_nonempty("SUPERREADER_SUPPORT_DIR"));
+    let env_support = env_nonempty("SLOWPAGE_SUPPORT_DIR")
+        .or_else(|| env_nonempty("ALAN_FILESERVER_DATA_DIR"))
+        .or_else(|| env_nonempty("SUPERREADER_SUPPORT_DIR"));
     let support_explicit = cli_support.is_some() || env_support.is_some();
     let support_dir = cli_support
         .or(env_support)
@@ -172,7 +180,22 @@ fn parse_globals(raw: &[String]) -> Result<(GlobalOpts, Vec<String>), CliError> 
     ))
 }
 
-fn load_books(opts: &GlobalOpts) -> Result<Vec<BookEntry>, CliError> {
+fn settings_library_folder(support_dir: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(support_dir.join("settings.json")).ok()?;
+    let json: Value = serde_json::from_str(&text).ok()?;
+    let folder = json
+        .get("libraryFolder")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    let path = PathBuf::from(folder);
+    path.is_dir().then_some(path)
+}
+
+fn load_books_with_scratch(
+    opts: &GlobalOpts,
+    scratch_support: Option<&Path>,
+) -> Result<Vec<BookEntry>, CliError> {
     if let Some(ref dir) = opts.library_dir {
         if !dir.is_dir() {
             return Err(CliError::new(
@@ -189,6 +212,7 @@ fn load_books(opts: &GlobalOpts) -> Result<Vec<BookEntry>, CliError> {
             let local = opts.support_dir.join("library");
             local.is_dir().then_some(local)
         })
+        .or_else(|| settings_library_folder(&opts.support_dir))
         .map(|root| std::fs::canonicalize(&root).unwrap_or(root));
     let home = if opts.support_explicit || override_root.is_some() {
         Home::Closed
@@ -200,7 +224,9 @@ fn load_books(opts: &GlobalOpts) -> Result<Vec<BookEntry>, CliError> {
             .unwrap_or(Home::Closed)
     };
     let catalog = spike_library::open(Scope {
-        support: opts.support_dir.clone(),
+        support: scratch_support
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| opts.support_dir.clone()),
         override_root,
         remembered: None,
         home,
@@ -239,6 +265,67 @@ fn load_books(opts: &GlobalOpts) -> Result<Vec<BookEntry>, CliError> {
         }
     }
     Ok(BookEntry::from_catalog(&catalog))
+}
+
+fn load_books(opts: &GlobalOpts) -> Result<Vec<BookEntry>, CliError> {
+    load_books_with_scratch(opts, None)
+}
+
+fn grant_env_forces_read_only(support_dir: &Path, raw_json: Option<&str>) -> bool {
+    let Some(raw) = raw_json.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let Ok(entries) = serde_json::from_str::<Vec<Value>>(raw) else {
+        return false;
+    };
+    let target = std::fs::canonicalize(support_dir).unwrap_or_else(|_| support_dir.to_path_buf());
+    let mut best: Option<(usize, bool)> = None;
+    for entry in entries {
+        let Some(path_str) = entry.get("path").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(access) = entry.get("access").and_then(Value::as_str) else {
+            continue;
+        };
+        let grant_path =
+            std::fs::canonicalize(path_str).unwrap_or_else(|_| PathBuf::from(path_str));
+        if target.starts_with(&grant_path) {
+            let depth = grant_path.components().count();
+            let is_ro =
+                access.eq_ignore_ascii_case("ro") || access.eq_ignore_ascii_case("read_only");
+            if best.is_none_or(|(best_depth, _)| depth >= best_depth) {
+                best = Some((depth, is_ro));
+            }
+        }
+    }
+    best.is_some_and(|(_, is_ro)| is_ro)
+}
+
+fn load_books_for_fs_serve(opts: &GlobalOpts, read_only: bool) -> Vec<BookEntry> {
+    if !read_only {
+        if let Ok(books) = load_books(opts) {
+            return books;
+        }
+    }
+    // Use an ephemeral scratch directory under `$TMPDIR` so Calibre/Apple Books
+    // snapshots never attempt writes into a read-only support dir.
+    let scratch = std::env::temp_dir().join(format!(
+        "slowpage-cli-catalog-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+    ));
+    let created = std::fs::create_dir_all(&scratch).is_ok();
+    let books = if created {
+        load_books_with_scratch(opts, Some(&scratch)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if created {
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+    books
 }
 
 fn find_book<'a>(books: &'a [BookEntry], book_id: &str) -> Result<&'a BookEntry, CliError> {
@@ -489,6 +576,103 @@ fn run_notes_add(opts: &GlobalOpts, book_id: &str, flags: &[&str]) -> Result<Val
     }))
 }
 
+fn run_fs_serve(opts: &GlobalOpts, flags: &[String]) -> Result<(), CliError> {
+    let mut use_stdio = false;
+    let mut force_read_only = false;
+    let mut socket_path: Option<PathBuf> = None;
+    let mut i = 0;
+    while i < flags.len() {
+        match flags[i].as_str() {
+            "--stdio" => {
+                use_stdio = true;
+                i += 1;
+            }
+            "--read-only" => {
+                force_read_only = true;
+                i += 1;
+            }
+            "--socket" => {
+                let Some(val) = flags.get(i + 1) else {
+                    return Err(CliError::new(
+                        "INVALID_ARGUMENT",
+                        "--socket requires a socket path",
+                        Some("Pass --socket <path> or --stdio."),
+                    ));
+                };
+                socket_path = Some(PathBuf::from(val));
+                i += 2;
+            }
+            other => {
+                return Err(CliError::new(
+                    "INVALID_ARGUMENT",
+                    format!("unknown flag for fs-serve: {other}"),
+                    Some("Supported flags: --stdio, --socket <path>, --read-only."),
+                ));
+            }
+        }
+    }
+    if use_stdio && socket_path.is_some() {
+        return Err(CliError::new(
+            "INVALID_ARGUMENT",
+            "cannot combine --stdio and --socket",
+            Some("Choose either --stdio or --socket <path>."),
+        ));
+    }
+    if !use_stdio && socket_path.is_none() {
+        use_stdio = true;
+    }
+
+    let grant_ro = grant_env_forces_read_only(
+        &opts.support_dir,
+        std::env::var("ALAN_FILESERVER_GRANT_DIRS_JSON")
+            .ok()
+            .as_deref(),
+    );
+    let read_only = force_read_only || grant_ro;
+    let fs = if read_only {
+        SlowpageFs::open_read_only_in_support_dir(&opts.support_dir)
+    } else {
+        SlowpageFs::open_in_support_dir(&opts.support_dir)
+    }
+    .map_err(|err| CliError::new("STORAGE_ERROR", err, None))?;
+    // Best-effort catalog load so offline notes remain readable even if library
+    // media is absent or ungranted in a confined sandbox.
+    let books = load_books_for_fs_serve(opts, read_only || fs.is_read_only());
+    let _ = fs.set_books(books.clone());
+    let _ = fs.set_search_scope(SearchScope::AllLibrary);
+    let provider = EpubBlockProvider;
+    let _ = populate_blocks(&fs, &books, &[&provider]);
+
+    if use_stdio {
+        let stdin = std::io::stdin();
+        let stdout = std::io::stdout();
+        let mut reader = BufReader::new(stdin.lock());
+        let mut writer = stdout.lock();
+        serve_stdio(&mut reader, &mut writer, fs)
+            .map_err(|err| CliError::new("TRANSPORT_ERROR", err.to_string(), None))
+    } else {
+        let sock = socket_path
+            .unwrap_or_else(|| opts.support_dir.join("run").join(DEFAULT_AP_SOCKET_NAME));
+        let listener = SlowpageApListener::bind(&sock, fs)
+            .map_err(|err| CliError::new("TRANSPORT_ERROR", err.to_string(), None))?;
+        let handle = listener
+            .spawn()
+            .map_err(|err| CliError::new("TRANSPORT_ERROR", err.to_string(), None))?;
+        // Block until stdin closes so supervisors (or interactive users) control lifecycle cleanly.
+        let mut buf = [0u8; 64];
+        let stdin = std::io::stdin();
+        let mut lock = stdin.lock();
+        loop {
+            match std::io::Read::read(&mut lock, &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+        }
+        handle.shutdown();
+        Ok(())
+    }
+}
+
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     if matches!(
@@ -506,6 +690,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if args.first().map(String::as_str) == Some("fs-serve") {
+        return match run_fs_serve(&opts, &args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("slowpage fs-serve error [{}]: {}", err.code, err.message);
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run_command(&opts, &args) {
         Ok(val) => {
             emit_json(&val, opts.pretty);

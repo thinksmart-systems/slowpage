@@ -856,8 +856,8 @@ pub fn append_chrome_status(rt: &Runtime) {
     let _ = crate::verify_session::VerifyHooks::from_env().append_status(&line.to_string());
 }
 
-fn file_flag(path: impl AsRef<std::path::Path>) -> Option<bool> {
-    let raw = std::fs::read_to_string(path).ok()?;
+fn ipc_flag(name: &str) -> Option<bool> {
+    let raw = crate::verify_session::read_ipc(name)?;
     let text = raw.trim();
     if text.is_empty() {
         return None;
@@ -866,12 +866,7 @@ fn file_flag(path: impl AsRef<std::path::Path>) -> Option<bool> {
 }
 
 fn note_immersive(rt: &Runtime) {
-    let want = if crate::verify_session::ipc_enabled() {
-        file_flag(crate::verify_session::ipc_path("bar-immersive"))
-    } else {
-        None
-    }
-    .unwrap_or_else(crate::form::immersive_on);
+    let want = ipc_flag("bar-immersive").unwrap_or_else(crate::form::immersive_on);
     if rt.immersive.get() != want {
         rt.immersive.set(want);
         rt.mark_bar_dirty();
@@ -977,11 +972,11 @@ fn request_fullscreen(
     let decision = fullscreen_decision(FullscreenInput {
         is_full,
         want: flag("SPIKE_FULLSCREEN"),
-        exit_file: crate::verify_session::ipc_path("fullscreen-exit").is_file(),
+        exit_file: crate::verify_session::ipc_file_exists("fullscreen-exit"),
         enter_sent: rt.fullscreen_sent.get(),
         exit_sent: rt.fullscreen_exit_sent.get(),
         window_ready: armed && window.isVisible() && window.isKeyWindow(),
-        hold_arm: file_flag(crate::verify_session::ipc_path("fullscreen-arm")) == Some(false),
+        hold_arm: ipc_flag("fullscreen-arm") == Some(false),
         content_fitted,
         frame_settled: rt.settled.get(),
     });

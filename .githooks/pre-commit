@@ -23,7 +23,7 @@ done < <(git diff --cached --name-only -z --diff-filter=ACM -- '*.rs')
 
 if [[ ${#staged_rs[@]} -gt 0 ]]; then
     if command -v rustfmt >/dev/null 2>&1; then
-        rustfmt --edition 2021 --check "${staged_rs[@]}"
+        rustfmt --config-path "$repo_root/rustfmt.toml" --check "${staged_rs[@]}"
     else
         echo "pre-commit: rustfmt is not installed; skipping staged rustfmt check." >&2
     fi

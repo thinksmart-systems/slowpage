@@ -445,6 +445,7 @@ fn mapped_quads_follow_the_page_fit_and_a_zero_scale_draws_nothing() {
         order: None,
         unresolved: false,
         replies: vec!["reply".into()],
+        reply_records: Vec::new(),
     }];
     let fit = Fit {
         origin_x: 100.0,
@@ -482,6 +483,7 @@ fn an_empty_body_measures_the_passage() {
         order: None,
         unresolved: false,
         replies: Vec::new(),
+        reply_records: Vec::new(),
     }];
     let cards = cards_from(
         &notes,
@@ -518,6 +520,7 @@ fn a_note_without_quads_draws_nothing() {
         order: None,
         unresolved: false,
         replies: Vec::new(),
+        reply_records: Vec::new(),
     }];
     let fit = Fit {
         origin_x: 0.0,

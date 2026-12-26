@@ -1,6 +1,71 @@
+use std::fs::OpenOptions;
+use std::io::Write as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::{Availability, BookPath, Unreadable};
+
+static ATOMIC_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Returns true iff `path` is a non-empty relative path containing no parent
+/// directory (`..`), root (`/`), or Windows prefix components.
+pub(crate) fn has_safe_relative_components(path: &Path) -> bool {
+    let mut saw_normal = false;
+    for comp in path.components() {
+        match comp {
+            Component::Normal(_) => saw_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
+        }
+    }
+    saw_normal
+}
+
+fn unique_sibling_temp(dest: &Path) -> PathBuf {
+    let seq = ATOMIC_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp_name = format!(".{name}.tmp.{pid}.{seq}");
+    match dest.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(tmp_name),
+        _ => PathBuf::from(tmp_name),
+    }
+}
+
+/// Crash-safely writes `dest` via a unique sibling temp file (`create_new`),
+/// `File::sync_all`, and atomic POSIX `rename`, removing the temp file on error.
+pub fn write_atomic_synced_with<F>(dest: &Path, write_fn: F) -> std::io::Result<()>
+where
+    F: FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+{
+    if let Some(parent) = dest.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let tmp = unique_sibling_temp(dest);
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+        write_fn(&mut file)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    if let Err(err) = std::fs::rename(&tmp, dest) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// Crash-safely writes `bytes` to `dest` via a unique sibling temp file,
+/// `File::sync_all`, and atomic POSIX `rename`.
+pub fn write_atomic_synced(dest: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_atomic_synced_with(dest, |file| file.write_all(bytes))
+}
 
 /// Compare roots after resolving symlinks. A missing book still has to be
 /// judged from its existing parent: macOS temp dirs are symlinks, and

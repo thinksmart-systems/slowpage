@@ -78,8 +78,13 @@ fn accept(raw: &str) {
 }
 
 fn trace(line: &str) {
+    if !crate::verify_session::ipc_enabled() {
+        return;
+    }
     let dir = crate::verify_session::ipc_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    if crate::verify_session::ensure_trusted_ipc_dir(&dir).is_err() {
+        return;
+    }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

@@ -2,24 +2,7 @@
 
 from __future__ import annotations
 
-import atexit
-import argparse
-import ast
-import hashlib
-import inspect
-import json
-import math
-import os
-import re
-import secrets
-import shutil
-import socket
-import struct
-import subprocess
-import sys
-import tempfile
-import time
-import zlib
+import argparse, ast, atexit, hashlib, inspect, json, math, os, re, secrets, shutil, socket, struct, subprocess, sys, tempfile, time, zlib
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -41,6 +24,11 @@ PDFIUM = Path(os.environ.get("SPIKE_PDFIUM", "/tmp/pdfium/lib"))
 WEBKIT_JSON = Path("/tmp/slowpage-spike/webkit.json")
 CHROME_JSON = Path("/tmp/slowpage-spike/chrome.json")
 DRAG_TXT = Path("/tmp/slowpage-spike/drag.txt")
+def ensure_ipc_dir(path: Path) -> Path:
+    for d in ((path.parent, path) if path.parent == Path("/tmp/slowpage-spike") else (path,)):
+        d.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if d.stat().st_uid == os.getuid(): os.chmod(d, 0o700)
+    return path
 CHROME_SIDE = 52.0
 CHROME_TOP = 48.0
 CHROME_FIT = 0.88
@@ -2862,7 +2850,7 @@ def refresh_swift(binary, source, text, label):
     current = source.read_text() if source.is_file() else ""
     if binary.is_file() and current == text:
         return
-    source.parent.mkdir(parents=True, exist_ok=True)
+    ensure_ipc_dir(source.parent) if source.parent == Path("/tmp/slowpage-spike") else source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text(text)
     proc = subprocess.run(
         ["swiftc", "-O", "-o", str(binary), str(source)],
@@ -3314,7 +3302,7 @@ def adaptive_layout(out, window_tool, root, libs, state, mock_shot, io=None):
             ):
                 _archive_observed(io, out, "fullscreen-enter", layout, chrome)
                 entered["ok"] = True
-                arm.parent.mkdir(parents=True, exist_ok=True)
+                ensure_ipc_dir(arm.parent)
                 arm.write_text("1")
             elif chrome_error and not (frames / "fullscreen-enter-layout.json").is_file():
                 io.archive(out, "fullscreen-enter")
@@ -3328,7 +3316,7 @@ def adaptive_layout(out, window_tool, root, libs, state, mock_shot, io=None):
     try:
         io.finish(state)
         io.clear()
-        arm.parent.mkdir(parents=True, exist_ok=True)
+        ensure_ipc_dir(arm.parent)
         arm.write_text("0")
         Path("/tmp/slowpage-spike/bar-fullscreen").unlink(missing_ok=True)
         state = io.launch(
@@ -3396,7 +3384,7 @@ def adaptive_layout(out, window_tool, root, libs, state, mock_shot, io=None):
     exit_reason = ""
     exit_pair = None
     try:
-        exit_flag.parent.mkdir(parents=True, exist_ok=True)
+        ensure_ipc_dir(exit_flag.parent)
         exit_flag.write_text("1")
         was_full = io.read_chrome().get("fullscreen") is True
         deadline = time.time() + 8
@@ -5744,12 +5732,12 @@ def child_env(extra):
         "SPIKE_JUSTIFY", "SPIKE_NEXT", "SPIKE_CHROME", "SPIKE_CHROME_SHOW", "SPIKE_FULLSCREEN",
         "SPIKE_BOLD_PROBES", "SPIKE_LIGHTS", "SPIKE_APPEARANCE", "SPIKE_WINDOW", "SPIKE_ICON",
         "SPIKE_ONBOARDING", "SPIKE_LANG", "SLOWPAGE_LIBRARY", "SLOWPAGE_CALIBRE", "SLOWPAGE_FOLDER",
-        "SLOWPAGE_FORM_FIXTURE", "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE", "SLOWPAGE_VERIFY_SESSION",
+        "SLOWPAGE_FORM_FIXTURE", "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE", "SLOWPAGE_VERIFY_SESSION", "SLOWPAGE_IPC_DUMP",
         "SUPERREADER_LIBRARY", "SUPERREADER_CALIBRE", "SUPERREADER_FOLDER", "SUPERREADER_FORM_FIXTURE", "SUPERREADER_OPEN_KIND", "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE", "SUPERREADER_VERIFY_SESSION",
     ):
         env.pop(key, None)
     env.update(extra)
-    env.setdefault("NSH_AGENT_BACKGROUND", "1")
+    env.setdefault("NSH_AGENT_BACKGROUND", "1"); env.setdefault("SLOWPAGE_IPC_DUMP", "1")
     return env
 
 
@@ -6045,7 +6033,7 @@ def require_isolated_support(env):
 
 def launch(out, name, env, ready, timeout, watch=None, binary=None):
     env = dict(env)
-    env.setdefault("NSH_AGENT_BACKGROUND", "1")
+    env.setdefault("NSH_AGENT_BACKGROUND", "1"); env.setdefault("SLOWPAGE_IPC_DUMP", "1")
     control_sock = env.setdefault("SLOWPAGE_CONTROL_SOCKET", f"/tmp/sp-verify-{os.getpid()}-{secrets.token_hex(4)}.sock")
     require_isolated_support(env)
     log = out / f"{name}.log"
@@ -7292,7 +7280,7 @@ def private_support(out):
     os.environ["SLOWPAGE_SUPPORT_DIR"] = str(support)
     SETTINGS = support / "settings.json"
     marker = Path("/tmp/slowpage-spike/support-dir")
-    marker.parent.mkdir(parents=True, exist_ok=True)
+    ensure_ipc_dir(marker.parent)
     marker.write_text(str(support))
     atexit.register(lambda path=marker: path.unlink(missing_ok=True))
     print(f"support {support}", flush=True)
@@ -9826,7 +9814,7 @@ def run_reading_chrome(out, session_id):
         SHELL_FRAME.unlink(missing_ok=True)
         BAR_FULLSCREEN.unlink(missing_ok=True)
         session_root = verify_session_root(session_id)
-        session_root.mkdir(parents=True, exist_ok=True)
+        ensure_ipc_dir(session_root)
         window_tool = compile_window_id(out)
         mouse = compile_mouse(out)
         state = launch(
@@ -11091,7 +11079,7 @@ if !CGImageDestinationFinalize(dest) { exit(1) }
     try:
         clear_bar_hooks()
         sweep_verify_sessions(session_id)
-        session_root.mkdir(parents=True, exist_ok=True)
+        ensure_ipc_dir(session_root)
         (session_root / "shell-frame").write_text("1100 830\n")
         state = launch(
             out,

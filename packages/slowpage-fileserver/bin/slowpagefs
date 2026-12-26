@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+set -euo pipefail
+exec "${SLOWPAGE_BIN:-slowpage}" fs-serve --stdio "$@"

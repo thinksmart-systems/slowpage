@@ -25,9 +25,9 @@ spike-epub = { path = "../../crates/epub" }
 spike-bold-word-starts = { path = "../../crates/bold-word-starts" }
 spike-library = { path = "../../crates/library" }
 slowpage-typeset = { path = "../../crates/slowpage-typeset" }
-nsh-core = "=0.10.0"
-nsh-base = "=0.10.0"
-nsh-ui-sdk = { git = "https://github.com/realmorrisliu/nsh-ui-sdk", tag = "v0.17.0" }
+nsh-core = "=0.11.0"
+nsh-base = "=0.11.0"
+nsh-ui-sdk = { git = "https://github.com/realmorrisliu/nsh-ui-sdk", tag = "v0.19.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.1"
@@ -36,7 +36,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 resvg = { version = "0.50.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.10.0", default-features = false }
+nsh-platform-macos = { version = "=0.11.0", default-features = false }
 objc2 = "=0.6.5"
 objc2-app-kit = "=0.3.2"
 objc2-foundation = "=0.3.2"
@@ -46,7 +46,7 @@ objc2-core-foundation = "=0.3.2"
 block2 = "0.6"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.10.0", default-features = false }
+nsh-platform-linux = { version = "=0.11.0", default-features = false }
 
 [dev-dependencies]
 spike-library = { path = "../../crates/library", features = ["fixture"] }

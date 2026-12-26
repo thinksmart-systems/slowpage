@@ -1,6 +1,6 @@
-# NSH 0.10.0
+# NSH 0.11.0
 
-The shell pins `nsh-core`, `nsh-base`, and `nsh-platform-macos` to 0.10.0. Use the same CLI release for shell tests. `apps/macos/Cargo.toml` pins `nsh-ui-sdk` to `v0.17.0`. The toolchain is Rust 1.98.1.
+The shell pins `nsh-core`, `nsh-base`, `nsh-platform-macos`, and `nsh-platform-linux` to 0.11.0. Use the same CLI release for shell tests. `apps/macos/Cargo.toml` pins `nsh-ui-sdk` to `v0.19.0`. The toolchain is Rust 1.101.0.
 
 The macOS platform crate builds with default features disabled. The workspace lockfile has no `nsh-updater` dependency.
 
@@ -90,7 +90,7 @@ The fitted window frame is AppKit `setFrame`. The fit math uses `visibleFrame`, 
 
 ## Opened files
 
-File > Open and a drop on the window are NSH. `pick_paths` is the open panel. `on_file_drop` is the drop. Both reach the stage command `open`. A drop on the Dock icon and `open -a` are `application:openURLs:`.
+File > Open and a drop on the window are NSH. `file_dialog()` (`open_folder` / `open_files`) is the open panel. `on_file_drop` is the drop. Both reach the stage command `open`. A drop on the Dock icon and `open -a` are `application:openURLs:`.
 
 `NshAppDelegate` forwards each URL to the core. The core turns a `file:` URL into a path only when the root claims the `file` scheme, and it keeps that path until `next_open_files` is waiting. The shell checks the file. A book opens with the stage command `open`. A book that arrives before the stage exists is queued, and the stage opens that queue. A refused file is not queued. `opens.log` records `queued` plus the path.
 

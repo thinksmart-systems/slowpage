@@ -14,13 +14,13 @@ Slowpage is an agent-native PDF and EPUB reader for macOS, written in Rust on [N
 
 ## Build and run
 
-You need **Rust 1.99.1** (`rust-toolchain.toml` at the repo root), **macOS** for the desktop shell, and [just](https://github.com/casey/just) for everyday tasks.
+You need **Rust 1.101.0** (`rust-toolchain.toml` at the repo root), **macOS** for the desktop shell, and [just](https://github.com/casey/just) for everyday tasks.
 
 1. Toolchain (from the repository root):
 
    ```sh
-   rustup toolchain install 1.99.1
-   rustup default 1.99.1
+   rustup toolchain install 1.101.0
+   rustup default 1.101.0
    ```
 
 2. Fetch public fixtures and the pdfium dylib (for PDF and full-shell builds):
@@ -49,7 +49,7 @@ You need **Rust 1.99.1** (`rust-toolchain.toml` at the repo root), **macOS** for
 
    When `Slowpage.app` is running, it also serves the live `/mnt/slowpage` `aP` socket at `<support>/run/slowpage.ap.sock` and publishes `nsh-agent/0.3` discovery metadata at `<support>/app.json`. See `packages/slowpage-fileserver/` for the Quartermaster `q` package manifest.
 
-5. Full UI verification (release build, NSH **0.10.0** on `PATH`):
+5. Full UI verification (release build, NSH **0.11.0** on `PATH`):
 
    ```sh
    just verify

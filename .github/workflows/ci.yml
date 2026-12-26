@@ -455,6 +455,14 @@ jobs:
           chmod 000 "$deny_dir"
           SUPERREADER_LIBRARY="$deny_dir" nsh test shell.access.test.tsx
       - if: needs.changes.outputs.typeset == 'true'
+        name: macOS system-font typesetter regression tests
+        working-directory: ${{ github.workspace }}/crates/slowpage-typeset
+        run: |
+          set -euo pipefail
+          test -f "/System/Library/Fonts/Supplemental/Songti.ttc"
+          cargo test --locked --lib compose::excerpt::tests::mixed_cjk_digits_excerpt_balances_without_orphan_tail -- --exact
+          cargo test --locked --test typography_audit
+      - if: needs.changes.outputs.typeset == 'true'
         name: Phase 1 typography census
         working-directory: ${{ github.workspace }}
         run: bash scripts/typeset-census.sh

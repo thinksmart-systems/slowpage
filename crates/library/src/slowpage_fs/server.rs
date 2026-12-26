@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use rusqlite::{params, OptionalExtension};
 
@@ -16,6 +16,7 @@ use super::blocks::{
     search_scoped_blocks, SearchScope, SearchScopeView, TextBlock,
 };
 use super::db::DbHandle;
+use super::extract::{extract_book_blocks_map, BlockProvider, EpubBlockProvider};
 use super::views::{
     query_all_annotation_summaries, query_all_bookmarks, query_annotation_note,
     query_book_annotation_summaries, query_book_bookmarks, query_replies_for_note,
@@ -575,9 +576,27 @@ impl SlowpageState {
 pub struct SlowpageFs {
     state: Arc<Mutex<SlowpageState>>,
     toc_cache: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    block_providers: Arc<RwLock<Vec<Arc<dyn BlockProvider>>>>,
 }
 
 impl SlowpageFs {
+    fn from_state(state: SlowpageState) -> Self {
+        Self {
+            state: Arc::new(Mutex::new(state)),
+            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
+            block_providers: Arc::new(RwLock::new(vec![Arc::new(EpubBlockProvider)])),
+        }
+    }
+
+    /// Registers an additional [`BlockProvider`] (for example `PdfBlockProvider`
+    /// from the macOS app) used to lazily populate `/books/<id>/blocks/` and
+    /// `/search/query/<q>` when clients read blocks for a ready book.
+    pub fn register_block_provider(&self, provider: Arc<dyn BlockProvider>) {
+        if let Ok(mut providers) = self.block_providers.write() {
+            providers.push(provider);
+        }
+    }
+
     /// Opens or initializes `annotations.sqlite` (applying additive reply
     /// provenance columns in place if missing) and creates a new FileServer.
     /// Automatically falls back to live read-only WAL snapshotting if the
@@ -590,11 +609,11 @@ impl SlowpageFs {
                     .map(|dir| dir.join("settings.json"))
             })
             .flatten();
-        let state = SlowpageState::open(annotations_path, settings_path, false)?;
-        Ok(Self {
-            state: Arc::new(Mutex::new(state)),
-            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
-        })
+        Ok(Self::from_state(SlowpageState::open(
+            annotations_path,
+            settings_path,
+            false,
+        )?))
     }
 
     /// Opens `annotations.sqlite` strictly read-only without ever writing to
@@ -608,22 +627,22 @@ impl SlowpageFs {
                     .map(|dir| dir.join("settings.json"))
             })
             .flatten();
-        let state = SlowpageState::open(annotations_path, settings_path, true)?;
-        Ok(Self {
-            state: Arc::new(Mutex::new(state)),
-            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
-        })
+        Ok(Self::from_state(SlowpageState::open(
+            annotations_path,
+            settings_path,
+            true,
+        )?))
     }
 
     /// Opens `annotations.sqlite` and binds sibling `settings.json` inside `support_dir`.
     pub fn open_in_support_dir(support_dir: &Path) -> Result<Self, String> {
         let annotations_path = support_dir.join("annotations.sqlite");
         let settings_path = Some(support_dir.join("settings.json"));
-        let state = SlowpageState::open(&annotations_path, settings_path, false)?;
-        Ok(Self {
-            state: Arc::new(Mutex::new(state)),
-            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
-        })
+        Ok(Self::from_state(SlowpageState::open(
+            &annotations_path,
+            settings_path,
+            false,
+        )?))
     }
 
     /// Opens `annotations.sqlite` and sibling `settings.json` inside `support_dir`
@@ -631,11 +650,11 @@ impl SlowpageFs {
     pub fn open_read_only_in_support_dir(support_dir: &Path) -> Result<Self, String> {
         let annotations_path = support_dir.join("annotations.sqlite");
         let settings_path = Some(support_dir.join("settings.json"));
-        let state = SlowpageState::open(&annotations_path, settings_path, true)?;
-        Ok(Self {
-            state: Arc::new(Mutex::new(state)),
-            toc_cache: Arc::new(Mutex::new(BTreeMap::new())),
-        })
+        Ok(Self::from_state(SlowpageState::open(
+            &annotations_path,
+            settings_path,
+            true,
+        )?))
     }
 
     /// Returns whether this FileServer is currently serving in read-only mode.
@@ -647,24 +666,138 @@ impl SlowpageFs {
     }
 
     /// Replaces the exposed catalog entries under `/library/books.json` and `/books/`.
-    /// Entries with unsafe path identifiers are ignored.
+    /// Entries with unsafe path identifiers are ignored. Cached blocks for unchanged
+    /// books are retained; changed or removed books have their cached blocks cleared.
     pub fn set_books(&self, entries: Vec<BookEntry>) -> Result<(), ErrorCode> {
-        let mut state = self.state.lock().map_err(|_| ErrorCode::Io)?;
-        state.books.clear();
+        let mut guard = self.state.lock().map_err(|_| ErrorCode::Io)?;
+        let state = &mut *guard;
+        let prev_books = std::mem::take(&mut state.books);
         for entry in entries {
             if is_safe_segment(&entry.id) {
+                let unchanged = prev_books.get(&entry.id).is_some_and(|prev| {
+                    prev.notes_key == entry.notes_key
+                        && prev.kind == entry.kind
+                        && prev.ready == entry.ready
+                });
+                if !unchanged {
+                    state.blocks.remove(&entry.id);
+                }
                 state.books.insert(entry.id.clone(), entry);
             }
         }
+        state.blocks.retain(|id, _| state.books.contains_key(id));
         state.bump_version();
-        drop(state);
+        drop(guard);
         if let Ok(mut cache) = self.toc_cache.lock() {
             cache.clear();
         }
         Ok(())
     }
 
+    fn ensure_blocks_loaded_for(&self, candidate_ids: &[String]) {
+        let missing: Vec<BookEntry> = {
+            let Ok(state) = self.state.lock() else {
+                return;
+            };
+            candidate_ids
+                .iter()
+                .filter(|id| !state.blocks.contains_key(id.as_str()))
+                .filter_map(|id| state.books.get(id.as_str()))
+                .filter(|book| book.ready && state.search_scope.allows(&book.id))
+                .cloned()
+                .collect()
+        };
+        if missing.is_empty() {
+            return;
+        }
+        let providers = self
+            .block_providers
+            .read()
+            .map(|p| p.clone())
+            .unwrap_or_default();
+        if providers.is_empty() {
+            return;
+        }
+        let extracted: Vec<(BookEntry, BTreeMap<String, TextBlock>)> = missing
+            .into_iter()
+            .filter_map(|book| extract_book_blocks_map(&book, &providers).map(|m| (book, m)))
+            .collect();
+        if extracted.is_empty() {
+            return;
+        }
+        if let Ok(mut state) = self.state.lock() {
+            for (book, map) in extracted {
+                let matches = !state.blocks.contains_key(&book.id)
+                    && state.books.get(&book.id).is_some_and(|cur| {
+                        cur.notes_key == book.notes_key
+                            && cur.kind == book.kind
+                            && cur.ready == book.ready
+                    });
+                if matches {
+                    state.blocks.insert(book.id, map);
+                }
+            }
+        }
+    }
+
+    fn ensure_all_allowed_blocks_loaded(&self) {
+        let allowed_ids: Vec<String> = {
+            let Ok(state) = self.state.lock() else {
+                return;
+            };
+            state
+                .books
+                .values()
+                .filter(|book| {
+                    book.ready
+                        && state.search_scope.allows(&book.id)
+                        && !state.blocks.contains_key(&book.id)
+                })
+                .map(|book| book.id.clone())
+                .collect()
+        };
+        if !allowed_ids.is_empty() {
+            self.ensure_blocks_loaded_for(&allowed_ids);
+        }
+    }
+
+    fn ensure_blocks_for_walk(&self, current: &NodePath, names: &[String]) {
+        let book_id = match current {
+            NodePath::BlocksDir(id) if !names.is_empty() => Some(id.clone()),
+            NodePath::BookDir(id)
+                if names.first().map(String::as_str) == Some("blocks") && names.len() >= 2 =>
+            {
+                Some(id.clone())
+            }
+            NodePath::BooksDir
+                if names.get(1).map(String::as_str) == Some("blocks") && names.len() >= 3 =>
+            {
+                Some(names[0].clone())
+            }
+            NodePath::Root
+                if names.first().map(String::as_str) == Some("books")
+                    && names.get(2).map(String::as_str) == Some("blocks")
+                    && names.len() >= 4 =>
+            {
+                Some(names[1].clone())
+            }
+            _ => None,
+        };
+        if let Some(id) = book_id {
+            self.ensure_blocks_loaded_for(&[id]);
+        }
+    }
+
     fn render_node_unlocked(&self, node: &NodePath) -> Result<(Vec<u8>, u32), ErrorCode> {
+        match node {
+            NodePath::BlocksDir(id) | NodePath::BlocksIndex(id) | NodePath::BlockFile(id, _) => {
+                self.ensure_blocks_loaded_for(std::slice::from_ref(id));
+            }
+            NodePath::SearchQueryResult(_) => {
+                self.ensure_all_allowed_blocks_loaded();
+            }
+            _ => {}
+        }
         if let NodePath::BookToc(book_id) = node {
             let (id, notes_key, kind, version) = {
                 let state = self.state.lock().map_err(|_| ErrorCode::Io)?;
@@ -916,6 +1049,7 @@ impl SlowpageSession {
         if newfid == fid && self.fids.get(&fid).is_some_and(|f| f.mode.is_some()) {
             return Err(ErrorCode::BadRequest);
         }
+        self.fs.ensure_blocks_for_walk(&current, names);
         let mut state = self.fs.state.lock().map_err(|_| ErrorCode::Io)?;
         state.refresh_if_read_only()?;
         let mut target = current;

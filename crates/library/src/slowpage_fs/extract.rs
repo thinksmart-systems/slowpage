@@ -5,8 +5,9 @@
 //! through the [`BlockProvider`] trait.
 
 use std::path::Path;
+use std::sync::Arc;
 
-use super::blocks::TextBlock;
+use super::blocks::{compute_content_hash, is_safe_block_id, TextBlock};
 use super::server::SlowpageFs;
 use super::wire::ErrorCode;
 use super::{is_safe_segment, BookEntry};
@@ -24,7 +25,7 @@ pub enum Extraction {
 }
 
 /// Pluggable source of clean text blocks for a book file.
-pub trait BlockProvider {
+pub trait BlockProvider: Send + Sync {
     fn extract(&self, book: &BookEntry) -> Result<Extraction, String>;
 }
 
@@ -124,6 +125,38 @@ pub fn populate_blocks(
         }
     }
     Ok(report)
+}
+
+/// Attempts to extract clean blocks for one book using registered providers.
+///
+/// Returns `None` if no provider handles `book`, `Some(blocks)` on extraction
+/// (sanitized and content-hashed), or `Some(Vec::new())` if a handling provider
+/// returned an extraction error so failed files are cached as empty until
+/// refreshed by `set_books`.
+pub(crate) fn extract_book_blocks_map(
+    book: &BookEntry,
+    providers: &[Arc<dyn BlockProvider>],
+) -> Option<std::collections::BTreeMap<String, TextBlock>> {
+    for provider in providers {
+        match provider.extract(book) {
+            Ok(Extraction::Unsupported) => continue,
+            Ok(Extraction::Blocks(blocks)) => {
+                let mut map = std::collections::BTreeMap::new();
+                for mut block in blocks {
+                    if !is_safe_block_id(&block.block_id) {
+                        continue;
+                    }
+                    if block.content_hash.is_empty() {
+                        block.content_hash = compute_content_hash(&block.text);
+                    }
+                    map.insert(block.block_id.clone(), block);
+                }
+                return Some(map);
+            }
+            Err(_) => return Some(std::collections::BTreeMap::new()),
+        }
+    }
+    None
 }
 
 /// Outcome of [`populate_blocks`].

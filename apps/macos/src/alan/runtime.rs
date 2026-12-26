@@ -118,6 +118,7 @@ pub(crate) fn start_live_ap_listener(support_dir: &Path) -> Option<SlowpageApSer
         }
     };
     let _ = fs.set_search_scope(SearchScope::AllLibrary);
+    fs.register_block_provider(Arc::new(super::pdf_blocks::PdfBlockProvider));
     if let Ok(mut guard) = live_registry().write() {
         let _ = fs.set_books(guard.books.clone());
         let _ = fs.set_current_page(guard.current_page.clone());

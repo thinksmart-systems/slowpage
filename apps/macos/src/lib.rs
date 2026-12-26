@@ -85,7 +85,6 @@ use std::path::{Path, PathBuf};
 use nsh_base::text_view::text_view;
 use nsh_core::desktop::{MenuRole, WindowAttributes};
 use nsh_core::element::desktop::{set_application_menu, MenuItem};
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::platform::Os;
 use nsh_core::prelude::*;
 
@@ -154,13 +153,11 @@ fn apply_chosen(owner: Owner, catalog: &Signal<Catalog>, imports: &Imports) {
     let imports = imports.clone();
     owner.run(|| {
         spawn(async move {
-            let Ok(Some(paths)) = pick_paths(OpenDialog::folders()).await else {
+            let Ok(Some(folder)) = file_dialog().open_folder().await else {
                 return;
             };
-            if let Some(folder) = paths.into_iter().next() {
-                let source = SourceName::Folder(folder.display().to_string());
-                stream_import(owner, catalog, imports, root_scope(folder), source);
-            }
+            let source = SourceName::Folder(folder.display().to_string());
+            stream_import(owner, catalog, imports, root_scope(folder), source);
         });
     });
 }
@@ -412,8 +409,11 @@ async fn pick_book(arrival: Signal<(u64, String)>) {
         tracing::info!("suppressing native book OpenDialog during agent action");
         return;
     }
-    let dialog = OpenDialog::files().filter(FileFilter::new("Books", ["epub", "pdf"]));
-    if let Ok(Some(paths)) = pick_paths(dialog).await {
+    if let Ok(paths) = file_dialog()
+        .filter(FileFilter::new("Books", ["epub", "pdf"]))
+        .open_files()
+        .await
+    {
         if let Some(path) = paths.into_iter().find_map(|path| {
             let text = path.display().to_string();
             books::parse_book(&text).map(|_| text)

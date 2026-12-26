@@ -107,8 +107,10 @@ fn sample_note(style: AnnotationStyle) -> ExportNote {
 fn decode_pdf_string(raw: &[u8]) -> String {
     if let Some(rest) = raw.strip_prefix(&[0xFE, 0xFF]) {
         let units: Vec<u16> = rest
-            .chunks_exact(2)
-            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| u16::from_be_bytes(pair))
             .collect();
         String::from_utf16_lossy(&units)
     } else {

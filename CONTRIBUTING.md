@@ -10,7 +10,7 @@ Agent operating rules have one entry, [AGENTS.md](AGENTS.md). This file stays th
 
 Use **`just`** from the repository root ([`docs/tooling.md`](docs/tooling.md)):
 
-- **Toolchain:** Rust **1.98.1** (`rust-toolchain.toml`, `spikes/rust-toolchain.toml`). Workspace: `Cargo.toml`. The app is `apps/macos`.
+- **Toolchain:** Rust **1.101.0** (`rust-toolchain.toml`). Workspace: `Cargo.toml`. The app is `apps/macos`.
 - **Fixtures:** `spikes/fetch-fixtures.sh` before PDF or full-shell work.
 - **Shell:** `just build`.
 - **Headless tests:** `just test`.
@@ -26,7 +26,7 @@ Use outline, stroke 1.25, and radius 2. Use solid only for a selected or active 
 
 Do not call `request_icon`, `report_icon`, or `fix_icon` unless two phrasings both fail. Those three write to the remote server.
 
-NSH is pinned at **0.9.0** in `apps/macos/Cargo.toml` for the desktop shell. See [docs/nsh.md](docs/nsh.md).
+NSH is pinned at **0.11.0** in `apps/macos/Cargo.toml` for the desktop shell. See [docs/nsh.md](docs/nsh.md).
 
 ## Verification
 

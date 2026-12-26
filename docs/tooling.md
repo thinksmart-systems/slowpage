@@ -4,7 +4,7 @@ Slowpage uses **Rust and shell** for repo automation. **`just`** at the reposito
 
 - **Workspace root (`Cargo.toml`)**: `apps/macos` (`spike-shell`), `crates/report`, `crates/pdf`, `crates/epub`, `crates/measure`, `crates/bold-word-starts`, `crates/icon`, and `crates/library`.
 - **Excluded from the root workspace**: `crates/slowpage-typeset` (independent Cargo graph) and `fuzz`.
-- **Package checks**: `justfile` and CI run all root workspace `--all-targets` crates together (`--features spike-library/fixture`) alongside `spike-pdf --lib` and `crates/slowpage-typeset`, and consolidate workspace tests into one `cargo nextest run` invocation using `.config/nextest.toml` to serialize `spike-shell`. The old shared `taffy` feature conflict no longer applies: the EPUB stack enables `calc` on `taffy` 0.15, while NSH uses 0.16.
+- **Package checks**: `justfile` and CI run all root workspace `--all-targets` crates together (`--features spike-library/fixture`) alongside `spike-pdf --lib` and `crates/slowpage-typeset`, and consolidate workspace tests into one `cargo nextest run` invocation using `.config/nextest.toml` to serialize `spike-shell`. The old shared `taffy` feature conflict no longer applies: the EPUB stack enables `calc` on `taffy` 0.15, while NSH uses 0.17.
 
 ## `just` recipes
 
@@ -33,7 +33,7 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/slowpage-type
 | `just clean-worktrees` | `scripts/cleanup-worktrees.sh` |
 | `just app` / `just dmg` / `just install` | Package `Slowpage.app`, build DMG, or install locally |
 
-Use the Rust version in `rust-toolchain.toml`. NSH CLI/core compatibility is pinned in CI and `apps/macos/Cargo.toml` (`=0.10.0`); `nsh-ui-sdk` is pinned separately (`v0.17.0`). Full macOS verify also needs fixtures from `spikes/fetch-fixtures.sh`.
+Use the Rust version in `rust-toolchain.toml`. NSH CLI/core compatibility is pinned in CI and `apps/macos/Cargo.toml` (`=0.11.0`); `nsh-ui-sdk` is pinned separately (`v0.19.0`). Full macOS verify also needs fixtures from `spikes/fetch-fixtures.sh`.
 
 ## Agent Control IPC (`control.sock`) & Background Mode
 

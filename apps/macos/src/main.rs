@@ -38,7 +38,7 @@ fn init_tracing() {
 }
 
 #[cfg(target_os = "macos")]
-fn main() {
+fn main() -> std::process::ExitCode {
     init_tracing();
     spike_shell::mark_process_start();
     // The census sets this. A GitHub-hosted runner's default 1024×768 frame
@@ -57,7 +57,7 @@ fn main() {
         ..AppOptions::default()
     };
     spike_shell::register(&options.components);
-    run_app(AppSource::Rust(root()), options);
+    run_app(AppSource::Rust(root()), options)
 }
 
 #[cfg(target_os = "linux")]

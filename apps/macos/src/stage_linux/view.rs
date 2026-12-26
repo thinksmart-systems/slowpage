@@ -395,7 +395,12 @@ fn blit_rgba(
         return;
     }
     let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
-    for (src, out) in rgba.chunks_exact(4).zip(bgra.chunks_exact_mut(4)) {
+    for (src, out) in rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(bgra.as_chunks_mut::<4>().0.iter_mut())
+    {
         let a = u16::from(src[3]);
         out[0] = ((u16::from(src[2]) * a) / 255) as u8; // B
         out[1] = ((u16::from(src[1]) * a) / 255) as u8; // G

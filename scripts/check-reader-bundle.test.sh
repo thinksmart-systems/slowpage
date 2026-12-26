@@ -192,6 +192,11 @@ grep -Fq "Bundled Python" "$work/py.err"
   jq -e '.schema_version==1 and .product=="slowpage" and .channel=="stable"
     and .installation=="manual-dmg" and (.targets | length>0)
     and all(.targets[]; .size==11 and (.sha256|length)==64 and (.url|endswith("/v0.2.0/Slowpage-0.2.0.dmg")))' catalog >/dev/null
+  TARGET_SHA="0123456789abcdef0123456789abcdef01234567" PROMOTED_FROM="0.2.0-beta.20261226.42" \
+    "$root/scripts/distribution-manifest.sh" v0.2.0 >catalog_promoted
+  jq -e '.target_sha=="0123456789abcdef0123456789abcdef01234567" and .promoted_from=="0.2.0-beta.20261226.42"' catalog_promoted >/dev/null
+  if TARGET_SHA="not-a-sha" "$root/scripts/distribution-manifest.sh" v0.2.0 >/dev/null 2>&1; then exit 1; fi
+  if PROMOTED_FROM="0.2.0-beta.20261226.42" "$root/scripts/distribution-manifest.sh" beta >/dev/null 2>&1; then exit 1; fi
   echo 'modified' >>dist/Slowpage-0.2.0.dmg
   if "$root/scripts/distribution-manifest.sh" v0.2.0 >/dev/null 2>&1; then exit 1; fi
 )

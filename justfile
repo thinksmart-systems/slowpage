@@ -31,6 +31,7 @@ test:
     if [[ "$(uname -s)" == Darwin ]]; then bash scripts/test-updater.sh; fi
     node spikes/justify/harvest.test.js
     bash scripts/check-reader-bundle.test.sh
+    bash scripts/promote-stable.test.sh
     bash scripts/test-governance-scripts.sh
 
 fmt:

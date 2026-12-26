@@ -16,6 +16,11 @@ on:
         type: boolean
         required: true
         default: true
+      channel_neutral:
+        description: "Package channel-neutral Info.plist (CFBundleShortVersionString=X.Y.Z); enable after transition beta rollout"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -30,6 +35,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       name: ${{ steps.meta.outputs.name }}
+      base_version: ${{ steps.meta.outputs.base_version }}
+      app_version: ${{ steps.meta.outputs.app_version }}
+      channel_neutral: ${{ steps.meta.outputs.channel_neutral }}
+      build_number: ${{ steps.meta.outputs.build_number }}
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
       artifact: ${{ steps.meta.outputs.artifact }}
@@ -47,6 +56,8 @@ jobs:
           GITHUB_SHA: ${{ github.sha }}
           RUN_NUMBER: ${{ github.run_number }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_CHANNEL_NEUTRAL: ${{ inputs.channel_neutral }}
+          VAR_CHANNEL_NEUTRAL_BETA: ${{ vars.SLOWPAGE_CHANNEL_NEUTRAL_BETA }}
         run: |
           python3 - <<'PY'
           import datetime, json, os, pathlib, re
@@ -66,7 +77,8 @@ jobs:
           if not run_number.isdigit() or int(run_number) <= 0:
               raise SystemExit(f"Invalid github.run_number: {run_number!r}")
 
-          version = f"{base}-beta.{yyyymmdd}.{int(run_number)}"
+          build_number = str(int(run_number))
+          version = f"{base}-beta.{yyyymmdd}.{build_number}"
           tag = "beta"
           artifact = f"{name}-{version}"
           target_sha = os.environ["GITHUB_SHA"].strip()
@@ -87,15 +99,40 @@ jobs:
                   "Merge via /tm first, or set dry_run=true."
               )
 
+          # Two-step rollout for channel-neutral beta bundles:
+          # 1. Default (SLOWPAGE_CHANNEL_NEUTRAL_BETA != 'true' and channel_neutral != true):
+          #    publish a compatible transition beta (CFBundleShortVersionString = full beta version)
+          #    so pre-change SlowpageUpdate clients accept it and receive the updated updater.
+          # 2. Cutover (set repo variable SLOWPAGE_CHANNEL_NEUTRAL_BETA=true or pass
+          #    workflow_dispatch channel_neutral=true): publish channel-neutral bundles
+          #    (CFBundleShortVersionString = X.Y.Z, CFBundleVersion = <run_number>) eligible
+          #    for zero-rebuild promotion via .github/workflows/promote-stable.yml.
+          channel_neutral = (
+              os.environ.get("VAR_CHANNEL_NEUTRAL_BETA", "").strip().lower() == "true"
+              or (
+                  event_name == "workflow_dispatch"
+                  and os.environ.get("INPUT_CHANNEL_NEUTRAL", "").strip().lower() == "true"
+              )
+          )
+          app_version = base if channel_neutral else version
+
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
               fh.write(f"name={name}\n")
+              fh.write(f"base_version={base}\n")
+              fh.write(f"app_version={app_version}\n")
+              fh.write(f"channel_neutral={'true' if channel_neutral else 'false'}\n")
+              fh.write(f"build_number={build_number}\n")
               fh.write(f"version={version}\n")
               fh.write(f"tag={tag}\n")
               fh.write(f"artifact={artifact}\n")
               fh.write(f"commit_sha={commit_sha}\n")
               fh.write(f"target_sha={target_sha}\n")
               fh.write(f"should_publish={'true' if should_publish else 'false'}\n")
-          print(f"Resolved name={name} beta version={version} tag={tag} commit={commit_sha} should_publish={should_publish}")
+          print(
+              f"Resolved name={name} base_version={base} app_version={app_version} "
+              f"channel_neutral={channel_neutral} build={build_number} beta version={version} "
+              f"tag={tag} commit={commit_sha} should_publish={should_publish}"
+          )
           PY
 
   macos:
@@ -162,7 +199,9 @@ jobs:
           ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
           ASC_API_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
           ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
-          SR_APP_VERSION: ${{ needs.prepare.outputs.version }}
+          SR_APP_VERSION: ${{ needs.prepare.outputs.app_version }}
+          SR_APP_BUILD: ${{ needs.prepare.outputs.build_number }}
+          SR_DMG_VERSION: ${{ needs.prepare.outputs.version }}
           BUNDLE_NAME: ${{ needs.prepare.outputs.name }}
           ALAN_BUNDLE_VERSION: ${{ vars.ALAN_BUNDLE_VERSION }}
           ALAN_BUNDLE_SHA256: ${{ vars.ALAN_BUNDLE_SHA256 }}
@@ -239,8 +278,8 @@ jobs:
           scripts/package-macos.sh
           scripts/make-dmg.sh
 
-          dmg="dist/${BUNDLE_NAME}-${SR_APP_VERSION}.dmg"
-          (cd dist && shasum -a 256 "${BUNDLE_NAME}-${SR_APP_VERSION}.dmg" > "${BUNDLE_NAME}-${SR_APP_VERSION}.dmg.sha256")
+          dmg="dist/${BUNDLE_NAME}-${SR_DMG_VERSION}.dmg"
+          (cd dist && shasum -a 256 "${BUNDLE_NAME}-${SR_DMG_VERSION}.dmg" > "${BUNDLE_NAME}-${SR_DMG_VERSION}.dmg.sha256")
 
           {
             if [ -f dist/notary-app.json ]; then
@@ -269,6 +308,17 @@ jobs:
             codesign --verify --deep --strict --verbose=2 "$mount/${BUNDLE_NAME}.app"
             echo "stapler dmg app"
             xcrun stapler validate "$mount/${BUNDLE_NAME}.app"
+            echo "bundle version check"
+            short_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$mount/${BUNDLE_NAME}.app/Contents/Info.plist")"
+            build_ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$mount/${BUNDLE_NAME}.app/Contents/Info.plist")"
+            echo "CFBundleShortVersionString=$short_ver"
+            echo "CFBundleVersion=$build_ver"
+            if [ "$short_ver" != "$SR_APP_VERSION" ] || [ "$build_ver" != "$SR_APP_BUILD" ]; then
+              echo "Expected Info.plist ($SR_APP_VERSION / $SR_APP_BUILD), got ($short_ver / $build_ver)" >&2
+              scripts/make-dmg.sh --detach "$mount" || true
+              rmdir "$mount" || true
+              exit 1
+            fi
             echo "spctl dmg app"
             spctl -a -vv "$mount/${BUNDLE_NAME}.app"
             scripts/make-dmg.sh --detach "$mount"

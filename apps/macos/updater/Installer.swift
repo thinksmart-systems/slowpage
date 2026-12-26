@@ -15,18 +15,41 @@ private func run(_ path: String, _ arguments: [String], failure: Problem) throws
     guard child.terminationStatus == 0 else { throw failure }
 }
 
-func appVersion(_ app: URL) throws -> String {
+struct AppBundleInfo: Sendable {
+    let version: String
+    let build: String?
+    var numericBuild: Int? {
+        guard let build, let n = Int(build), n >= 0, String(n) == build else { return nil }
+        return n
+    }
+}
+
+func appBundleInfo(_ app: URL) throws -> AppBundleInfo {
     let plist = try Data(contentsOf: app.appendingPathComponent("Contents/Info.plist"))
     guard let info = try PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
           info["CFBundleIdentifier"] as? String == "app.slowpage.reader",
           info["CFBundleExecutable"] as? String == "Slowpage",
           let version = info["CFBundleShortVersionString"] as? String else { throw Problem.application }
-    return version
+    return AppBundleInfo(version: version, build: info["CFBundleVersion"] as? String)
 }
 
-func verifyApp(_ app: URL, version: String) throws {
-    guard try app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false,
-          try appVersion(app) == version else { throw Problem.application }
+func appVersion(_ app: URL) throws -> String {
+    try appBundleInfo(app).version
+}
+
+func verifyAppBundleMetadata(_ app: URL, version: String, expectedBuild: Int? = nil) throws {
+    guard try app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
+        throw Problem.application
+    }
+    let bundle = try appBundleInfo(app)
+    guard let expected = try? Version(version),
+          expected.matchesBundle(shortVersion: bundle.version, bundleVersion: bundle.build, expectedBuild: expectedBuild) else {
+        throw Problem.application
+    }
+}
+
+func verifyApp(_ app: URL, version: String, expectedBuild: Int? = nil) throws {
+    try verifyAppBundleMetadata(app, version: version, expectedBuild: expectedBuild)
     try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R=" + signature +
         #" and identifier "app.slowpage.reader""#, app.path], failure: .application)
 }
@@ -42,13 +65,22 @@ func verifyPackage(_ file: URL, asset: Release.Target) throws {
 final class Installation {
     let app, work, staged: URL
     let current, version: String
+    let currentBuild, targetBuild: Int?
+    private let targetVerifyBuild: Int?
     private var keepBackup = false
-    init(app: URL, current: String, version: String) throws {
-        guard try Version(current) < Version(version) else { throw Problem.catalog }
+    init(app: URL, current: String, currentBuild: Int? = nil, version: String, targetBuild: Int? = nil) throws {
+        let currentVersion = try Version(current)
+        let targetVersion = try Version(version)
+        guard Release.isNewer(current: currentVersion, currentBuild: currentBuild, target: targetVersion, targetBuild: targetBuild) else {
+            throw Problem.catalog
+        }
         self.app = app
         self.current = current
+        self.currentBuild = currentBuild
         self.version = version
-        try verifyApp(app, version: current)
+        self.targetBuild = targetBuild
+        self.targetVerifyBuild = targetVersion.channel == .stable ? targetBuild : nil
+        try verifyApp(app, version: current, expectedBuild: currentBuild)
         guard fm.isWritableFile(atPath: app.deletingLastPathComponent().path) else { throw Problem.location }
         work = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: app, create: true)
         staged = work.appendingPathComponent("Slowpage.app")
@@ -66,9 +98,9 @@ final class Installation {
             catch { keepBackup = true }
         }
         let source = mount.appendingPathComponent("Slowpage.app")
-        try verifyApp(source, version: version)
+        try verifyApp(source, version: version, expectedBuild: targetVerifyBuild)
         try run("/usr/bin/ditto", [source.path, staged.path], failure: .location)
-        try verifyApp(staged, version: version)
+        try verifyApp(staged, version: version, expectedBuild: targetVerifyBuild)
     }
 
     // Same-volume exchange keeps the old bundle available until the new app launches.
@@ -77,11 +109,11 @@ final class Installation {
     }
 
     func install(launch: (URL) async throws -> Void) async throws {
-        try verifyApp(app, version: current)
-        try verifyApp(staged, version: version)
+        try verifyApp(app, version: current, expectedBuild: currentBuild)
+        try verifyApp(staged, version: version, expectedBuild: targetVerifyBuild)
         try swap()
         do {
-            try verifyApp(app, version: version)
+            try verifyApp(app, version: version, expectedBuild: targetVerifyBuild)
             try await launch(app)
         } catch {
             do { try swap() } catch {

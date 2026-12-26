@@ -96,4 +96,23 @@ if "$root/scripts/app-version.sh" version "$bad" >/dev/null 2>"$work/bad.err"; t
   exit 1
 fi
 
+if [ "$(SR_APP_BUILD=145 "$root/scripts/app-version.sh" build)" != "145" ]; then
+  echo "SR_APP_BUILD override did not take effect" >&2
+  exit 1
+fi
+for bad_build in 014 abc -1; do
+  if SR_APP_BUILD="$bad_build" "$root/scripts/app-version.sh" build >/dev/null 2>&1; then
+    echo "invalid SR_APP_BUILD=$bad_build was accepted" >&2
+    exit 1
+  fi
+done
+if [ "$(SR_DMG_VERSION=0.1.6-beta.20261226.145 "$root/scripts/app-version.sh" dmg-version)" != "0.1.6-beta.20261226.145" ]; then
+  echo "SR_DMG_VERSION override did not take effect" >&2
+  exit 1
+fi
+if SR_DMG_VERSION="not-semver" "$root/scripts/app-version.sh" dmg-version >/dev/null 2>&1; then
+  echo "invalid SR_DMG_VERSION was accepted" >&2
+  exit 1
+fi
+
 echo "candidate-version ok"

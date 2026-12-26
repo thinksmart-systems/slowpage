@@ -103,6 +103,9 @@ jobs:
             .
             crates/slowpage-typeset
       - if: needs.changes.outputs.rust == 'true'
+        name: Install Linux fontconfig headers for spike-measure
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev pkg-config
+      - if: needs.changes.outputs.rust == 'true'
         run: |
           # Cross-platform headless crates run on Linux; macOS-only `spike-shell` clippy runs in `macos`.
           cargo clippy --locked \

@@ -14,14 +14,23 @@ eb_base="https://raw.githubusercontent.com/octaviopardo/EBGaramond12/${eb_commit
 # Noto Serif CJK SC Regular from the Serif2.003 release tag.
 noto_url="https://raw.githubusercontent.com/notofonts/noto-cjk/Serif2.003/Serif/OTF/SimplifiedChinese/NotoSerifCJKsc-Regular.otf"
 
+verify_sha() {
+    local sum="$1" file="$2"
+    if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s  %s\n' "$sum" "$file" | sha256sum -c -
+    else
+        printf '%s  %s\n' "$sum" "$file" | shasum -a 256 -c -
+    fi
+}
+
 fetch() {
     local name="$1" url="$2" sum="$3"
     local out="$dest/$name"
-    if [[ -f "$out" ]] && printf '%s  %s\n' "$sum" "$out" | shasum -a 256 -c - >/dev/null; then
+    if [[ -f "$out" ]] && verify_sha "$sum" "$out" >/dev/null 2>&1; then
         return 0
     fi
     curl -fsSL -o "$tmp/$name" "$url"
-    printf '%s  %s\n' "$sum" "$tmp/$name" | shasum -a 256 -c -
+    verify_sha "$sum" "$tmp/$name"
     mv "$tmp/$name" "$out"
 }
 

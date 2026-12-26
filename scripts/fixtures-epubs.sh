@@ -14,9 +14,18 @@ PRIDE_SHA="5ea413a356152cbb45e83231731e69f464a41b159285bb91522bdf3966621c94"
 ZHAOHUA_URL="https://gutenberg.pglaf.org/cache/epub/25271/pg25271.epub"
 ZHAOHUA_SHA="91e59f1acb65d7bc77fa2d52fca8b223b893ad837f55c62de3e85fa848e0f293"
 
+verify_sha_verbose() {
+    local sum="$1" file="$2"
+    if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s  %s\n' "$sum" "$file" | sha256sum -c -
+    else
+        printf '%s  %s\n' "$sum" "$file" | shasum -a 256 -c -
+    fi
+}
+
 verify_sha() {
     local sum="$1" file="$2"
-    [[ -f "$file" ]] && printf '%s  %s\n' "$sum" "$file" | shasum -a 256 -c - >/dev/null 2>&1
+    [[ -f "$file" ]] && verify_sha_verbose "$sum" "$file" >/dev/null 2>&1
 }
 
 download_with_retries() {
@@ -79,7 +88,7 @@ fetch() {
         fi
     fi
 
-    if ! printf '%s  %s\n' "$sum" "$work" | shasum -a 256 -c -; then
+    if ! verify_sha_verbose "$sum" "$work"; then
         echo "fixture sha mismatch for $out (expected $sum). This is not a chapter assertion." >&2
         return 1
     fi

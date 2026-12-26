@@ -70,62 +70,6 @@ validate_dependency_baseline() {
     ' "$baseline"
 }
 
-manifest_for_package() {
-    case "$1" in
-        slowpage-typeset) printf '%s\n' "$TYPESET_MANIFEST" ;;
-        *) printf '%s\n' "$ROOT_MANIFEST" ;;
-    esac
-}
-
-direct_internal_dependencies() {
-    local pkg="$1"
-    local manifest
-    manifest="$(manifest_for_package "$pkg")"
-    cargo tree --manifest-path "$manifest" -p "$pkg" --locked --depth 1 --edges normal --prefix none \
-        --no-dedupe \
-        | awk 'NR > 1 && ($1 ~ /^spike-/ || $1 == "slowpage-typeset") { print $1 }' \
-        | sort -u \
-        | paste -sd ' ' -
-}
-
-transitive_normal_dependencies() {
-    local pkg="$1"
-    local manifest
-    manifest="$(manifest_for_package "$pkg")"
-    cargo tree --manifest-path "$manifest" -p "$pkg" --locked --edges normal --prefix none \
-        | awk 'NR > 1 { print $1 }' \
-        | sort -u
-}
-
-check_dependencies() {
-    local package="$1"
-    local expected="$2"
-    local actual
-    actual="$(direct_internal_dependencies "$package")"
-    if [[ "$actual" != "$expected" ]]; then
-        printf 'error: %s normal internal dependencies\n  expected: %s\n  actual:   %s\n' \
-            "$package" "${expected:-<none>}" "${actual:-<none>}" >&2
-        failed=1
-    fi
-}
-
-check_forbidden_transitive() {
-    local package="$1"
-    shift
-    local deps
-    deps="$(transitive_normal_dependencies "$package")"
-    local pattern
-    for pattern in "$@"; do
-        local hit
-        hit="$(printf '%s\n' "$deps" | grep -E "$pattern" || true)"
-        if [[ -n "$hit" ]]; then
-            printf 'error: %s must not pull in forbidden UI/NSH dependency (%s):\n%s\n' \
-                "$package" "$pattern" "$hit" >&2
-            failed=1
-        fi
-    done
-}
-
 cd "$ROOT"
 
 validate_dependency_baseline "$BASELINE"
@@ -196,45 +140,249 @@ if [[ "${SLOWPAGE_QUALITY_SKIP_CARGO:-0}" == "1" ]]; then
     exit 0
 fi
 
-dependency_expectations=()
-while IFS= read -r expectation; do
-    if [[ -z "$expectation" || "$expectation" == \#* ]]; then
-        continue
-    fi
-    dependency_expectations+=("$expectation")
-done < "$BASELINE"
+if ! python3 - "$ROOT_MANIFEST" "$TYPESET_MANIFEST" "$BASELINE" <<'PY'
+from concurrent.futures import ThreadPoolExecutor
+import json
+import re
+import subprocess
+import sys
 
-expected_packages="$({
-    for expectation in "${dependency_expectations[@]}"; do
-        printf '%s\n' "${expectation%%|*}"
-    done
-} | sort -u)"
+root_manifest, typeset_manifest, baseline_path = sys.argv[1:4]
 
-workspace_packages="$({
-    cargo tree --manifest-path "$ROOT_MANIFEST" --workspace --locked --depth 0 --prefix none \
-        | awk 'NF { print $1 }'
-    cargo tree --manifest-path "$TYPESET_MANIFEST" --workspace --locked --depth 0 --prefix none \
-        | awk 'NF { print $1 }'
-} | sort -u)"
 
-if [[ "$workspace_packages" != "$expected_packages" ]]; then
-    printf 'error: Rust architecture inventory does not cover both workspaces\n' >&2
-    printf '  expected inventory:\n%s\n' "$expected_packages" >&2
-    printf '  actual workspaces:\n%s\n' "$workspace_packages" >&2
-    failed=1
-fi
+def fetch_metadata(manifest):
+    proc = subprocess.run(
+        ["cargo", "metadata", "--manifest-path", manifest, "--locked", "--format-version", "1"],
+        capture_output=True,
+        text=True,
+    )
+    return manifest, proc
 
-for expectation in "${dependency_expectations[@]}"; do
-    check_dependencies "${expectation%%|*}" "${expectation#*|}"
-done
+
+def load_metadata(manifests):
+    with ThreadPoolExecutor(max_workers=len(manifests)) as pool:
+        completed = list(pool.map(fetch_metadata, manifests))
+    results = {}
+    for manifest, proc in completed:
+        if proc.returncode != 0:
+            if proc.stderr:
+                sys.stderr.write(proc.stderr)
+            sys.exit(proc.returncode)
+        results[manifest] = json.loads(proc.stdout)
+    return results
+
+
+def analyze_workspace(meta):
+    pkgs = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    resolved_normal_cache = {}
+
+    def resolved_normal_deps(pid):
+        cached = resolved_normal_cache.get(pid)
+        if cached is not None:
+            return cached
+        out = [
+            (d["pkg"], d["name"], pkgs[d["pkg"]]["name"])
+            for d in nodes[pid]["deps"]
+            if any(dk.get("kind") is None for dk in d.get("dep_kinds", []))
+        ]
+        resolved_normal_cache[pid] = out
+        return out
+
+    def compute_normal_closure(root_pid):
+        enabled_feats = {root_pid: set()}
+        enabled_opt_deps = {root_pid: set()}
+        weak_dep_feats = {}
+        strong_dep_feats = {}
+        active_pids = {root_pid}
+
+        if "default" in pkgs[root_pid].get("features", {}):
+            enabled_feats[root_pid].add("default")
+
+        def active_declared_normal_deps(pid):
+            pkg = pkgs[pid]
+            opt_enabled = enabled_opt_deps.setdefault(pid, set())
+            res_deps = resolved_normal_deps(pid)
+            matched = []
+            for decl in pkg.get("dependencies", []):
+                if decl.get("kind") is not None:
+                    continue
+                rename = decl.get("rename")
+                dep_key = rename or decl["name"]
+                if decl.get("optional", False) and dep_key not in opt_enabled:
+                    continue
+                if rename:
+                    expected_extern = rename.replace("-", "_")
+                    cands = [
+                        dpid
+                        for (dpid, ext, pname) in res_deps
+                        if pname == decl["name"] and ext == expected_extern
+                    ]
+                    if not cands:
+                        cands = [dpid for (dpid, _, pname) in res_deps if pname == decl["name"]]
+                else:
+                    cands = [dpid for (dpid, _, pname) in res_deps if pname == decl["name"]]
+                for dpid in cands:
+                    matched.append((dep_key, decl, dpid))
+            return matched
+
+        changed = True
+        while changed:
+            changed = False
+            for pid in list(active_pids):
+                pkg = pkgs[pid]
+                feats_map = pkg.get("features", {})
+                opt_dep_keys = {
+                    (d.get("rename") or d["name"])
+                    for d in pkg.get("dependencies", [])
+                    if d.get("kind") is None and d.get("optional", False)
+                }
+                cur_feats = enabled_feats.setdefault(pid, set())
+                cur_opts = enabled_opt_deps.setdefault(pid, set())
+
+                for feat in list(cur_feats):
+                    for spec in feats_map.get(feat, []):
+                        if spec.startswith("dep:"):
+                            dk = spec[4:]
+                            if dk not in cur_opts:
+                                cur_opts.add(dk)
+                                changed = True
+                        elif "?/" in spec:
+                            dk, sf = spec.split("?/", 1)
+                            s = weak_dep_feats.setdefault((pid, dk), set())
+                            if sf not in s:
+                                s.add(sf)
+                                changed = True
+                        elif "/" in spec:
+                            dk, sf = spec.split("/", 1)
+                            if dk in opt_dep_keys and dk not in cur_opts:
+                                cur_opts.add(dk)
+                                changed = True
+                            s = strong_dep_feats.setdefault((pid, dk), set())
+                            if sf not in s:
+                                s.add(sf)
+                                changed = True
+                        else:
+                            if spec in feats_map and spec not in cur_feats:
+                                cur_feats.add(spec)
+                                changed = True
+                            if spec in opt_dep_keys and spec not in cur_opts:
+                                cur_opts.add(spec)
+                                changed = True
+
+                for dep_key, decl, dpid in active_declared_normal_deps(pid):
+                    if dpid not in active_pids:
+                        active_pids.add(dpid)
+                        enabled_feats.setdefault(dpid, set())
+                        enabled_opt_deps.setdefault(dpid, set())
+                        changed = True
+                    df = enabled_feats.setdefault(dpid, set())
+                    if decl.get("uses_default_features", True) and "default" in pkgs[dpid].get(
+                        "features", {}
+                    ):
+                        if "default" not in df:
+                            df.add("default")
+                            changed = True
+                    for sf in decl.get("features", []):
+                        if sf not in df:
+                            df.add(sf)
+                            changed = True
+                    for sf in strong_dep_feats.get((pid, dep_key), ()):
+                        if sf not in df:
+                            df.add(sf)
+                            changed = True
+                    for sf in weak_dep_feats.get((pid, dep_key), ()):
+                        if sf not in df:
+                            df.add(sf)
+                            changed = True
+
+        direct_names = sorted({pkgs[dpid]["name"] for _, _, dpid in active_declared_normal_deps(root_pid)})
+        trans_names = sorted({pkgs[x]["name"] for x in active_pids if x != root_pid})
+        return direct_names, trans_names
+
+    ws_names = []
+    closures = {}
+    for pid in meta["workspace_members"]:
+        name = pkgs[pid]["name"]
+        ws_names.append(name)
+        closures[name] = compute_normal_closure(pid)
+    return ws_names, closures
+
+
+metadata_by_manifest = load_metadata([root_manifest, typeset_manifest])
+root_ws, root_closures = analyze_workspace(metadata_by_manifest[root_manifest])
+typeset_ws, typeset_closures = analyze_workspace(metadata_by_manifest[typeset_manifest])
+
+workspace_packages = sorted(set(root_ws) | set(typeset_ws))
+
+dependency_expectations = []
+with open(baseline_path, "r", encoding="utf-8") as fh:
+    for raw in fh:
+        line = raw.rstrip("\r\n")
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        pkg, expected = line.split("|", 1)
+        dependency_expectations.append((pkg, expected))
+
+expected_packages = sorted({pkg for pkg, _ in dependency_expectations})
+
+failed = 0
+if workspace_packages != expected_packages:
+    sys.stderr.write("error: Rust architecture inventory does not cover both workspaces\n")
+    sys.stderr.write("  expected inventory:\n" + "\n".join(expected_packages) + "\n")
+    sys.stderr.write("  actual workspaces:\n" + "\n".join(workspace_packages) + "\n")
+    failed = 1
+
+
+def closure_for(package):
+    if package == "slowpage-typeset":
+        return typeset_closures.get(package, ([], []))
+    return root_closures.get(package, ([], []))
+
+
+for package, expected in dependency_expectations:
+    direct_names, _ = closure_for(package)
+    actual = " ".join(d for d in direct_names if d.startswith("spike-") or d == "slowpage-typeset")
+    if actual != expected:
+        sys.stderr.write(
+            f"error: {package} normal internal dependencies\n"
+            f"  expected: {expected or '<none>'}\n"
+            f"  actual:   {actual or '<none>'}\n"
+        )
+        failed = 1
 
 # Headless core crates must never pull in NSH or AppKit/Cocoa UI crates.
-for pkg in slowpage-typeset spike-bold-word-starts spike-library spike-report spike-epub spike-pdf spike-icon; do
-    check_forbidden_transitive "$pkg" '^nsh-' '^objc2($|-)' '^block2$'
-done
+forbidden_checks = [
+    ("slowpage-typeset", (r"^nsh-", r"^objc2($|-)", r"^block2$")),
+    ("spike-bold-word-starts", (r"^nsh-", r"^objc2($|-)", r"^block2$")),
+    ("spike-library", (r"^nsh-", r"^objc2($|-)", r"^block2$")),
+    ("spike-report", (r"^nsh-", r"^objc2($|-)", r"^block2$")),
+    ("spike-epub", (r"^nsh-", r"^objc2($|-)", r"^block2$")),
+    ("spike-pdf", (r"^nsh-", r"^objc2($|-)", r"^block2$")),
+    ("spike-icon", (r"^nsh-", r"^objc2($|-)", r"^block2$")),
+    # spike-measure uses blitz/CoreText for headless measurement, never NSH or AppKit.
+    ("spike-measure", (r"^nsh-", r"^objc2-app-kit$")),
+]
 
-# spike-measure uses blitz/CoreText for headless measurement, never NSH or AppKit.
-check_forbidden_transitive spike-measure '^nsh-' '^objc2-app-kit$'
+for package, patterns in forbidden_checks:
+    _, trans_names = closure_for(package)
+    for pattern in patterns:
+        regex = re.compile(pattern)
+        hits = [dep for dep in trans_names if regex.search(dep)]
+        if hits:
+            sys.stderr.write(
+                f"error: {package} must not pull in forbidden UI/NSH dependency ({pattern}):\n"
+                + "\n".join(hits)
+                + "\n"
+            )
+            failed = 1
+
+sys.exit(failed)
+PY
+then
+    failed=1
+fi
 
 # Source-level boundary guard on pure headless crates (no nsh/AppKit even in tests).
 if grep -R -n -E 'nsh_core|nsh_base|nsh_platform_macos|objc2_app_kit' \

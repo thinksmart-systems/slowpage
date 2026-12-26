@@ -4,7 +4,7 @@ Slowpage uses **Rust and shell** for repo automation. **`just`** at the reposito
 
 - **Workspace root (`Cargo.toml`)**: `apps/macos` (`spike-shell`), `crates/report`, `crates/pdf`, `crates/epub`, `crates/measure`, `crates/bold-word-starts`, `crates/icon`, and `crates/library`.
 - **Excluded from the root workspace**: `crates/slowpage-typeset` (independent Cargo graph) and `fuzz`.
-- **Package checks**: Follow `justfile`, CI, and `scripts/verify`: run `spike-shell` and `spike-measure` in separate Cargo invocations. The old shared `taffy` feature conflict no longer applies: the EPUB stack enables `calc` on `taffy` 0.15, while NSH uses 0.16.
+- **Package checks**: `justfile` and CI run all root workspace `--all-targets` crates together (`--features spike-library/fixture`) alongside `spike-pdf --lib` and `crates/slowpage-typeset`, and consolidate workspace tests into one `cargo nextest run` invocation using `.config/nextest.toml` to serialize `spike-shell`. The old shared `taffy` feature conflict no longer applies: the EPUB stack enables `calc` on `taffy` 0.15, while NSH uses 0.16.
 
 ## `just` recipes
 
@@ -13,9 +13,11 @@ All `cargo` recipes use `--manifest-path Cargo.toml` (plus `crates/slowpage-type
 | Recipe | Action |
 |--------|--------|
 | `just build` | Release `spike-shell` |
-| `just test` | Headless Rust tests (`spike-report`, `spike-epub --lib`, `spike-bold-word-starts`, `spike-library`, `spike-icon`, `spike-pdf --lib`, `spike-shell --lib --test-threads 1`, `spike-shell --test material_host`, `slowpage-typeset`, using `cargo nextest` when installed) plus JS, reader-bundle, and governance script tests |
+| `just test` | Headless Rust tests across the root workspace (one `cargo nextest run` invocation with `.config/nextest.toml` serializing `spike-shell`), `spike-shell --test material_host`, `slowpage-typeset`, plus JS, reader-bundle, and governance script tests |
 | `just fmt` / `just fmt-check` | `cargo fmt --all` across the root workspace and `crates/slowpage-typeset` |
-| `just lint` | Fast-model scan, source-size ratchet, crate-DAG architecture ratchet, and `clippy -D warnings` across all workspace crates and `crates/slowpage-typeset` |
+| `just lint` | Fast-model scan, UI design lint, Python-size ratchet, source-size ratchet, crate-DAG architecture ratchet, and consolidated `clippy -D warnings` across all workspace crates and `crates/slowpage-typeset` |
+| `just fast-check` | Parallel static and governance gate (`fmt-check`, `source-size`, `arch`, `test-governance`, `bold-word-starts-ip`, `python-size`, `ui-design`, `ast-check`) |
+| `just verify-fast [base]` | Inner-loop verification: runs `fast-check` plus `clippy` and tests only for Rust crates changed relative to `base` (default `origin/main`) |
 | `just doc` | `cargo doc --no-deps` with `RUSTDOCFLAGS=-D warnings` (`spike-report`, `spike-epub`, `spike-bold-word-starts`, `spike-library`) |
 | `just bold-word-starts-ip` | Prefix-length tests plus the name and input IP scan (`scripts/lint-bold-word-starts.sh`) |
 | `just deny` | `cargo deny check` on root `Cargo.lock` and `crates/slowpage-typeset` |

@@ -58,7 +58,7 @@ jobs:
             echo "rust=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|ast-grep/|assets/|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
             echo "harness=$(match '^(\.cursor/|AGENTS\.md$|docs/agents|scripts/|\.github/workflows/ci\.yml$)')"
             echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml$)')"
-            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|apps/macos/|crates/report/|crates/bold-word-starts/|crates/library/|crates/epub/|crates/pdf/|crates/slowpage-typeset/|\.github/workflows/ci\.yml)')"
+            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|assets/|spikes/|apps/macos/|crates/report/|crates/bold-word-starts/|crates/library/|crates/epub/|crates/pdf/|crates/slowpage-typeset/|scripts/test-updater\.sh$|scripts/test-resume\.py$|\.github/workflows/ci\.yml)')"
             echo "typeset=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/slowpage-typeset/|crates/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
           } >> "$GITHUB_OUTPUT"
 
@@ -87,7 +87,7 @@ jobs:
   clippy:
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     steps:
       - if: needs.changes.outputs.rust == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,25 +103,23 @@ jobs:
             .
             crates/slowpage-typeset
       - if: needs.changes.outputs.rust == 'true'
+        name: Install Linux fontconfig headers for spike-measure
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev pkg-config
+      - if: needs.changes.outputs.rust == 'true'
         run: |
-          cargo clippy --locked -p spike-report --lib -- -D warnings
-          cargo clippy --locked -p spike-bold-word-starts --all-targets -- -D warnings
-          cargo clippy --locked -p spike-icon --all-targets -- -D warnings
-          cargo clippy --locked -p spike-library --all-targets --features fixture -- -D warnings
-          cargo clippy --locked -p spike-epub --all-targets -- -D warnings
+          # Cross-platform headless crates run on Linux; macOS-only `spike-shell` clippy runs in `macos`.
+          cargo clippy --locked \
+            -p spike-report -p spike-bold-word-starts -p spike-icon \
+            -p spike-library -p spike-epub -p spike-measure \
+            --all-targets --features spike-library/fixture -- -D warnings
           cargo clippy --locked -p spike-pdf --lib -- -D warnings
-          cargo clippy --locked -p spike-measure --all-targets -- -D warnings
-          # Match the package-specific checks in justfile.
-          cargo clippy --locked -p spike-shell --all-targets -- -D warnings
           (cd crates/slowpage-typeset && cargo clippy --locked --all-targets -- -D warnings)
 
   test:
     timeout-minutes: 60
     needs: [changes]
     if: needs.changes.outputs.rust == 'true'
-    runs-on: macos-latest
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    runs-on: ubuntu-latest
     steps:
       - if: needs.changes.outputs.rust == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,7 +135,6 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          env-vars: MACOSX_DEPLOYMENT_TARGET
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
@@ -147,33 +144,29 @@ jobs:
         with:
           tool: nextest
       - if: needs.changes.outputs.rust == 'true'
-        run: |
-          cargo nextest run --locked -p spike-report -p spike-epub --lib -E 'not test(fixtures_open_on_chapter_text)'
-          cargo nextest run --locked -p spike-bold-word-starts
-          cargo nextest run --locked -p spike-icon
-          bash scripts/test-governance-scripts.sh
-          cargo nextest run --locked -p spike-library
-      - if: needs.changes.outputs.rust == 'true'
-        name: Fetch pdfium
+        name: Fetch pdfium (Linux)
         run: |
           set -euo pipefail
           arch="$(uname -m)"
           case "$arch" in
-            arm64) name=pdfium-mac-arm64.tgz ;;
-            x86_64) name=pdfium-mac-x64.tgz ;;
+            x86_64) name=pdfium-linux-x64.tgz ;;
+            aarch64|arm64) name=pdfium-linux-arm64.tgz ;;
             *) echo "no pdfium build for $arch" >&2; exit 1 ;;
           esac
           mkdir -p /tmp/pdfium
           curl -fsSL --retry 3 -o "/tmp/pdfium/$name" \
             "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
           tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
-          test -f /tmp/pdfium/lib/libpdfium.dylib
+          test -f /tmp/pdfium/lib/libpdfium.so
       - if: needs.changes.outputs.rust == 'true'
-        name: PDF and shell unit/material tests
+        name: Headless Rust unit/integration and governance tests
         run: |
-          cargo nextest run --locked -p spike-pdf --lib
-          cargo nextest run --locked -p spike-shell --lib --test-threads 1
-          cargo test --locked -p spike-shell --test material_host
+          # Cross-platform headless crates run on Linux; macOS-only `spike-shell` and NSH tests run in `macos`.
+          cargo nextest run --locked \
+            -p spike-report -p spike-epub -p spike-bold-word-starts \
+            -p spike-icon -p spike-library -p spike-pdf \
+            -E 'not test(fixtures_open_on_chapter_text)'
+          bash scripts/test-governance-scripts.sh
       - if: needs.changes.outputs.rust == 'true'
         name: Cache typesetter fixture fonts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -210,59 +203,6 @@ jobs:
           cargo test --locked -p spike-epub --lib fixtures_open_on_chapter_text -- --nocapture | tee "$log"
           grep -E "test .*fixtures_open_on_chapter_text \.\.\. ok$" "$log"
           (cd crates/slowpage-typeset && cargo nextest run --locked)
-
-      - if: needs.changes.outputs.nsh == 'true'
-        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
-        with:
-          version: "0.10.0"
-          cache: "true"
-      - if: needs.changes.outputs.nsh == 'true'
-        name: Prepare the NSH test workspace
-        working-directory: apps/macos
-        run: |
-          set -euo pipefail
-          nsh --version
-          # Start NSH's generated workspace with the versions already built by Cargo.
-          mkdir -p .nsh/rust .cargo
-          test ! -e .nsh/rust/Cargo.lock
-          cp "$GITHUB_WORKSPACE/Cargo.lock" .nsh/rust/Cargo.lock
-          test ! -e .cargo/config.toml
-          # Explicit package profiles take precedence over the wildcard.
-          for package in '*' taffy objc2 objc2-encode quickjs-jit-sys spike-shell; do
-            printf '[profile.dev.package."%s"]\nopt-level = 0\ndebug = 0\n' "$package"
-          done > .cargo/config.toml
-      - if: needs.changes.outputs.nsh == 'true'
-        name: Headless UI tree tests (shell.test.tsx)
-        working-directory: apps/macos
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-          SPIKE_LANG: en
-          SPIKE_REDUCE_MOTION: "1"
-          SUPERREADER_LIBRARY: ${{ github.workspace }}/crates/library/fixtures/apple
-          SUPERREADER_CALIBRE: ${{ github.workspace }}/crates/library/fixtures/calibre
-        run: |
-          set -euo pipefail
-          support_dir="$(mktemp -d)"
-          trap 'rm -rf "$support_dir"' EXIT
-          SUPERREADER_SUPPORT_DIR="$support_dir" nsh test shell.test.tsx
-      - if: needs.changes.outputs.nsh == 'true'
-        name: Resume, next book preferences and note return (NSH)
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-        run: python3 scripts/test-resume.py
-      - if: needs.changes.outputs.nsh == 'true'
-        name: Headless access-denied UI tree test (shell.access.test.tsx)
-        working-directory: apps/macos
-        env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
-          SPIKE_LANG: en
-          SPIKE_REDUCE_MOTION: "1"
-        run: |
-          set -euo pipefail
-          deny_dir="$(mktemp -d)"
-          trap 'chmod 755 "$deny_dir" 2>/dev/null || true; rm -rf "$deny_dir"' EXIT
-          chmod 000 "$deny_dir"
-          SUPERREADER_LIBRARY="$deny_dir" nsh test shell.access.test.tsx
 
   doc:
     needs: [changes]
@@ -419,23 +359,115 @@ jobs:
 
   macos:
     needs: [changes]
-    if: needs.changes.outputs.typeset == 'true'
+    if: needs.changes.outputs.nsh == 'true' || needs.changes.outputs.typeset == 'true'
     runs-on: macos-latest
     timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99.1
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          env-vars: MACOSX_DEPLOYMENT_TARGET
           save-if: ${{ github.ref == 'refs/heads/main' }}
           workspaces: |
             .
             crates/slowpage-typeset
-      - name: Phase 1 typography census
+      - if: needs.changes.outputs.nsh == 'true'
+        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        with:
+          tool: nextest
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Fetch pdfium (macOS)
+        run: |
+          set -euo pipefail
+          arch="$(uname -m)"
+          case "$arch" in
+            arm64) name=pdfium-mac-arm64.tgz ;;
+            x86_64) name=pdfium-mac-x64.tgz ;;
+            *) echo "no pdfium build for $arch" >&2; exit 1 ;;
+          esac
+          mkdir -p /tmp/pdfium
+          curl -fsSL --retry 3 -o "/tmp/pdfium/$name" \
+            "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8125/$name"
+          tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
+          test -f /tmp/pdfium/lib/libpdfium.dylib
+      - if: needs.changes.outputs.nsh == 'true'
+        name: macOS spike-shell clippy, tests, material_host, and Swift updater
+        run: |
+          cargo clippy --locked -p spike-shell --all-targets --features spike-library/fixture -- -D warnings
+          cargo nextest run --locked -p spike-shell -E 'not binary(material_host)'
+          cargo test --locked -p spike-shell --test material_host
+          bash scripts/test-updater.sh
+      - if: needs.changes.outputs.nsh == 'true'
+        uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: "0.10.0"
+          cache: "true"
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Prepare the NSH test workspace
+        working-directory: apps/macos
+        run: |
+          set -euo pipefail
+          nsh --version
+          # Start NSH's generated workspace with the versions already built by Cargo.
+          mkdir -p .nsh/rust .cargo
+          test ! -e .nsh/rust/Cargo.lock
+          cp "$GITHUB_WORKSPACE/Cargo.lock" .nsh/rust/Cargo.lock
+          test ! -e .cargo/config.toml
+          # Explicit package profiles take precedence over the wildcard.
+          for package in '*' taffy objc2 objc2-encode quickjs-jit-sys spike-shell; do
+            printf '[profile.dev.package."%s"]\nopt-level = 0\ndebug = 0\n' "$package"
+          done > .cargo/config.toml
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Headless UI tree tests (shell.test.tsx)
+        working-directory: apps/macos
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
+          SUPERREADER_LIBRARY: ${{ github.workspace }}/crates/library/fixtures/apple
+          SUPERREADER_CALIBRE: ${{ github.workspace }}/crates/library/fixtures/calibre
+        run: |
+          set -euo pipefail
+          support_dir="$(mktemp -d)"
+          trap 'rm -rf "$support_dir"' EXIT
+          SUPERREADER_SUPPORT_DIR="$support_dir" nsh test shell.test.tsx
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Resume, next book preferences and note return (NSH)
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: python3 scripts/test-resume.py
+      - if: needs.changes.outputs.nsh == 'true'
+        name: Headless access-denied UI tree test (shell.access.test.tsx)
+        working-directory: apps/macos
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          SPIKE_LANG: en
+          SPIKE_REDUCE_MOTION: "1"
+        run: |
+          set -euo pipefail
+          deny_dir="$(mktemp -d)"
+          trap 'chmod 755 "$deny_dir" 2>/dev/null || true; rm -rf "$deny_dir"' EXIT
+          chmod 000 "$deny_dir"
+          SUPERREADER_LIBRARY="$deny_dir" nsh test shell.access.test.tsx
+      - if: needs.changes.outputs.typeset == 'true'
+        name: macOS system-font typesetter regression tests
+        working-directory: ${{ github.workspace }}/crates/slowpage-typeset
+        run: |
+          set -euo pipefail
+          test -f "/System/Library/Fonts/Supplemental/Songti.ttc"
+          cargo test --locked --lib compose::excerpt::tests::mixed_cjk_digits_excerpt_balances_without_orphan_tail -- --exact
+          cargo test --locked --test typography_audit
+      - if: needs.changes.outputs.typeset == 'true'
+        name: Phase 1 typography census
         working-directory: ${{ github.workspace }}
         run: bash scripts/typeset-census.sh
-      - name: Upload the census
-        if: always()
+      - if: always() && needs.changes.outputs.typeset == 'true'
+        name: Upload the census
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: typeset-census

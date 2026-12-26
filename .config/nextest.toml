@@ -1,0 +1,16 @@
+# Slowpage cargo-nextest configuration.
+#
+# - `spike-shell` lib tests mutate process-wide environment variables / support paths and must run
+#   serially (`max-threads = 1`), while all other workspace crates execute in full parallel.
+# - `material_host` is a `harness = false` integration test executed explicitly via `cargo test`
+#   and must be skipped by nextest's test-binary listing.
+
+[test-groups.spike-shell-serial]
+max-threads = 1
+
+[profile.default]
+default-filter = "not binary(material_host)"
+
+[[profile.default.overrides]]
+filter = "package(spike-shell)"
+test-group = "spike-shell-serial"

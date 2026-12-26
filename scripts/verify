@@ -5732,12 +5732,12 @@ def child_env(extra):
         "SPIKE_JUSTIFY", "SPIKE_NEXT", "SPIKE_CHROME", "SPIKE_CHROME_SHOW", "SPIKE_FULLSCREEN",
         "SPIKE_BOLD_PROBES", "SPIKE_LIGHTS", "SPIKE_APPEARANCE", "SPIKE_WINDOW", "SPIKE_ICON",
         "SPIKE_ONBOARDING", "SPIKE_LANG", "SLOWPAGE_LIBRARY", "SLOWPAGE_CALIBRE", "SLOWPAGE_FOLDER",
-        "SLOWPAGE_FORM_FIXTURE", "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE", "SLOWPAGE_VERIFY_SESSION",
+        "SLOWPAGE_FORM_FIXTURE", "SLOWPAGE_OPEN_KIND", "SLOWPAGE_OPEN_PATH", "SLOWPAGE_OPEN_TITLE", "SLOWPAGE_VERIFY_SESSION", "SLOWPAGE_IPC_DUMP",
         "SUPERREADER_LIBRARY", "SUPERREADER_CALIBRE", "SUPERREADER_FOLDER", "SUPERREADER_FORM_FIXTURE", "SUPERREADER_OPEN_KIND", "SUPERREADER_OPEN_PATH", "SUPERREADER_OPEN_TITLE", "SUPERREADER_VERIFY_SESSION",
     ):
         env.pop(key, None)
     env.update(extra)
-    env.setdefault("NSH_AGENT_BACKGROUND", "1")
+    env.setdefault("NSH_AGENT_BACKGROUND", "1"); env.setdefault("SLOWPAGE_IPC_DUMP", "1")
     return env
 
 
@@ -6033,7 +6033,7 @@ def require_isolated_support(env):
 
 def launch(out, name, env, ready, timeout, watch=None, binary=None):
     env = dict(env)
-    env.setdefault("NSH_AGENT_BACKGROUND", "1")
+    env.setdefault("NSH_AGENT_BACKGROUND", "1"); env.setdefault("SLOWPAGE_IPC_DUMP", "1")
     control_sock = env.setdefault("SLOWPAGE_CONTROL_SOCKET", f"/tmp/sp-verify-{os.getpid()}-{secrets.token_hex(4)}.sock")
     require_isolated_support(env)
     log = out / f"{name}.log"

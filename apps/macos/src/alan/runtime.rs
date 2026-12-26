@@ -457,12 +457,13 @@ pub(super) fn ask(system: &str, text: String, schema: Option<Value>) -> Result<S
     ask_grounded_with_request_id(&request_id, "", system, text, schema).map(|res| res.reply_body)
 }
 
-fn populate_grounded_fs(
+pub(super) fn populate_grounded_fs(
     fs_handle: &SlowpageFs,
     books: &[BookEntry],
     book_id: &str,
     current_page: Option<CurrentPage>,
 ) {
+    fs_handle.register_block_provider(Arc::new(super::pdf_blocks::PdfBlockProvider));
     let _ = fs_handle.set_books(books.to_vec());
     let resolved_id = if !book_id.is_empty() {
         books

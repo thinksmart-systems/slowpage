@@ -205,16 +205,7 @@ pub(super) fn thread(
                 .map(|(_, path)| path.clone())
         });
         if let Some(path) = resolved_path {
-            if target.anchor.page > 0 {
-                let _ = crate::settings::record_progress(
-                    &crate::settings::path(),
-                    &path,
-                    target.anchor.page,
-                    None,
-                    target.anchor.start_offset,
-                    &target.anchor.chapter,
-                );
-            }
+            persist_citation_jump_target(&crate::settings::path(), &path, &target);
             on_open(path, CoverFrom::Shelf);
         }
     };
@@ -261,10 +252,17 @@ pub(super) fn thread(
             ));
         }
         if let Some(jumped) = talk.active_jump.get() {
-            let notice = format!(
-                "已定位引文 [{}] · {} p.{}",
-                jumped.source_key, jumped.anchor.chapter, jumped.anchor.page
-            );
+            let notice = if jumped.anchor.page > 0 {
+                format!(
+                    "已定位引文 [{}] · {} p.{}",
+                    jumped.source_key, jumped.anchor.chapter, jumped.anchor.page
+                )
+            } else {
+                format!(
+                    "已定位引文 [{}] · {}",
+                    jumped.source_key, jumped.anchor.chapter
+                )
+            };
             column = column.child(
                 text(notice)
                     .text_size(px(12.0))
@@ -727,4 +725,78 @@ fn scope_chip(book: &str) -> AnyElement {
             crate::tokens::BODY_TRACK_EM,
         )))
         .into_element()
+}
+
+/// Persists the jump destination for a verified citation before opening the reader.
+///
+/// Paginated citations (PDF, `page > 0`) save their page, offset, and chapter;
+/// unpaginated EPUB citations (`page == 0`, non-empty spine `chapter`) save
+/// `page = 1` with the cited spine `href` and character `start_offset` via
+/// `record_anchor` so `stage::open` jumps directly to that chapter and offset
+/// instead of reopening the prior reading position.
+fn persist_citation_jump_target(
+    settings_path: &std::path::Path,
+    book_path: &str,
+    target: &VerifiedCitation,
+) {
+    let chapter = target.anchor.chapter.trim();
+    if target.anchor.page > 0 {
+        let _ = crate::settings::record_progress(
+            settings_path,
+            book_path,
+            target.anchor.page,
+            None,
+            target.anchor.start_offset,
+            chapter,
+        );
+    } else if !chapter.is_empty() {
+        let _ = crate::settings::record_anchor(
+            settings_path,
+            book_path,
+            1,
+            None,
+            target.anchor.start_offset,
+            chapter,
+        );
+    }
+}
+
+#[cfg(test)]
+mod citation_jump_tests {
+    use super::*;
+    use spike_library::slowpage_fs::BlockAnchor;
+
+    #[test]
+    fn epub_unpaginated_citation_persists_chapter_href_and_offset() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let settings_path = dir.path().join("settings.json");
+        let book_path = "/books/pride.epub";
+        crate::settings::record_progress(&settings_path, book_path, 4, None, 42, "ch1.xhtml")
+            .expect("seed prior position");
+
+        let citation = VerifiedCitation {
+            source_key: "S1".into(),
+            book_id: "apple:pride".into(),
+            block_id: "c3-b2".into(),
+            content_hash: "abc".into(),
+            anchor: BlockAnchor {
+                chapter: "OEBPS/ch3.xhtml".into(),
+                page: 0,
+                start_offset: 128,
+                end_offset: 256,
+            },
+        };
+        persist_citation_jump_target(&settings_path, book_path, &citation);
+
+        assert_eq!(
+            crate::settings::resume_href(&settings_path, book_path),
+            "OEBPS/ch3.xhtml"
+        );
+        assert_eq!(
+            crate::settings::resume_offset(&settings_path, book_path),
+            128
+        );
+        assert_eq!(crate::settings::resume_page(&settings_path, book_path), 1);
+        assert!(crate::settings::resume_caret(&settings_path, book_path));
+    }
 }

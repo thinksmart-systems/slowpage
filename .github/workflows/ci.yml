@@ -140,7 +140,7 @@ jobs:
             .
             crates/slowpage-typeset
       - if: needs.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: nextest
       - if: needs.changes.outputs.rust == 'true'
@@ -235,7 +235,7 @@ jobs:
       - if: needs.changes.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101.0
       - if: needs.changes.outputs.rust == 'true'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-deny
       - if: needs.changes.outputs.rust == 'true'
@@ -307,7 +307,7 @@ jobs:
             .
             crates/slowpage-typeset
             fuzz
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: cargo-machete,just,ast-grep
       - name: Check AST structural lints (ast-grep)
@@ -349,7 +349,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: just
       - name: Install Quint
@@ -377,7 +377,7 @@ jobs:
             .
             crates/slowpage-typeset
       - if: needs.changes.outputs.nsh == 'true'
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
         with:
           tool: nextest
       - if: needs.changes.outputs.nsh == 'true'

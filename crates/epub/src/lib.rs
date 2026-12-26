@@ -1,5 +1,7 @@
 mod navigation;
+mod sanitize;
 pub use navigation::{contents, Section};
+pub use sanitize::strip_untrusted_scripts;
 use std::cell::RefCell;
 use std::collections::HashMap;
 

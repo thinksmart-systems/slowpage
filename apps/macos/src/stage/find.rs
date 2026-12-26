@@ -1,9 +1,11 @@
 use super::*;
 
 /// The characters a search offset counts. The same order the page uses:
-/// normalize, then the word-start decoration, then the em-dash joiner.
+/// normalize, strip untrusted scripts, then the word-start decoration, then the
+/// em-dash joiner.
 pub(super) fn search_chapter(raw: &str) -> String {
     let html = spike_epub::normalize_chapter(raw);
+    let html = spike_epub::strip_untrusted_scripts(&html);
     let bold = crate::settings::bold_word_starts(&crate::settings::path());
     let html = crate::bold_word::decorate(&html, bold);
     spike_epub::dom_text(&html)
@@ -492,4 +494,24 @@ pub(super) fn excerpt_window(text: &str, offset: u32) -> String {
     let from = at.saturating_sub(12);
     let to = (at + 36).min(units.len());
     String::from_utf16_lossy(&units[from..to])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_chapter;
+
+    #[test]
+    fn search_chapter_strips_body_scripts_before_computing_utf16_offsets() {
+        let plain = search_chapter("<body><script>abcd</script><p>Target</p></body>");
+        assert_eq!(plain, "Target");
+        let hits = spike_library::column::hits_in(
+            &plain,
+            "Target",
+            1,
+            "ch1.xhtml",
+            spike_library::column::IndexKind::Utf16,
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].start, hits[0].end), (0, 6));
+    }
 }

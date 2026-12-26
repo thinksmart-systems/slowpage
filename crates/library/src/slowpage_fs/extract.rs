@@ -46,7 +46,9 @@ impl BlockProvider for EpubBlockProvider {
             let Some(bytes) = packed.files.get(href) else {
                 continue;
             };
-            let text = spike_epub::dom_text(&String::from_utf8_lossy(bytes));
+            let normalized = spike_epub::normalize_chapter(&String::from_utf8_lossy(bytes));
+            let sanitized = spike_epub::strip_untrusted_scripts(&normalized);
+            let text = spike_epub::dom_text(&sanitized);
             for (start_utf16, end_utf16, piece) in split_paragraphs_with_utf16_spans(&text) {
                 blocks.push(TextBlock::new(
                     format!("c{}-b{order}", chapter_ix + 1),

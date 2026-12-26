@@ -1,0 +1,17 @@
+{
+  "engine": "headless Chrome recreation of the current WKWebView column CSS",
+  "window": "578x528",
+  "innerWidth": 578,
+  "columnWidth": "100vw",
+  "overflow": "hidden",
+  "cjkMargins": { "top": 72, "bottom": 64, "side": "11%" },
+  "visibleChars": 110,
+  "visibleLines": 6,
+  "visibleMinX": 63.58,
+  "visibleMaxX": 503.58,
+  "visibleWorstGap": 5.22,
+  "visibleLinesWithGapOver40": 0,
+  "visibleTwoColumns": false,
+  "offscreenChars": 317,
+  "note": "Later columns exist past the viewport edge and are clipped. That is the hidden next page. macOS WebKit was not run."
+}

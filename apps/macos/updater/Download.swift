@@ -61,9 +61,9 @@ func download(_ url: URL, to file: URL, limit: Int64, report: @escaping @Sendabl
     try Task.checkCancellation()
 }
 
-func check(_ channel: Channel, current: String) async throws -> (String, Release.Target)? {
+func check(_ channel: Channel, current: String, currentBuild: Int? = nil) async throws -> Release.Candidate? {
     let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: file) }
     try await download(channel.catalog, to: file, limit: 65536) { _ in }
-    return try Release.candidate(Data(contentsOf: file), current: current, channel: channel)
+    return try Release.candidate(Data(contentsOf: file), current: current, currentBuild: currentBuild, channel: channel)
 }

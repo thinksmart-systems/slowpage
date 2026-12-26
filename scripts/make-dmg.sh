@@ -12,7 +12,7 @@ if [ -z "$name" ]; then
   exit 1
 fi
 app="$root/dist/${name}.app"
-version="$("$root/scripts/app-version.sh" version "$manifest")"
+version="$("$root/scripts/app-version.sh" dmg-version "$manifest")"
 "$root/scripts/updater-gate.sh" "$manifest" >/dev/null
 dmg="$root/dist/${name}-${version}.dmg"
 identity="${SR_SIGN_IDENTITY:--}"

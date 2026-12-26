@@ -20,7 +20,8 @@ struct UpdateMain {
         }
         defer { close(lock) }
         do {
-            let ui = try UpdateWindow(host: host, app: bundle, version: appVersion(bundle))
+            let info = try appBundleInfo(bundle)
+            let ui = try UpdateWindow(host: host, app: bundle, version: info.version, build: info.numericBuild)
             withExtendedLifetime(ui) {
                 ui.show()
                 application.run()

@@ -58,7 +58,7 @@ jobs:
             echo "rust=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|deny\.toml|clippy\.toml|rustfmt\.toml|ast-grep/|assets/|apps/|crates/|spikes/|fuzz/|scripts/|\.github/workflows/ci\.yml)')"
             echo "harness=$(match '^(\.cursor/|AGENTS\.md$|docs/agents|scripts/|\.github/workflows/ci\.yml$)')"
             echo "formal=$(match '^(formal/|justfile$|\.github/workflows/ci\.yml$)')"
-            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|assets/|spikes/|apps/macos/|crates/report/|crates/bold-word-starts/|crates/library/|crates/epub/|crates/pdf/|crates/slowpage-typeset/|scripts/test-updater\.sh$|scripts/test-resume\.py$|\.github/workflows/ci\.yml)')"
+            echo "nsh=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|assets/|spikes/|apps/macos/|crates/report/|crates/bold-word-starts/|crates/library/|crates/epub/|crates/pdf/|crates/slowpage-typeset/|scripts/test-updater\.sh$|scripts/updater\.test\.swift$|scripts/test-resume\.py$|\.github/workflows/ci\.yml)')"
             echo "typeset=$(match '^(justfile$|\.cargo/|\.config/|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|crates/slowpage-typeset/|crates/bold-word-starts/|scripts/typeset-census\.sh|scripts/fixtures-|\.github/workflows/ci\.yml)')"
           } >> "$GITHUB_OUTPUT"
 
@@ -129,6 +129,7 @@ jobs:
           bash scripts/detach-mount.test.sh
           bash scripts/candidate-version.test.sh
           bash scripts/check-reader-bundle.test.sh
+          bash scripts/promote-stable.test.sh
           node spikes/justify/harvest.test.js
       - if: needs.changes.outputs.rust == 'true'
         uses: dtolnay/rust-toolchain@4c1076c8ca0c844a9e464ff36e47574445b0b40a # 1.101.0

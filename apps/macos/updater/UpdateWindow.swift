@@ -17,6 +17,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     let host: NSRunningApplication
     let app: URL
     let current: String
+    let currentBuild: Int?
     private let window = UpdatePanel(contentRect: NSRect(x: 0, y: 0, width: 468, height: 242),
                                   styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
     private let title = NSTextField(labelWithString: "")
@@ -32,10 +33,11 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
     private var installing = false
     private var next: () -> Void = {}
 
-    init(host: NSRunningApplication, app: URL, version: String) throws {
+    init(host: NSRunningApplication, app: URL, version: String, build: Int? = nil) throws {
         self.host = host
         self.app = app
         current = version
+        currentBuild = build
         super.init()
         window.title = "Slowpage 软件更新"
         window.isReleasedWhenClosed = false
@@ -187,25 +189,30 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
         let source = selected
         render("正在检查更新", "当前版本  \(current)")
         run { [self] in
-            guard let (version, asset) = try await check(source, current: current) else {
+            guard let candidate = try await check(source, current: current, currentBuild: currentBuild) else {
                 render("暂无可用更新", "当前版本  \(current)", "完成", dismissOnly: true) { [weak self] in self?.close() }
                 return
             }
-            let size = ByteCountFormatter.string(fromByteCount: asset.size, countStyle: .file)
-            render("发现新版本", "\(version)  ·  \(size)\n当前版本  \(current)", "下载更新") { [weak self] in
-                self?.prepare(version, asset)
+            let size = ByteCountFormatter.string(fromByteCount: candidate.target.size, countStyle: .file)
+            render("发现新版本", "\(candidate.version)  ·  \(size)\n当前版本  \(current)", "下载更新") { [weak self] in
+                self?.prepare(candidate)
             }
         }
     }
 
-    private func prepare(_ version: String, _ asset: Release.Target) {
+    private func prepare(_ candidate: Release.Candidate) {
+        let version = candidate.version
+        let asset = candidate.target
+        let targetBuild = candidate.targetBuild
         render("正在下载更新", "Slowpage \(version)", downloading: true)
         run { [self] in
             let parent = app.deletingLastPathComponent().resolvingSymlinksInPath()
             let locations = FileManager.default.urls(for: .applicationDirectory, in: [.userDomainMask, .localDomainMask])
             guard locations.contains(where: { $0.resolvingSymlinksInPath().path == parent.path }) else { throw Problem.location }
-            let target = app, old = current
-            let install = try await Task.detached { try Installation(app: target, current: old, version: version) }.value
+            let target = app, old = current, oldBuild = currentBuild
+            let install = try await Task.detached {
+                try Installation(app: target, current: old, currentBuild: oldBuild, version: version, targetBuild: targetBuild)
+            }.value
             try Task.checkCancellation()
             let dmg = install.work.appendingPathComponent("Slowpage.dmg")
             try await download(asset.url, to: dmg, limit: asset.size) { [weak self] value in
@@ -232,7 +239,7 @@ final class UpdateWindow: NSObject, NSWindowDelegate {
                 guard host.isTerminated else { throw Problem.quit }
                 try await install.install { url in try await self.launch(url) }
             } catch {
-                if host.isTerminated, (try? verifyApp(app, version: current)) != nil { try? await launch(app) }
+                if host.isTerminated, (try? verifyApp(app, version: current, expectedBuild: currentBuild)) != nil { try? await launch(app) }
                 throw error
             }
             installing = false

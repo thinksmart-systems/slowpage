@@ -117,6 +117,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
     let margin_fault = signal(String::new());
     let margin_note = signal(spike_library::margin::MarginInk::default());
     let margin_gen = signal(0_u64);
+    let margin_notes_rev = signal(0_u64);
     let margin_measures = signal(Vec::<spike_library::margin::FreshMeasure>::new());
     let shell_chrome = signal(form::chrome_off());
     let bars_row = signal(shell_on);
@@ -727,6 +728,10 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                                             .unwrap_or(&serde_json::Value::Null),
                                     );
                                     set_if_changed(margin_measures, next_measures);
+                                    set_if_changed(
+                                        margin_notes_rev,
+                                        event.data["notes_rev"].as_u64().unwrap_or(0),
+                                    );
                                     let updated = margin_note.with_untracked(|cur| {
                                         form::absorb_margin(cur, &event.data, &next_live)
                                     });
@@ -1039,6 +1044,7 @@ pub(crate) fn ShellRoot() -> impl IntoElement {
                         margin_hold.with(|_| ());
                         writing.with(|_| ());
                         margin_gen.with(|_| ());
+                        margin_notes_rev.with(|_| ());
                         margin_measures.with(|_| ());
                         turns.with(|_| ());
                         untracked(|| {

@@ -624,6 +624,7 @@ impl State {
             "margin_pw": margin_pw,
             "margin_ph": margin_ph,
             "margin_measures": self.margin_measures(),
+            "notes_rev": self.notes_rev,
             "empty": self.mode == Mode::Empty,
             "stage_w": if self.shell_w > 2.0 { self.shell_w } else { self.stage_w },
             "stage_h": if self.shell_h > 2.0 { self.shell_h } else { self.stage_h },

@@ -727,13 +727,84 @@ fn scope_chip(book: &str) -> AnyElement {
         .into_element()
 }
 
+/// Maps a canonical (undecorated, script-stripped) EPUB chapter UTF-16 offset
+/// into the active reader's bold-word-decorated UTF-16 coordinate space.
+///
+/// `bold_word::decorate` only wraps word starts in `<span>` elements without
+/// adding or removing visible characters; its sole effect on `dom_text` UTF-16
+/// offsets is whether `keepEmDash` inserts `U+2060` (WORD JOINER) before `—`.
+/// Counting non-`U+2060` UTF-16 units in the canonical DOM text and locating
+/// the same visible unit index in the decorated DOM text translates canonical
+/// `SlowpageFs` block offsets into active reader coordinates regardless of
+/// whether the user toggled bold word starts before or after citation creation.
+fn map_canonical_utf16_offset_to_decorated(sanitized_html: &str, canonical_utf16: u32) -> u32 {
+    let plain = spike_epub::dom_text(sanitized_html);
+    let decorated_html = crate::bold_word::decorate(sanitized_html, true);
+    let decorated = spike_epub::dom_text(&decorated_html);
+
+    let mut plain_pos = 0u32;
+    let mut visible_units = 0u32;
+    for ch in plain.chars() {
+        if plain_pos >= canonical_utf16 {
+            break;
+        }
+        let u16_len = ch.len_utf16() as u32;
+        if ch != '\u{2060}' {
+            visible_units = visible_units.saturating_add(u16_len);
+        }
+        plain_pos = plain_pos.saturating_add(u16_len);
+    }
+
+    let mut dec_pos = 0u32;
+    let mut seen_visible = 0u32;
+    for ch in decorated.chars() {
+        if seen_visible >= visible_units {
+            break;
+        }
+        let u16_len = ch.len_utf16() as u32;
+        if ch != '\u{2060}' {
+            seen_visible = seen_visible.saturating_add(u16_len);
+        }
+        dec_pos = dec_pos.saturating_add(u16_len);
+    }
+    dec_pos
+}
+
+fn resolve_epub_jump_offset(
+    settings_path: &std::path::Path,
+    book_path: &str,
+    chapter_href: &str,
+    canonical_utf16: u32,
+) -> u32 {
+    if !crate::settings::bold_word_starts(settings_path) {
+        return canonical_utf16;
+    }
+    let Ok(packed) = spike_epub::pack(book_path) else {
+        return canonical_utf16;
+    };
+    let want = spike_epub::normalize_href(chapter_href);
+    let bytes = packed.files.get(chapter_href).or_else(|| {
+        packed
+            .files
+            .iter()
+            .find(|(href, _)| spike_epub::normalize_href(href) == want)
+            .map(|(_, bytes)| bytes)
+    });
+    let Some(bytes) = bytes else {
+        return canonical_utf16;
+    };
+    let normalized = spike_epub::normalize_chapter(&String::from_utf8_lossy(bytes));
+    let sanitized = spike_epub::strip_untrusted_scripts(&normalized);
+    map_canonical_utf16_offset_to_decorated(&sanitized, canonical_utf16)
+}
+
 /// Persists the jump destination for a verified citation before opening the reader.
 ///
 /// Paginated citations (PDF, `page > 0`) save their page, offset, and chapter;
 /// unpaginated EPUB citations (`page == 0`, non-empty spine `chapter`) save
-/// `page = 1` with the cited spine `href` and character `start_offset` via
-/// `record_anchor` so `stage::open` jumps directly to that chapter and offset
-/// instead of reopening the prior reading position.
+/// `page = 1` with the cited spine `href` and active-reader UTF-16 `start_offset`
+/// via `record_anchor` so `stage::open` jumps directly to that chapter and
+/// offset instead of reopening the prior reading position.
 fn persist_citation_jump_target(
     settings_path: &std::path::Path,
     book_path: &str,
@@ -750,12 +821,18 @@ fn persist_citation_jump_target(
             chapter,
         );
     } else if !chapter.is_empty() {
+        let start_offset = resolve_epub_jump_offset(
+            settings_path,
+            book_path,
+            chapter,
+            target.anchor.start_offset,
+        );
         let _ = crate::settings::record_anchor(
             settings_path,
             book_path,
             1,
             None,
-            target.anchor.start_offset,
+            start_offset,
             chapter,
         );
     }
@@ -798,5 +875,29 @@ mod citation_jump_tests {
         );
         assert_eq!(crate::settings::resume_page(&settings_path, book_path), 1);
         assert!(crate::settings::resume_caret(&settings_path, book_path));
+    }
+
+    #[test]
+    fn canonical_epub_offset_maps_to_bold_word_decorated_reader_coordinates() {
+        let html = "<body><p>a—b</p>\n<p>Target</p></body>";
+        let sanitized = spike_epub::strip_untrusted_scripts(&spike_epub::normalize_chapter(html));
+        let plain = spike_epub::dom_text(&sanitized);
+        let spans = spike_library::slowpage_fs::extract::split_paragraphs_with_utf16_spans(&plain);
+        let target_span = spans
+            .iter()
+            .find(|(_, _, text)| text == "Target")
+            .expect("target block");
+        assert_eq!(target_span.0, 5, "canonical offset includes U+2060 joiner");
+
+        let decorated = spike_epub::dom_text(&crate::bold_word::decorate(&sanitized, true));
+        let mapped = map_canonical_utf16_offset_to_decorated(&sanitized, target_span.0);
+        let decorated_units: Vec<u16> = decorated.encode_utf16().collect();
+        let target_units: Vec<u16> = "Target".encode_utf16().collect();
+        let expected = decorated_units
+            .windows(target_units.len())
+            .position(|w| w == target_units)
+            .expect("Target in decorated DOM") as u32;
+        assert_eq!(expected, 4);
+        assert_eq!(mapped, expected);
     }
 }

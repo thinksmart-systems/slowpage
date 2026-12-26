@@ -165,7 +165,10 @@ impl State {
                 }
                 self.publish();
             }
-            "notes-changed" => self.publish(),
+            "notes-changed" => {
+                self.notes_rev = self.notes_rev.wrapping_add(1);
+                self.publish();
+            }
             "immersive" => self.release_for_ease(),
             "sidebar" => {
                 self.placed = None;

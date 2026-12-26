@@ -669,11 +669,12 @@ impl Reader {
             } else {
                 "回复"
             };
-            pop = pop.child(
-                view()
-                    .max_h(px(208.))
-                    .child(margin_card_field(note, key, hint)),
-            );
+            pop = pop.child(view().max_h(px(208.)).child(margin_card_field(
+                note,
+                key,
+                hint,
+                self.stage.clone(),
+            )));
         } else {
             let body = margin::shown_text(n).to_string();
             let book = self.live.get().book;

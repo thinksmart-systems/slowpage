@@ -169,10 +169,22 @@ pub(crate) fn commit_card(
     key: &spike_library::margin::CardKey,
     submitted: &str,
 ) -> spike_library::margin::MarginInk {
+    commit_card_with_stage(ink, key, submitted, None)
+}
+
+pub(crate) fn commit_card_with_stage(
+    ink: &spike_library::margin::MarginInk,
+    key: &spike_library::margin::CardKey,
+    submitted: &str,
+    stage: Option<ElementRef>,
+) -> spike_library::margin::MarginInk {
     let path = crate::settings::support_dir().join("annotations.sqlite");
     let (next, wrote) = spike_library::margin::submit_card(ink, key, submitted, &path);
     if wrote == spike_library::margin::CardWrite::Saved {
         spike_pdf::invalidate_saved_marks();
+        if let Some(stage_ref) = stage.as_ref() {
+            stage_ref.command("notes-changed", serde_json::Value::Null);
+        }
         if key.kind == spike_library::margin::CardKind::Reply {
             if let Some(prompt) = crate::alan::extract_alan_mention_prompt(submitted) {
                 crate::alan::spawn_margin_alan_ask(
@@ -180,7 +192,7 @@ pub(crate) fn commit_card(
                     key.note_id,
                     prompt,
                     None,
-                    None,
+                    stage,
                 );
             }
         }
@@ -440,12 +452,15 @@ pub(super) fn margin_card_field(
     margin: Signal<spike_library::margin::MarginInk>,
     key: spike_library::margin::CardKey,
     placeholder: &'static str,
+    stage: ElementRef,
 ) -> AnyElement {
     let write = margin.clone();
     let compose = margin.clone();
     let submit = margin.clone();
     let cancel = margin.clone();
     let save = margin.clone();
+    let submit_stage = stage.clone();
+    let save_stage = stage;
     let key_change = key.clone();
     let key_compose = key.clone();
     let key_submit = key.clone();
@@ -524,7 +539,12 @@ pub(super) fn margin_card_field(
                 }
             })
             .on_submit(move |text: &str| {
-                let next = commit_card(&submit.get(), &key_submit, text);
+                let next = commit_card_with_stage(
+                    &submit.get(),
+                    &key_submit,
+                    text,
+                    Some(submit_stage.clone()),
+                );
                 submit.set(next);
             }),
     );
@@ -560,7 +580,12 @@ pub(super) fn margin_card_field(
                         .draft(&key_save)
                         .map(|draft| draft.body.clone())
                         .unwrap_or_default();
-                    save.set(commit_card(&current, &key_save, &text));
+                    save.set(commit_card_with_stage(
+                        &current,
+                        &key_save,
+                        &text,
+                        Some(save_stage.clone()),
+                    ));
                 })),
         )
         .into_element()
@@ -592,6 +617,7 @@ pub(super) fn margin_card(
     hold: Signal<spike_library::margin::Hold>,
     margin: Signal<spike_library::margin::MarginInk>,
     book: &str,
+    stage: ElementRef,
 ) -> AnyElement {
     let id = note.id;
     let source = spike_library::margin::shown_text(note).to_string();
@@ -667,7 +693,7 @@ pub(super) fn margin_card(
             spike_library::margin::CardKind::Edit => "笔记",
             spike_library::margin::CardKind::Reply => "回复",
         };
-        column = column.child(margin_card_field(margin.clone(), key, placeholder));
+        column = column.child(margin_card_field(margin.clone(), key, placeholder, stage));
     } else if placed.open {
         let seed = source.clone();
         let (thumb, shown) = match asset_thumbnail(&source, 54.0) {

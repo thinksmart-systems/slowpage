@@ -243,6 +243,7 @@ struct State {
     excerpt_key: String,
     excerpt_text: String,
     pdf_marks: spike_pdf::PageMarkCache,
+    notes_rev: u64,
     frame_budget: frame_budget::FrameBudgetRecorder,
 }
 
@@ -441,6 +442,7 @@ impl Stage {
             excerpt_key: String::new(),
             excerpt_text: String::new(),
             pdf_marks: spike_pdf::PageMarkCache::new(),
+            notes_rev: 0,
             frame_budget: frame_budget::FrameBudgetRecorder::default(),
         }));
         let view = mtm.alloc::<StageView>().set_ivars(Ivars {

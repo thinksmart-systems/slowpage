@@ -30,6 +30,11 @@ pub trait BlockProvider: Send + Sync {
 }
 
 /// Extracts one block per paragraph-sized run of text from EPUB chapters.
+///
+/// Block `(start_offset, end_offset)` spans are recorded in canonical
+/// (undecorated, script-stripped) DOM UTF-16 coordinates so `SlowpageFs` stays
+/// preference-independent; the macOS reader maps canonical offsets into active
+/// bold-word-decorated coordinates at citation-jump time.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EpubBlockProvider;
 

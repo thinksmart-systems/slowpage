@@ -30,14 +30,40 @@ for dir in apps spikes crates; do
 done
 
 if [[ "${#search_dirs[@]}" -gt 0 ]]; then
-    while IFS= read -r file; do
-        lines="$(wc -l < "$file" | tr -d ' ')"
-        printf '%s %s\n' "$file" "$lines"
-    done < <(
-        find "${search_dirs[@]}" -type f -name '*.rs' \
-            | grep -E '^(apps|spikes|crates)/[^/]+/src/' \
-            | sort
-    ) > "$inventory"
+    python3 - "${search_dirs[@]}" > "$inventory" <<'PY'
+import os
+import sys
+
+entries = []
+for top in sys.argv[1:]:
+    try:
+        pkg_entries = list(os.scandir(top))
+    except OSError:
+        continue
+    for pkg in pkg_entries:
+        if not pkg.is_dir(follow_symlinks=False):
+            continue
+        src_root = os.path.join(top, pkg.name, "src")
+        if os.path.islink(src_root) or not os.path.isdir(src_root):
+            continue
+        for dirpath, dirnames, filenames in os.walk(src_root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+            for name in filenames:
+                if not name.endswith(".rs"):
+                    continue
+                full = os.path.join(dirpath, name)
+                if os.path.islink(full) or not os.path.isfile(full):
+                    continue
+                with open(full, "rb") as fh:
+                    lines = fh.read().count(b"\n")
+                rel = full.replace(os.sep, "/")
+                entries.append((rel, lines))
+
+entries.sort(key=lambda item: item[0].encode("utf-8"))
+out = sys.stdout
+for rel, lines in entries:
+    out.write(f"{rel} {lines}\n")
+PY
 else
     : > "$inventory"
 fi

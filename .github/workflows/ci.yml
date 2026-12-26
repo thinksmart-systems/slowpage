@@ -104,15 +104,11 @@ jobs:
             crates/slowpage-typeset
       - if: needs.changes.outputs.rust == 'true'
         run: |
-          cargo clippy --locked -p spike-report --lib -- -D warnings
-          cargo clippy --locked -p spike-bold-word-starts --all-targets -- -D warnings
-          cargo clippy --locked -p spike-icon --all-targets -- -D warnings
-          cargo clippy --locked -p spike-library --all-targets --features fixture -- -D warnings
-          cargo clippy --locked -p spike-epub --all-targets -- -D warnings
+          cargo clippy --locked \
+            -p spike-report -p spike-bold-word-starts -p spike-icon \
+            -p spike-library -p spike-epub -p spike-measure -p spike-shell \
+            --all-targets --features spike-library/fixture -- -D warnings
           cargo clippy --locked -p spike-pdf --lib -- -D warnings
-          cargo clippy --locked -p spike-measure --all-targets -- -D warnings
-          # Match the package-specific checks in justfile.
-          cargo clippy --locked -p spike-shell --all-targets -- -D warnings
           (cd crates/slowpage-typeset && cargo clippy --locked --all-targets -- -D warnings)
 
   test:
@@ -147,13 +143,6 @@ jobs:
         with:
           tool: nextest
       - if: needs.changes.outputs.rust == 'true'
-        run: |
-          cargo nextest run --locked -p spike-report -p spike-epub --lib -E 'not test(fixtures_open_on_chapter_text)'
-          cargo nextest run --locked -p spike-bold-word-starts
-          cargo nextest run --locked -p spike-icon
-          bash scripts/test-governance-scripts.sh
-          cargo nextest run --locked -p spike-library
-      - if: needs.changes.outputs.rust == 'true'
         name: Fetch pdfium
         run: |
           set -euo pipefail
@@ -169,11 +158,14 @@ jobs:
           tar -xzf "/tmp/pdfium/$name" -C /tmp/pdfium
           test -f /tmp/pdfium/lib/libpdfium.dylib
       - if: needs.changes.outputs.rust == 'true'
-        name: PDF and shell unit/material tests
+        name: Workspace Rust unit/integration, material_host, and governance tests
         run: |
-          cargo nextest run --locked -p spike-pdf --lib
-          cargo nextest run --locked -p spike-shell --lib --test-threads 1
+          cargo nextest run --locked \
+            -p spike-report -p spike-epub -p spike-bold-word-starts \
+            -p spike-icon -p spike-library -p spike-pdf -p spike-shell \
+            -E 'not binary(material_host) and not test(fixtures_open_on_chapter_text)'
           cargo test --locked -p spike-shell --test material_host
+          bash scripts/test-governance-scripts.sh
       - if: needs.changes.outputs.rust == 'true'
         name: Cache typesetter fixture fonts
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

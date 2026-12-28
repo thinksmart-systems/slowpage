@@ -82,6 +82,7 @@ async function handleReleaseManifest(request, url, route, ctx) {
   }
 
   let upstreamRes = null
+  let upstreamBody = null
   let networkFailed = false
   try {
     upstreamRes = await fetch(route.upstream, {
@@ -92,15 +93,21 @@ async function handleReleaseManifest(request, url, route, ctx) {
         'user-agent': 'slowpage-website-worker',
       },
     })
+    if (upstreamRes.ok) {
+      upstreamBody = await upstreamRes.text()
+    } else {
+      await upstreamRes.body?.cancel?.().catch(() => {})
+    }
   } catch {
     networkFailed = true
+    await upstreamRes?.body?.cancel?.().catch(() => {})
+    upstreamRes = null
   }
 
-  if (upstreamRes && upstreamRes.ok) {
-    const body = await upstreamRes.text()
+  if (upstreamRes && upstreamRes.ok && upstreamBody !== null) {
     let parsed = null
     try {
-      parsed = JSON.parse(body)
+      parsed = JSON.parse(upstreamBody)
     } catch {
       parsed = null
     }
@@ -114,7 +121,7 @@ async function handleReleaseManifest(request, url, route, ctx) {
       typeof parsed.targets === 'object' &&
       !Array.isArray(parsed.targets)
     ) {
-      const byteLength = String(new TextEncoder().encode(body).byteLength)
+      const byteLength = String(new TextEncoder().encode(upstreamBody).byteLength)
       const baseHeaders = {
         'content-type': 'application/json; charset=utf-8',
         'content-length': byteLength,
@@ -131,8 +138,8 @@ async function handleReleaseManifest(request, url, route, ctx) {
       })
       if (cache) {
         const store = Promise.all([
-          cache.put(freshKey, new Response(body, { status: 200, headers: freshHeaders })),
-          cache.put(staleKey, new Response(body, { status: 200, headers: staleHeaders })),
+          cache.put(freshKey, new Response(upstreamBody, { status: 200, headers: freshHeaders })),
+          cache.put(staleKey, new Response(upstreamBody, { status: 200, headers: staleHeaders })),
         ]).catch(() => {})
         if (ctx && typeof ctx.waitUntil === 'function') {
           ctx.waitUntil(store)
@@ -142,11 +149,9 @@ async function handleReleaseManifest(request, url, route, ctx) {
       }
       const responseHeaders = new Headers(freshHeaders)
       responseHeaders.set('x-cache', 'MISS')
-      return new Response(isHead ? null : body, { status: 200, headers: responseHeaders })
+      return new Response(isHead ? null : upstreamBody, { status: 200, headers: responseHeaders })
     }
     upstreamRes = null
-  } else if (upstreamRes) {
-    await upstreamRes.body?.cancel?.().catch(() => {})
   }
 
   const status = upstreamRes ? upstreamRes.status : 502

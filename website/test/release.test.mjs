@@ -371,7 +371,7 @@ describe('worker/index.js release manifest proxy', () => {
     ])
   })
 
-  it('serves stale cached manifest on upstream 429, 5xx, malformed JSON, or network errors', async () => {
+  it('serves stale cached manifest on upstream 429, 5xx, malformed JSON, body-read error, or network errors', async () => {
     const clock = { now: 1_000_000 }
     let mode = 'ok'
     installEnv(clock, async () => {
@@ -384,6 +384,16 @@ describe('worker/index.js release manifest proxy', () => {
       if (mode === '429') return new Response('rate limited', { status: 429 })
       if (mode === '503') return new Response('unavailable', { status: 503 })
       if (mode === 'html') return new Response('<html>oops</html>', { status: 200 })
+      if (mode === 'stream-error') {
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.error(new Error('connection reset while reading body'))
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
       throw new Error('upstream timeout')
     })
 
@@ -395,7 +405,7 @@ describe('worker/index.js release manifest proxy', () => {
     // Expire fresh 300s entry while stale 86400s entry remains valid.
     clock.now += 301_000
 
-    for (const nextMode of ['429', '503', 'html', 'throw']) {
+    for (const nextMode of ['429', '503', 'html', 'stream-error', 'throw']) {
       mode = nextMode
       const res = await worker.fetch(new Request('https://slowpage.app/latest.json'), env, ctx)
       assert.equal(res.status, 200, `expected stale 200 for mode=${nextMode}`)

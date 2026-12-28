@@ -10,7 +10,7 @@ The [brand and website guide](../docs/design/brand-and-website.md) connects the 
 - Solid 2 and Vite 8 render the same components for both static documents and the interactive page. CSS lives under `src/styles/`. The only client entry is `index.html`.
 - `scripts/prerender.mjs` inlines compiled CSS and renders the complete page in Chinese and English. The typography comparison loads its line breaker on demand. It uses the reader's vendored Knuth–Plass and hyphenation code.
 - The two links `#typography` and `#marginalia` address one reader. Try dragging across text, opening a margin marker and switching books. Preview notes are held in memory for this page only.
-- `src/release.ts` supplies the static release fallback and refreshes the download from GitHub. The separate Beta link goes to the rolling prerelease.
+- `src/release.ts` supplies the static release fallback and refreshes the download from `/latest.json` (with a GitHub Releases API fallback). The separate Beta link goes to the rolling prerelease.
 - The Cloudflare Vite plugin builds the Worker and assets. See `worker/index.js` and `cloudflare.config.ts`.
 
 ## Local Development
@@ -31,7 +31,7 @@ pnpm preview    # Preview the built Cloudflare Worker + assets locally
 
 - **Single-URL edge language negotiation & in-place switching**: `https://slowpage.app/` is the single canonical URL for both Chinese (`zh-CN`) and English (`en`).
   - `scripts/prerender.mjs` generates `assets/index.html` (`zh-CN`) and `assets/_i18n/en.html` (`en`) from the same Vite build output.
-  - `cloudflare.config.ts` sets `assets.runWorkerFirst: ['/', '/en', '/en/', '/_i18n/*']`.
+  - `cloudflare.config.ts` sets `assets.runWorkerFirst: ['/', '/en', '/en/', '/_i18n/*', '/latest.json', '/beta.json']`.
   - `worker/index.js` redirects `www.slowpage.app` -> `https://slowpage.app` (301), returns `404` for direct `/_i18n/*` requests, redirects legacy `/en` and `/en/` to `/` (302) with `Set-Cookie: sp_lang=en; Path=/; Max-Age=31536000; SameSite=Lax`, serves an ANSI banner to `curl` / `wget` / `httpie` on `/`, and negotiates browser locale on `/` (`sp_lang` cookie > `Accept-Language` q-value comparison of `en` vs `zh` > default `zh`) with `Vary: Accept-Language, Cookie, User-Agent`, `Content-Language`, and `Cache-Control: private, no-cache`.
   - In the browser, `src/i18n.ts` exposes a reactive `locale` signal and `setLocale()` so the Navbar button switches between Chinese and English in place without reloading, updating the `sp_lang` cookie, `<html lang>`, `document.title`, and PostHog `locale`.
 - **Anonymous PostHog analytics**: `public/ph.js` and `src/analytics.ts` load PostHog lazily after `load` via `requestIdleCallback` with `disable_session_recording: true` and `person_profiles: 'identified_only'`. Shared event names across the family: `$pageview`, `download_click`, `github_click`, `scroll_75`.

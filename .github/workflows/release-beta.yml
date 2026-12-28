@@ -6,8 +6,15 @@ on:
       - main
     paths-ignore:
       - "docs/**"
+      - "openspec/**"
+      - "formal/**"
       - "**.md"
       - "website/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/promote-stable.yml"
+      - ".github/workflows/fuzz-weekly.yml"
+      - ".github/workflows/kani-weekly.yml"
+      - ".github/workflows/mutation-weekly.yml"
       - ".github/workflows/website.yml"
   workflow_dispatch:
     inputs:

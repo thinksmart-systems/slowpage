@@ -10,7 +10,7 @@ export default defineConfig({
       ASSETS: bindings.assets(),
     },
     assets: {
-      runWorkerFirst: ['/', '/en', '/en/', '/_i18n/*'],
+      runWorkerFirst: ['/', '/en', '/en/', '/_i18n/*', '/latest.json', '/beta.json'],
     },
     domains: ['slowpage.app', 'www.slowpage.app'],
   },

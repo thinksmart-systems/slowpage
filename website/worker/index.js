@@ -24,6 +24,160 @@ const BANNER = `
 const EN_COOKIE = 'sp_lang=en; Path=/; Max-Age=31536000; SameSite=Lax'
 const ROOT_VARY = 'Accept-Language, Cookie, User-Agent'
 
+const RELEASE_ROUTES = {
+  '/latest.json': {
+    upstream:
+      'https://github.com/thinksmart-systems/slowpage/releases/latest/download/distribution.json',
+    ttl: 300,
+  },
+  '/beta.json': {
+    upstream:
+      'https://github.com/thinksmart-systems/slowpage/releases/download/beta/distribution.json',
+    ttl: 60,
+  },
+}
+
+const STALE_TTL_SECONDS = 86400
+const STALE_RESPONSE_TTL_SECONDS = 60
+
+function getEdgeCache() {
+  return typeof caches !== 'undefined' && caches && caches.default ? caches.default : null
+}
+
+async function safeCacheMatch(cache, key) {
+  if (!cache) return undefined
+  try {
+    return await cache.match(key)
+  } catch {
+    return undefined
+  }
+}
+
+async function handleReleaseManifest(request, url, route, ctx) {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response('Method Not Allowed\n', {
+      status: 405,
+      headers: {
+        allow: 'GET, HEAD',
+        'content-type': 'text/plain; charset=utf-8',
+        'cache-control': 'no-store',
+      },
+    })
+  }
+
+  const isHead = request.method === 'HEAD'
+  const cache = getEdgeCache()
+  const freshKey = new Request(`${url.origin}${url.pathname}`, { method: 'GET' })
+  const staleKey = new Request(`${url.origin}${url.pathname}?__stale=1`, { method: 'GET' })
+
+  const cached = await safeCacheMatch(cache, freshKey)
+  if (cached) {
+    const headers = new Headers(cached.headers)
+    headers.set('x-cache', 'HIT')
+    if (isHead) {
+      await cached.body?.cancel?.().catch(() => {})
+      return new Response(null, { status: cached.status, headers })
+    }
+    return new Response(cached.body, { status: cached.status, headers })
+  }
+
+  let upstreamRes = null
+  let networkFailed = false
+  try {
+    upstreamRes = await fetch(route.upstream, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        accept: 'application/json',
+        'user-agent': 'slowpage-website-worker',
+      },
+    })
+  } catch {
+    networkFailed = true
+  }
+
+  if (upstreamRes && upstreamRes.ok) {
+    const body = await upstreamRes.text()
+    let parsed = null
+    try {
+      parsed = JSON.parse(body)
+    } catch {
+      parsed = null
+    }
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      typeof parsed.schema_version === 'number' &&
+      parsed.product === 'slowpage' &&
+      parsed.targets &&
+      typeof parsed.targets === 'object' &&
+      !Array.isArray(parsed.targets)
+    ) {
+      const byteLength = String(new TextEncoder().encode(body).byteLength)
+      const baseHeaders = {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': byteLength,
+        'access-control-allow-origin': '*',
+        'x-content-type-options': 'nosniff',
+      }
+      const freshHeaders = new Headers({
+        ...baseHeaders,
+        'cache-control': `public, max-age=${route.ttl}, stale-if-error=${STALE_TTL_SECONDS}`,
+      })
+      const staleHeaders = new Headers({
+        ...baseHeaders,
+        'cache-control': `public, max-age=${STALE_TTL_SECONDS}`,
+      })
+      if (cache) {
+        const store = Promise.all([
+          cache.put(freshKey, new Response(body, { status: 200, headers: freshHeaders })),
+          cache.put(staleKey, new Response(body, { status: 200, headers: staleHeaders })),
+        ]).catch(() => {})
+        if (ctx && typeof ctx.waitUntil === 'function') {
+          ctx.waitUntil(store)
+        } else {
+          await store
+        }
+      }
+      const responseHeaders = new Headers(freshHeaders)
+      responseHeaders.set('x-cache', 'MISS')
+      return new Response(isHead ? null : body, { status: 200, headers: responseHeaders })
+    }
+    upstreamRes = null
+  } else if (upstreamRes) {
+    await upstreamRes.body?.cancel?.().catch(() => {})
+  }
+
+  const status = upstreamRes ? upstreamRes.status : 502
+  const shouldFallback = networkFailed || !upstreamRes || status === 429 || status >= 500
+  if (shouldFallback) {
+    const stale = await safeCacheMatch(cache, staleKey)
+    if (stale) {
+      const headers = new Headers(stale.headers)
+      headers.set('cache-control', `public, max-age=${STALE_RESPONSE_TTL_SECONDS}`)
+      headers.set('x-cache', 'STALE')
+      if (isHead) {
+        await stale.body?.cancel?.().catch(() => {})
+        return new Response(null, { status: 200, headers })
+      }
+      return new Response(stale.body, { status: 200, headers })
+    }
+  }
+
+  const errorBody = JSON.stringify({ error: 'upstream_unavailable', status })
+  return new Response(isHead ? null : errorBody, {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'content-length': String(new TextEncoder().encode(errorBody).byteLength),
+      'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+      'x-content-type-options': 'nosniff',
+    },
+  })
+}
+
 function parseCookieLang(cookieHeader) {
   if (!cookieHeader) return null
   for (const part of cookieHeader.split(';')) {
@@ -82,12 +236,17 @@ function negotiateLocale(request) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const ua = (request.headers.get('user-agent') || '').toLowerCase()
     const url = new URL(request.url)
 
     if (url.hostname === 'www.slowpage.app') {
       return Response.redirect(`https://slowpage.app${url.pathname}${url.search}`, 301)
+    }
+
+    const releaseRoute = RELEASE_ROUTES[url.pathname]
+    if (releaseRoute) {
+      return handleReleaseManifest(request, url, releaseRoute, ctx)
     }
 
     if (url.pathname === '/_i18n' || url.pathname.startsWith('/_i18n/')) {
@@ -125,7 +284,8 @@ export default {
     if (isRoot) {
       const lang = negotiateLocale(request)
       // Vite dev serves the client entry for both locales. The build emits two documents.
-      const targetPath = !import.meta.env.DEV && lang === 'en' ? '/_i18n/en' : '/'
+      const isDev = typeof import.meta.env !== 'undefined' && import.meta.env.DEV
+      const targetPath = !isDev && lang === 'en' ? '/_i18n/en' : '/'
       const res = await env.ASSETS.fetch(new Request(new URL(targetPath, url), request))
       const headers = new Headers(res.headers)
       headers.set('vary', ROOT_VARY)

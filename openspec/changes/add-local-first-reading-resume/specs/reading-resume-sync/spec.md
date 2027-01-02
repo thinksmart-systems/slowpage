@@ -11,6 +11,11 @@ without Alan, a network or an account. Publication SHALL require opt-in.
 - **THEN** restart recovers either the prior complete position or the new complete position with its original publication state
 - **AND** an offline reader can continue without waiting for exchange
 
+#### Scenario: Close immediately after a turn
+- **WHEN** the reader advances twice and closes the window while saving
+- **THEN** normal close preserves the last accepted place across restart
+- **AND** an older save or upload completing last cannot restore the earlier place
+
 #### Scenario: Retry a legacy import
 - **WHEN** migration stops and runs again with both matched and unresolved path-based positions
 - **THEN** each known place is preserved once and unresolved places remain recoverable locally
@@ -39,11 +44,30 @@ cycle. It SHALL distinguish approximate from exact restoration.
 
 Slowpage SHALL keep the live viewport, resume choices, furthest progress
 and reading history independent. Only deliberate continuation or an
-explicit resume choice SHALL advance a shared branch.
+explicit resume choice SHALL change the local resume place or advance
+a shared branch. Inspection SHALL leave both unchanged.
 
-#### Scenario: Inspect a passage
-- **WHEN** the reader previews a footnote, searches, resizes or merely opens a book, or Alan reads the current page
-- **THEN** no shared continuation is created
+#### Scenario: Consult an earlier passage and return
+- **WHEN** the reader follows a search result, annotation, footnote or Alan citation to an earlier passage and returns
+- **THEN** the original passage is visible again and no resume change is queued
+
+#### Scenario: Close a window during inspection
+- **WHEN** one window holds the committed passage and another previews a reference in the same book as the first window closes
+- **THEN** the remaining window can still show the reference without promoting it to the resume position
+
+#### Scenario: Save a note during inspection
+- **GIVEN** the reader last stopped at 80
+- **WHEN** a deep link in an external note opens passage 150 and the reader annotates it, switches apps and quits
+- **THEN** the annotation remains attached to 150 and Resume Home reopens the book at 80
+- **AND** no resume record for 150 was created, even offline
+
+#### Scenario: Continue from a search result
+- **WHEN** the reader deliberately advances through body text from a search result
+- **THEN** the new passage becomes the local resume place and remains so after restart
+
+#### Scenario: Reflow without advancing
+- **WHEN** the book opens, Alan reads the current page or resizing the text or window moves the page boundaries
+- **THEN** the saved anchor and its commit time stay unchanged and no continuation is queued
 
 #### Scenario: Receive a position while reading
 - **WHEN** another device's position arrives during reading

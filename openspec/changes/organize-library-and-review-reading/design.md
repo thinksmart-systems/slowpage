@@ -34,11 +34,21 @@ Compute statistics from retained evidence. Count distinct works for starts and c
 
 ### One query serves browsing, lists and choice
 
-Use the same query and stable work-ID tie break for facets, sorting, smart lists and return navigation. Recompute relative dates on wake or day change. Group qualifying editions after evaluating edition-level predicates. Index eligible local content incrementally and distinguish unindexed, unavailable and no-match results. Keep note indexes private and update them on edits and deletions.
+Use the same query and stable work-ID tie break for facets, sorting, smart lists and return navigation. Recompute relative dates on wake or day change. Group qualifying editions after evaluating edition-level predicates.
 
 Seed topics with 文学, 历史, 哲学, 社会科学, 心理学, 经济与商业, 计算机与技术, 自然科学, 艺术与设计 and 生活与健康. Allow multiple topics and free tags. Store provenance per field and allow clearing a correction to reveal the next reliable source. Keep unknowns filterable. Offer local 下一本 candidates from 想读, unfinished and recently added books, honoring explicit preferences and explaining uncertainty.
 
 Use a compact status row and a single filter control in 书库. Move overflow into the filter menu at narrow widths, retain active criteria and restore focus to the originating book. Keep dates, detailed activity and reflections in 回顾 or book details. Show optional Alan actions only in context and filter inputs before assembling any request.
+
+### Reuse passage locations across searches
+
+Keep a disposable local text index per verified edition. Checkpoint completed EPUB resources or PDF pages against source content and extraction version. Progress, type size and window geometry do not change this text. Keep note indexes private and update them independently on edits and deletions. Distinguish unindexed, unavailable and no-match results.
+
+Map normalized matches back to [source positions](../add-local-first-reading-resume/design.md#identify-a-place-before-moving-it) so a snippet can be displayed before any page is laid out. Resolve only a requested destination or visible highlight. Measure repeated common-term searches separately from opening a hit, including the [large-book case reported in Readest](https://github.com/readest/readest/issues/8114).
+
+Book search, 书库, 回看前文 and permitted Alan reads share the same extracted text and anchors. Keep their scopes distinct. For 回看前文, freeze the selection start in the originating window before any jump. Restrict the source range before matching, counting, constructing excerpts or supplying context to Alan. Apply the same limit to direct block reads and any reused context. If the boundary cannot be resolved, withhold the uncertain text. The [citation ledger](../../../docs/design/alan-integration.md#25-readsourceledger-crateslibrarysrcslowpage_fscitationsrs) verifies sources after retrieval.
+
+Keep lookup results in the active selection's view until dismissed or explicitly saved. Check the edition, source range and request before displaying a result. A word alone cannot identify its meaning in context.
 
 ## Risks / Trade-offs
 

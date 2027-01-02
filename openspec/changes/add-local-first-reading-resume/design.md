@@ -32,6 +32,19 @@ or relative fallback. For PDF, use the physical page index and normalized
 in-page location in the unrotated page. Display labels, zoom, typography
 and viewport dimensions stay local.
 
+### Distinguish inspection from continuation
+
+Keep the return passage with the local view. Carry the reason for a jump
+through layout and scrolling so landing on a target cannot commit it.
+Return restores the origin. An explicit choice to continue here or a
+deliberate advance through body text accepts the new place. A note uses
+the passage on screen. Its effect on [reading status](../organize-library-and-review-reading/specs/reading-state/spec.md)
+is independent of the resume decision.
+
+Reflow preserves the passage anchor even when page boundaries move.
+Order local commits by accepted reading actions. A delayed layout report,
+save callback or transfer acknowledgement cannot select a new place.
+
 ### Commit one reading choice
 
 Keep records immutable. Each carries a unique operation ID, edition,

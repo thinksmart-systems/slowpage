@@ -13,9 +13,11 @@
 
 - [ ] 2.1 Ingest material, topics and catalogue fields with provenance from EPUB, PDF, Apple Books and calibre. Test missing metadata, approved lookup and persistent bulk corrections.
 - [ ] 2.2 Implement shared facets, distinct counts, stable sorts, relative dates and edition matching. Test multi-select, zero results and reset.
-- [ ] 2.3 Index local body text, notes and highlights incrementally. Test partial coverage, deletion, exact jumps and return navigation.
+- [ ] 2.3 Index local body text, notes and highlights incrementally by edition. Verify interruption and restart, source changes, deletion, progress-only writes and cancellation without stale results.
 - [ ] 2.4 Integrate the status row, filters and quiet indicators in 网格, 书衣 and 列表. Verify wide and minimum widths, keyboard and VoiceOver against the design authority.
 - [ ] 2.5 Benchmark release title and author searches over 10,000 books against the roadmap median target of under 50 ms. Record fixture, hardware and results separately from full-text timings.
+- [ ] 2.6 Verify category counts, partial coverage, exact jumps and return navigation. Measure cold and repeat common-term queries in a long book and check how many destinations are resolved before opening a hit.
+- [ ] 2.7 Add local 回看前文. Test zero, one, two and many matches, a boundary mid-sentence, CJK and non-BMP offsets, independent windows, rereads and nested visits in EPUB and text PDF.
 
 ## 3. P1 · Choose the next book
 
@@ -29,13 +31,16 @@
 - [ ] 4.1 Introduce 回顾 with date, book and topic navigation. Test passage preview, return and missing sources without overwriting resume anchors.
 - [ ] 4.2 Connect book details to sessions, cycle comparison, annotations and editable 读后感. Verify reread separation after restart.
 - [ ] 4.3 Compute drillable monthly and annual summaries. Test midnight, year boundaries, repeated completions, overlapping topics, legacy gaps and erasure.
-- [ ] 4.4 Add 去年的今天 and 重新发现. Verify populated, empty and private histories with a deterministic local clock.
+- [ ] 4.4 Add 去年的今天 and 重新发现. Verify populated, empty, erased and private histories with a deterministic local clock and return from a prior cycle during a reread.
+- [ ] 4.5 Add local dictionary lookup and temporary results in the Annotation Margin. Verify offline use, late responses, dismissal and explicit save with undo while Alan is disabled.
 
 ## 5. P2 · Offer optional Alan assistance
 
 - [ ] 5.1 Enforce consent, exclusions, revocation and cache deletion before building Alan requests. Inspect mocked payloads for sensitive or adversarial source material.
 - [ ] 5.2 Add reviewable classification and book suggestions. Test rejection, confirmation, user corrections and offline fallback.
 - [ ] 5.3 Support cross-book and reread reflection with navigable citations. Test missing evidence, revoked access and unsupported claims against mock responses.
+- [ ] 5.4 Offer translation and contextual explanation from a selection under 5.1. Test opt-in, two meanings of the same word, cancellation and offline fallback.
+- [ ] 5.5 Offer optional Alan explanations of earlier mentions. Inspect mocked requests, direct reads, snippets and reused context for future text. Check citations, ambiguous aliases and insufficient evidence.
 
 ## 6. Landed contracts · Library structure (Workstream C)
 

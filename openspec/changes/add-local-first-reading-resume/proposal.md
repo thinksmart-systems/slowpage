@@ -9,6 +9,8 @@ order can silently discard a deliberate return to an earlier chapter.
 ## What Changes
 
 - Save a portable resume position locally and recover it after interruption.
+- Let readers consult a passage, annotate it and return without losing
+  their place, or deliberately continue from the passage.
 - Offer opt-in exchange across disjoint online windows. Keep independent
   reading branches until a reader chooses how to continue.
 - Keep an open page stable during background delivery.

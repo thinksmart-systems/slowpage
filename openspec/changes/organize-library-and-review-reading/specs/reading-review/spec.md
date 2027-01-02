@@ -34,3 +34,8 @@ Summaries SHALL show active days and time, distinct books started and finished, 
 #### Scenario: No anniversary evidence
 - **WHEN** no matching activity exists for the prior year's date
 - **THEN** no anniversary is invented and other verifiable suggestions stay usable offline
+
+#### Scenario: Follow a rediscovered highlight
+- **WHEN** 去年的今天 offers a highlight from an earlier reading cycle and the reader opens it during a reread
+- **THEN** the card identifies the original date and edition, and returning restores the current reading position and review filters
+- **AND** clearing that history removes the dated suggestion while the retained highlight remains available in notes

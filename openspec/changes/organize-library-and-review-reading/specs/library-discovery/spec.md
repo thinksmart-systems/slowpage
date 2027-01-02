@@ -34,11 +34,40 @@ Readers SHALL combine search with status, 想读, lists (once available in stage
 - **THEN** the result contains only finished history books with notes and remains unchanged when sorted by author
 
 ### Requirement: Search with context
-Search SHALL cover title, author, topics, tags, indexed body text, notes and highlights. Passage hits SHALL show context and open at their original anchors. Incomplete coverage SHALL be visible without forcing downloads.
+Search SHALL cover title, author, topics, tags, indexed body text, notes and highlights. Results SHALL identify the source category and count matches by category. Passage hits SHALL show context and open at their original anchors. Coverage SHALL distinguish searched, partially indexed, unavailable and failed content without forcing downloads.
 
 #### Scenario: Remember a phrase
 - **WHEN** a phrase occurs in a local note and an indexed chapter while another book is unavailable
 - **THEN** both hits identify their book and location, uncovered content is indicated and opening a hit then returning restores the query, filters, sort, view and scroll position
+
+#### Scenario: A search stops early
+- **WHEN** the reader cancels a search or replaces the query while a book is still being searched
+- **THEN** incomplete results are never presented as a complete zero and late matches cannot enter a newer query
+
+### Requirement: Reusable local text index
+The reader SHALL resume interrupted indexing from completed chapters or pages of the same edition and extraction version. It SHALL invalidate changed text and remove deleted notes from results independently of reading progress.
+
+#### Scenario: Interrupt and repeat a large search
+- **WHEN** indexing stops halfway through a book, the reader turns a page and indexing restarts
+- **THEN** completed units are reused without duplicate hits
+- **AND** a repeat query with thousands of matches can show excerpts without repaginating the book or resolving every match to screen coordinates
+
+#### Scenario: Replace text and remove a note
+- **WHEN** a file changes in place and a matching note is deleted
+- **THEN** stale text and the deleted note disappear from results, coverage reflects pending work and unaffected editions remain searchable
+
+### Requirement: Trace earlier mentions locally
+回看前文 SHALL search the current edition's body text before the selection, without requiring Alan or network access. It SHALL show the first and up to two most recent distinct matches in reading order, with a count and access to all earlier matches. The same boundary SHALL apply to snippets and counts throughout the visit.
+
+#### Scenario: Recall a name during a reread
+- **WHEN** the reader selects a name with five earlier occurrences, one later in the same sentence and others beyond the current chapter
+- **THEN** the Annotation Margin shows occurrences 1, 4 and 5, and 查看全部 lists only those five earlier occurrences
+- **AND** neither the current occurrence nor later text appears, even if the reader previously finished the book
+- **AND** after visiting two hits, one return restores the original sentence and selection context
+
+#### Scenario: No earlier match
+- **WHEN** the selection is the first mention and all earlier text has been searched
+- **THEN** the reader sees no earlier mention, with no automatic expansion to later text or another edition
 
 ### Requirement: Quiet full-width browsing
 The library SHALL keep 网格, 书衣 and 列表 without a persistent sidebar. 全部, 未读, 在读, 已读完, 想读 and, from stage 3, 书单 SHALL be readily reachable, with 重读中 included in 在读 and 搁置 discoverable through filters. Compact windows SHALL retain access to every criterion.
